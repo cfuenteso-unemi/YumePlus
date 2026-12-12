@@ -41,6 +41,7 @@ object NavActive {
             NavPrefs.Shortcut.MIX -> music && s.musicMode == "mix"
             NavPrefs.Shortcut.AUDIO -> music && s.musicMode == "device"
             NavPrefs.Shortcut.MANGA -> under("manga")
+            NavPrefs.Shortcut.NEWS -> r == Screen.News.route
             NavPrefs.Shortcut.NOVELS -> under("novels")
             NavPrefs.Shortcut.EXTENSIONS -> r == Screen.Extensions.route
             NavPrefs.Shortcut.SOURCES -> under("sources") && !r.startsWith(Screen.SourceHealth.route)

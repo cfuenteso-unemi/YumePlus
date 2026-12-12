@@ -865,6 +865,7 @@ fun MTPlayerApp(
         when (if (route.startsWith(dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX)) shortcut else null) {
             null -> navigateTop(route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.MANGA -> navigateSub(Screen.Manga.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NEWS -> navigateSub(Screen.News.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NOVELS -> navigateSub(Screen.Novels.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.LIVE -> openVideos(dev.asfakul.yumeiro.ui.screens.online.VideoSource.LIVE)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.EXTENSIONS -> navigateSub(Screen.Extensions.route)
@@ -1507,6 +1508,16 @@ fun MTPlayerApp(
                     }
                     page(subPad, Screen.SourceHealth.route) {
                         OpaquePage { dev.asfakul.yumeiro.ui.screens.sources.SourceHealthScreen(onBack = popSub) }
+                    }
+                    page(subPad, Screen.News.route) {
+                        OpaquePage {
+                            val newsOnBar = barItemsShown.any { it.route == dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX + "news" }
+                            Column(Modifier.fillMaxSize()) {
+                                if (newsOnBar) pageTopBar("Novedades")
+                                else dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar("Novedades", onBack = popSub)
+                                dev.asfakul.yumeiro.fork.NewsPage()
+                            }
+                        }
                     }
                     page(subPad, Screen.Manga.route) {
                         OpaquePage {

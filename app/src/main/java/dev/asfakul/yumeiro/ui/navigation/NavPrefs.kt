@@ -85,6 +85,8 @@ object NavPrefs {
         TRACKING("tracking", tr(R.string.tracking, "Tracking"), tr(R.string.anilist_and_myanimelist_sync, "AniList and MyAnimeList sync"), nav("tracking", tr(R.string.tracking, "Tracking"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Target02Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Target02), newer = true),
         // H-12 (owner item 12): straight to "Play link" (URL, M3U8, MPD, RTSP, magnet), the Network Stream page.
         NETWORK_STREAM("network_stream", tr(R.string.network_stream, "Network stream"), tr(R.string.play_a_link_url_m3u8_dash, "Play a link: URL, M3U8, DASH, RTSP or magnet"), nav("network_stream", tr(R.string.stream, "Stream"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Link01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Link01)),
+        // forkbycarl: new chapters and episodes.
+        NEWS("news", "Novedades", "Capítulos y episodios nuevos de lo que sigues", nav("news", "Novedades", dev.asfakul.yumeiro.ui.icons.HugeIcons.Notification01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Notification01)),
         ;
         companion object {
             fun of(id: String?): Shortcut? = entries.firstOrNull { it.id == id }

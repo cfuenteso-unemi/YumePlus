@@ -74,6 +74,7 @@ object ToolLooks {
         "extensions" -> ToolLook(YAMABUKI, "拡")
         "market" -> ToolLook(YAMABUKI, "市")
         "manga" -> ToolLook(WAKATAKE, "読")
+        "news" -> ToolLook(SHU, "新")
         "reading" -> ToolLook(WAKATAKE, "読")
         "novels" -> ToolLook(FUJI, "書")
         "live" -> ToolLook(SHU, "生")

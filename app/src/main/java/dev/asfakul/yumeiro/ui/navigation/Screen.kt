@@ -98,6 +98,8 @@ sealed class Screen(val route: String) {
         /** GROUP D: -1 = the Source overview; 0 Aniyomi, 1 Mihon, 2 Stremio, 3 JavaScript, 4 Home servers, 5 Script repos. */
         fun route(tab: Int = -1): String = "sources?tab=$tab"
     }
+    /** forkbycarl: new chapters and episodes of what the person follows. */
+    data object News : Screen("fork/news")
     data object Manga : Screen("manga")
     data object MangaTitle : Screen("manga/title?p={p}&u={u}&t={t}&i={i}") {
         fun route(provider: String, url: String, title: String, cover: String? = null): String =
