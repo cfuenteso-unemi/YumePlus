@@ -1,0 +1,29 @@
+name: Build fork APK
+on:
+  push:
+    branches: [forkbycarl]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore signing key
+        run: echo "${{ secrets.FORK_KEYSTORE_B64 }}" | base64 -d > fork.jks
+      - name: Build
+        env:
+          MT_KEYSTORE_PATH: fork.jks
+          MT_KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+          MT_KEY_ALIAS: fork
+          MT_KEY_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+        run: ./gradlew assembleMobileRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yumeiro-forkbycarl
+          path: app/build/outputs/apk/**/*.apk

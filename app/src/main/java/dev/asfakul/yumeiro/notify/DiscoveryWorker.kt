@@ -53,6 +53,9 @@ object BackgroundWork {
         // Round 13: an alarm clock next to WorkManager, so checks also run while the app is closed
         // on phones that hold back jobs of rarely opened apps (cancelled when background work is off).
         runCatching { BackgroundClock.arm(c) }
+        // forkbycarl: manga library updates and the user's interval.
+        val hours = dev.asfakul.yumeiro.fork.UpdateInterval.get(c)
+        runCatching { dev.asfakul.yumeiro.fork.MangaUpdateWorker.schedule(c, constraints(c), NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) }
         if (!NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) {
             wm.cancelUniqueWork(DiscoveryWorker.WORK)
             wm.cancelUniqueWork(NewEpisodesWorker.WORK)
@@ -66,8 +69,9 @@ object BackgroundWork {
             wm.enqueueUniquePeriodicWork(DiscoveryWorker.WORK, effective,
                 PeriodicWorkRequestBuilder<DiscoveryWorker>(FEED_HOURS, TimeUnit.HOURS).setConstraints(k)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
-            wm.enqueueUniquePeriodicWork(NewEpisodesWorker.WORK, effective,
-                PeriodicWorkRequestBuilder<NewEpisodesWorker>(EPISODE_HOURS, TimeUnit.HOURS).setConstraints(k)
+            if (hours == 0) wm.cancelUniqueWork(NewEpisodesWorker.WORK) else
+            wm.enqueueUniquePeriodicWork(NewEpisodesWorker.WORK, ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<NewEpisodesWorker>(hours.toLong(), TimeUnit.HOURS).setConstraints(k)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             // FE-5: reserve cache. Wi-Fi (unmetered) and battery not low only, every 6 h; kill switch fe5_feed_warm.
             if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE5_FEED_WARM)) {

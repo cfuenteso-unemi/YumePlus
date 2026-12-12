@@ -1,0 +1,152 @@
+/*
+ * Yumeiro — Copyright (C) 2026 siamform
+ * forkbycarl changes (2026-12-12): periodic manga library update.
+ * Licensed under the GNU General Public License v3.0 or later.
+ */
+package dev.asfakul.yumeiro.fork
+
+import android.content.Context
+import android.util.Log
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import dev.asfakul.yumeiro.notify.AppNotifier
+import dev.asfakul.yumeiro.notify.Inbox
+import dev.asfakul.yumeiro.sources.SourceHub
+import dev.asfakul.yumeiro.sources.manga.MangaChapter
+import dev.asfakul.yumeiro.sources.manga.MangaLibrary
+import dev.asfakul.yumeiro.sources.manga.MangaScanlators
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Interval chosen by the user, shared by manga and anime. 0 = never. */
+object UpdateInterval {
+    private const val PREFS = "fork_updates"
+    private const val KEY = "hours"
+    val options = listOf(6, 12, 24, 0)
+
+    fun get(c: Context): Int = c.getSharedPreferences(PREFS, 0).getInt(KEY, 12)
+    fun set(c: Context, hours: Int) { c.getSharedPreferences(PREFS, 0).edit().putInt(KEY, hours).apply() }
+    fun label(hours: Int) = if (hours == 0) "Nunca" else "Cada $hours h"
+}
+
+class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+
+    companion object {
+        private const val WORK = "fork_manga_update"
+        private const val TAG = "MangaUpdate"
+        private val running = Mutex()
+
+        /** Called from BackgroundWork.apply so it follows the Background and Wi-Fi only switches. */
+        fun schedule(context: Context, constraints: Constraints, enabled: Boolean) {
+            val wm = WorkManager.getInstance(context.applicationContext)
+            val hours = UpdateInterval.get(context)
+            if (!enabled || hours == 0) { wm.cancelUniqueWork(WORK); return }
+            wm.enqueueUniquePeriodicWork(
+                WORK, ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<MangaUpdateWorker>(hours.toLong(), TimeUnit.HOURS)
+                    .setConstraints(constraints).build(),
+            )
+        }
+
+        fun runNow(context: Context) {
+            val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "${WORK}_now", ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<MangaUpdateWorker>().setConstraints(network).build(),
+            )
+        }
+    }
+
+    override suspend fun doWork(): Result = running.withLock {
+        val ctx = applicationContext
+        MangaLibrary.load(ctx)
+        val saved = MangaLibrary.entries.value.filter { it.saved }
+        if (saved.isEmpty()) return@withLock Result.success()
+        runCatching { dev.asfakul.yumeiro.online.ExtensionManager.ensureLoaded(ctx) }
+
+        val file = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, "manga/fork_seen.json")
+        file.parentFile?.mkdirs()
+        val seen = runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
+        // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
+        val order = saved.sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+
+        // Sources load in the background after start-up: give them up to 20 s.
+        var waited = 0
+        while (waited < 20 && order.any { SourceHub.manga(it.providerId) == null }) { delay(1_000); waited++ }
+
+        for (entry in order) {
+            if (isStopped) break
+            try {
+                val provider = SourceHub.manga(entry.providerId) ?: continue
+                val all = withTimeoutOrNull(30_000) { provider.chapters(entry.url) } ?: continue
+                if (all.isEmpty()) continue
+                val old = seen.optJSONObject(entry.key)
+                val oldUrls = strings(old?.optJSONArray("urls"))
+                val oldNumbers = strings(old?.optJSONArray("numbers"))
+                // First check, or the source changed all its addresses: remember silently.
+                val baseline = old == null || all.none { it.url in oldUrls }
+                if (!baseline) {
+                    val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
+                    val fresh = visible.filter {
+                        it.url !in oldUrls && it.url !in entry.readChapters &&
+                            (it.number < 0 || it.number.toString() !in oldNumbers)
+                    }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
+                    if (fresh.isNotEmpty()) notify(ctx, entry, fresh)
+                }
+                seen.put(
+                    entry.key,
+                    JSONObject()
+                        .put("at", System.currentTimeMillis())
+                        .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
+                        .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList())),
+                )
+                save(file, seen)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "check failed: ${entry.title}", e)
+            }
+        }
+        Result.success()
+    }
+
+    private fun strings(a: JSONArray?): Set<String> =
+        if (a == null) emptySet() else (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) }
+
+    private fun save(file: File, json: JSONObject) {
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(json.toString())
+        if (!tmp.renameTo(file)) Log.w(TAG, "could not save ${file.name}")
+    }
+
+    private fun notify(ctx: Context, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {
+        val names = fresh.sortedBy { it.number }.map {
+            if (it.number < 0) it.name else "Cap. " + it.number.toString().removeSuffix(".0")
+        }
+        val shown = names.take(8).joinToString(", ") + if (names.size > 8) " y ${names.size - 8} más" else ""
+        AppNotifier.post(
+            ctx,
+            Inbox.Item(
+                id = "manga-${entry.key.hashCode()}-${fresh.map { it.url }.hashCode()}",
+                kind = Inbox.Kind.EPISODE,
+                title = entry.title + if (fresh.size == 1) ": capítulo nuevo" else ": ${fresh.size} capítulos nuevos",
+                body = shown,
+                at = System.currentTimeMillis(),
+            ),
+            notificationId = 0x7000 + (entry.key.hashCode() and 0xfff),
+        )
+    }
+}

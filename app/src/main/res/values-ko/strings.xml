@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Korean (ko). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro</string>
+    <string name="app_name">Yumeiro Fork</string>
     <string name="widget_name">이어보기</string>
     <string name="widget_description">최근 시청하던 콘텐츠를 이어서 보세요</string>
     <string name="widget_overline">이어보기</string>

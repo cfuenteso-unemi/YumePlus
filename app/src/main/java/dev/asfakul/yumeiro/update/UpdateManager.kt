@@ -274,6 +274,8 @@ class UpdateManager private constructor(context: Context) {
     // ---------------------------------------------------------------------------------- check
 
     fun checkForUpdates(userInitiated: Boolean) {
+        // forkbycarl: never offer the official APK over the fork.
+        if (dev.asfakul.yumeiro.BuildConfig.VERSION_NAME.contains("forkbycarl")) return
         val current = _state.value
         if (current is UpdateState.Downloading || current is UpdateState.Installing) {
             if (userInitiated) _dialogVisible.value = true

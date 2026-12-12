@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Persian (Farsi) (fa). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro</string>
+    <string name="app_name">Yumeiro Fork</string>
     <string name="widget_name">ادامه تماشا</string>
     <string name="widget_description">بازگشت به آخرین چیزی که تماشا کردید</string>
     <string name="widget_overline">ادامه تماشا</string>

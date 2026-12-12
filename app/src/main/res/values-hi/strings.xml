@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Hindi (Devanagari) (hi). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro</string>
+    <string name="app_name">Yumeiro Fork</string>
     <string name="widget_name">देखना जारी रखें</string>
     <string name="widget_description">पिछली देखी गई चीज़ पर तुरंत वापस जाएं</string>
     <string name="widget_overline">देखना जारी रखें</string>

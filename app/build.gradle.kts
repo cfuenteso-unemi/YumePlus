@@ -142,7 +142,7 @@ android {
     versionCode = effectiveVersionCode
     versionName = appVersionName
     // R28 item 36: the bridge build of the old separate Beta app keeps that app's id; every other build is the one app.
-    if (legacyBetaBridge) applicationIdSuffix = ".beta"
+    applicationIdSuffix = ".forkbycarl"
     // Round 13: one universal APK with native code for every Android processor. With E3 ABI splits
     // on (-Pyumeiro.abiSplits=true) the processors come from splits.abi instead (AGP rejects both).
     if (!abiSplits) ndk { abiFilters += yumeiroAbis }
@@ -156,7 +156,7 @@ android {
     // The old Beta app's id for this build type (".beta" + the build type's suffix), read by LegacyBetaMigration.
     buildConfigField("String", "LEGACY_BETA_PACKAGE", "\"dev.asfakul.yumeiro.beta\"")
     manifestPlaceholders["legacyBetaPackage"] = "dev.asfakul.yumeiro.beta"
-    manifestPlaceholders["unifiedPackage"] = "dev.asfakul.yumeiro"
+    manifestPlaceholders["unifiedPackage"] = "dev.asfakul.yumeiro.forkbycarl"
     manifestPlaceholders["migrationExport"] = "$legacyBetaBridge"
     buildConfigField("int[]", "UPDATER_TOKEN_BYTES", "new int[]{$obfuscatedToken}")
     buildConfigField("int", "UPDATER_TOKEN_KEY", "$obfuscationKey")
@@ -235,7 +235,7 @@ android {
       versionNameSuffix = "-preview"
       buildConfigField("String", "LEGACY_BETA_PACKAGE", "\"dev.asfakul.yumeiro.beta.preview\"")
       manifestPlaceholders["legacyBetaPackage"] = "dev.asfakul.yumeiro.beta.preview"
-      manifestPlaceholders["unifiedPackage"] = "dev.asfakul.yumeiro.preview"
+      manifestPlaceholders["unifiedPackage"] = "dev.asfakul.yumeiro.forkbycarl.preview"
       signingConfig = signingConfigs.getByName("debug")
       matchingFallbacks += listOf("release")
       buildConfigField("boolean", "AUTO_UPDATE_CHECK", "false")
@@ -255,7 +255,7 @@ android {
       versionNameSuffix = "-debug"
       buildConfigField("String", "LEGACY_BETA_PACKAGE", "\"dev.asfakul.yumeiro.beta.debug\"")
       manifestPlaceholders["legacyBetaPackage"] = "dev.asfakul.yumeiro.beta.debug"
-      manifestPlaceholders["unifiedPackage"] = "dev.asfakul.yumeiro.debug"
+      manifestPlaceholders["unifiedPackage"] = "dev.asfakul.yumeiro.forkbycarl.debug"
       buildConfigField("boolean", "AUTO_UPDATE_CHECK", "false")
       fcmClient("dev.asfakul.yumeiro.debug", "Debug").let { (id, key) ->
         buildConfigField("String", "FCM_APP_ID", "\"$id\"")
