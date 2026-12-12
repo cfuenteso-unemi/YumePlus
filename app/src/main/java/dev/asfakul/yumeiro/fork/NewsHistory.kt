@@ -13,6 +13,8 @@ import dev.asfakul.yumeiro.online.OnlineDetail
 import dev.asfakul.yumeiro.profiles.Profiles
 import dev.asfakul.yumeiro.sources.manga.MangaChapter
 import dev.asfakul.yumeiro.sources.manga.MangaLibrary
+import dev.asfakul.yumeiro.sources.novel.NovelChapter
+import dev.asfakul.yumeiro.sources.novel.NovelLibrary
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,9 +41,11 @@ object NewsHistory {
         /** Anime only: the episode's data and audio version, to mark it watched and to download it. */
         val data: String? = null,
         val version: String? = null,
+        /** A novel chapter ([chapterUrl] is its path). */
+        val novel: Boolean = false,
     )
 
-    data class State(val entries: List<Entry> = emptyList(), val checkedManga: Long = 0, val checkedAnime: Long = 0)
+    data class State(val entries: List<Entry> = emptyList(), val checkedManga: Long = 0, val checkedAnime: Long = 0, val checkedNovel: Long = 0)
 
     private val _changes = MutableStateFlow(0)
     /** Goes up after every write, so the page reads again. */
@@ -55,7 +59,7 @@ object NewsHistory {
         val a = o.optJSONArray("entries") ?: JSONArray()
         State(
             (0 until a.length()).map { from(a.getJSONObject(it)) },
-            o.optLong("checkedManga"), o.optLong("checkedAnime"),
+            o.optLong("checkedManga"), o.optLong("checkedAnime"), o.optLong("checkedNovel"),
         )
     }.value ?: State()
 
@@ -65,10 +69,10 @@ object NewsHistory {
             a.put(
                 JSONObject().put("id", e.id).put("anime", e.anime).put("sourceId", e.sourceId).put("url", e.url)
                     .put("title", e.title).put("cover", e.cover).put("chapterUrl", e.chapterUrl)
-                    .put("label", e.label).put("at", e.at).put("data", e.data).put("version", e.version),
+                    .put("label", e.label).put("at", e.at).put("data", e.data).put("version", e.version).put("novel", e.novel),
             )
         }
-        val o = JSONObject().put("entries", a).put("checkedManga", s.checkedManga).put("checkedAnime", s.checkedAnime)
+        val o = JSONObject().put("entries", a).put("checkedManga", s.checkedManga).put("checkedAnime", s.checkedAnime).put("checkedNovel", s.checkedNovel)
         runCatching { SafeJsonFile.write(file(c), o.toString()) }.onFailure { Log.w("NewsHistory", "save", it) }
         _changes.value++
     }
@@ -76,7 +80,7 @@ object NewsHistory {
     private fun from(o: JSONObject) = Entry(
         o.getString("id"), o.optBoolean("anime"), o.optString("sourceId"), o.optString("url"), o.optString("title"),
         o.optString("cover").ifBlank { null }, o.optString("chapterUrl").ifBlank { null }, o.optString("label"), o.optLong("at"),
-        o.optString("data").ifBlank { null }, o.optString("version").ifBlank { null },
+        o.optString("data").ifBlank { null }, o.optString("version").ifBlank { null }, o.optBoolean("novel"),
     )
 
     @Synchronized
@@ -93,6 +97,20 @@ object NewsHistory {
         val s = read(c)
         val now = System.currentTimeMillis()
         write(c, if (anime) s.copy(checkedAnime = now) else s.copy(checkedManga = now))
+    }
+
+    @Synchronized
+    fun checkedNovels(c: Context) = write(c, read(c).copy(checkedNovel = System.currentTimeMillis()))
+
+    /** [chapters] come in reading order; the newest goes on top. */
+    fun addNovelChapters(c: Context, novel: NovelLibrary.Entry, chapters: List<NovelChapter>) {
+        val now = System.currentTimeMillis()
+        add(
+            c,
+            chapters.asReversed().map {
+                Entry("n|${novel.key}|${it.path}", false, novel.pluginId, novel.path, novel.name, novel.cover, it.path, it.name, now, novel = true)
+            },
+        )
     }
 
     fun addChapters(c: Context, manga: MangaLibrary.Entry, chapters: List<MangaChapter>) {

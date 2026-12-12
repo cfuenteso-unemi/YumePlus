@@ -1519,6 +1519,7 @@ fun MTPlayerApp(
                                     onOpenTitle = openOnline,
                                     onOpenManga = { p, u, t, i -> navigateSub(Screen.MangaTitle.route(p, u, t, i)) },
                                     onReadChapter = { p, u, t, c, n -> navigateSub(Screen.MangaReader.route(p, u, t, c, n)) },
+                                    onReadNovel = { p, u, t, c -> navigateSub(Screen.NovelReader.route(p, u, t, c)) },
                                 )
                             }
                         }

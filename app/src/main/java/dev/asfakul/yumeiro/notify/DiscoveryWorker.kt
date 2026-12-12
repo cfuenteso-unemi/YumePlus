@@ -56,6 +56,7 @@ object BackgroundWork {
         // forkbycarl: manga library updates and the user's interval.
         val hours = dev.asfakul.yumeiro.fork.UpdateInterval.get(c)
         runCatching { dev.asfakul.yumeiro.fork.MangaUpdateWorker.schedule(c, constraints(c), NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) }
+        runCatching { dev.asfakul.yumeiro.fork.NovelUpdateWorker.schedule(c, constraints(c), NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) }
         if (!NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) {
             wm.cancelUniqueWork(DiscoveryWorker.WORK)
             wm.cancelUniqueWork(NewEpisodesWorker.WORK)

@@ -218,7 +218,7 @@ fun BackgroundActivityCard() {
                 { NotifySettings.set(context, Key.WIFI_ONLY, it) }, "toggle_background_wifi")
             SettingsDivider()
             var hours by remember { mutableIntStateOf(dev.asfakul.yumeiro.fork.UpdateInterval.get(context)) }
-            SettingsActionRow("Actualizar manga y anime", "Toca para cambiar: 6 h, 12 h, 24 h o nunca", "fork_interval",
+            SettingsActionRow("Actualizar biblioteca cada", "Toca para cambiar: 6 h, 12 h, 24 h o nunca", "fork_interval",
                 status = dev.asfakul.yumeiro.fork.UpdateInterval.label(hours), onClick = {
                     val options = dev.asfakul.yumeiro.fork.UpdateInterval.options
                     hours = options[(options.indexOf(hours) + 1) % options.size]
@@ -229,6 +229,7 @@ fun BackgroundActivityCard() {
         SettingsDivider()
         SettingsActionRow("Actualizar biblioteca ahora", "Busca capítulos y episodios nuevos", "fork_update_now", onClick = {
             dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
+            dev.asfakul.yumeiro.fork.NovelUpdateWorker.runNow(context)
             dev.asfakul.yumeiro.online.NewEpisodesWorker.runNow(context)
             android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
         })
