@@ -117,6 +117,16 @@ object NovelLibrary {
         write(c)
     }
 
+    /** forkbycarl: the source has a new cover for a saved novel (nothing else changes, no reorder). */
+    fun refreshCover(c: Context, pluginId: String, path: String, cover: String?) = synchronized(lock) {
+        ensureLoaded(c)
+        val new = cover?.takeIf { it.isNotBlank() } ?: return@synchronized
+        val cur = get(pluginId, path) ?: return@synchronized
+        if (cur.cover == new) return@synchronized
+        _entries.value = _entries.value + (cur.key to cur.copy(cover = new))
+        write(c)
+    }
+
     private fun update(c: Context, item: NovelItem, f: (Entry) -> Entry) = synchronized(lock) {
         ensureLoaded(c)
         val k = key(item.pluginId, item.path)

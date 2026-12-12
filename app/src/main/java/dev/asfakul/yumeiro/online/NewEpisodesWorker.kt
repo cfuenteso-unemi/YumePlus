@@ -83,30 +83,50 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         val ctx = applicationContext
         OnlineBookmarks.ensureLoaded(ctx)
         // Every followed series is checked so Home can badge it; only titles with the bell on notify.
-        val watch = due(OnlineBookmarks.items.value)
+        val watch = dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, due(OnlineBookmarks.items.value)))
         if (watch.isEmpty()) {
             dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
             return@withContext Result.success()
         }
         runCatching { ExtensionManager.ensureLoaded(ctx) }
         val gate = kotlinx.coroutines.sync.Semaphore(3)
-        val found = kotlinx.coroutines.coroutineScope {
+        val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, watch.take(MAX_CHECKS).size)
+        val found = try { kotlinx.coroutines.coroutineScope {
             watch.take(MAX_CHECKS).map { b ->
                 async {
                     gate.withPermit {
-                        val api = ExtensionManager.provider(b.api) ?: return@withPermit null
-                        val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() } ?: return@withPermit null
-                        if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) return@withPermit null
-                        // R16 (G5): an answer with no episodes says nothing about new ones.
-                        if (episodeCount(detail) == 0) return@withPermit null
-                        val added = OnlineBookmarks.checked(ctx, b.api, b.url, episodeCount(detail))
-                        // forkbycarl: history for the Novedades page, with or without the bell.
-                        if (added > 0) dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, detail, added)
-                        if (added > 0) b to added else null
+                        if (isStopped || dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) return@withPermit null
+                        progress.checking(b.name)
+                        try {
+                            val api = ExtensionManager.provider(b.api)
+                            if (api == null) {
+                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no está cargada")
+                                return@withPermit null
+                            }
+                            val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
+                            if (detail == null) {
+                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no respondió o falló")
+                                return@withPermit null
+                            }
+                            if (dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(ctx)) OnlineBookmarks.refreshPoster(ctx, b.api, b.url, detail.posterUrl, detail.posterHeaders)
+                            if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) return@withPermit null
+                            // R16 (G5): an answer with no episodes says nothing about new ones.
+                            if (episodeCount(detail) == 0) {
+                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no devolvió episodios")
+                                return@withPermit null
+                            }
+                            dev.asfakul.yumeiro.fork.UpdateFailures.clear(ctx, "anime", b.key)
+                            val added = OnlineBookmarks.checked(ctx, b.api, b.url, episodeCount(detail))
+                            // forkbycarl: history for the Novedades page, with or without the bell.
+                            if (added > 0) dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, detail, added)
+                            if (added > 0) b to added else null
+                        } finally {
+                            progress.done()
+                        }
                     }
                 }
             }.awaitAll().filterNotNull()
-        }
+        } } finally { progress.end() }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
         dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
         val toNotify = found.filter { it.first.notify }

@@ -171,6 +171,15 @@ object OnlineBookmarks {
         update { list -> list.map { if (it.api == api && it.url == url) it.copy(notify = notify) else it } }
     }
 
+    /** forkbycarl: the source has a new poster for a saved title (nothing else changes). */
+    fun refreshPoster(context: Context, api: String, url: String, poster: String?, headers: Map<String, String>) {
+        ensureLoaded(context)
+        val p = poster?.takeIf { it.isNotBlank() } ?: return
+        val b = get(api, url) ?: return
+        if (b.posterUrl == p) return
+        update { list -> list.map { if (it.key == b.key) it.copy(posterUrl = p, posterHeaders = headers.ifEmpty { it.posterHeaders }) else it } }
+    }
+
     /** The title was opened: remember its episode count and clear its "new" badge. */
     fun seen(context: Context, api: String, url: String, episodes: Int) {
         ensureLoaded(context)

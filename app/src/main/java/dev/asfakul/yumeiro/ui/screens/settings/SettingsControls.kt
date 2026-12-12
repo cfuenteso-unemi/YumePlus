@@ -234,6 +234,30 @@ fun BackgroundActivityCard() {
             android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
         })
         SettingsDivider()
+        // forkbycarl: categories to include in / exclude from the update.
+        var catKind by remember { mutableStateOf<dev.asfakul.yumeiro.fork.UpdateFilter.Kind?>(null) }
+        var catTick by remember { mutableIntStateOf(0) }
+        dev.asfakul.yumeiro.fork.UpdateFilter.Kind.entries.forEach { k ->
+            val status = remember(catTick) { dev.asfakul.yumeiro.fork.UpdateFilter.summary(context, k) }
+            SettingsActionRow("Categorías de ${k.label}", "Elige cuáles se actualizan y cuáles se excluyen", "fork_cats_${k.key}",
+                status = status, onClick = { catKind = k })
+            SettingsDivider()
+        }
+        catKind?.let { k -> dev.asfakul.yumeiro.fork.UpdateCategoriesDialog(k) { catKind = null; catTick++ } }
+        var refreshMeta by remember { mutableStateOf(dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(context)) }
+        SettingsToggleRow("Actualizar portadas al revisar", "Al buscar novedades, guarda la portada nueva si la fuente la cambió", refreshMeta,
+            { refreshMeta = it; dev.asfakul.yumeiro.fork.UpdateOptions.setRefreshMeta(context, it) }, "fork_refresh_meta")
+        SettingsDivider()
+        // forkbycarl 4f: options that start off.
+        dev.asfakul.yumeiro.fork.UpdateOptions.Opt.entries.forEach { o ->
+            var on by remember { mutableStateOf(o.get(context)) }
+            SettingsToggleRow(o.title, o.subtitle, on, {
+                on = it
+                o.set(context, it)
+                if (o == dev.asfakul.yumeiro.fork.UpdateOptions.Opt.ONLY_CHARGING) dev.asfakul.yumeiro.notify.BackgroundWork.apply(context)
+            }, "fork_opt_${o.key}")
+            SettingsDivider()
+        }
         SettingsActionRow(
             tr(R.string.battery_optimisation, "Battery optimisation"),
             if (battery) tr(R.string.unrestricted_tap_for_your_phones_extra, "Unrestricted. Tap for your phone's extra auto-start or battery page, if it has one") else tr(R.string.optimised_tap_to_allow_in_one, "Optimised. Tap to allow in one step, so notifications arrive while the app is closed"),

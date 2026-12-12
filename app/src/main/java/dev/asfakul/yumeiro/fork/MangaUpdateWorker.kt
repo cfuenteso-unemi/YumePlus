@@ -20,7 +20,10 @@ import dev.asfakul.yumeiro.notify.AppNotifier
 import dev.asfakul.yumeiro.notify.Inbox
 import dev.asfakul.yumeiro.sources.SourceHub
 import dev.asfakul.yumeiro.sources.manga.MangaChapter
+import dev.asfakul.yumeiro.sources.manga.MangaItem
 import dev.asfakul.yumeiro.sources.manga.MangaLibrary
+import dev.asfakul.yumeiro.sources.manga.MangaOffline
+import dev.asfakul.yumeiro.sources.manga.MangaProvider
 import dev.asfakul.yumeiro.sources.manga.MangaScanlators
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -47,6 +50,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     companion object {
         private const val WORK = "fork_manga_update"
         private const val TAG = "MangaUpdate"
+        private const val KIND = "manga"
         private val running = Mutex()
 
         /** Called from BackgroundWork.apply so it follows the Background and Wi-Fi only switches. */
@@ -57,7 +61,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             wm.enqueueUniquePeriodicWork(
                 WORK, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<MangaUpdateWorker>(hours.toLong(), TimeUnit.HOURS)
-                    .setConstraints(constraints).build(),
+                    .setConstraints(UpdateOptions.restrict(context, constraints)).build(),
             )
         }
 
@@ -73,7 +77,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result = running.withLock {
         val ctx = applicationContext
         MangaLibrary.load(ctx)
-        val saved = MangaLibrary.entries.value.filter { it.saved }
+        val saved = UpdateFilter.manga(ctx, MangaLibrary.entries.value.filter { it.saved })
         if (saved.isEmpty()) {
             NewsHistory.checked(ctx, anime = false)
             return@withLock Result.success()
@@ -84,50 +88,81 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         file.parentFile?.mkdirs()
         val seen = runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
         // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
-        val order = saved.sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+        val order = UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) }
+            .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
 
         // Sources load in the background after start-up: give them up to 20 s.
         var waited = 0
         while (waited < 20 && order.any { SourceHub.manga(it.providerId) == null }) { delay(1_000); waited++ }
 
-        for (entry in order) {
-            if (isStopped) break
-            try {
-                val provider = SourceHub.manga(entry.providerId) ?: continue
-                val all = withTimeoutOrNull(30_000) { provider.chapters(entry.url) } ?: continue
-                if (all.isEmpty()) continue
-                val old = seen.optJSONObject(entry.key)
-                val oldUrls = strings(old?.optJSONArray("urls"))
-                val oldNumbers = strings(old?.optJSONArray("numbers"))
-                // First check, or the source changed all its addresses: remember silently.
-                val baseline = old == null || all.none { it.url in oldUrls }
-                if (!baseline) {
-                    val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
-                    val fresh = visible.filter {
-                        it.url !in oldUrls && it.url !in entry.readChapters &&
-                            (it.number < 0 || it.number.toString() !in oldNumbers)
-                    }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
-                    if (fresh.isNotEmpty()) {
-                        NewsHistory.addChapters(ctx, entry, fresh)
-                        notify(ctx, entry, fresh)
+        val progress = UpdateProgress.start(ctx, order.size)
+        var complete = true
+        try {
+            for (entry in order) {
+                if (isStopped || UpdateProgress.cancelRequested) { complete = false; break }
+                progress.checking(entry.title)
+                try {
+                    val provider = SourceHub.manga(entry.providerId)
+                    if (provider == null) { fail(ctx, entry, entry.providerId, "La fuente no está cargada"); continue }
+                    val all = withTimeoutOrNull(30_000) { provider.chapters(entry.url) }
+                    if (all == null) { fail(ctx, entry, provider.name, "La fuente no respondió a tiempo"); continue }
+                    if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
+                    UpdateFailures.clear(ctx, KIND, entry.key)
+                    if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry)
+                    val old = seen.optJSONObject(entry.key)
+                    val oldUrls = strings(old?.optJSONArray("urls"))
+                    val oldNumbers = strings(old?.optJSONArray("numbers"))
+                    // First check, or the source changed all its addresses: remember silently.
+                    val baseline = old == null || all.none { it.url in oldUrls }
+                    if (!baseline) {
+                        val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
+                        val fresh = visible.filter {
+                            it.url !in oldUrls && it.url !in entry.readChapters &&
+                                (it.number < 0 || it.number.toString() !in oldNumbers)
+                        }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
+                        if (fresh.isNotEmpty()) {
+                            NewsHistory.addChapters(ctx, entry, fresh)
+                            notify(ctx, entry, fresh)
+                            if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
+                        }
                     }
+                    seen.put(
+                        entry.key,
+                        JSONObject()
+                            .put("at", System.currentTimeMillis())
+                            .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
+                            .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList())),
+                    )
+                    save(file, seen)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "check failed: ${entry.title}", e)
+                    fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, e.message ?: e.javaClass.simpleName)
+                } finally {
+                    progress.done()
                 }
-                seen.put(
-                    entry.key,
-                    JSONObject()
-                        .put("at", System.currentTimeMillis())
-                        .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
-                        .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList())),
-                )
-                save(file, seen)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "check failed: ${entry.title}", e)
             }
+        } finally {
+            progress.end()
         }
-        if (!isStopped) NewsHistory.checked(ctx, anime = false)
+        if (complete && !isStopped) NewsHistory.checked(ctx, anime = false)
         Result.success()
+    }
+
+    private fun fail(ctx: Context, entry: MangaLibrary.Entry, source: String, message: String) =
+        UpdateFailures.add(ctx, KIND, entry.key, entry.title, source, message)
+
+    /** Queues the new chapters (oldest first) in the app's usual offline downloads. */
+    private fun download(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {
+        val item = MangaItem(entry.providerId, entry.url, entry.title, entry.cover)
+        fresh.sortedBy { it.number }.take(UpdateOptions.MAX_AUTO).forEach { MangaOffline.enqueue(ctx, provider, item, it) }
+    }
+
+    /** A new cover of the title, if the source has one (the title page is asked once per update). */
+    private suspend fun refreshMeta(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry) {
+        val details = withTimeoutOrNull(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return
+        MangaLibrary.refreshMeta(ctx, entry.providerId, entry.url, null, details.cover)
     }
 
     private fun strings(a: JSONArray?): Set<String> =

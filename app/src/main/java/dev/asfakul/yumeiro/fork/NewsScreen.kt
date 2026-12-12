@@ -13,24 +13,29 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,12 +82,15 @@ import dev.asfakul.yumeiro.sources.manga.MangaLibrary
 import dev.asfakul.yumeiro.sources.manga.MangaOffline
 import dev.asfakul.yumeiro.sources.novel.NovelChapter
 import dev.asfakul.yumeiro.sources.novel.NovelImageHeaders
+import dev.asfakul.yumeiro.sources.novel.NovelItem
 import dev.asfakul.yumeiro.sources.novel.NovelLibrary
 import dev.asfakul.yumeiro.sources.novel.NovelOffline
 import dev.asfakul.yumeiro.sources.novel.NovelSources
 import dev.asfakul.yumeiro.ui.components.AppMessages
+import dev.asfakul.yumeiro.ui.components.FilterPill
 import dev.asfakul.yumeiro.ui.components.SegmentedTabs
 import dev.asfakul.yumeiro.ui.components.StateMessage
+import dev.asfakul.yumeiro.ui.components.TsukiDialog
 import dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage
 import dev.asfakul.yumeiro.ui.screens.online.PosterImage
 import dev.asfakul.yumeiro.ui.screens.online.askEpisodes
@@ -109,6 +118,7 @@ fun NewsPage(
     val state by produceState(NewsHistory.State(), changes, profile) {
         value = withContext(Dispatchers.IO) { NewsHistory.read(context) }
     }
+    var sourcesReady by remember { mutableIntStateOf(0) }
     LaunchedEffect(profile) {
         withContext(Dispatchers.IO) {
             MangaLibrary.load(context); OnlineBookmarks.ensureLoaded(context)
@@ -117,6 +127,7 @@ fun NewsPage(
             NovelLibrary.ensureLoaded(context)
             runCatching { NovelSources.ensureLoaded(context) }
         }
+        sourcesReady++
     }
     // Read so the unread dots follow what was just read or watched.
     val library by MangaLibrary.entries.collectAsState()
@@ -128,12 +139,55 @@ fun NewsPage(
     val novels by NovelLibrary.entries.collectAsState()
     val novelSaving by NovelOffline.progress.collectAsState()
     val novelChanges by NovelOffline.changes.collectAsState()
+    // forkbycarl 4d: sources load after start-up, so the types are read again when they change.
+    val hub by SourceHub.state.collectAsState()
+    val novelSources by NovelSources.state.collectAsState()
+    var typeFilter by rememberSaveable(tab) { mutableStateOf<String?>(null) }
+    var onlyUnread by rememberSaveable(tab) { mutableStateOf(false) }
+    var onlyDownloaded by rememberSaveable(tab) { mutableStateOf(false) }
+    var showFailures by remember { mutableStateOf(false) }
+    val failureChanges by UpdateFailures.changes.collectAsState()
+    val failures by produceState(emptyList<UpdateFailures.Failure>(), failureChanges, profile) {
+        value = withContext(Dispatchers.IO) { UpdateFailures.read(context) }
+    }
 
     val anime = tab == 1
     val novel = tab == 2
     val entries = state.entries.filter { it.anime == anime && it.novel == novel }
     val checked = when { anime -> state.checkedAnime; novel -> state.checkedNovel; else -> state.checkedManga }
-    val days = entries.sortedByDescending { it.at }.groupBy { day(context, it.at) }
+    val types = remember(entries, hub.generation, novelSources, sourcesReady) {
+        entries.map { it.sourceId }.distinct().associateWith { sourceType(anime, novel, it) }
+    }
+    val typeNames = types.values.distinct().sorted()
+    val activeType = typeFilter?.takeIf { it in typeNames }
+    fun unreadOf(e: NewsHistory.Entry): Boolean = when {
+        e.novel -> novels[NovelLibrary.key(e.sourceId, e.url)]?.readChapters?.contains(e.chapterUrl) != true
+        !e.anime -> library.firstOrNull { it.providerId == e.sourceId && it.url == e.url }?.readChapters?.contains(e.chapterUrl) != true
+        e.data != null -> OnlineHistory.progressOf(e.sourceId, e.data)?.finished != true
+        // No episode numbers: unread until the title is opened.
+        else -> (bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url }?.newEpisodes ?: 0) > 0
+    }
+    val unreadIds = remember(entries, library, watched, bookmarks, novels) { entries.filter { unreadOf(it) }.mapTo(HashSet()) { it.id } }
+    val downloadedIds by produceState(emptySet<String>(), entries, onlyDownloaded, savedChanges, novelChanges, downloads) {
+        value = if (!onlyDownloaded) emptySet() else withContext(Dispatchers.IO) {
+            val novelFiles = HashMap<String, Collection<String>>()
+            entries.filter { e ->
+                when {
+                    e.anime -> downloads.any { it.api == e.sourceId && it.titleUrl == e.url && it.data == e.data && it.status == OnlineDownloads.Status.DONE }
+                    e.novel -> e.chapterUrl != null &&
+                        e.chapterUrl in novelFiles.getOrPut(e.sourceId + "\u0001" + e.url) { NovelOffline.savedPaths(context, e.sourceId, e.url) }
+                    else -> e.chapterUrl != null && MangaOffline.saved(context, e.sourceId, e.chapterUrl) != null
+                }
+            }.mapTo(HashSet()) { it.id }
+        }
+    }
+    val kindKey = when { anime -> "anime"; novel -> "novel"; else -> "manga" }
+    val tabFailures = failures.filter { it.kind == kindKey }
+    val shown = entries.filter {
+        (activeType == null || types[it.sourceId] == activeType) &&
+            (!onlyUnread || it.id in unreadIds) && (!onlyDownloaded || it.id in downloadedIds)
+    }
+    val days = shown.sortedByDescending { it.at }.groupBy { day(context, it.at) }
 
     Column(Modifier.fillMaxSize().testTag("fork_news")) {
         SegmentedTabs(
@@ -160,6 +214,37 @@ fun NewsPage(
                 Text("Probar notificación (solo debug)")
             }
         }
+        if (tabFailures.isNotEmpty()) {
+            TextButton(onClick = { showFailures = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_failures")) {
+                Text("Fuentes con error (${tabFailures.size})", color = palette.danger)
+            }
+        }
+        if (showFailures) {
+            FailuresDialog(
+                tabFailures, onClose = { showFailures = false },
+                onClear = { scope.launch(Dispatchers.IO) { UpdateFailures.clearAll(context, kindKey) }; showFailures = false },
+            )
+        }
+        if (typeNames.size > 1) {
+            LazyRow(
+                Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("fork_news_types"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+            ) {
+                item(key = "type_all") {
+                    FilterPill("Todas · ${entries.size}", activeType == null, { typeFilter = null }, testTag = "fork_news_type_all")
+                }
+                items(typeNames, key = { it }) { name ->
+                    FilterPill(
+                        "$name · ${entries.count { types[it.sourceId] == name }}", activeType == name,
+                        { typeFilter = name }, testTag = "fork_news_type_$name",
+                    )
+                }
+            }
+        }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterPill("No leídos", onlyUnread, { onlyUnread = !onlyUnread }, testTag = "fork_news_unread")
+            FilterPill("Descargados", onlyDownloaded, { onlyDownloaded = !onlyDownloaded }, testTag = "fork_news_downloaded")
+        }
         if (entries.isEmpty()) {
             StateMessage(
                 icon = Icons.Default.Notifications,
@@ -170,6 +255,8 @@ fun NewsPage(
                     else -> "Aquí aparecerán los capítulos nuevos de tu manga guardado."
                 },
             )
+        } else if (shown.isEmpty()) {
+            StateMessage(icon = Icons.Default.Notifications, title = "Sin resultados", message = "Ninguna novedad coincide con los filtros.")
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 days.forEach { (label, list) ->
@@ -181,18 +268,19 @@ fun NewsPage(
                     }
                     items(list, key = { it.id }) { e ->
                         val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
-                        val unread = remember(e, library, watched, bookmark, novels) {
-                            when {
-                                e.novel -> novels[NovelLibrary.key(e.sourceId, e.url)]?.readChapters?.contains(e.chapterUrl) != true
-                                !e.anime -> library.firstOrNull { it.providerId == e.sourceId && it.url == e.url }
-                                    ?.readChapters?.contains(e.chapterUrl) != true
-                                e.data != null -> OnlineHistory.progressOf(e.sourceId, e.data)?.finished != true
-                                // No episode numbers: unread until the title is opened.
-                                else -> (bookmark?.newEpisodes ?: 0) > 0
-                            }
-                        }
+                        val unread = e.id in unreadIds
                         NewsRow(
                             title = e.title, label = e.label, unread = unread,
+                            mark = {
+                                if (e.url.isNotBlank() && (e.novel || e.chapterUrl != null || (e.anime && e.data != null))) {
+                                    IconButton(onClick = { scope.markEntry(context, e, read = unread) }) {
+                                        Icon(
+                                            if (unread) Icons.Default.DoneAll else Icons.Default.RemoveDone,
+                                            if (unread) "Marcar como leído" else "Marcar como no leído", tint = palette.textPrimary,
+                                        )
+                                    }
+                                }
+                            },
                             cover = {
                                 val size = Modifier.width(48.dp).height(68.dp).clip(yuRound(8))
                                 if (e.anime) PosterImage(e.cover, bookmark?.posterHeaders.orEmpty(), size, Icons.Default.Movie)
@@ -243,7 +331,7 @@ fun NewsPage(
 @Composable
 private fun NewsRow(
     title: String, label: String, unread: Boolean,
-    cover: @Composable () -> Unit, onClick: () -> Unit, action: @Composable () -> Unit,
+    cover: @Composable () -> Unit, onClick: () -> Unit, mark: @Composable () -> Unit, action: @Composable () -> Unit,
 ) {
     val palette = LocalMtPalette.current
     Row(
@@ -259,6 +347,7 @@ private fun NewsRow(
                 Text(label, color = palette.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        mark()
         action()
     }
 }
@@ -285,6 +374,39 @@ private fun downloadChapter(c: Context, e: NewsHistory.Entry) {
     MangaOffline.enqueue(c, provider, MangaItem(e.sourceId, e.url, e.title, e.cover), MangaChapter(chapterUrl, e.label)) { error ->
         if (error != null) AppMessages.error(c, "No se pudo descargar: ${error.message}")
     }
+}
+
+/** Marks the chapter or episode of a row read / watched (or not) in the app's own library. */
+private fun CoroutineScope.markEntry(c: Context, e: NewsHistory.Entry, read: Boolean) = launch(Dispatchers.IO) {
+    val chapter = e.chapterUrl
+    when {
+        e.novel && chapter != null -> NovelLibrary.markRead(c, NovelItem(e.sourceId, e.title, e.url, e.cover), listOf(chapter), read)
+        e.anime && e.data != null -> OnlineHistory.markWatched(c, e.sourceId, listOf(e.data), read)
+        chapter != null -> MangaLibrary.markRead(c, MangaItem(e.sourceId, e.url, e.title, e.cover), listOf(chapter), read)
+    }
+}
+
+@Composable
+private fun FailuresDialog(list: List<UpdateFailures.Failure>, onClose: () -> Unit, onClear: () -> Unit) {
+    val palette = LocalMtPalette.current
+    val context = LocalContext.current
+    TsukiDialog(
+        onDismissRequest = onClose,
+        title = { Text("Fuentes con error") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 380.dp).testTag("fork_news_failures_list")) {
+                items(list, key = { it.kind + "|" + it.id }) { f ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text(f.title, color = palette.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${f.source}: ${f.message}", color = palette.textPrimary, style = MaterialTheme.typography.bodySmall)
+                        Text(dateTime(context, f.at), color = palette.textPrimary, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Cerrar") } },
+        dismissButton = { TextButton(onClick = onClear) { Text("Limpiar lista") } },
+    )
 }
 
 private fun CoroutineScope.downloadNovel(c: Context, e: NewsHistory.Entry) = launch {
@@ -319,6 +441,15 @@ private fun CoroutineScope.downloadEpisode(c: Context, e: NewsHistory.Entry) = l
     if (detail == null || index < 0) AppMessages.error(c, "No se encontró el episodio. Abre el título y descárgalo desde ahí.")
     else askEpisodes(c, detail, version, listOf(index to list[index]), list[index].label)
 }
+
+/** The kind of source a title comes from, for the filter chips: Aniyomi, CloudStream, Mihon, LNReader, Sora… */
+private fun sourceType(anime: Boolean, novel: Boolean, id: String): String = runCatching {
+    when {
+        novel -> NovelSources.plugin(id)?.formatLabel
+        anime -> ExtensionManager.provider(id)?.let { SourceHub.ecosystemOf(it).label }
+        else -> SourceHub.manga(id)?.ecosystem
+    }
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "Otras"
 
 private fun dateTime(c: Context, at: Long): String =
     DateUtils.formatDateTime(c, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)

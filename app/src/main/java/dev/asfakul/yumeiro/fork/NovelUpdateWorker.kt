@@ -21,6 +21,7 @@ import dev.asfakul.yumeiro.notify.AppNotifier
 import dev.asfakul.yumeiro.notify.Inbox
 import dev.asfakul.yumeiro.sources.novel.NovelChapter
 import dev.asfakul.yumeiro.sources.novel.NovelLibrary
+import dev.asfakul.yumeiro.sources.novel.NovelOffline
 import dev.asfakul.yumeiro.sources.novel.NovelSources
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     companion object {
         private const val WORK = "fork_novel_update"
         private const val TAG = "NovelUpdate"
+        private const val KIND = "novel"
         private val running = Mutex()
 
         /** Same interval and switches as manga. */
@@ -46,7 +48,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             wm.enqueueUniquePeriodicWork(
                 WORK, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<NovelUpdateWorker>(hours.toLong(), TimeUnit.HOURS)
-                    .setConstraints(constraints).build(),
+                    .setConstraints(UpdateOptions.restrict(context, constraints)).build(),
             )
         }
 
@@ -73,7 +75,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         running.withLock {
             val ctx = applicationContext
             NovelLibrary.ensureLoaded(ctx)
-            val saved = NovelLibrary.saved()
+            val saved = UpdateFilter.novels(ctx, NovelLibrary.saved())
             if (saved.isEmpty()) {
                 NewsHistory.checkedNovels(ctx)
                 return@withLock Result.success()
@@ -83,36 +85,70 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val file = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, "novel/fork_seen.json")
             val seen = SafeJsonFile.read(file) { JSONObject(it) }.value ?: JSONObject()
             // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
-            for (entry in saved.sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }) {
-                if (isStopped) break
-                try {
-                    val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) } ?: continue
-                    if (all.isEmpty()) continue
-                    val old = seen.optJSONObject(entry.key)?.optJSONArray("paths")
-                    val oldPaths = if (old == null) emptySet() else (0 until old.length()).mapTo(LinkedHashSet()) { old.getString(it) }
-                    // First check, or the source changed all its addresses: remember silently.
-                    if (all.any { it.path in oldPaths }) {
-                        val fresh = all.filter { it.path !in oldPaths && it.path !in entry.readChapters }
-                        if (fresh.isNotEmpty()) {
-                            NewsHistory.addNovelChapters(ctx, entry, fresh)
-                            notify(ctx, entry, fresh)
-                        }
-                    }
-                    seen.put(
-                        entry.key,
-                        JSONObject().put("at", System.currentTimeMillis())
-                            .put("paths", JSONArray((oldPaths + all.map { it.path }).toList())),
-                    )
-                    SafeJsonFile.write(file, seen.toString())
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "check failed: ${entry.name}", e)
-                }
+            fun known(e: NovelLibrary.Entry): Set<String> {
+                val a = seen.optJSONObject(e.key)?.optJSONArray("paths") ?: return emptySet()
+                return (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) }
             }
-            if (!isStopped) NewsHistory.checkedNovels(ctx)
+            val order = UpdateOptions.skipNovels(ctx, saved, ::known).sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+            val progress = UpdateProgress.start(ctx, order.size)
+            var complete = true
+            try {
+                for (entry in order) {
+                    if (isStopped || UpdateProgress.cancelRequested) { complete = false; break }
+                    progress.checking(entry.name)
+                    try {
+                        val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
+                        if (all == null) { fail(ctx, entry, "La fuente no respondió a tiempo"); continue }
+                        if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); continue }
+                        UpdateFailures.clear(ctx, KIND, entry.key)
+                        // latestChapters just loaded the title page: its cover is in the cache, no new request.
+                        if (UpdateOptions.refreshMeta(ctx)) {
+                            NovelSources.cachedDetails(entry.pluginId, entry.path)?.cover
+                                ?.let { NovelLibrary.refreshCover(ctx, entry.pluginId, entry.path, it) }
+                        }
+                        val old = seen.optJSONObject(entry.key)?.optJSONArray("paths")
+                        val oldPaths = if (old == null) emptySet() else (0 until old.length()).mapTo(LinkedHashSet()) { old.getString(it) }
+                        // First check, or the source changed all its addresses: remember silently.
+                        if (all.any { it.path in oldPaths }) {
+                            val fresh = all.filter { it.path !in oldPaths && it.path !in entry.readChapters }
+                            if (fresh.isNotEmpty()) {
+                                NewsHistory.addNovelChapters(ctx, entry, fresh)
+                                notify(ctx, entry, fresh)
+                                if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
+                            }
+                        }
+                        seen.put(
+                            entry.key,
+                            JSONObject().put("at", System.currentTimeMillis())
+                                .put("paths", JSONArray((oldPaths + all.map { it.path }).toList())),
+                        )
+                        SafeJsonFile.write(file, seen.toString())
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "check failed: ${entry.name}", e)
+                        fail(ctx, entry, e.message ?: e.javaClass.simpleName)
+                    } finally {
+                        progress.done()
+                    }
+                }
+            } finally {
+                progress.end()
+            }
+            if (complete && !isStopped) NewsHistory.checkedNovels(ctx)
             Result.success()
         }
+    }
+
+    private fun fail(ctx: Context, entry: NovelLibrary.Entry, message: String) =
+        UpdateFailures.add(ctx, KIND, entry.key, entry.name, NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId, message)
+
+    /** Queues the new chapters (the title page was just loaded, so it is in the cache). */
+    private fun download(ctx: Context, entry: NovelLibrary.Entry, fresh: List<NovelChapter>) {
+        val details = NovelSources.cachedDetails(entry.pluginId, entry.path) ?: return
+        val pick = fresh.take(UpdateOptions.MAX_AUTO)
+        // A chapter from a later page of the list is not in the title page's answer.
+        NovelOffline.enqueue(ctx, details.copy(chapters = (details.chapters + pick).distinctBy { it.path }), pick)
     }
 
     private fun notify(ctx: Context, entry: NovelLibrary.Entry, fresh: List<NovelChapter>) {

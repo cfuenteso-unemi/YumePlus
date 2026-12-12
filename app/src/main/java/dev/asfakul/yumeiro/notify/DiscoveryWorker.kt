@@ -72,7 +72,7 @@ object BackgroundWork {
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             if (hours == 0) wm.cancelUniqueWork(NewEpisodesWorker.WORK) else
             wm.enqueueUniquePeriodicWork(NewEpisodesWorker.WORK, ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<NewEpisodesWorker>(hours.toLong(), TimeUnit.HOURS).setConstraints(k)
+                PeriodicWorkRequestBuilder<NewEpisodesWorker>(hours.toLong(), TimeUnit.HOURS).setConstraints(dev.asfakul.yumeiro.fork.UpdateOptions.restrict(c, k))
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             // FE-5: reserve cache. Wi-Fi (unmetered) and battery not low only, every 6 h; kill switch fe5_feed_warm.
             if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE5_FEED_WARM)) {

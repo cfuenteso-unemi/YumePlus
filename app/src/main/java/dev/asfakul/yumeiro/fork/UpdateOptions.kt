@@ -1,0 +1,90 @@
+/*
+ * Yumeiro — Copyright (C) 2026 siamform
+ * forkbycarl changes (2026-12-12): extra options of the library update (Mihon / Aniyomi style).
+ * Licensed under the GNU General Public License v3.0 or later.
+ */
+package dev.asfakul.yumeiro.fork
+
+import android.content.Context
+import androidx.work.Constraints
+import dev.asfakul.yumeiro.library.LibraryCategories
+import dev.asfakul.yumeiro.online.OnlineBookmarks
+import dev.asfakul.yumeiro.online.OnlineHistory
+import dev.asfakul.yumeiro.sources.manga.MangaLibrary
+import dev.asfakul.yumeiro.sources.novel.NovelLibrary
+
+/** Switches of the library update, in the same preferences file as [UpdateInterval]. */
+object UpdateOptions {
+    private const val PREFS = "fork_updates"
+
+    /** At most this many new chapters of one title are downloaded automatically per update. */
+    const val MAX_AUTO = 10
+
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, 0)
+
+    /** On by default: while updating, a changed cover of a saved title is saved too. */
+    private const val REFRESH_META = "refresh_meta"
+
+    fun refreshMeta(c: Context): Boolean = prefs(c).getBoolean(REFRESH_META, true)
+
+    fun setRefreshMeta(c: Context, on: Boolean) { prefs(c).edit().putBoolean(REFRESH_META, on).apply() }
+
+    /** Off by default. */
+    enum class Opt(val key: String, val title: String, val subtitle: String) {
+        SKIP_COMPLETED("skip_completed", "Omitir completados", "Manga y novelas en la categoría Completados no se revisan (el anime completado ya se omite siempre)"),
+        SKIP_NOT_STARTED("skip_not_started", "Omitir sin empezar", "No revisa los títulos de los que no has leído ni visto nada"),
+        SKIP_PENDING("skip_pending", "Omitir con pendientes", "No revisa los títulos que todavía tienen capítulos o episodios sin leer"),
+        AUTO_DOWNLOAD("auto_download", "Descargar novedades automáticamente", "Baja los capítulos nuevos de manga y novelas al encontrarlos (hasta $MAX_AUTO por título). El anime no se descarga solo"),
+        ONLY_CHARGING("only_charging", "Actualizar solo cargando", "Las revisiones automáticas esperan a que el teléfono esté conectado a la corriente");
+
+        fun get(c: Context): Boolean = prefs(c).getBoolean("opt_$key", false)
+        fun set(c: Context, on: Boolean) { prefs(c).edit().putBoolean("opt_$key", on).apply() }
+    }
+
+    /** [base] plus "only while charging" when that switch is on. Manual updates ("ahora") ignore it. */
+    fun restrict(c: Context, base: Constraints): Constraints =
+        if (!Opt.ONLY_CHARGING.get(c)) base
+        else Constraints.Builder().setRequiredNetworkType(base.requiredNetworkType).setRequiresCharging(true).build()
+
+    private fun readingCompleted(c: Context, itemKey: String): Boolean {
+        LibraryCategories.Store.ensureLoaded(c, LibraryCategories.Domain.READING)
+        return LibraryCategories.Builtin.COMPLETED.id in LibraryCategories.Store.state(LibraryCategories.Domain.READING).value.of(itemKey)
+    }
+
+    /** [known]: the chapter addresses the last checks saw for that title (to tell whether any is still unread). */
+    fun skipManga(c: Context, list: List<MangaLibrary.Entry>, known: (MangaLibrary.Entry) -> Set<String>): List<MangaLibrary.Entry> {
+        val completed = Opt.SKIP_COMPLETED.get(c)
+        val notStarted = Opt.SKIP_NOT_STARTED.get(c)
+        val pending = Opt.SKIP_PENDING.get(c)
+        if (!completed && !notStarted && !pending) return list
+        return list.filter { e ->
+            !(completed && readingCompleted(c, "m:" + e.key)) &&
+                !(notStarted && e.lastChapterUrl == null && e.readChapters.isEmpty()) &&
+                !(pending && known(e).any { it !in e.readChapters })
+        }
+    }
+
+    fun skipNovels(c: Context, list: List<NovelLibrary.Entry>, known: (NovelLibrary.Entry) -> Set<String>): List<NovelLibrary.Entry> {
+        val completed = Opt.SKIP_COMPLETED.get(c)
+        val notStarted = Opt.SKIP_NOT_STARTED.get(c)
+        val pending = Opt.SKIP_PENDING.get(c)
+        if (!completed && !notStarted && !pending) return list
+        return list.filter { e ->
+            !(completed && readingCompleted(c, "n:" + e.key)) &&
+                !(notStarted && e.chapterPath == null && e.readChapters.isEmpty()) &&
+                !(pending && known(e).any { it !in e.readChapters })
+        }
+    }
+
+    /** Anime: Completed and Dropped are already skipped by the app's own check, so only the other two apply. */
+    fun skipAnime(c: Context, list: List<OnlineBookmarks.Bookmark>): List<OnlineBookmarks.Bookmark> {
+        val notStarted = Opt.SKIP_NOT_STARTED.get(c)
+        val pending = Opt.SKIP_PENDING.get(c)
+        if (!notStarted && !pending) return list
+        if (notStarted) OnlineHistory.ensureLoaded(c)
+        return list.filter { b ->
+            !(notStarted && OnlineHistory.entry(b.api, b.url) == null) &&
+                !(pending && b.newEpisodes > 0)
+        }
+    }
+}
