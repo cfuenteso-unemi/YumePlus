@@ -1515,7 +1515,11 @@ fun MTPlayerApp(
                             Column(Modifier.fillMaxSize()) {
                                 if (newsOnBar) pageTopBar("Novedades")
                                 else dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar("Novedades", onBack = popSub)
-                                dev.asfakul.yumeiro.fork.NewsPage()
+                                dev.asfakul.yumeiro.fork.NewsPage(
+                                    onOpenTitle = openOnline,
+                                    onOpenManga = { p, u, t, i -> navigateSub(Screen.MangaTitle.route(p, u, t, i)) },
+                                    onReadChapter = { p, u, t, c, n -> navigateSub(Screen.MangaReader.route(p, u, t, c, n)) },
+                                )
                             }
                         }
                     }

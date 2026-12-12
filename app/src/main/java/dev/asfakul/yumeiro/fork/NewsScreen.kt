@@ -5,38 +5,313 @@
  */
 package dev.asfakul.yumeiro.fork
 
+import android.content.Context
+import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.asfakul.yumeiro.notify.AppNotifier
+import dev.asfakul.yumeiro.notify.Inbox
+import dev.asfakul.yumeiro.online.ExtensionManager
+import dev.asfakul.yumeiro.online.NewEpisodesWorker
+import dev.asfakul.yumeiro.online.OnlineBookmarks
+import dev.asfakul.yumeiro.online.OnlineHistory
+import dev.asfakul.yumeiro.online.OnlineItem
+import dev.asfakul.yumeiro.online.OnlineRepository
+import dev.asfakul.yumeiro.online.download.OnlineDownloads
+import dev.asfakul.yumeiro.online.download.PrivateDownloads
+import dev.asfakul.yumeiro.profiles.Profiles
+import dev.asfakul.yumeiro.sources.SourceHub
+import dev.asfakul.yumeiro.sources.manga.MangaChapter
+import dev.asfakul.yumeiro.sources.manga.MangaChapterOrder
+import dev.asfakul.yumeiro.sources.manga.MangaItem
+import dev.asfakul.yumeiro.sources.manga.MangaLibrary
+import dev.asfakul.yumeiro.sources.manga.MangaOffline
+import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.SegmentedTabs
 import dev.asfakul.yumeiro.ui.components.StateMessage
+import dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage
+import dev.asfakul.yumeiro.ui.screens.online.PosterImage
+import dev.asfakul.yumeiro.ui.screens.online.askEpisodes
+import dev.asfakul.yumeiro.ui.theme.LocalMtPalette
+import dev.asfakul.yumeiro.ui.theme.yuRound
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Stage 1: tabs and empty state. The list arrives with the per-profile history. */
 @Composable
-fun NewsPage() {
+fun NewsPage(
+    onOpenTitle: (OnlineItem) -> Unit,
+    onOpenManga: (provider: String, url: String, title: String, cover: String?) -> Unit,
+    onReadChapter: (provider: String, url: String, title: String, chapter: String, name: String) -> Unit,
+) {
+    val context = LocalContext.current
+    val palette = LocalMtPalette.current
+    val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val changes by NewsHistory.changes.collectAsState()
+    val profile by Profiles.currentFlow.collectAsState()
+    val state by produceState(NewsHistory.State(), changes, profile) {
+        value = withContext(Dispatchers.IO) { NewsHistory.read(context) }
+    }
+    LaunchedEffect(profile) {
+        withContext(Dispatchers.IO) {
+            MangaLibrary.load(context); OnlineBookmarks.ensureLoaded(context)
+            OnlineHistory.ensureLoaded(context); OnlineDownloads.ensureLoaded(context)
+            runCatching { ExtensionManager.ensureLoaded(context) }
+        }
+    }
+    // Read so the unread dots follow what was just read or watched.
+    val library by MangaLibrary.entries.collectAsState()
+    val watched by OnlineHistory.entries.collectAsState()
+    val bookmarks by OnlineBookmarks.items.collectAsState()
+    val downloads by PrivateDownloads.visibleState()
+    val saving by MangaOffline.progress.collectAsState()
+    val savedChanges by MangaOffline.changes.collectAsState()
+
+    val anime = tab == 1
+    val entries = state.entries.filter { it.anime == anime }
+    val checked = if (anime) state.checkedAnime else state.checkedManga
+    val days = entries.sortedByDescending { it.at }.groupBy { day(context, it.at) }
+
     Column(Modifier.fillMaxSize().testTag("fork_news")) {
         SegmentedTabs(
             labels = listOf("Manga", "Anime"),
             selected = tab, onSelect = { tab = it }, tagFor = { "fork_news_tab_$it" },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
-        StateMessage(
-            icon = Icons.Default.Notifications,
-            title = "Sin novedades todavía",
-            message = if (tab == 0) "Aquí aparecerán los capítulos nuevos de tu manga guardado."
-                else "Aquí aparecerán los episodios nuevos de tus series guardadas.",
-            modifier = Modifier.fillMaxSize(),
-        )
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (checked == 0L) "Todavía no se ha revisado" else "Última actualización: ${dateTime(context, checked)}",
+                color = palette.textPrimary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = {
+                if (anime) NewEpisodesWorker.runNow(context) else MangaUpdateWorker.runNow(context)
+                Toast.makeText(context, "Buscando novedades…", Toast.LENGTH_SHORT).show()
+            }) { Icon(Icons.Default.Refresh, "Actualizar", tint = palette.textPrimary) }
+        }
+        if (dev.asfakul.yumeiro.BuildConfig.DEBUG) {
+            TextButton(onClick = { scope.test(context, anime) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("Probar notificación (solo debug)")
+            }
+        }
+        if (entries.isEmpty()) {
+            StateMessage(
+                icon = Icons.Default.Notifications,
+                title = "Sin novedades todavía",
+                message = if (anime) "Aquí aparecerán los episodios nuevos de tus series guardadas."
+                    else "Aquí aparecerán los capítulos nuevos de tu manga guardado.",
+            )
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                days.forEach { (label, list) ->
+                    item(key = "day_$label") {
+                        Text(
+                            label, color = palette.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                    items(list, key = { it.id }) { e ->
+                        val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
+                        val unread = remember(e, library, watched, bookmark) {
+                            when {
+                                !e.anime -> library.firstOrNull { it.providerId == e.sourceId && it.url == e.url }
+                                    ?.readChapters?.contains(e.chapterUrl) != true
+                                e.data != null -> OnlineHistory.progressOf(e.sourceId, e.data)?.finished != true
+                                // No episode numbers: unread until the title is opened.
+                                else -> (bookmark?.newEpisodes ?: 0) > 0
+                            }
+                        }
+                        NewsRow(
+                            title = e.title, label = e.label, unread = unread,
+                            cover = {
+                                val size = Modifier.width(48.dp).height(68.dp).clip(yuRound(8))
+                                if (e.anime) PosterImage(e.cover, bookmark?.posterHeaders.orEmpty(), size, Icons.Default.Movie)
+                                else MangaCoverImage(e.sourceId, e.cover, size)
+                            },
+                            onClick = {
+                                when {
+                                    e.url.isBlank() -> Toast.makeText(context, "Es una entrada de prueba.", Toast.LENGTH_SHORT).show()
+                                    e.anime -> onOpenTitle(OnlineItem(e.title, e.url, e.sourceId, e.cover, bookmark?.posterHeaders.orEmpty(), bookmark?.type))
+                                    e.chapterUrl != null -> onReadChapter(e.sourceId, e.url, e.title, e.chapterUrl, e.label)
+                                    else -> onOpenManga(e.sourceId, e.url, e.title, e.cover)
+                                }
+                            },
+                        ) {
+                            if (e.anime && e.data != null) {
+                                val item = downloads.firstOrNull { it.api == e.sourceId && it.titleUrl == e.url && it.data == e.data }
+                                DownloadButton(
+                                    done = item?.status == OnlineDownloads.Status.DONE,
+                                    busy = item?.status == OnlineDownloads.Status.RUNNING || item?.status == OnlineDownloads.Status.QUEUED,
+                                ) { scope.downloadEpisode(context, e) }
+                            } else if (!e.anime && e.chapterUrl != null) {
+                                val saved by produceState(false, e.id, savedChanges) {
+                                    value = withContext(Dispatchers.IO) { MangaOffline.saved(context, e.sourceId, e.chapterUrl) != null }
+                                }
+                                DownloadButton(
+                                    done = saved,
+                                    busy = MangaOffline.folderName(e.sourceId, e.chapterUrl) in saving,
+                                ) { downloadChapter(context, e) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun NewsRow(
+    title: String, label: String, unread: Boolean,
+    cover: @Composable () -> Unit, onClick: () -> Unit, action: @Composable () -> Unit,
+) {
+    val palette = LocalMtPalette.current
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        cover()
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = palette.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (unread) Box(Modifier.size(8.dp).background(palette.accent, CircleShape).semantics { contentDescription = "No leído" })
+                Text(label, color = palette.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        action()
+    }
+}
+
+@Composable
+private fun DownloadButton(done: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val palette = LocalMtPalette.current
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        when {
+            done -> Icon(Icons.Default.DownloadDone, "Descargado", tint = palette.accent)
+            busy -> CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+            else -> IconButton(onClick = onClick) { Icon(Icons.Default.Download, "Descargar", tint = palette.textPrimary) }
+        }
+    }
+}
+
+private fun downloadChapter(c: Context, e: NewsHistory.Entry) {
+    val chapterUrl = e.chapterUrl ?: return
+    val provider = SourceHub.manga(e.sourceId)
+    if (provider == null) {
+        AppMessages.error(c, "La fuente todavía no cargó. Intenta de nuevo.")
+        return
+    }
+    MangaOffline.enqueue(c, provider, MangaItem(e.sourceId, e.url, e.title, e.cover), MangaChapter(chapterUrl, e.label)) { error ->
+        if (error != null) AppMessages.error(c, "No se pudo descargar: ${error.message}")
+    }
+}
+
+/** Loads the title to find the episode, then opens the app's usual download prompt. */
+private fun CoroutineScope.downloadEpisode(c: Context, e: NewsHistory.Entry) = launch {
+    Toast.makeText(c, "Preparando descarga…", Toast.LENGTH_SHORT).show()
+    val detail = withContext(Dispatchers.IO) {
+        runCatching { ExtensionManager.ensureLoaded(c) }
+        val api = ExtensionManager.provider(e.sourceId) ?: return@withContext null
+        withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, e.url) }.getOrNull() }
+    }
+    val version = e.version.orEmpty()
+    val list = detail?.episodes?.get(version).orEmpty()
+    val index = list.indexOfFirst { it.data == e.data }
+    if (detail == null || index < 0) AppMessages.error(c, "No se encontró el episodio. Abre el título y descárgalo desde ahí.")
+    else askEpisodes(c, detail, version, listOf(index to list[index]), list[index].label)
+}
+
+private fun dateTime(c: Context, at: Long): String =
+    DateUtils.formatDateTime(c, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)
+
+private fun day(c: Context, at: Long): String = when {
+    DateUtils.isToday(at) -> "Hoy"
+    DateUtils.isToday(at + DateUtils.DAY_IN_MILLIS) -> "Ayer"
+    else -> DateUtils.formatDateTime(c, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_YEAR)
+}
+
+/**
+ * Debug only: posts a notification and adds an entry. With something saved it uses the newest real chapter or
+ * episode, so cover, opening and download can be tried; without, a sample entry.
+ */
+private fun CoroutineScope.test(c: Context, anime: Boolean) = launch {
+    val now = System.currentTimeMillis()
+    val added = withContext(Dispatchers.IO) {
+        runCatching {
+            ExtensionManager.ensureLoaded(c)
+            if (anime) {
+                OnlineBookmarks.ensureLoaded(c)
+                val b = NewEpisodesWorker.due(OnlineBookmarks.items.value).firstOrNull() ?: return@runCatching null
+                val api = ExtensionManager.provider(b.api) ?: return@runCatching null
+                NewsHistory.addEpisodes(c, b, OnlineRepository.load(api, b.url), 1)
+                NewsHistory.read(c).entries.firstOrNull { it.anime && it.sourceId == b.api && it.url == b.url }
+            } else {
+                MangaLibrary.load(c)
+                val m = MangaLibrary.entries.value.firstOrNull { it.saved } ?: return@runCatching null
+                val provider = SourceHub.manga(m.providerId) ?: return@runCatching null
+                val last = MangaChapterOrder.newestFirst(provider.chapters(m.url)).firstOrNull() ?: return@runCatching null
+                NewsHistory.addChapters(c, m, listOf(last))
+                NewsHistory.read(c).entries.firstOrNull { !it.anime && it.sourceId == m.providerId && it.chapterUrl == last.url }
+            }
+        }.getOrNull()
+    }
+    val entry = added ?: NewsHistory.Entry(
+        "test|$now", anime, "", "", if (anime) "Anime de prueba" else "Manga de prueba", null, null,
+        if (anime) "E1 · Episodio de prueba" else "Capítulo de prueba", now,
+    ).also { NewsHistory.add(c, listOf(it)) }
+    val sent = AppNotifier.post(c, Inbox.Item("fork-test-$now", Inbox.Kind.EPISODE, entry.title, entry.label, now), immediate = true)
+    Toast.makeText(
+        c, if (sent) "Enviada. Si no aparece, revisa el permiso de notificaciones." else "Los avisos de episodios están apagados en Ajustes.",
+        Toast.LENGTH_LONG,
+    ).show()
 }

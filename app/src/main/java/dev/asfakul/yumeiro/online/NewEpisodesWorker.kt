@@ -63,6 +63,15 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
         }
 
+        /** forkbycarl: "check now" from Settings, without the 30-minute wait of [checkSoon]. */
+        fun runNow(context: Context) {
+            val k = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
+            androidx.work.WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "new_episodes_now", androidx.work.ExistingWorkPolicy.KEEP,
+                androidx.work.OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).build(),
+            )
+        }
+
         /** Highest episode count across dub/sub groups. */
         fun episodeCount(detail: OnlineDetail): Int = detail.episodes.values.maxOfOrNull { it.size } ?: 0
     }
@@ -75,7 +84,10 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         OnlineBookmarks.ensureLoaded(ctx)
         // Every followed series is checked so Home can badge it; only titles with the bell on notify.
         val watch = due(OnlineBookmarks.items.value)
-        if (watch.isEmpty()) return@withContext Result.success()
+        if (watch.isEmpty()) {
+            dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
+            return@withContext Result.success()
+        }
         runCatching { ExtensionManager.ensureLoaded(ctx) }
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         val found = kotlinx.coroutines.coroutineScope {
@@ -88,12 +100,15 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                         // R16 (G5): an answer with no episodes says nothing about new ones.
                         if (episodeCount(detail) == 0) return@withPermit null
                         val added = OnlineBookmarks.checked(ctx, b.api, b.url, episodeCount(detail))
+                        // forkbycarl: history for the Novedades page, with or without the bell.
+                        if (added > 0) dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, detail, added)
                         if (added > 0) b to added else null
                     }
                 }
             }.awaitAll().filterNotNull()
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
+        dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
         val toNotify = found.filter { it.first.notify }
         if (toNotify.isNotEmpty()) notify(ctx, toNotify)
         Result.success()

@@ -74,7 +74,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val ctx = applicationContext
         MangaLibrary.load(ctx)
         val saved = MangaLibrary.entries.value.filter { it.saved }
-        if (saved.isEmpty()) return@withLock Result.success()
+        if (saved.isEmpty()) {
+            NewsHistory.checked(ctx, anime = false)
+            return@withLock Result.success()
+        }
         runCatching { dev.asfakul.yumeiro.online.ExtensionManager.ensureLoaded(ctx) }
 
         val file = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, "manga/fork_seen.json")
@@ -104,7 +107,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                         it.url !in oldUrls && it.url !in entry.readChapters &&
                             (it.number < 0 || it.number.toString() !in oldNumbers)
                     }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
-                    if (fresh.isNotEmpty()) notify(ctx, entry, fresh)
+                    if (fresh.isNotEmpty()) {
+                        NewsHistory.addChapters(ctx, entry, fresh)
+                        notify(ctx, entry, fresh)
+                    }
                 }
                 seen.put(
                     entry.key,
@@ -120,6 +126,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 Log.w(TAG, "check failed: ${entry.title}", e)
             }
         }
+        if (!isStopped) NewsHistory.checked(ctx, anime = false)
         Result.success()
     }
 

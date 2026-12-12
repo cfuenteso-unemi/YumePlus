@@ -229,7 +229,7 @@ fun BackgroundActivityCard() {
         SettingsDivider()
         SettingsActionRow("Actualizar biblioteca ahora", "Busca capítulos y episodios nuevos", "fork_update_now", onClick = {
             dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
-            dev.asfakul.yumeiro.online.NewEpisodesWorker.checkSoon(context)
+            dev.asfakul.yumeiro.online.NewEpisodesWorker.runNow(context)
             android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
         })
         SettingsDivider()
