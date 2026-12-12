@@ -1,6 +1,6 @@
 [versions]
 # Build tooling (official Google / JetBrains / Gradle releases)
-agp = "9.5.1"
+agp = "9.5.3"
 kotlin = "2.4.21"
 
 # AndroidX
