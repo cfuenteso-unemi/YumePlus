@@ -88,7 +88,7 @@ object NewsHistory {
         val s = read(c)
         val known = s.entries.mapTo(HashSet()) { it.id }
         val added = fresh.filter { it.id !in known }
-        if (added.isNotEmpty()) write(c, s.copy(entries = (added + s.entries).take(MAX)))
+        if (added.isNotEmpty()) write(c, s.copy(entries = (added + s.entries).sortedByDescending { it.at }.take(MAX)))
     }
 
     /** A check of [anime] or manga finished now. */
@@ -113,12 +113,12 @@ object NewsHistory {
         )
     }
 
-    fun addChapters(c: Context, manga: MangaLibrary.Entry, chapters: List<MangaChapter>) {
+    fun addChapters(c: Context, manga: MangaLibrary.Entry, chapters: List<MangaChapter>, byUploadDate: Boolean = false) {
         val now = System.currentTimeMillis()
         add(
             c,
             chapters.sortedByDescending { it.number }.map {
-                Entry("m|${manga.key}|${it.url}", false, manga.providerId, manga.url, manga.title, manga.cover, it.url, it.name, now)
+                Entry("m|${manga.key}|${it.url}", false, manga.providerId, manga.url, manga.title, manga.cover, it.url, it.name, if (byUploadDate && it.dateUpload in 1..now) it.dateUpload else now)
             },
         )
     }

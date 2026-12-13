@@ -60,7 +60,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val PARALLEL_SOURCES = 5
         private const val GIVE_UP_AFTER = 3
         private const val TIMEOUT_MS = 30_000L
-        private const val RECENT_MS = 3L * 24 * 60 * 60 * 1000
+        private const val RECENT_MS = 7L * 24 * 60 * 60 * 1000
+        private const val RECENT_PER_TITLE = 5
 
         /** Called from BackgroundWork.apply so it follows the Background and Wi-Fi only switches. */
         fun schedule(context: Context, constraints: Constraints, enabled: Boolean) {
@@ -123,7 +124,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         } finally {
             progress.end()
         }
-        if (complete.get() && !isStopped) NewsHistory.checked(ctx, anime = false)
+        if (!isStopped) NewsHistory.checked(ctx, anime = false)
         if (pending.get() && !isStopped && runAttemptCount < 2) return@withLock Result.retry()
         Result.success()
     }
@@ -170,14 +171,15 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
                     }
                 }
-                if (baseline) {
-                    // Nothing to compare with yet: what the source published in the last 3 days still counts (no alert).
-                    val since = System.currentTimeMillis() - RECENT_MS
-                    val recent = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
-                        .filter { it.dateUpload >= since && it.url !in entry.readChapters }
-                        .distinctBy { if (it.number < 0) it.url else it.number.toString() }
-                    if (recent.isNotEmpty()) NewsHistory.addChapters(ctx, entry, recent.take(5))
-                }
+                // Like the Chimahon list: whatever the source published this week and is unread shows up, even when the
+                // title was already recorded. NewsHistory drops repeats. No alert for these.
+                val since = System.currentTimeMillis() - RECENT_MS
+                val recent = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
+                    .filter { it.dateUpload >= since && it.url !in entry.readChapters }
+                    .distinctBy { if (it.number < 0) it.url else it.number.toString() }
+                    .sortedByDescending { it.dateUpload }
+                    .take(RECENT_PER_TITLE)
+                if (recent.isNotEmpty()) NewsHistory.addChapters(ctx, entry, recent, byUploadDate = true)
                 val now = JSONObject()
                     .put("latest", all.maxOf { it.dateUpload })
                     .put("at", System.currentTimeMillis())
