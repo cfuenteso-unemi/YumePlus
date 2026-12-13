@@ -447,7 +447,7 @@ private fun sourceType(anime: Boolean, novel: Boolean, id: String): String = run
     when {
         novel -> NovelSources.plugin(id)?.formatLabel
         anime -> ExtensionManager.provider(id)?.let { SourceHub.ecosystemOf(it).label }
-        else -> SourceHub.manga(id)?.ecosystem
+        else -> SourceHub.manga(id)?.ecosystem ?: if (id.startsWith("mihon:")) "Mihon" else null
     }
 }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Otras"
 

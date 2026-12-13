@@ -88,7 +88,10 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
             return@withContext Result.success()
         }
-        runCatching { ExtensionManager.ensureLoaded(ctx) }
+        dev.asfakul.yumeiro.fork.SourceReady.clearLegacy(ctx, "anime")
+        // forkbycarl: starts the Aniyomi / Mihon bridges and waits for them (before, only CloudStream plugins loaded here).
+        dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.take(MAX_CHECKS).any { ExtensionManager.provider(it.api) == null } }
+        val pending = java.util.concurrent.atomic.AtomicBoolean(false)
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, watch.take(MAX_CHECKS).size)
         val found = try { kotlinx.coroutines.coroutineScope {
@@ -100,7 +103,9 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                         try {
                             val api = ExtensionManager.provider(b.api)
                             if (api == null) {
-                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no está cargada")
+                                // Sources still loading: not an error of the title, the run is tried again.
+                                if (!dev.asfakul.yumeiro.fork.SourceReady.settled()) pending.set(true)
+                                else dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no está instalada o no se pudo cargar")
                                 return@withPermit null
                             }
                             val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
@@ -127,10 +132,11 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                 }
             }.awaitAll().filterNotNull()
         } } finally { progress.end() }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
-        dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
         val toNotify = found.filter { it.first.notify }
         if (toNotify.isNotEmpty()) notify(ctx, toNotify)
+        if (pending.get() && runAttemptCount < 2) return@withContext Result.retry()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
+        dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
         Result.success()
     }
 

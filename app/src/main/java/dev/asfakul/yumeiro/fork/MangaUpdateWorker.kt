@@ -27,7 +27,6 @@ import dev.asfakul.yumeiro.sources.manga.MangaProvider
 import dev.asfakul.yumeiro.sources.manga.MangaScanlators
 import java.io.File
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -82,7 +81,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             NewsHistory.checked(ctx, anime = false)
             return@withLock Result.success()
         }
-        runCatching { dev.asfakul.yumeiro.online.ExtensionManager.ensureLoaded(ctx) }
+        SourceReady.clearLegacy(ctx, KIND)
 
         val file = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, "manga/fork_seen.json")
         file.parentFile?.mkdirs()
@@ -91,19 +90,24 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val order = UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) }
             .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
 
-        // Sources load in the background after start-up: give them up to 20 s.
-        var waited = 0
-        while (waited < 20 && order.any { SourceHub.manga(it.providerId) == null }) { delay(1_000); waited++ }
+        // Starts the source bridges (Mihon, Aniyomi, JS...) and waits for them: up to 2 minutes, less when they are all there.
+        SourceReady.await(ctx) { order.any { SourceHub.manga(it.providerId) == null } }
 
         val progress = UpdateProgress.start(ctx, order.size)
         var complete = true
+        var pending = false
         try {
             for (entry in order) {
                 if (isStopped || UpdateProgress.cancelRequested) { complete = false; break }
                 progress.checking(entry.title)
                 try {
                     val provider = SourceHub.manga(entry.providerId)
-                    if (provider == null) { fail(ctx, entry, entry.providerId, "La fuente no está cargada"); continue }
+                    if (provider == null) {
+                        val why = SourceReady.why(entry.providerId)
+                        // Sources still loading are not the title's fault: no error, and the run is tried again.
+                        if (why.pending) { pending = true; complete = false } else fail(ctx, entry, why.source, why.message)
+                        continue
+                    }
                     val all = withTimeoutOrNull(30_000) { provider.chapters(entry.url) }
                     if (all == null) { fail(ctx, entry, provider.name, "La fuente no respondió a tiempo"); continue }
                     if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
@@ -147,6 +151,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             progress.end()
         }
         if (complete && !isStopped) NewsHistory.checked(ctx, anime = false)
+        if (pending && !isStopped && runAttemptCount < 2) return@withLock Result.retry()
         Result.success()
     }
 
