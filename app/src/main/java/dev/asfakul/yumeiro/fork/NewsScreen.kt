@@ -156,6 +156,10 @@ fun NewsPage(
     val anime = tab == 1
     val novel = tab == 2
     val entries = state.entries.filter { it.anime == anime && it.novel == novel }
+    val badgeContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(state) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NewsBadge.markSeen(badgeContext) }
+    }
     val checked = when { anime -> state.checkedAnime; novel -> state.checkedNovel; else -> state.checkedManga }
     val types = remember(entries, hub.generation, novelSources, sourcesReady) {
         entries.map { it.sourceId }.distinct().associateWith { sourceType(anime, novel, it) }

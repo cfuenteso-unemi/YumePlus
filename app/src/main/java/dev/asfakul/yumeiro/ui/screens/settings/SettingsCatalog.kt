@@ -32,6 +32,7 @@ object SettingsCatalog {
         DOWNLOADS(tr(R.string.sg_download_library, "Download & library")),
         ACCOUNT(tr(R.string.sg_account_social, "Account & social")),
         ABOUT(tr(R.string.sg_about_developer, "About & developer")),
+        FORK("Yumeiro Plus"),
     }
 
     enum class Category(
@@ -137,6 +138,8 @@ object SettingsCatalog {
         BACKGROUND(Group.ABOUT, tr(R.string.background_battery, "Background & battery"), tr(R.string.background_checks_wi_fi_only_battery, "Background checks, Wi-Fi only, battery optimisation"),
             listOf("battery", "doze", "worker", "auto start", "autostart", "killed", "optimisation", "optimization"),
             settings = listOf(tr(R.string.background_checks, "Background checks"), tr(R.string.wi_fi_only, "Wi-Fi only"))),
+        FORK_UPDATES(Group.FORK, "Actualizaciones y novedades", "Intervalo, categorías, errores y opciones de tu fork",
+            listOf("carl", "fork", "actualizar", "novedades", "capítulos"), settings = listOf("Actualizar biblioteca cada")),
         NETWORK(Group.PROVIDERS, tr(R.string.network, "Network"), tr(R.string.smart_dns_dns_fallback_proxy_and, "Smart DNS, DNS fallback, proxy and VPN"),
             listOf("dns", "doh", "vpn", "blocked", "proxy", "socks", "cloudflare", "quad9", "internet"),
             settings = listOf(tr(R.string.get_around_blocked_sites_automatically, "Get around blocked sites automatically"), tr(R.string.only_when_system_dns_fails, "Only when system DNS fails"), tr(R.string.automatic_dns_fallback, "Automatic DNS fallback"))),

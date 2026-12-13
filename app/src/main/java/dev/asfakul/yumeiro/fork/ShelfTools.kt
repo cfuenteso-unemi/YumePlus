@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.IconButton
@@ -136,7 +138,10 @@ fun rememberShelfTools(id: String): ShelfTools {
 }
 
 @Composable
-fun ShelfToolsBar(tools: ShelfTools, count: Int, sorts: List<ShelfSort>, onUpdate: () -> Unit) {
+fun ShelfToolsBar(
+    tools: ShelfTools, count: Int, sorts: List<ShelfSort>,
+    onSelect: (() -> Unit)? = null, onCalendar: (() -> Unit)? = null, onUpdate: () -> Unit,
+) {
     var menu by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -155,6 +160,8 @@ fun ShelfToolsBar(tools: ShelfTools, count: Int, sorts: List<ShelfSort>, onUpdat
                     }
                 }
             }
+            onCalendar?.let { IconButton(onClick = it) { Icon(Icons.Filled.CalendarMonth, "Calendario de capítulos", tint = TextPrimary) } }
+            onSelect?.let { IconButton(onClick = it) { Icon(Icons.Filled.Checklist, "Seleccionar varios", tint = TextPrimary) } }
             IconButton(onClick = onUpdate) { Icon(Icons.Filled.Refresh, "Actualizar biblioteca", tint = TextPrimary) }
         }
         if (tools.searching) YuSearchField(tools.query, { tools.query = it }, "Buscar en tu biblioteca", "fork_shelf_search", Modifier.padding(bottom = 6.dp))

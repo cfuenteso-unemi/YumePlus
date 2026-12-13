@@ -216,56 +216,8 @@ fun BackgroundActivityCard(onOpenPage: (String) -> Unit = {}) {
             SettingsDivider()
             SettingsToggleRow(tr(R.string.wi_fi_only, "Wi-Fi only"), tr(R.string.skip_background_checks_on_mobile_data, "Skip background checks on mobile data"), wifi,
                 { NotifySettings.set(context, Key.WIFI_ONLY, it) }, "toggle_background_wifi")
-            SettingsDivider()
-            var hours by remember { mutableIntStateOf(dev.asfakul.yumeiro.fork.UpdateInterval.get(context)) }
-            SettingsActionRow("Actualizar biblioteca cada", "Toca para cambiar: 6 h, 12 h, 24 h o nunca", "fork_interval",
-                status = dev.asfakul.yumeiro.fork.UpdateInterval.label(hours), onClick = {
-                    val options = dev.asfakul.yumeiro.fork.UpdateInterval.options
-                    hours = options[(options.indexOf(hours) + 1) % options.size]
-                    dev.asfakul.yumeiro.fork.UpdateInterval.set(context, hours)
-                    dev.asfakul.yumeiro.notify.BackgroundWork.apply(context)
-                })
         }
         SettingsDivider()
-        SettingsActionRow("Actualizar biblioteca ahora", "Busca capítulos y episodios nuevos", "fork_update_now", onClick = {
-            dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
-            dev.asfakul.yumeiro.fork.NovelUpdateWorker.runNow(context)
-            dev.asfakul.yumeiro.online.NewEpisodesWorker.runNow(context)
-            android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
-        })
-        SettingsDivider()
-        // forkbycarl: the titles the update could not check, grouped by error (like Mihon's "Update errors").
-        val errTick by dev.asfakul.yumeiro.fork.UpdateFailures.changes.collectAsState()
-        val errCount by androidx.compose.runtime.produceState(0, errTick) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.fork.UpdateFailures.read(context).size }
-        }
-        SettingsActionRow("Errores de actualización", "Títulos que no se pudieron revisar y por qué", "fork_update_errors",
-            status = if (errCount == 0) "Ninguno" else errCount.toString(), onClick = { onOpenPage("updateerrors") })
-        SettingsDivider()
-        // forkbycarl: categories to include in / exclude from the update.
-        var catKind by remember { mutableStateOf<dev.asfakul.yumeiro.fork.UpdateFilter.Kind?>(null) }
-        var catTick by remember { mutableIntStateOf(0) }
-        dev.asfakul.yumeiro.fork.UpdateFilter.Kind.entries.forEach { k ->
-            val status = remember(catTick) { dev.asfakul.yumeiro.fork.UpdateFilter.summary(context, k) }
-            SettingsActionRow("Categorías de ${k.label}", "Elige cuáles se actualizan y cuáles se excluyen", "fork_cats_${k.key}",
-                status = status, onClick = { catKind = k })
-            SettingsDivider()
-        }
-        catKind?.let { k -> dev.asfakul.yumeiro.fork.UpdateCategoriesDialog(k) { catKind = null; catTick++ } }
-        var refreshMeta by remember { mutableStateOf(dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(context)) }
-        SettingsToggleRow("Actualizar portadas al revisar", "Al buscar novedades, guarda la portada nueva si la fuente la cambió", refreshMeta,
-            { refreshMeta = it; dev.asfakul.yumeiro.fork.UpdateOptions.setRefreshMeta(context, it) }, "fork_refresh_meta")
-        SettingsDivider()
-        // forkbycarl 4f: options that start off.
-        dev.asfakul.yumeiro.fork.UpdateOptions.Opt.entries.forEach { o ->
-            var on by remember { mutableStateOf(o.get(context)) }
-            SettingsToggleRow(o.title, o.subtitle, on, {
-                on = it
-                o.set(context, it)
-                if (o == dev.asfakul.yumeiro.fork.UpdateOptions.Opt.ONLY_CHARGING) dev.asfakul.yumeiro.notify.BackgroundWork.apply(context)
-            }, "fork_opt_${o.key}")
-            SettingsDivider()
-        }
         SettingsActionRow(
             tr(R.string.battery_optimisation, "Battery optimisation"),
             if (battery) tr(R.string.unrestricted_tap_for_your_phones_extra, "Unrestricted. Tap for your phone's extra auto-start or battery page, if it has one") else tr(R.string.optimised_tap_to_allow_in_one, "Optimised. Tap to allow in one step, so notifications arrive while the app is closed"),
@@ -469,6 +421,66 @@ internal fun SocialLinkRow(links: List<dev.asfakul.yumeiro.notify.SocialLinks.Li
                 Spacer(Modifier.height(4.dp))
                 Text(l.label.substringBefore(" ("), color = TextSecondary, fontSize = 11.sp, maxLines = 1)
             }
+        }
+    }
+}
+
+/** forkbycarl: everything the fork adds about updates, in its own settings section. */
+@Composable
+fun ForkUpdatesCard(onOpenPage: (String) -> Unit = {}) {
+    val context = LocalContext.current
+    SettingsCard {
+        var skip by remember { mutableStateOf(dev.asfakul.yumeiro.fork.SkipDuplicates.get(context)) }
+        SettingsToggleRow("Saltar capítulos duplicados", "Al pasar de capítulo, no repite el mismo número de otro grupo", skip,
+            { skip = it; dev.asfakul.yumeiro.fork.SkipDuplicates.set(context, it) }, "fork_skip_duplicates")
+        SettingsDivider()
+            var hours by remember { mutableIntStateOf(dev.asfakul.yumeiro.fork.UpdateInterval.get(context)) }
+            SettingsActionRow("Actualizar biblioteca cada", "Toca para cambiar: 6 h, 12 h, 24 h o nunca", "fork_interval",
+                status = dev.asfakul.yumeiro.fork.UpdateInterval.label(hours), onClick = {
+                    val options = dev.asfakul.yumeiro.fork.UpdateInterval.options
+                    hours = options[(options.indexOf(hours) + 1) % options.size]
+                    dev.asfakul.yumeiro.fork.UpdateInterval.set(context, hours)
+                    dev.asfakul.yumeiro.notify.BackgroundWork.apply(context)
+                })
+        SettingsDivider()
+        SettingsActionRow("Actualizar biblioteca ahora", "Busca capítulos y episodios nuevos", "fork_update_now", onClick = {
+            dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
+            dev.asfakul.yumeiro.fork.NovelUpdateWorker.runNow(context)
+            dev.asfakul.yumeiro.online.NewEpisodesWorker.runNow(context)
+            android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
+        })
+        SettingsDivider()
+        // forkbycarl: the titles the update could not check, grouped by error (like Mihon's "Update errors").
+        val errTick by dev.asfakul.yumeiro.fork.UpdateFailures.changes.collectAsState()
+        val errCount by androidx.compose.runtime.produceState(0, errTick) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.fork.UpdateFailures.read(context).size }
+        }
+        SettingsActionRow("Errores de actualización", "Títulos que no se pudieron revisar y por qué", "fork_update_errors",
+            status = if (errCount == 0) "Ninguno" else errCount.toString(), onClick = { onOpenPage("updateerrors") })
+        SettingsDivider()
+        // forkbycarl: categories to include in / exclude from the update.
+        var catKind by remember { mutableStateOf<dev.asfakul.yumeiro.fork.UpdateFilter.Kind?>(null) }
+        var catTick by remember { mutableIntStateOf(0) }
+        dev.asfakul.yumeiro.fork.UpdateFilter.Kind.entries.forEach { k ->
+            val status = remember(catTick) { dev.asfakul.yumeiro.fork.UpdateFilter.summary(context, k) }
+            SettingsActionRow("Categorías de ${k.label}", "Elige cuáles se actualizan y cuáles se excluyen", "fork_cats_${k.key}",
+                status = status, onClick = { catKind = k })
+            SettingsDivider()
+        }
+        catKind?.let { k -> dev.asfakul.yumeiro.fork.UpdateCategoriesDialog(k) { catKind = null; catTick++ } }
+        var refreshMeta by remember { mutableStateOf(dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(context)) }
+        SettingsToggleRow("Actualizar portadas al revisar", "Al buscar novedades, guarda la portada nueva si la fuente la cambió", refreshMeta,
+            { refreshMeta = it; dev.asfakul.yumeiro.fork.UpdateOptions.setRefreshMeta(context, it) }, "fork_refresh_meta")
+        SettingsDivider()
+        // forkbycarl 4f: options that start off.
+        dev.asfakul.yumeiro.fork.UpdateOptions.Opt.entries.forEach { o ->
+            var on by remember { mutableStateOf(o.get(context)) }
+            SettingsToggleRow(o.title, o.subtitle, on, {
+                on = it
+                o.set(context, it)
+                if (o == dev.asfakul.yumeiro.fork.UpdateOptions.Opt.ONLY_CHARGING) dev.asfakul.yumeiro.notify.BackgroundWork.apply(context)
+            }, "fork_opt_${o.key}")
+            if (o != dev.asfakul.yumeiro.fork.UpdateOptions.Opt.entries.last()) SettingsDivider()
         }
     }
 }

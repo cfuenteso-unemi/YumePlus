@@ -909,7 +909,8 @@ fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, 
     }
     // r44 (message 17, manga 3): auto scroll keeps going into the next chapter and stops when the reader closes.
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { MangaAutoScroll.on = false } }
-    val navChapters = remember(chapters, hiddenGroups, cur.first) { dev.asfakul.yumeiro.sources.manga.MangaScanlators.filter(chapters, hiddenGroups, keepUrl = cur.first) }
+    val navChapters = remember(chapters, hiddenGroups, cur.first) { dev.asfakul.yumeiro.sources.manga.MangaScanlators.filter(chapters, hiddenGroups, keepUrl = cur.first)
+        .let { if (dev.asfakul.yumeiro.fork.SkipDuplicates.get(readerContext)) dev.asfakul.yumeiro.fork.SkipDuplicates.filter(it, cur.first) else it } }
     val (prev, next) = remember(navChapters, cur.first) { dev.asfakul.yumeiro.sources.manga.MangaChapterNav.neighbours(navChapters, cur.first) }
     androidx.compose.runtime.key(cur.first) {
         MangaReaderChapter(

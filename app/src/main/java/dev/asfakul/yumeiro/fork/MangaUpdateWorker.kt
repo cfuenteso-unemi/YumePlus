@@ -75,6 +75,17 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             )
         }
 
+        /** Only these titles (the category open in Lectura). */
+        fun runOnly(context: Context, keys: Set<String>) {
+            context.getSharedPreferences("fork_only", Context.MODE_PRIVATE).edit().putStringSet("keys", keys).apply()
+            val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "${WORK}_category", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<MangaUpdateWorker>().setConstraints(network)
+                    .setInputData(androidx.work.Data.Builder().putBoolean("only", true).build()).build(),
+            )
+        }
+
         fun runNow(context: Context) {
             val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
@@ -92,7 +103,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     private suspend fun check(): Result = running.withLock {
         val ctx = applicationContext
         MangaLibrary.load(ctx)
-        val saved = UpdateFilter.manga(ctx, MangaLibrary.entries.value.filter { it.saved })
+        val all = MangaLibrary.entries.value.filter { it.saved }
+        val only = if (inputData.getBoolean("only", false)) {
+            ctx.getSharedPreferences("fork_only", Context.MODE_PRIVATE).getStringSet("keys", emptySet()).orEmpty()
+        } else null
+        val saved = if (only != null) all.filter { it.key in only } else UpdateFilter.manga(ctx, all)
         if (saved.isEmpty()) {
             NewsHistory.checked(ctx, anime = false)
             return@withLock Result.success()
@@ -183,6 +198,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val now = JSONObject()
                     .put("latest", all.maxOf { it.dateUpload })
                     .put("at", System.currentTimeMillis())
+                    // The days chapters came out: the calendar guesses the next one from them.
+                    .put("dates", JSONArray(all.map { it.dateUpload }.filter { it > 0 }.distinct().sortedDescending().take(30)))
                     .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
                     .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList()))
                 synchronized(seenLock) {

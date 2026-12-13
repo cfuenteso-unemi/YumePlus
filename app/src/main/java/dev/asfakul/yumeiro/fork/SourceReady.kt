@@ -75,6 +75,12 @@ object SourceReady {
                 else -> Missing(false, ext.name, "La extensión «${ext.name}» está instalada pero no publicó esta fuente")
             }
         }
+        if (providerId.startsWith("js:")) {
+            val id = providerId.removePrefix("js:")
+            val e = dev.asfakul.yumeiro.sources.js.JsSources.state.value.installed.firstOrNull { it.id == id }
+            return if (e == null) Missing(false, providerId, "La fuente JavaScript no está instalada (o es de otro perfil)")
+            else Missing(false, e.name, "La fuente JavaScript «${e.name}» está instalada pero no se pudo cargar")
+        }
         return Missing(false, providerId, "La fuente no está instalada o no se pudo cargar")
     }
 

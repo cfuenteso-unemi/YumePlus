@@ -127,8 +127,8 @@ fun ReadingPage(
             when {
                 h && t == ReadingTab.MANGA -> MangaHistoryList(onOpenTitle = onOpenManga, onResume = onResumeManga)
                 h -> NovelHistoryList(onOpenNovel = onOpenNovel, onResume = onResumeNovel)
-                t == ReadingTab.MANGA -> ReadingLibraryContent(onOpenTitle = onOpenManga, onOpenSources = onOpenMangaSources, onResume = onResumeManga)
-                else -> NovelShelfContent(onOpenNovel = onOpenNovel, onOpenSources = onOpenNovelSources, onResume = onResumeNovel)
+                t == ReadingTab.MANGA -> dev.asfakul.yumeiro.fork.PullToUpdate(novels = false) { ReadingLibraryContent(onOpenTitle = onOpenManga, onOpenSources = onOpenMangaSources, onResume = onResumeManga) }
+                else -> dev.asfakul.yumeiro.fork.PullToUpdate(novels = true) { NovelShelfContent(onOpenNovel = onOpenNovel, onOpenSources = onOpenNovelSources, onResume = onResumeNovel) }
             }
         }
     }

@@ -415,6 +415,8 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::mangaCategoryKey, catSel) }
     val tools = dev.asfakul.yumeiro.fork.rememberShelfTools("manga")
     val data = dev.asfakul.yumeiro.fork.rememberShelfData()
+    val sel = dev.asfakul.yumeiro.fork.rememberShelfSelection()
+    var calendar by remember { mutableStateOf(false) }
     // forkbycarl: a search looks in every category.
     val listed = tools.apply(if (tools.query.isBlank()) saved else savedAll) { e ->
         val seen = data.seen[e.key]
@@ -431,6 +433,9 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
         )
     }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
+    if (calendar) dev.asfakul.yumeiro.fork.ChapterCalendarSheet(
+        savedAll, data.seen, onOpen = { e -> calendar = false; onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) }, onDismiss = { calendar = false },
+    )
     catFor?.let { e ->
         CategoryPickSheet(
             dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, e.title, cats.of(mangaCategoryKey(e)), onDismiss = { catFor = null },
@@ -458,15 +463,30 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
                 }
             }
         }
+        if (sel.active) item("fork_selection") { dev.asfakul.yumeiro.fork.ShelfSelectionBar(sel, listed, savedAll, data.seen, cats) }
         if (savedAll.isNotEmpty()) item("fork_tools") {
-            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, dev.asfakul.yumeiro.fork.ShelfSort.entries) {
-                dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
+            dev.asfakul.yumeiro.fork.ShelfToolsBar(
+                tools, listed.size, dev.asfakul.yumeiro.fork.ShelfSort.entries,
+                onSelect = { sel.start() }, onCalendar = { calendar = true },
+            ) {
+                if (catSel == null) dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
+                else dev.asfakul.yumeiro.fork.MangaUpdateWorker.runOnly(context, saved.map { it.key }.toSet())
                 android.widget.Toast.makeText(context, "Buscando capítulos…", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
         if (saved.isNotEmpty() || tools.query.isNotBlank()) readingSections(listed, spec, available, "sv", { it.key }, { it.lastChapterName != null }) { e, w ->
-            ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) }) {
+            ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w,
+                onLongClick = { if (sel.active) { sel.toggle(e.key) } else { catFor = e } },
+                onClick = { if (sel.active) { sel.toggle(e.key) } else { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) } }) {
                 dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize())
+                if (sel.active) dev.asfakul.yumeiro.fork.SelectionMark(e.key in sel.keys)
+                // forkbycarl: unread chapters, known after the first library update.
+                val urls = data.seen[e.key]?.optJSONArray("urls")
+                val unread = if (urls == null) 0 else (0 until urls.length()).count { urls.optString(it) !in e.readChapters }
+                if (unread > 0) Text(
+                    unread.toString(), color = OnAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(6.dp).clip(yuRound(8)).background(SpotifyGreen).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
     }

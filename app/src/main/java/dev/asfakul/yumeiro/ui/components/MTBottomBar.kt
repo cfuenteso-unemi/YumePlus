@@ -245,6 +245,12 @@ private fun NavLink(
                     tint = tint,
                     modifier = Modifier.size(NavCapsule.Icon).testTag(if (selected) "nav_icon_filled" else "nav_icon_outline"),
                 )
+                if (item.route.endsWith(":news")) {
+                    val unseen = dev.asfakul.yumeiro.fork.NewsBadge.count()
+                    if (unseen > 0) androidx.compose.material3.Badge(Modifier.align(Alignment.TopEnd)) {
+                        androidx.compose.material3.Text(if (unseen > 99) "99+" else unseen.toString())
+                    }
+                }
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = selected,
