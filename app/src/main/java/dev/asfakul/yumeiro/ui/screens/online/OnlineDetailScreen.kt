@@ -150,8 +150,6 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             return@LaunchedEffect
         }
         if (state !is DetailState.Ready) state = DetailState.Loading
-        // Q6 (r52): the age of the phone's copy before this open (a saved page older than 20 minutes is refreshed below).
-        val savedAge = if (attempt > 0) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { OnlineRepository.detailAgeMs(provider, url) }
         val result = runCatching { OnlineRepository.load(provider, url, force = attempt > 0) }
         // R16 G4 (Y7): a load cancelled by a restart of this effect (an extension finished loading,
         // so engine.generation changed) used to show "Couldn't open this title" for a moment.
@@ -175,12 +173,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             }
         }
         refreshing = false
-        // Q6 (r52): shown from an old saved copy: ask the site again quietly and swap in the fresh page (new episodes,
-        // new dub versions). A failed refresh keeps the page as it is.
-        if (result.isSuccess && OnlineRepository.shouldRevalidate(savedAge)) {
-            val fresh = runCatching { OnlineRepository.load(provider, url, force = true) }.getOrNull()
-            if (isActive && fresh != null && !OnlineRepository.isHollow(fresh)) state = DetailState.Ready(fresh)
-        }
+        // forkbycarl CACHE-ALL: the saved page stays until the person pulls down (Chimahon-like); no quiet reload.
     }
 
     Box(Modifier.fillMaxSize().testTag("online_detail_screen")) {

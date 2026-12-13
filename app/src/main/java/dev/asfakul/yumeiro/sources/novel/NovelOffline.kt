@@ -109,6 +109,13 @@ object NovelOffline {
     }
 
     /** r39 item 38: keeps the stored page current when the title loads online (only for a novel with downloads). */
+    /** forkbycarl CACHE-ALL: keeps the page of any opened novel (not only downloaded ones), so it opens with no reload. */
+    fun keepPage(c: Context, d: NovelDetails) {
+        if (d.chapters.isEmpty()) return
+        val dir = bookDir(c, d.pluginId, d.path)
+        runCatching { dir.mkdirs(); writeBook(dir, merge(d, details(c, d.pluginId, d.path))) }
+    }
+
     fun refreshBook(c: Context, d: NovelDetails) {
         val dir = bookDir(c, d.pluginId, d.path)
         // Issue #79: an empty answer never wipes the kept summary, genres or status.

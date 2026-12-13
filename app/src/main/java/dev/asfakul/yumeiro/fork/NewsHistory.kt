@@ -84,12 +84,23 @@ object NewsHistory {
     )
 
     @Synchronized
-    fun add(c: Context, fresh: List<Entry>) {
+    fun add(c: Context, fresh: List<Entry>, gather: Boolean = false) {
         val s = read(c)
         val known = s.entries.mapTo(HashSet()) { it.id }
         val added = fresh.filter { it.id !in known }
-        if (added.isNotEmpty()) write(c, s.copy(entries = (added + s.entries).sortedByDescending { it.at }.take(MAX)))
+        if (added.isEmpty()) return
+        // forkbycarl NEWS-GATHER: new chapters of a title pull its other news of the last week to the same moment,
+        // so Novedades shows them together in one group (44 to 48, not 47-48 today and 44-46 on another day).
+        val old = if (!gather) s.entries else {
+            val at = added.maxOf { it.at }; val since = at - GATHER_MS
+            val titles = added.mapTo(HashSet()) { gatherKey(it) }
+            s.entries.map { e -> if (gatherKey(e) in titles && e.at in since until at) e.copy(at = at) else e }
+        }
+        write(c, s.copy(entries = (added + old).sortedByDescending { it.at }.take(MAX)))
     }
+
+    private const val GATHER_MS = 7L * 24 * 60 * 60 * 1000
+    internal fun gatherKey(e: Entry) = e.sourceId + "\u0001" + e.url + "\u0001" + e.anime + e.novel
 
     /** A check of [anime] or manga finished now. */
     @Synchronized
@@ -120,6 +131,7 @@ object NewsHistory {
             chapters.sortedByDescending { it.number }.map {
                 Entry("m|${manga.key}|${it.url}", false, manga.providerId, manga.url, manga.title, manga.cover, it.url, it.name, if (byUploadDate && it.dateUpload in 1..now) it.dateUpload else now)
             },
+            gather = !byUploadDate,
         )
     }
 

@@ -524,6 +524,7 @@ private fun Cover(m: MangaItem, subtitle: String?, width: androidx.compose.ui.un
 }
 
 /** Title page: cover, description, save toggle and the chapter list. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun MangaDetailScreen(providerId: String, url: String, title: String, cover: String? = null, onBack: () -> Unit, onRead: (MangaItem, MangaChapter) -> Unit,
     onOpenTitle: ((MangaItem) -> Unit)? = null, onSearchGenre: ((String) -> Unit)? = null) {
@@ -546,6 +547,8 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         if (relatedAsked && related == null) provider?.let { related = dev.asfakul.yumeiro.fork.relatedTitles(it, title, url) }
     }
     var attempt by remember { mutableStateOf(0) }
+    // forkbycarl CACHE-ALL: pull down on the page to ask the source again (the only automatic way the kept copy changes).
+    var pulling by remember { mutableStateOf(false) }
     val library by MangaLibrary.entries.collectAsState()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaLibrary.load(context) } }
     LaunchedEffect(providerId, url, attempt) {
@@ -613,10 +616,15 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     // r39 item 38: a title with saved chapters keeps its whole page for offline (refreshed on every online load).
     // forkbycarl CACHE-LIB: a title in the library keeps its page too, so opening it from the library shows the last
     // copy at once with no reload (Refresh, or an update that finds new chapters, renews it).
-    LaunchedEffect(details, chapters, savedUrls.isNotEmpty(), entry?.saved == true) {
+    // forkbycarl CACHE-ALL: every title opened keeps its page (details, cover address and chapters) in the app's files,
+    // so the next open shows it at once with no reload, even after closing the app. Pull down to refresh it.
+    LaunchedEffect(details, chapters) {
         val d = details; val ch = chapters
-        if (d != null && !ch.isNullOrEmpty() && (savedUrls.isNotEmpty() || entry?.saved == true)) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.save(context, d, ch) }
+        if (d != null && !ch.isNullOrEmpty() && error == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.save(context, d, ch) }
+        pulling = false
     }
+    LaunchedEffect(pulling) { if (pulling) { kotlinx.coroutines.delay(20_000); pulling = false } }
+    LaunchedEffect(error) { if (error != null) pulling = false }
     // r39 item 39: with no connection a saved chapter opens; another one says to connect (the list stays whole).
     val openChapter: (MangaItem, MangaChapter) -> Unit = { it, ch ->
         if (ch.url !in savedUrls && !dev.asfakul.yumeiro.network.Connectivity.isOnline(context))
@@ -750,6 +758,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         val resume = entry?.lastChapterUrl?.let { u -> chapters?.firstOrNull { it.url == u } }
         val target = resume ?: shown?.lastOrNull()
         Box(Modifier.fillMaxSize()) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; attempt++ }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("manga_detail_list"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // r39 item 41: the person's own banner over the title page (manga sources have none of their own).
             myBanner?.let { bn -> item("banner") {
@@ -885,6 +894,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     }
                 }
             }
+        }
         }
         target?.let { ch ->
             androidx.compose.material3.ExtendedFloatingActionButton(

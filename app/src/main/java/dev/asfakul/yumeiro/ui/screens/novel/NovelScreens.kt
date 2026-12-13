@@ -647,6 +647,10 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     LaunchedEffect(pluginId, path, attempt) {
         withContext(Dispatchers.IO) { NovelSources.ensureLoaded(context); NovelLibrary.ensureLoaded(context) }
         if (details != null && attempt == 0) return@LaunchedEffect
+        // forkbycarl CACHE-ALL: the page kept from the last open shows at once, with no reload (pull down / Refresh).
+        if (attempt == 0) withContext(Dispatchers.IO) { NovelOffline.details(context, pluginId, path) }?.takeIf { it.chapters.isNotEmpty() }?.let {
+            details = it; NovelSources.rememberDetails(it); return@LaunchedEffect
+        }
         error = null
         // Issue #79: with no connection the page kept with the downloads is the page (summary and every chapter).
         if (!dev.asfakul.yumeiro.network.Connectivity.isOnline(context)) {
@@ -655,7 +659,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
         try {
             val online = NovelSources.details(context, pluginId, path)
             details = withContext(Dispatchers.IO) { NovelOffline.merge(online, NovelOffline.details(context, pluginId, path)) }; morePage = 1
-            details?.let { dd -> withContext(Dispatchers.IO) { NovelOffline.refreshBook(context, dd) } }
+            details?.let { dd -> withContext(Dispatchers.IO) { NovelOffline.keepPage(context, dd) } }
         }
         catch (e: CancellationException) { throw e } catch (e: Exception) {
             // r39 item 31: no connection, or the source broke / was removed: the chapters saved on this phone open.
