@@ -13,6 +13,7 @@ import dev.asfakul.yumeiro.FeatureFlags
 import dev.asfakul.yumeiro.online.LinkEvent
 import dev.asfakul.yumeiro.online.OnlineLink
 import dev.asfakul.yumeiro.online.OnlineSubtitle
+import dev.asfakul.yumeiro.online.SkipKind
 import dev.asfakul.yumeiro.online.StreamAddon
 import dev.asfakul.yumeiro.online.StreamRequest
 import dev.asfakul.yumeiro.sources.ecosystem.VegaAdapter
@@ -84,7 +85,7 @@ object StremioStreams : StreamAddon {
             launch {
                 try {
                     val res = withTimeoutOrNull(TIMEOUT_MS) { fetch(urlFor(a, type, vid)) }
-                    if (res == null) { send(LinkEvent.Skipped("${a.name}: no answer in ${TIMEOUT_MS / 1000} s")); return@launch }
+                    if (res == null) { send(LinkEvent.Skipped("${a.name}: no answer in ${TIMEOUT_MS / 1000} s", kind = SkipKind.TIMEOUT)); return@launch }
                     for (ev in eventsOf(a.name, res)) { if (ev is LinkEvent.Link) any.set(true); send(ev) }
                 } catch (e: CancellationException) {
                     throw e
@@ -117,7 +118,7 @@ object StremioStreams : StreamAddon {
                     val trackers = (s["sources"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                         .filter { it.startsWith("tracker:") }.map { it.removePrefix("tracker:") }
                     val magnet = dev.asfakul.yumeiro.stream.LinkHosts.magnetFromHash(hash, desc, trackers, (s["fileIdx"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull())
-                    out += LinkEvent.Skipped("Torrent", magnet)
+                    out += LinkEvent.Skipped("Torrent", magnet, SkipKind.TORRENT)
                 }
                 continue
             }

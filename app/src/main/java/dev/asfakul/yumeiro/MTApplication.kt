@@ -170,7 +170,8 @@ class MTApplication : Application(), ImageLoaderFactory {
         // NBUG-14 (NB14-2): the same client with a named User-Agent (Wikimedia refuses okhttp's).
         .okHttpClient { dev.asfakul.yumeiro.ui.image.ImageHttp.client(this) }
         .fetcherDispatcher(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(if (DeviceClass.lowEnd) 4 else 8))
-        .decoderDispatcher(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(if (DeviceClass.lowEnd) 2 else 3))
+        // Q8 (r52): decoding on its own threads below the UI in priority (ImageThreads).
+        .decoderDispatcher(dev.asfakul.yumeiro.ui.image.ImageThreads.decoder(DeviceClass.lowEnd))
         .components {
             dev.asfakul.yumeiro.ui.image.ImageDecoders.factories().forEach { add(it) }
             add(dev.asfakul.yumeiro.ui.image.YtThumbs.Upgrade()) // r37 item 11: full-resolution YouTube thumbnails

@@ -60,6 +60,9 @@ object ScrollMemory {
      * item now. True = the same item moved down because rows were inserted above it, so go back to the top.
      * A scroll by the person or by the app shows a different first item, which is left alone.
      */
+    /** Pure rule (r52 Q9): index in the laid-out items of the first one whose end ([ends], px) is below the top edge. */
+    fun firstOnScreen(ends: List<Int>): Int = ends.indexOfFirst { it > 0 }.let { if (it < 0) 0 else it }
+
     fun pushedFromTop(was: Triple<Int, Int, Any?>?, nowIndex: Int, nowKey: Any?): Boolean =
         was != null && was.first == 0 && was.second == 0 && was.third != null && nowIndex > 0 && nowKey == was.third
 
@@ -79,6 +82,35 @@ object ScrollMemory {
         return null
     }
 
+    /**
+     * r52 STRESS-ANCHOR-1 (main v2.6.3 run 48990210398, api33-lowram, StabilityStressDeviceTest): with two
+     * remembered cards whose sizes changed while the page was away, [anchorShift] picked whichever came first on
+     * screen. Scrolling to fit card B brought card A back into view, the next layout anchored on A and scrolled
+     * back, and so on: the main thread stayed in this loop for minutes (YuStall at Anchor emit, heap 146 → 435 MB,
+     * Choreographer skipped 1,785 frames). The follower keeps the first card it lines up and gives up after
+     * [MAX_ANCHOR_MOVES] moves, so a list that cannot settle is left where it is.
+     */
+    class AnchorFollow(private val left: List<Pair<String, Int>>) {
+        private var key: String? = null
+        private var moves = 0
+        var done = false; private set
+
+        /** Pixels to scroll for this layout, or null for none (no remembered card on screen, lined up, or given up). */
+        fun next(now: List<Pair<String, Int>>): Int? {
+            if (done) return null
+            val k = key ?: left.firstOrNull { (c, _) -> now.any { it.first == c } }?.first
+            key = k
+            val want = left.firstOrNull { it.first == k }?.second
+            val at = now.firstOrNull { it.first == k }?.second
+            val shift = if (want == null || at == null) 0 else at - want
+            if (shift != 0 && moves >= MAX_ANCHOR_MOVES) done = true
+            val move = shift != 0 && !done
+            if (move) moves++
+            return shift.takeIf { move }
+        }
+    }
+    const val MAX_ANCHOR_MOVES = 4
+
     private fun onScreen(state: LazyListState): List<Pair<String, Int>> =
         state.layoutInfo.visibleItemsInfo.mapNotNull { i -> (i.key as? String)?.let { it to i.offset } }
 
@@ -94,10 +126,12 @@ object ScrollMemory {
             // Watch the layouts of the first seconds back; stop as soon as the person drags the list.
             kotlinx.coroutines.coroutineScope {
                 val watch = launch {
+                    val follow = AnchorFollow(left)
                     withTimeoutOrNull(ANCHOR_WATCH_MS) {
                         snapshotFlow { onScreen(state) }.collect { now ->
-                            val shift = anchorShift(left, now) ?: return@collect
-                            if (shift != 0) state.scrollBy(shift.toFloat())
+                            val shift = follow.next(now)
+                            if (shift != null) state.scrollBy(shift.toFloat())
+                            else if (follow.done) throw kotlinx.coroutines.CancellationException("anchor gave up")
                         }
                     }
                 }
@@ -118,7 +152,11 @@ object ScrollMemory {
                     // Index and key both come from the same layout pass: scrollToItem() moves firstVisibleItemIndex a
                     // frame before the layout, and mixing the two looked like "pushed down" on every programmatic jump.
                     snapshotFlow {
-                        val first = state.layoutInfo.visibleItemsInfo.firstOrNull()
+                        // r52 Q9: visibleItemsInfo can start with an item that already ended above the top (it sits in
+                        // the spacing / content padding: run 49023897139 had tg_chats@-715+683 before cw_head@0), so
+                        // the first item that still reaches the top edge is the one on screen.
+                        val items = state.layoutInfo.visibleItemsInfo
+                        val first = items.getOrNull(firstOnScreen(items.map { it.offset + it.size }))
                         val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
                         Triple(first?.index ?: -1, if (atTop) 0 else 1, first?.key)
                     }
@@ -157,7 +195,19 @@ object ScrollMemory {
         return type.cast(k.state)
     }
 
-    @Synchronized private fun hold(key: String, state: Any) {
+    /**
+     * r52 LEAK-SCROLL-1 (device-check 49004671702, LeakDetectionDeviceTest): a kept LazyListState keeps its last
+     * layout (LazyListState.remeasurement -> LayoutNode -> modifiers -> lambdas holding MainActivity), so a state
+     * kept across the activity being destroyed pinned the old activity (LeakCanary: ScrollMemory.kept ->
+     * Kept.state -> LazyListState.remeasurement -> ... -> MainActivity, Leaking: YES). The states are dropped when
+     * the activity goes; the positions ([spots], [seen]) stay, so a page still comes back to its card.
+     */
+    @Synchronized fun onHostDestroyed() { kept.clear() }
+
+    @Synchronized internal fun keptCount(): Int = kept.size
+
+    @androidx.annotation.VisibleForTesting
+    @Synchronized internal fun hold(key: String, state: Any) {
         val k = kept[key]
         if (k != null && k.state === state) k.users++ else if (k == null || k.users == 0) kept[key] = Kept(state, System.currentTimeMillis(), 1)
     }

@@ -241,6 +241,7 @@ object OnlineDownloads {
         val choice = DownloadSettings.downloader.value
         val s = OnlineSession.state.value ?: return tr(R.string.nothing_is_playing, "Nothing is playing")
         val link = s.link ?: return tr(R.string.no_source_yet, "No source yet")
+        if (link.drm != null) return tr(R.string.protected_video_cant_be_saved_you, "Protected video, can't be saved. You can still play it.")
         ExternalDownloader.unsupportedReason(choice, link.isHls, link.isDash, splitAudio = link.audioTracks.isNotEmpty())?.let { return it }
         if (choice != ExternalDownloader.CHOOSER && ExternalDownloader.installed(context).none { it.pkg == choice }) return "${ExternalDownloader.label(choice)} isn't installed"
         return ExternalDownloader.send(context, choice, link.url, headersFor(link), ExternalDownloader.fileName(s.title, s.episode?.label, link.isHls))
@@ -255,6 +256,10 @@ object OnlineDownloads {
         skipQuery: String? = null,
     ): String? {
         ensureLoaded(context)
+        // Q1 (r52): DRM links play but are never saved (same rule as Live TV's licensed channels).
+        if (link.drm != null) return tr(R.string.protected_video_cant_be_saved_you, "Protected video, can't be saved. You can still play it.")
+        // An inline (data:) playlist has no server to save from.
+        if (!dev.asfakul.yumeiro.online.UrlFix.isHttp(link.url)) return tr(R.string.unsupported_link, "Unsupported link")
         // R15 forced download: DASH and split video/audio sources are saved too (ForceGrab).
         val id = own((api + "|" + titleUrl + "|" + (episodeLabel ?: "")).hashCode().toUInt().toString(16))
         get(id)?.let { old -> if (isSaved(context, old)) return tr(R.string.already_downloaded, "Already downloaded"); if (old.active) return tr(R.string.already_downloading, "Already downloading") }

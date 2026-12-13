@@ -1166,6 +1166,13 @@
     <string name="new_episodes_are_out_tap_to">%1$s new episodes are out. Tap to watch.</string>
     <string name="torrent_sources_arent_supported">Torrent sources aren\'t supported</string>
     <string name="this_kind_of_title_isnt_supported">This kind of title isn\'t supported yet</string>
+    <string name="one_source_skipped">1 source skipped</string>
+    <string name="n_sources_skipped">%1$d sources skipped</string>
+    <string name="skip_part_drm">%1$d with DRM Android can\'t open</string>
+    <string name="skip_part_torrent">%1$d torrent</string>
+    <string name="skip_part_unsupported">%1$d unsupported link</string>
+    <string name="skip_part_failed">%1$d failed in their extension</string>
+    <string name="skip_part_timeout">%1$d too slow to answer</string>
     <string name="drm_protected_source_skipped">DRM-protected source skipped</string>
     <string name="torrent_source_skipped">Torrent source skipped</string>
     <string name="unsupported_link">Unsupported link</string>
@@ -3851,6 +3858,15 @@
     <string name="reading">Reading</string>
     <string name="rescan">Rescan</string>
     <string name="history">History</string>
+    <string name="history_tab_streams">Streams</string>
+    <string name="yumix_opens_on">Yumix opens on</string>
+    <string name="yumix_open_last">Last used</string>
+    <string name="yumix_open_last_detail">Opens on the source you browsed last</string>
+    <string name="yumix_open_all">All sources</string>
+    <string name="yumix_open_all_detail">Always opens on the mix of your default sources</string>
+    <string name="yumix_open_ask">Ask at start</string>
+    <string name="yumix_open_ask_detail">Shows the source list when Yumeiro starts, so you pick where to begin</string>
+    <string name="history_count">%1$d played</string>
     <string name="downloads">Downloads</string>
     <string name="together">Together</string>
     <string name="everything_you_watched">Everything you watched</string>
@@ -5450,6 +5466,9 @@
     <string name="diag_copied">Diagnostics log copied</string>
     <string name="diag_copy">Copy</string>
     <string name="diag_clear">Clear</string>
+    <string name="diag_save">Save .txt</string>
+    <string name="diag_saved">Saved to %1$s</string>
+    <string name="diag_save_failed">Couldn\'t save the report. Use Share or Copy instead.</string>
     <string name="diag_share">Share diagnostics log</string>
     <string name="fi_title">Import from another app</string>
     <string name="fi_sub">Saved titles and reading progress from Mihon, Aniyomi or CloudStream</string>
@@ -5539,4 +5558,10 @@
     <string name="music_server_option_desc">Original FLAC / ALAC from your Navidrome or Subsonic server</string>
     <string name="music_server_connected">Connected</string>
     <string name="music_server_not_set_up">Not set up</string>
+    <string name="n_titles">%1$d titles</string>
+    <string name="title_has_a_new_chapter">%1$s has a new chapter</string>
+    <string name="title_n_new_chapters">%1$s: %2$d new chapters</string>
+    <string name="a_new_chapter_is_out">A new chapter is out. Tap to read.</string>
+    <string name="new_chapters_are_out">%1$d new chapters are out. Tap to read.</string>
+    <string name="the_site_sent_an_empty_answer">The site sent an empty answer. It may be down or blocking your network. Try again later, or try another source</string>
 </resources>

@@ -131,6 +131,9 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                                 return@withPermit null
                             }
                             streak.set(0)
+                            // Q12 (r52): a reminder for this title follows the next episode its source lists now.
+                            dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.fromSource(detail.name, detail.kind == OnlineKind.ANIME, detail.posterUrl, detail.nextAiring, java.time.ZoneId.systemDefault())
+                                ?.let { r -> runCatching { dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.noteSource(ctx, r) } }
                             if (dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(ctx)) OnlineBookmarks.refreshPoster(ctx, b.api, b.url, detail.posterUrl, detail.posterHeaders)
                             if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) return@withPermit null
                             // R16 (G5): an answer with no episodes says nothing about new ones.

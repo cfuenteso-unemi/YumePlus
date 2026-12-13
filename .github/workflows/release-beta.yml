@@ -272,6 +272,15 @@ jobs:
             --prerelease \
             --latest=false
 
+      # r51 P1 item 4: download the published assets as a user would and verify them (SHA256SUMS.txt lists exactly
+      # the APKs and matches the one built above; apksigner; pinned release certificate; package; not debuggable).
+      # Before the manifest step, so a bad upload is never offered to in-app updaters. Public data, no key.
+      - name: Verify the published Beta release (as users download it)
+        if: ${{ vars.YUMEIRO_BETA_PUBLISH == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/verify-release-assets.sh "${{ steps.version.outputs.tag }}" --expect-sums dist/SHA256SUMS.txt --dir "$RUNNER_TEMP/published"
+
       # Updater task: apps read the update manifest on api.yumeiro.click, built from this release. Refresh it now
       # and check it lists this tag and that its file URLs answer.
       - name: Update manifest serves this release

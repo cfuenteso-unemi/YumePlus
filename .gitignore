@@ -57,3 +57,6 @@ __pycache__/
 secrets/
 *service-account*.json
 *firebase-admin*.json
+
+# Pinned lint tools (scripts/lint/tools.sh)
+.lint-tools/

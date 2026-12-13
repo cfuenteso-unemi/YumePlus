@@ -51,6 +51,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Star
@@ -152,6 +154,8 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             return@LaunchedEffect
         }
         if (state !is DetailState.Ready) state = DetailState.Loading
+        // Q6 (r52): the age of the phone's copy before this open (a saved page older than 20 minutes is refreshed below).
+        val savedAge = if (attempt > 0) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { OnlineRepository.detailAgeMs(provider, url) }
         val result = runCatching { OnlineRepository.load(provider, url, force = attempt > 0) }
         // R16 G4 (Y7): a load cancelled by a restart of this effect (an extension finished loading,
         // so engine.generation changed) used to show "Couldn't open this title" for a moment.
@@ -175,6 +179,12 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             }
         }
         refreshing = false
+        // Q6 (r52): shown from an old saved copy: ask the site again quietly and swap in the fresh page (new episodes,
+        // new dub versions). A failed refresh keeps the page as it is.
+        if (result.isSuccess && OnlineRepository.shouldRevalidate(savedAge)) {
+            val fresh = runCatching { OnlineRepository.load(provider, url, force = true) }.getOrNull()
+            if (isActive && fresh != null && !OnlineRepository.isHollow(fresh)) state = DetailState.Ready(fresh)
+        }
     }
 
     Box(Modifier.fillMaxSize().testTag("online_detail_screen")) {
@@ -278,7 +288,8 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     LaunchedEffect(d.api, d.url) { dev.asfakul.yumeiro.online.EpisodeStills.ensure(ctx, d) }
     val stillsMap by dev.asfakul.yumeiro.online.EpisodeStills.stills.collectAsState()
     val stills = stillsMap[dev.asfakul.yumeiro.online.EpisodeStills.keyOf(d)]
-    val resume = remember(historyVersion, d.url) { OnlineHistory.entry(d.api, d.url) }
+    // Q3 (r52): a movie watched to the end stays in History but plays from the start here, as before.
+    val resume = remember(historyVersion, d.url) { OnlineHistory.entry(d.api, d.url)?.takeIf { !it.finished } }
     var gridMode by rememberSaveable(d.url) { mutableStateOf(true) }
     val tileCols = (gridColumns() + 2).coerceAtLeast(5)
     var plotExpanded by remember { mutableStateOf(false) }
@@ -398,7 +409,10 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                 if (ratings.isNotEmpty()) RatingChips(ratings)
                 val now = remember { System.currentTimeMillis() }
                 dev.asfakul.yumeiro.online.meta.DetailFacts.nextAiringText(d.nextAiring, now)?.let {
-                    Text(it, color = SpotifyGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, modifier = Modifier.padding(top = 4.dp).testTag("online_detail_next_airing"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(it, color = SpotifyGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, modifier = Modifier.weight(1f, fill = false).padding(top = 4.dp).testTag("online_detail_next_airing"))
+                        NextEpisodeBell(d)
+                    }
                 }
             }
         }
@@ -735,11 +749,17 @@ private fun MyListCorner(d: OnlineDetail) {
     // F-09: a Favorite-only title is saved but not in My List.
     val b = saved.firstOrNull { it.api == d.api && it.url == d.url }?.takeIf { it.listed }
     var menu by remember { mutableStateOf(false) }
+    // Q4 (r52): a title just added asks for its categories (closing keeps it in Planning).
+    var askCategories by remember { mutableStateOf(false) }
     fun toggle() {
         val item = OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type)
         val now = dev.asfakul.yumeiro.online.OnlineBookmarks.toggle(context, item, dev.asfakul.yumeiro.online.NewEpisodesWorker.episodeCount(d))
         dev.asfakul.yumeiro.ui.components.AppMessages.show(context, if (now) tr(R.string.added_to_my_list, "Added to My List") else tr(R.string.removed_from_my_list, "Removed from My List"))
+        askCategories = now
     }
+    if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
+    ) { askCategories = false }
     val label = if (b != null) tr(R.string.in_my_list, "In My List") else tr(R.string.my_list, "My List")
     Box {
         Row(
@@ -871,5 +891,44 @@ private fun LastActivity(d: OnlineDetail, version: String, own: OnlineHistory.En
                 }
             }
         }
+    }
+}
+
+/**
+ * Q12 (r52): a reminder for the next episode this title's source lists (any extension). One reminder with the
+ * Upcoming page's bell for the same title; the notification follows Settings → Notifications → New episodes.
+ */
+@Composable
+private fun NextEpisodeBell(d: OnlineDetail) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val r = remember(d.name, d.kind, d.nextAiring) {
+        dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.fromSource(d.name, d.kind == OnlineKind.ANIME, d.posterUrl, d.nextAiring, zone)
+    } ?: return
+    val all by dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.all.collectAsState()
+    LaunchedEffect(r) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.noteSource(context, r) } }
+    }
+    val on = all.any { it.key == r.key }
+    val label = if (on) tr(R.string.rr_reminder_on, "Reminder on") else tr(R.string.rr_remind_me, "Remind me")
+    androidx.compose.material3.IconButton(
+        onClick = {
+            scope.launch {
+                val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.toggle(context, r) }
+                if (now) {
+                    val allowed = dev.asfakul.yumeiro.notify.AppNotifier.systemAllowed(context)
+                    dev.asfakul.yumeiro.ui.components.AppMessages.show(context,
+                        if (allowed) tr(R.string.rr_added, "You'll get a notification when %1\$s is out", d.name)
+                        else tr(R.string.rr_notifications_off, "Reminder saved, but notifications are off for Yumeiro. Turn them on in Settings → Notifications."))
+                }
+            }
+        },
+        modifier = Modifier.testTag("online_detail_remind").semantics { stateDescription = label },
+    ) {
+        Icon(
+            if (on) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone, label,
+            tint = if (on) SpotifyGreen else TextSecondary, modifier = Modifier.size(20.dp),
+        )
     }
 }

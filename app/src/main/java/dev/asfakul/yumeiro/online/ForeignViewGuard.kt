@@ -38,14 +38,41 @@ object ForeignViewGuard {
         // A11Y-EXT-1c (probe 45533712008: still focused after 1b): the add can happen in ways the hierarchy listener
         // doesn't see, so also look at the window's top-level views after every layout (a handful of views: cheap),
         // and give back any focus that lands inside a quieted view.
-        val tree = decor.viewTreeObserver
-        tree.addOnGlobalLayoutListener { groups.forEach { g -> for (i in 0 until g.childCount) g.getChildAt(i)?.let { c -> if (!isOwn(c)) check(c, c.width, c.height) } } }
-        tree.addOnGlobalFocusChangeListener { _, now ->
+        val layout = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            groups.forEach { g -> for (i in 0 until g.childCount) g.getChildAt(i)?.let { c -> if (!isOwn(c)) check(c, c.width, c.height) } }
+        }
+        val focus = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, now ->
             if (now != null && insideQuieted(now)) {
                 now.clearFocus()
                 content?.let { c -> (0 until c.childCount).map { c.getChildAt(it) }.firstOrNull { isOwn(it) }?.requestFocus() }
                 Log.w(TAG, "focus moved out of a hidden extension view")
             }
+        }
+        val tree = decor.viewTreeObserver
+        tree.addOnGlobalLayoutListener(layout)
+        tree.addOnGlobalFocusChangeListener(focus)
+        // LEAK-FVG-1 (r51 LeakDetectionDeviceTest, api36): both listeners hold this activity's views. They sit on the
+        // window's ViewTreeObserver, which the framework can keep after the activity is gone (InputMethodManager
+        // still points at the old ViewRootImpl), so the destroyed activity (1.4 MB) stayed reachable after every
+        // recreate. Take them off when the activity is destroyed.
+        (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+                detach(tree, decor, layout, focus)
+                owner.lifecycle.removeObserver(this)
+            }
+        })
+    }
+
+    /** Removes the window listeners from [first] (the observer they were added to) and the decor's current one. */
+    internal fun detach(
+        first: android.view.ViewTreeObserver,
+        decor: View,
+        layout: android.view.ViewTreeObserver.OnGlobalLayoutListener,
+        focus: android.view.ViewTreeObserver.OnGlobalFocusChangeListener,
+    ) {
+        listOf(first, decor.viewTreeObserver).distinct().filter { it.isAlive }.forEach {
+            it.removeOnGlobalLayoutListener(layout)
+            it.removeOnGlobalFocusChangeListener(focus)
         }
     }
 

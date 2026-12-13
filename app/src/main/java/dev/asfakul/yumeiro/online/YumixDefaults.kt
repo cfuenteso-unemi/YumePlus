@@ -31,11 +31,14 @@ object YumixDefaults {
     private val _picked = MutableStateFlow<String?>(null)
     val picked: StateFlow<String?> = _picked.asStateFlow()
 
+    internal val prefsOrNull: SharedPreferences? get() = prefs
+
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(dev.asfakul.yumeiro.profiles.Profiles.prefsName(context, "yumix_defaults"), Context.MODE_PRIVATE).also { prefs = it }
         _names.value = decode(p.getString(KEY, null))
         _picked.value = p.getString(PICK_KEY, null)?.takeIf { it.isNotBlank() }
+        YumixStart.load(p)
     }
 
     /** B18: saves the single pick (null = All). Same value twice writes nothing. */
@@ -81,5 +84,5 @@ object YumixDefaults {
     internal fun decode(s: String?): Set<String> = s.orEmpty().split('\n').filter { it.isNotBlank() }.toSet()
 
     /** Tests only. */
-    internal fun resetForTest() { prefs = null; _names.value = emptySet(); _picked.value = null }
+    internal fun resetForTest() { prefs = null; _names.value = emptySet(); _picked.value = null; YumixStart.resetForTest() }
 }

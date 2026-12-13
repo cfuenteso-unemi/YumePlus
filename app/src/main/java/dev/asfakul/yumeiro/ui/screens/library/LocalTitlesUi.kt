@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -181,6 +182,7 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
     var finding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     val p = LocalMtPalette.current
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
@@ -197,6 +199,20 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DarkBackground.copy(alpha = 0.35f), DarkBackground.copy(alpha = 0.6f), DarkBackground))))
                 IconButton(onClick = onBack, modifier = Modifier.padding(4.dp).testTag("local_title_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, tr(R.string.back, "Back"), tint = TextPrimary)
+                }
+                // Q7 (issue #97): the title's own actions sit in a top-right menu, like an online title's My List menu.
+                Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                    IconButton(onClick = { menu = true }, modifier = Modifier.testTag("local_title_menu")) {
+                        Icon(Icons.Default.MoreVert, tr(R.string.more_options, "More options"), tint = TextPrimary)
+                    }
+                    dev.asfakul.yumeiro.ui.components.YuMenu(menu, onDismissRequest = { menu = false }) {
+                        MenuAction(tr(R.string.find_details, "Find details"), Icons.Default.Search, "local_title_find") { menu = false; finding = true }
+                        MenuAction(tr(R.string.poster, "Poster"), Icons.Default.Image, "local_title_cover") {
+                            menu = false; coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        MenuAction(tr(R.string.rename, "Rename"), Icons.Default.Edit, "local_title_rename") { menu = false; renaming = true }
+                        if (!title.auto) MenuAction(tr(R.string.remove_title, "Remove title"), Icons.Default.Delete, "local_title_remove") { menu = false; confirmRemove = true }
+                    }
                 }
                 Row(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
                     Box(Modifier.width(108.dp).aspectRatio(0.68f).clip(yuRound(12)).background(GlassFill)) {
@@ -226,16 +242,6 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
                         if (resumeAt != null) tr(R.string.continue_episode, "Continue · %1\$s", eps[start].label) else tr(R.string.play, "Play"),
                         Icons.Default.PlayArrow, "local_title_play", accent = true,
                     ) { onPlay(queue[start], queue) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(tr(R.string.find_details, "Find details"), Icons.Default.Search, "local_title_find") { finding = true }
-                    Pill(tr(R.string.poster, "Poster"), Icons.Default.Image, "local_title_cover") {
-                        coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(tr(R.string.rename, "Rename"), Icons.Default.Edit, "local_title_rename") { renaming = true }
-                    if (!title.auto) Pill(tr(R.string.remove_title, "Remove title"), Icons.Default.Delete, "local_title_remove") { confirmRemove = true }
                 }
             }
         }
@@ -294,6 +300,15 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
             }
         }
     }
+}
+
+/** Q7 (issue #97): one entry of the title's top-right menu. */
+@Composable
+private fun MenuAction(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tag: String, onClick: () -> Unit) {
+    dev.asfakul.yumeiro.ui.components.YuMenuItem(
+        text = { Text(text) }, onClick = onClick, modifier = Modifier.testTag(tag),
+        leadingIcon = { Icon(icon, null, modifier = Modifier.size(20.dp)) },
+    )
 }
 
 /** Copies a picked picture into the app (the picker's permission ends with the app process). Off the main thread. */
@@ -450,3 +465,40 @@ fun rememberShowDeviceVideos(): Boolean {
     remember(context) { dev.asfakul.yumeiro.player.PlayerSettings.init(context); true }
     return dev.asfakul.yumeiro.player.PlayerSettings.showDeviceVideos.collectAsState().value
 }
+
+/**
+ * Q7 (issue #97, owner: "show my titles in Library, not only under Additional"): the person's own titles as a poster
+ * row on the Library's Video tab, A–Z, with See all (the full grid and New title). Hidden while there are none.
+ */
+internal fun androidx.compose.foundation.lazy.LazyListScope.myTitlesSection(onOpen: (String) -> Unit, onSeeAll: () -> Unit) {
+    item(key = "my_titles") {
+        val context = LocalContext.current
+        LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LocalLibrary.init(context) } }
+        val stored by LocalLibrary.titles.collectAsState()
+        val videos by LocalLibrary.deviceVideos.collectAsState()
+        val titles = remember(stored, videos) { LocalLibrary.withAuto(stored, videos).sortedBy { it.name.lowercase() } }
+        if (titles.isEmpty()) return@item
+        Column(Modifier.fillMaxWidth().testTag("lib_my_titles")) {
+            LibrarySectionHeader(
+                tr(R.string.my_titles, "My titles"), episodesCount(titles.size),
+                action = tr(R.string.see_all, "See all"), onAction = onSeeAll, testTag = "lib_my_titles_all",
+            )
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 4.dp)) {
+                items(titles, key = { "mt_" + it.id }) { t ->
+                    val eps = remember(t, videos) { LocalLibrary.episodes(t, videos) }
+                    val shown = rememberMerged(t)
+                    Column(Modifier.width(112.dp).clip(yuRound(14)).clickable(role = Role.Button) { onOpen(t.id) }.testTag("lib_my_title_card")) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(yuRound(14)).background(GlassFill)) {
+                            PosterImage(posterOf(shown, eps), emptyMap(), Modifier.fillMaxSize(), fallbackIcon = Icons.Default.VideoLibrary)
+                        }
+                        Text(shown.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp))
+                        Text(episodesText(eps.size), color = TextTertiary, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun episodesCount(n: Int) = tr(R.string.n_titles, "%1\$d titles", n)

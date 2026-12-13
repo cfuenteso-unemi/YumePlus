@@ -235,13 +235,13 @@ fun VideoPlayerTopBar(
                     top.forEach { i ->
                         when (i) {
                             PlayerActionRowPlan.Item.SUBTITLES -> PlayerTile(if (captionsOn) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff, stringResource(R.string.subtitles), onSubtitleClick, PlayerActionRowPlan.tag(i),
-                                active = captionsOn, slot = 42.dp, slotHeight = 44.dp, onLongClick = onCaptionsToggle,
+                                active = captionsOn, slot = ActionRowSize.Width, slotHeight = ActionRowSize.Height, onLongClick = onCaptionsToggle,
                                 longLabel = if (captionsOn) tr(R.string.turn_captions_off, "Turn captions off") else tr(R.string.turn_captions_on, "Turn captions on"))
                             PlayerActionRowPlan.Item.CAPTIONS -> PlayerTile(if (captionsOn) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionDisabled,
                                 if (captionsOn) tr(R.string.turn_captions_off, "Turn captions off") else tr(R.string.turn_captions_on, "Turn captions on"),
-                                onCaptionsToggle, PlayerActionRowPlan.tag(i), active = captionsOn, slot = 42.dp, slotHeight = 44.dp)
-                            PlayerActionRowPlan.Item.PIP -> PlayerTile(Icons.Rounded.PictureInPicture, tr(R.string.picture_in_picture_2, "Picture-in-picture"), onPipClick, PlayerActionRowPlan.tag(i), slot = 42.dp, slotHeight = 44.dp)
-                            PlayerActionRowPlan.Item.LOCK -> PlayerTile(Icons.Rounded.LockOpen, tr(R.string.lock_controls, "Lock controls"), onLockClick, PlayerActionRowPlan.tag(i), slot = 42.dp, slotHeight = 44.dp)
+                                onCaptionsToggle, PlayerActionRowPlan.tag(i), active = captionsOn, slot = ActionRowSize.Width, slotHeight = ActionRowSize.Height)
+                            PlayerActionRowPlan.Item.PIP -> PlayerTile(Icons.Rounded.PictureInPicture, tr(R.string.picture_in_picture_2, "Picture-in-picture"), onPipClick, PlayerActionRowPlan.tag(i), slot = ActionRowSize.Width, slotHeight = ActionRowSize.Height)
+                            PlayerActionRowPlan.Item.LOCK -> PlayerTile(Icons.Rounded.LockOpen, tr(R.string.lock_controls, "Lock controls"), onLockClick, PlayerActionRowPlan.tag(i), slot = ActionRowSize.Width, slotHeight = ActionRowSize.Height)
                             else -> {}
                         }
                     }

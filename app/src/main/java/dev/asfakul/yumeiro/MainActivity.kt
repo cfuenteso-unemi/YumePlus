@@ -69,6 +69,7 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
     override fun onDestroy() {
         dev.asfakul.yumeiro.ui.motion.FluidMotion.detach(this)
         dev.asfakul.yumeiro.online.ExtensionPopups.clear()
+        dev.asfakul.yumeiro.ui.components.ScrollMemory.onHostDestroyed() // r52 LEAK-SCROLL-1
         // r44 N9: leaving the app deletes the Telegram videos it streamed (not a rotation or a theme change).
         if (isFinishing && !isChangingConfigurations) dev.asfakul.yumeiro.online.telegram.td.TgAccounts.appClosing(this)
         super.onDestroy()

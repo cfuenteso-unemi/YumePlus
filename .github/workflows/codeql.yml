@@ -1,6 +1,9 @@
 name: CodeQL
 
-# Static analysis for the Kotlin/Java app and for the workflows themselves.
+# Static analysis for the Kotlin/Java app and for the workflows themselves (every PR, push and week).
+# r51 P1/P2: the weekly run also does the scheduled-only security checks below (never on PRs, so PR CI time is
+# unchanged): OSV-Scanner on resolved dependencies, verification of the published release APKs, and MobSF static
+# analysis of the latest release. Run them now with: gh workflow run codeql.yml
 on:
   pull_request:
     branches: [main, beta-main]
@@ -12,14 +15,15 @@ on:
     branches: [main, beta-main]
     paths: ["app/**", "extension-kit/**", ".github/workflows/**", ".github/codeql/**", "*.gradle.kts", "gradle/**"]
   schedule:
-    - cron: "17 3 1 * *" # 1st of every month, 09:17 Asia/Dhaka
+    - cron: "17 3 * * 0" # every Sunday, 09:17 Asia/Dhaka (r51 P1 item 1: was monthly)
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# The event is part of the group so a push to main never cancels the long weekly scans on main.
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -76,3 +80,163 @@ jobs:
         with:
           sarif_file: sarif-results
           category: /language:${{ matrix.language }}
+
+  # r51 P1 item 3. Gradle has no committed lockfiles, so the job writes them from what Gradle really resolves
+  # (.github/osv/lock-all.init.gradle), in two scopes:
+  #   shipping = the release runtime classpaths (inside the published APKs) + server/package-lock.json: the job FAILS
+  #              on any known vulnerability here that osv-scanner.toml does not ignore (with a reason and an expiry);
+  #   all      = every configuration incl. build tools, lint, tests and the Gradle plugin classpath: reported only.
+  # The CycloneDX SBOM of the shipping scope is uploaded with the reports.
+  osv-scanner:
+    name: Dependency vulnerabilities (OSV-Scanner)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Write Gradle lockfiles (resolved versions)
+        run: |
+          locks() { # scope, tasks...
+            local scope=$1; shift
+            # OSV_SCOPE is an environment variable, not -P: project properties do not reach the included
+            # build-logic build, which then locked everything into the shipping scope (run 48992205276).
+            OSV_SCOPE="$scope" ./gradlew --no-daemon --no-configuration-cache -I .github/osv/lock-all.init.gradle \
+              "$@" --write-locks > "$RUNNER_TEMP/write-locks-$scope.log" 2>&1 \
+              || { tail -60 "$RUNNER_TEMP/write-locks-$scope.log"; exit 1; }
+            # osv-out/ is excluded: without it the second scope picked up and deleted the first scope's copies, so
+            # the shipping gate scanned only server/ and passed (false green, run 48992205276).
+            for f in $(git ls-files --others --exclude-standard -- '*gradle.lockfile' ':(exclude)osv-out/**'); do
+              N=$(grep -vc -e '^#' -e '^empty=' "$f" || true)
+              [ "$N" -gt 0 ] && { echo "$scope: $f: $N dependencies"; cp --parents "$f" "osv-out/$scope/"; }
+              rm "$f"
+            done | tee -a osv-out/lockfiles.txt
+          }
+          mkdir -p osv-out/shipping osv-out/all
+          locks shipping :app:dependencies
+          grep -q '^shipping: app/gradle.lockfile' osv-out/lockfiles.txt || { echo "::error::no shipping lockfile"; exit 1; }
+          locks all :app:dependencies :benchmark:dependencies
+          # The gate must really cover the release classpaths: both editions' runtime deps in app/gradle.lockfile.
+          L=osv-out/shipping/app/gradle.lockfile
+          for c in mobileReleaseRuntimeClasspath tvReleaseRuntimeClasspath; do
+            grep -q "$c" "$L" || { echo "::error::$L has no $c entries"; exit 1; }
+          done
+          # The TV-only Jackson exceptions in osv-scanner.toml are safe only while 2.13.x is on the TV classpath alone.
+          if grep -E '^com\.fasterxml\.jackson[^:]*:[^:]+:2\.13\.' "$L" | grep -E '=(.*,)?mobile' ; then
+            echo "::error::Jackson 2.13.x reached the phone release classpath; the TV-only OSV ignores would hide it"; exit 1
+          fi
+          if find osv-out/shipping -name '*.lockfile' ! -path osv-out/shipping/app/gradle.lockfile | grep -q .; then
+            echo "::error::shipping scope has lockfiles other than app/gradle.lockfile:"; find osv-out/shipping -name '*.lockfile'; exit 1
+          fi
+      - name: Install OSV-Scanner (checksum-verified)
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: Scan (fails on shipping dependencies)
+        run: |
+          OSV="$RUNNER_TEMP/osv-scanner"
+          SHIP=(scan source -r --config osv-scanner.toml osv-out/shipping server)
+          ALL=(scan source -r --config osv-scanner.toml osv-out/all)
+          "$OSV" "${SHIP[@]}" --format cyclonedx-1-6 --all-packages --output-file osv-out/sbom-shipping.cdx.json || true
+          "$OSV" "${ALL[@]}" --format json --output-file osv-out/osv-all.json || true
+          "$OSV" "${SHIP[@]}" --format json --output-file osv-out/osv-shipping.json && RC=0 || RC=$?
+          { echo "## OSV-Scanner"; sed 's/^/- /' osv-out/lockfiles.txt; echo
+            echo "### Shipping (release APKs + server): exit $RC (0 clean, 1 vulnerabilities, other = scan error)"
+            "$OSV" "${SHIP[@]}" --format markdown 2>/dev/null || true
+            echo; echo "### All configurations incl. build tools, lint, tests (report only)"
+            "$OSV" "${ALL[@]}" --format markdown 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$RC" -eq 0 ] || { echo "::error::OSV-Scanner exit $RC on shipping dependencies (1 = known vulnerabilities, see the summary)"; exit 1; }
+      - name: Upload reports and SBOM
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osv-scanner
+          path: osv-out/
+          retention-days: 30
+
+  # r51 P1 item 4. The release workflows verify right after publishing; this re-checks every week what GitHub
+  # serves for the latest Stable release (and the latest Beta pre-release, if any) with the same script.
+  verify-release:
+    name: Published release APKs (SHA256SUMS, signing certificate)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STABLE=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+          BETA=$(gh release list -R "$GITHUB_REPOSITORY" --limit 30 --json tagName,isPrerelease -q '[.[] | select(.isPrerelease and (.tagName | startswith("beta-v")))][0].tagName // empty')
+          [ -n "$STABLE" ] || { echo "::error::no Stable release found"; exit 1; }
+          FAIL=0
+          for TAG in $STABLE $BETA; do
+            scripts/verify-release-assets.sh "$TAG" --dir "$RUNNER_TEMP/$TAG" | tee "$RUNNER_TEMP/$TAG.log" || FAIL=1
+            echo "- $(tail -1 "$RUNNER_TEMP/$TAG.log")" >> "$GITHUB_STEP_SUMMARY"
+            rm -rf "${RUNNER_TEMP:?}/$TAG"
+          done
+          exit $FAIL
+
+  # r51 P2 item 7. MobSF (GPL-3.0, self-hosted container, pinned by digest) on the latest Stable release's arm64
+  # phone and TV APKs (same code as the universal APKs, which differ only in native libraries). Report-only:
+  # findings go to the summary and the artifact for triage; the job fails only if a scan cannot run.
+  mobsf:
+    name: APK security analysis (MobSF)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the latest Stable release APKs (checksum-verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+          mkdir -p "$RUNNER_TEMP/apk" && cd "$RUNNER_TEMP/apk"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64-v8a*.apk' -p SHA256SUMS.txt
+          sha256sum -c --ignore-missing SHA256SUMS.txt
+          [ "$(ls *.apk | wc -l)" -eq 2 ] || { echo "::error::expected the phone and TV arm64 APKs"; ls; exit 1; }
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Start MobSF
+        env:
+          MOBSF_IMAGE: opensecurity/mobile-security-framework-mobsf:v4.7.1@sha256:76298df5a4fbd78e24a098e083249b92b90866ed4612941fa34cd3a830188b9c
+        run: |
+          # Throw-away key for this job's local container only (bound to 127.0.0.1); not a repository secret.
+          KEY=$(openssl rand -hex 32); echo "::add-mask::$KEY"; echo "MOBSF_API_KEY=$KEY" >> "$GITHUB_ENV"
+          docker run -d --name mobsf -p 127.0.0.1:8000:8000 -e MOBSF_API_KEY="$KEY" "$MOBSF_IMAGE"
+          for i in $(seq 1 90); do
+            curl -sf -o /dev/null http://127.0.0.1:8000/login/ && { echo "MobSF up after $((i * 5)) s"; exit 0; }
+            sleep 5
+          done
+          docker logs --tail 80 mobsf; exit 1
+      - name: Scan
+        env:
+          MOBSF_URL: http://127.0.0.1:8000
+        run: |
+          echo "## MobSF static analysis of $TAG (report-only)" >> "$GITHUB_STEP_SUMMARY"
+          scripts/mobsf-scan.sh mobsf-out "$RUNNER_TEMP"/apk/*.apk
+      - name: MobSF log on failure
+        if: failure()
+        run: docker logs --tail 200 mobsf || true
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobsf-reports
+          path: mobsf-out/
+          retention-days: 30

@@ -1747,7 +1747,6 @@ private fun VideoPlayerModalContent(
     // Background play (media notification) and picture-in-picture
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentBackgroundPlay by rememberUpdatedState(backgroundPlayEnabled)
-    val currentIsInPip by rememberUpdatedState(isInPipMode)
     // Media session + notification for background play. Android 12+ forbids promoting a
     // service to foreground once the app is already in the background, so the session is
     // connected while the player is visible (as soon as playback starts) and kept until the
@@ -1786,15 +1785,37 @@ private fun VideoPlayerModalContent(
                 // (low memory, force-stop, battery saver) and the 5 s tick would lose the last seconds.
                 val pos = exoPlayer.currentPosition
                 if (pos > 0L && !exoPlayer.currentTimeline.isEmpty) currentOnProgressUpdate(video.id, pos, exoPlayer.duration.takeIf { it > 0L } ?: durationMs)
-                val inPip = activity?.let { Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && it.isInPictureInPictureMode } == true
+                // r52 PIP-CLOSE-1: read PiP from Android and the listener's own flag, not the composed state, which is not
+                // updated while the app is off screen.
+                val inPip = (activity?.let { Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && it.isInPictureInPictureMode } == true) ||
+                    PipController.inPip.value
                 // Background play disabled: pause when the app leaves the screen (unless in PiP).
-                if (!inPip && !currentIsInPip && exoPlayer.isPlaying && !currentBackgroundPlay) {
+                if (!inPip && exoPlayer.isPlaying && !currentBackgroundPlay) {
                     exoPlayer.pause()
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // r52 PIP-CLOSE-1 (owner report): closing the PiP window (its X, or dragging it away) stops the activity while it is
+    // still in PiP, so the ON_STOP check above lets it play, and leaving PiP afterwards never paused it: the video went
+    // on playing in the background with Background play off until Yumeiro was swiped from Recents. Leaving PiP while
+    // the activity is no longer started means the window was closed, not expanded; with Background play off, pause.
+    DisposableEffect(activity, lease) {
+        val compActivity = activity as? ComponentActivity
+        val closedPip = Consumer<PictureInPictureModeChangedInfo> { info ->
+            if (info.isInPictureInPictureMode) return@Consumer
+            val shown = compActivity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+            if (!shown && exoPlayer.isPlaying && !currentBackgroundPlay) {
+                val pos = exoPlayer.currentPosition
+                if (pos > 0L && !exoPlayer.currentTimeline.isEmpty) currentOnProgressUpdate(video.id, pos, exoPlayer.duration.takeIf { it > 0L } ?: durationMs)
+                exoPlayer.pause()
+                android.util.Log.i("YuPip", "PiP closed while off screen: paused (background play off)")
+            }
+        }
+        compActivity?.addOnPictureInPictureModeChangedListener(closedPip)
+        onDispose { compActivity?.removeOnPictureInPictureModeChangedListener(closedPip) }
     }
 
     // PiP: auto-enter on Home (Android 12+ natively, older via onUserLeaveHint) + remote actions

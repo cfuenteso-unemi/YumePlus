@@ -47,7 +47,16 @@ jobs:
           if [ "$TV" = true ]; then PAT='Yumeiro-TV-*.tv.apk'; else PAT='release-Yumeiro-*.apk'; fi
           gh release download "$FROM" -R "$GITHUB_REPOSITORY" -D rel -p "$PAT" -p 'SHA256SUMS.txt'
           (cd rel && sha256sum -c --ignore-missing SHA256SUMS.txt)
-          cp rel/$PAT old.apk
+          # r52 A5: since per-ABI splits the TV glob matches 5 files (universal + 4 ABIs) and `cp` failed.
+          # Take the universal APK; a release without one falls back to the emulator ABI (TV x86, phone x86_64).
+          ABIS='-(arm64-v8a|armeabi-v7a|x86|x86_64)(\.tv)?\.apk$'
+          OLD=$(ls rel/$PAT | grep -Ev -- "$ABIS" | head -1 || true)
+          if [ -z "$OLD" ]; then
+            if [ "$TV" = true ]; then OLD=$(ls rel/*-x86.tv.apk 2>/dev/null | head -1 || true); else OLD=$(ls rel/*-x86_64.apk 2>/dev/null | head -1 || true); fi
+          fi
+          [ -n "$OLD" ] || { echo "::error::no installable APK in release $FROM matching $PAT"; ls rel; exit 1; }
+          echo "UPGRADE old.apk = $OLD"
+          cp "$OLD" old.apk
 
       - name: Restore constant release keystore
         if: ${{ inputs.new_apk_run == '' }}

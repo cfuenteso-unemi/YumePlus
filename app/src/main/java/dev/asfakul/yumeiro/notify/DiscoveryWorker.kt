@@ -37,7 +37,7 @@ object BackgroundWork {
     const val FEED_HOURS = 2L
     const val EPISODE_HOURS = 4L
     /** Bump when periods/constraints change so existing installs pick up the new schedule. */
-    private const val SCHEDULE_VERSION = 3 // 3: FE-5 feed warm-up added
+    private const val SCHEDULE_VERSION = 4 // 3: FE-5 feed warm-up added; 4: Q5 chapter updates
     private const val CATCH_UP = "background_catch_up"
     private const val CATCH_UP_EPISODES = "background_catch_up_episodes"
     private const val CATCH_UP_GAP_MS = 15L * 60 * 1000
@@ -60,6 +60,7 @@ object BackgroundWork {
         if (!NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) {
             wm.cancelUniqueWork(DiscoveryWorker.WORK)
             wm.cancelUniqueWork(NewEpisodesWorker.WORK)
+            wm.cancelUniqueWork(dev.asfakul.yumeiro.library.ChapterUpdates.WORK)
             wm.cancelUniqueWork(dev.asfakul.yumeiro.online.FeedWarm.WORK)
             return
         }
@@ -74,6 +75,9 @@ object BackgroundWork {
             wm.enqueueUniquePeriodicWork(NewEpisodesWorker.WORK, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<NewEpisodesWorker>(hours.toLong(), TimeUnit.HOURS).setConstraints(dev.asfakul.yumeiro.fork.UpdateOptions.restrict(c, k))
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
+            // forkbycarl: manga and novels are checked by the fork's own workers (above), so the original chapter
+            // check (Q5) is off: with both on, every new chapter was notified twice.
+            wm.cancelUniqueWork(dev.asfakul.yumeiro.library.ChapterUpdates.WORK)
             // FE-5: reserve cache. Wi-Fi (unmetered) and battery not low only, every 6 h; kill switch fe5_feed_warm.
             if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE5_FEED_WARM)) {
                 val warm = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build()

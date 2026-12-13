@@ -125,7 +125,7 @@ class ExtensionsDeviceTest {
         waitTag("extensions_screen"); waitTag("extensions_list", 60_000)
     }
 
-    @Test fun e1_e2_marketSearchThenReviewCancelThenInstall() {
+    @Test fun e1_e2_marketSearchThenQuietInstall() {
         waitTag("nav_shortcut_market", 15_000); tap("nav_shortcut_market")
         waitTag("market_screen"); waitTag("market_list", 120_000)
         tap("market_search_toggle"); waitTag("market_search")
@@ -133,18 +133,19 @@ class ExtensionsDeviceTest {
         waitTag("market_install_$IA", 30_000)
         log("market search found $IA")
 
-        // Cancel in the safety review: nothing installed, no error.
-        tap("market_install_$IA"); waitTag("extension_review", 120_000)
-        log("review: ${text("extension_review")}")
-        tap("extension_review_cancel"); waitGone("extension_review")
-        rule.waitForIdle()
-        assertTrue("cancel must not install", installed(IA) == null)
-
-        // Install for real.
-        tap("market_install_$IA"); waitTag("extension_review", 120_000)
-        if (has("extension_review_install")) tap("extension_review_install") else tap("extension_review_install_anyway")
-        waitFor("Internet Archive installed and loaded", 120_000) { ExtensionManager.provider("Internet Archive") != null }
-        log("E2_RESULT PASS installed $IA via review")
+        // r52: since r50 items 2/3/5 (owner: verification automatic, like CloudStream, Mihon and AnymeX) a first install
+        // with nothing dangerous goes ahead with no popup (ExtensionReview.quietGate; the report stays under Security
+        // checks). Internet Archive is clean, so: no review sheet at any point, and it installs and loads. The asking
+        // paths (dangerous first install, new dangerous finding in an update, Cancel) are unit-tested in
+        // r50/ExtensionQuietGateTest.
+        tap("market_install_$IA")
+        var sawReview = false
+        waitFor("Internet Archive installed and loaded", 120_000) {
+            if (has("extension_review")) sawReview = true
+            ExtensionManager.provider("Internet Archive") != null
+        }
+        assertTrue("a clean first install must not ask (r50 quiet gate) · ${text("extension_review")}", !sawReview && !has("extension_review"))
+        log("E2_RESULT PASS installed $IA with no review popup")
     }
 
     @Test fun e4_e6_e7_selectionSearchAndBulkActions() {

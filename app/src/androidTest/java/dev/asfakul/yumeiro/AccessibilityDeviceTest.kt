@@ -134,16 +134,32 @@ class AccessibilityDeviceTest {
         finish("settings", errors)
     }
 
-    /** X8-2: top-bar search with suggestions open. */
+    /**
+     * X8-2: search with suggestions open. r52: on the Yumix tab the search button opens the every-extension search page
+     * (online_search_screen, by design); the bar's own field with recent searches is the Library tab's. Check both.
+     */
     @Test fun searchPassesAccessibilityChecks() {
         dev.asfakul.yumeiro.ui.components.RecentSearches.add(inst.targetContext, "library", "yumeiro nightfall")
         FirstRun.toTabs(rule)
+        val errors = ArrayList<String>()
         FirstRun.tapVisible(rule, "topbar_search_action")
-        waitFor("search field", 15_000) { has("topbar_search_input") }
+        waitFor("online search field", 15_000) { has("online_search_input") }
+        rule.onNodeWithTag("online_search_input", true).performTextInput("yumei")
+        runCatching { rule.waitUntil(10_000) { has("online_search_suggestions") } }
+        Thread.sleep(800)
+        check("search_online")?.let { errors += it }
+        FirstRun.shell("input keyevent 4"); Thread.sleep(600)
+        if (has("online_search_screen")) { FirstRun.shell("input keyevent 4"); Thread.sleep(600) }
+        waitFor("tabs after online search", 15_000) { !has("online_search_screen") }
+        FirstRun.tapVisible(rule, "nav_tab_library")
+        rule.waitForIdle()
+        FirstRun.tapVisible(rule, "topbar_search_action")
+        waitFor("library search field", 15_000) { has("topbar_search_input") }
         rule.onNodeWithTag("topbar_search_input", true).performTextInput("yumei")
         runCatching { rule.waitUntil(10_000) { has("topbar_suggestions") } }
         Thread.sleep(800)
-        finish("search", listOfNotNull(check("search")))
+        check("search_library")?.let { errors += it }
+        finish("search", errors)
     }
 
     /** X8-2: the four tabs and Settings at 130 % font size (Android's large font). */

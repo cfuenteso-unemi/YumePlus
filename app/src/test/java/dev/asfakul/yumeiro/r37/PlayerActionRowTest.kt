@@ -111,7 +111,7 @@ class PlayerActionRowTest {
             assertEquals("$t once, in the row", 1, rule.onAllNodesWithTag(t, true).fetchSemanticsNodes().size)
             val b = rule.onNodeWithTag(t, true).getUnclippedBoundsInRoot()
             assertTrue("$t sits under the seek bar ($b vs $seek)", b.top >= seek.bottom)
-            assertTrue("$t compact: ${b.right - b.left} x ${b.bottom - b.top}", (b.right - b.left) <= 42.5.dp && (b.bottom - b.top) <= 44.5.dp)
+            assertTrue("$t compact: ${b.right - b.left} x ${b.bottom - b.top}", (b.right - b.left) <= 48.5.dp && (b.bottom - b.top) <= 44.5.dp) // r52 A11Y-PLAYER-1: 48 dp touch slot
         }
         for (t in listOf("video_info_btn", "video_rotate_btn", "video_sleep_timer_btn", "video_anime4k_btn", "video_open_in_btn"))
             assertFalse("$t is in More, not on screen", has(t))

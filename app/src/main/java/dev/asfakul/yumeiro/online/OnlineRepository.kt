@@ -175,6 +175,11 @@ data class OnlineLink(
      * Such a link is labelled only by what its own name says, never by the version. Not compared.
      */
     val audioUnknown: Boolean = false,
+    /**
+     * Q1 (r52): a DRM link the player can open with standard Media3 DRM, as CloudStream does: Widevine through the
+     * link's own license server, or ClearKey with the key the source itself supplies. Null = a clear stream. Not compared.
+     */
+    val drm: OnlineDrm? = null,
 ) {
     /** r50 item 11: the version a link's audio is judged by: [version], or "" when the link isn't tied to it. */
     fun audioVersion(version: String): String = if (audioUnknown) "" else version
@@ -205,12 +210,26 @@ data class OnlineSubtitle(
     val auto: Boolean = false,
 )
 
+/**
+ * Q1 (r52): why a source was not offered. The player used to call every one of these "protected"; most are not.
+ * [DRM] is only a DRM scheme Android can't open here (PlayReady, or Widevine / ClearKey without a license server or key).
+ */
+enum class SkipKind { DRM, TORRENT, UNSUPPORTED, FAILED, TIMEOUT }
+
+/** Q1 (r52): standard DRM data from a CloudStream DrmExtractorLink. [clearKeys] are "kid:key" hex pairs. */
+data class OnlineDrm(
+    val scheme: dev.asfakul.yumeiro.stream.DrmScheme,
+    val licenseUrl: String? = null,
+    val clearKeys: String? = null,
+    val keyRequestParameters: Map<String, String> = emptyMap(),
+)
+
 /** Events while resolving links for one title / episode. */
 sealed interface LinkEvent {
     data class Link(val link: OnlineLink) : LinkEvent
     data class Subtitle(val subtitle: OnlineSubtitle) : LinkEvent
     /** [url]: set for torrents, which the player skips but a forced download can fetch through TorrServer. */
-    data class Skipped(val reason: String, val url: String? = null) : LinkEvent
+    data class Skipped(val reason: String, val url: String? = null, val kind: SkipKind = SkipKind.FAILED) : LinkEvent
     data class Done(val ok: Boolean, val error: String? = null) : LinkEvent
 }
 
@@ -639,7 +658,8 @@ object OnlineRepository {
         val key = "${api.name}|$url"
         detailCache[key]?.takeIf { !force && System.currentTimeMillis() - it.at < CACHE_MS }?.let { return@withContext it.value }
         val dk = diskKey(api, "detail", url)
-        if (!force) dev.asfakul.yumeiro.cache.DataCache.read("detail", dk)?.let(dev.asfakul.yumeiro.cache.OnlineCodec::detail)?.let { saved ->
+        // Q6 (r52): a saved copy with no episodes (written by an older build) is not served; the site is asked again.
+        if (!force) dev.asfakul.yumeiro.cache.DataCache.read("detail", dk)?.let(dev.asfakul.yumeiro.cache.OnlineCodec::detail)?.takeUnless(::isHollow)?.let { saved ->
             detailCache[key] = Timed(System.currentTimeMillis(), saved)
             return@withContext saved
         }
@@ -655,10 +675,33 @@ object OnlineRepository {
             throw e
         }
         val detail = map(api, resp)
+        if (isHollow(detail)) {
+            // Q6 (r52): one empty answer (the site was busy, or a version list came back blank) used to be kept for 15
+            // minutes in memory and 6 hours on the phone, so the series looked gone (also as another source) until the
+            // copy expired. It is shown this once and never kept; the next open asks the site again.
+            Log.i(TAG, "${api.name}: details came back with no episodes; not kept")
+            detailCache.remove(key)
+            return@withContext detail
+        }
         detailCache[key] = Timed(System.currentTimeMillis(), detail)
         if (detail.unsupportedReason == null) dev.asfakul.yumeiro.cache.DataCache.write("detail", dk, dev.asfakul.yumeiro.cache.OnlineCodec.detail(detail))
         detail
     }
+
+    /** Q6 (r52): a series / anime answer with nothing to play (no episodes in any version, no movie data). Pure. */
+    internal fun isHollow(d: OnlineDetail): Boolean =
+        d.unsupportedReason == null && d.playData.isNullOrBlank() && d.episodes.values.all { it.isEmpty() } &&
+            (d.kind == OnlineKind.SERIES || d.kind == OnlineKind.ANIME)
+
+    /** Q6 (r52): how old the phone's saved copy of this title page is (null when none). Disk read: call off main. */
+    fun detailAgeMs(api: MainAPI, url: String): Long? = dev.asfakul.yumeiro.cache.DataCache.ageOf("detail", diskKey(api, "detail", url))
+
+    /**
+     * Q6 (r52): a title page opened from a saved copy older than this is refreshed in the background, so new episodes
+     * and new dub versions show without a pull to refresh (they used to wait up to 6 hours). Pure.
+     */
+    internal fun shouldRevalidate(ageMs: Long?): Boolean = ageMs != null && ageMs > REVALIDATE_MS
+    private const val REVALIDATE_MS = 20 * 60 * 1000L
 
     /**
      * r48 item 11: some extensions put the very same episodes (same play data) under both Subbed and Dubbed, so the
@@ -788,11 +831,15 @@ object OnlineRepository {
         return mapLinkFixed(link, url)
     }
 
-    private fun mapLinkFixed(link: ExtractorLink, url: String): LinkEvent = when {
-        // Protected streams aren't played: this app doesn't bypass DRM.
-        link is DrmExtractorLink -> LinkEvent.Skipped(tr(R.string.drm_protected_source_skipped, "DRM-protected source skipped"))
-        link.type == ExtractorLinkType.TORRENT || link.type == ExtractorLinkType.MAGNET -> LinkEvent.Skipped(tr(R.string.torrent_source_skipped, "Torrent source skipped"), link.url)
-        !UrlFix.isHttp(url) -> LinkEvent.Skipped(tr(R.string.unsupported_link, "Unsupported link"))
+    private fun mapLinkFixed(link: ExtractorLink, url: String): LinkEvent {
+        // Q1 (r52): a DRM link plays when Android can open it the standard way (the license server the link names, or
+        // the ClearKey key the source supplies), as in CloudStream. Nothing is circumvented; other DRM stays skipped.
+        val drm = if (link is DrmExtractorLink) DrmLinks.of(link) ?: return LinkEvent.Skipped(
+            tr(R.string.drm_protected_source_skipped, "DRM-protected source skipped") + " (" + DrmLinks.schemeName(link) + ")", kind = SkipKind.DRM,
+        ) else null
+        return when {
+        link.type == ExtractorLinkType.TORRENT || link.type == ExtractorLinkType.MAGNET -> LinkEvent.Skipped(tr(R.string.torrent_source_skipped, "Torrent source skipped"), link.url, SkipKind.TORRENT)
+        !UrlFix.isPlayable(url) -> LinkEvent.Skipped(tr(R.string.unsupported_link, "Unsupported link") + ": " + UrlFix.schemeOf(url), kind = SkipKind.UNSUPPORTED)
         else -> LinkEvent.Link(
             OnlineLink(
                 name = link.name.ifBlank { link.source }, source = link.source, url = url,
@@ -802,8 +849,10 @@ object OnlineRepository {
                 raw = link,
                 audioTracks = runCatching { link.audioTracks }.getOrNull().orEmpty()
                     .map { UrlFix.normalize(it.url, url) to it.headers.orEmpty() }.filter { UrlFix.isHttp(it.first) },
+                drm = drm,
             )
         )
+        }
     }
 
     /**

@@ -1,0 +1,40 @@
+# Kotlin style checks (ktlint, check-only; see main-repo-docs/docs/quality/LINT.md (yumeiro-docs) and scripts/lint/).
+# Only Kotlin files are configured here, so no other file type changes for editors.
+#
+# Yumeiro's house style is dense (several short statements per line, long lines, its own wrapping and import order).
+# The rules below are turned off because they contradict that deliberate style across most of the code base
+# (r51 measurement on 1,873 files: each of them hits hundreds of files). Everything else in the IntelliJ IDEA style
+# stays on: spacing, blank lines, trailing whitespace, final newline, wildcard imports, naming, KDoc, string
+# templates, chain wrapping. CI fails only on findings in lines a change adds or edits (scripts/lint/changed_lines.py),
+# so existing code never blocks a change.
+root = true
+
+[*.{kt,kts}]
+ktlint_code_style = intellij_idea
+# Compose functions are PascalCase by convention.
+ktlint_function_naming_ignore_when_annotated_with = Composable
+# House style: several statements per line, separated by semicolons.
+ktlint_standard_statement-wrapping = disabled
+ktlint_standard_semicolon = disabled
+# House style: own wrapping of arguments, parameters, signatures, expressions and chains.
+ktlint_standard_argument-list-wrapping = disabled
+ktlint_standard_parameter-list-wrapping = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_class-signature = disabled
+ktlint_standard_wrapping = disabled
+ktlint_standard_multiline-if-else = disabled
+ktlint_standard_multiline-loop = disabled
+ktlint_standard_enum-wrapping = disabled
+ktlint_standard_function-literal = disabled
+ktlint_standard_function-expression-body = disabled
+ktlint_standard_annotation = disabled
+# House style: continuation indents and aligned columns.
+ktlint_standard_indent = disabled
+# House style: no trailing commas required, compact declarations and when branches.
+ktlint_standard_trailing-comma-on-call-site = disabled
+ktlint_standard_trailing-comma-on-declaration-site = disabled
+ktlint_standard_blank-line-between-when-conditions = disabled
+ktlint_standard_spacing-between-declarations-with-comments = disabled
+ktlint_standard_spacing-between-declarations-with-annotations = disabled
+# House style: imports grouped by hand (542 files differ from ktlint's order only in grouping).
+ktlint_standard_import-ordering = disabled

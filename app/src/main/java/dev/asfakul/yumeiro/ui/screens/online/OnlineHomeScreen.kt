@@ -232,15 +232,16 @@ fun OnlineHomeScreen(
     androidx.compose.runtime.SideEffect { yumixMixNow = mixProviders.map { it.name } }
     // B18: Yumix opens on the extension picked last time (saved per profile), on its own page with its own title.
     var selected by rememberSaveable {
+        // Q2 (r52): "Yumix opens on" decides whether the last pick is used (Last used) or not (All / Ask at start).
         mutableStateOf(dev.asfakul.yumeiro.online.YumixDefaults.openOn(
-            dev.asfakul.yumeiro.online.YumixDefaults.picked.value, providers.map { it.name }, engine.ready, defaultNames))
+            dev.asfakul.yumeiro.online.YumixStart.startPick(dev.asfakul.yumeiro.online.YumixDefaults.picked.value), providers.map { it.name }, engine.ready, defaultNames))
     }
     // B18: set when the saved extension is gone (disabled or uninstalled); the page shows All but keeps the pick,
     // and goes back to it if the extension returns (Zangetsu-style "re-apply when valid again").
     val openedOn = rememberSaveable { mutableStateOf(selected) }.value
     // r34 (device run 47414643594): opening while the saved extension is missing showed All *and* saved All, so the
     // pick was lost for good. It is now kept aside from the start and comes back when the extension does.
-    var autoCleared by remember { mutableStateOf(dev.asfakul.yumeiro.online.YumixDefaults.keptAside(dev.asfakul.yumeiro.online.YumixDefaults.picked.value, selected)) }
+    var autoCleared by remember { mutableStateOf(dev.asfakul.yumeiro.online.YumixDefaults.keptAside(dev.asfakul.yumeiro.online.YumixStart.startPick(dev.asfakul.yumeiro.online.YumixDefaults.picked.value), selected)) }
     // GROUP G2: the top bar hides its magnifier while one extension is picked (the page has its own search box).
     LaunchedEffect(selected) {
         YumixPick.selected.value = selected
@@ -250,6 +251,12 @@ fun OnlineHomeScreen(
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { YumixPick.selected.value = null } }
     var showFilter by rememberSaveable { mutableStateOf(false) }
+    // Q2 (r52): "Ask at start" opens the source list once per app start, as soon as the extensions are ready.
+    LaunchedEffect(engine.ready, providers.size) {
+        if (dev.asfakul.yumeiro.online.YumixStart.shouldAsk(engine.ready, providers.size)) {
+            android.util.Log.i("YuYumix", "open mode ask: source list shown (${providers.size} sources)"); showFilter = true
+        }
+    }
     // One seed per visit: "More to explore" is shuffled, but stays put while you scroll.
     val shuffleSeed = YumixMemory.seed
     val homes = YumixMemory.homes

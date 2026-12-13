@@ -4,10 +4,20 @@ name: Device check
 # traversal) on a low-RAM emulator (2 GB, 192 MB heap → the app's low-end path) and on a current
 # Android image, while sampling the main thread for regex compilation and stalls. The report,
 # logcat and (optionally) a heap dump are uploaded. PlayerSwitchDeviceTest checks quality switching,
-# picture and sound. Manual only: emulators are expensive.
+# picture and sound. Manual, plus one weekly regression run (r51 P1 item 2, never on PRs): the phone default suite on a
+# current Android (API 36) and a low-RAM phone (API 33, 2 GB, 192 MB heap), the TV suite on Android TV 34, the
+# LeakCanary leak check on all three, and the upgrade from the previous Stable release. Start it by hand with
+# input weekly.
 on:
+  schedule:
+    - cron: "41 4 * * 6" # every Saturday, 10:41 Asia/Dhaka
   workflow_dispatch:
     inputs:
+      weekly:
+        description: "r51: the weekly regression run (API 36 + low-RAM API 33 phones, Android TV 34, leak check, upgrade from the previous release); other inputs are ignored"
+        type: boolean
+        required: false
+        default: false
       test:
         description: "Test class or method filter (empty = stress + player + playback tests)"
         required: false
@@ -86,7 +96,7 @@ on:
 # GitHub's 400-character limit (43902887573 never started). Runs on the same device set queue
 # instead of cancelling each other, so no dispatched batch is dropped.
 concurrency:
-  group: device-check-${{ github.ref }}-${{ inputs.repeat || '1' }}-${{ inputs.tv && format('tv{0}', inputs.tv_api) || (inputs.minsdk && 'minsdk' || 'phone') }}-${{ inputs.bench || 'none' }}-${{ inputs.gpu || 'swiftshader_indirect' }}-${{ inputs.phone || 'both' }}-${{ inputs.shards || '[1]' }}-${{ inputs.upgrade_from || 'noupgrade' }}-${{ inputs.passes && 'passes' || 'single' }}-${{ inputs.once && 'once' || 'both' }}-${{ inputs.lane || 'l0' }}-${{ inputs.gate1_baseline && 'g1base' || 'g1cur' }}
+  group: device-check-${{ github.ref }}-${{ inputs.repeat || '1' }}-${{ inputs.tv && format('tv{0}', inputs.tv_api) || (inputs.minsdk && 'minsdk' || 'phone') }}-${{ inputs.bench || 'none' }}-${{ inputs.gpu || 'swiftshader_indirect' }}-${{ inputs.phone || 'both' }}-${{ inputs.shards || '[1]' }}-${{ inputs.upgrade_from || 'noupgrade' }}-${{ inputs.passes && 'passes' || 'single' }}-${{ inputs.once && 'once' || 'both' }}-${{ inputs.lane || 'l0' }}-${{ inputs.gate1_baseline && 'g1base' || 'g1cur' }}-${{ (github.event_name == 'schedule' || inputs.weekly) && 'weekly' || 'adhoc' }}
   cancel-in-progress: false
 
 permissions:
@@ -95,13 +105,13 @@ permissions:
 
 jobs:
   bench:
-    if: ${{ inputs.bench == 'startup' || inputs.bench == 'jank' || inputs.bench == 'profile' || inputs.bench == 'restore' }}
+    if: ${{ !(github.event_name == 'schedule' || inputs.weekly) && (inputs.bench == 'startup' || inputs.bench == 'jank' || inputs.bench == 'profile' || inputs.bench == 'restore') }}
     uses: ./.github/workflows/macrobenchmark.yml
     with:
       what: ${{ inputs.bench }}
 
   upgrade:
-    if: ${{ inputs.upgrade_from != '' && !(inputs.bench == 'startup' || inputs.bench == 'jank' || inputs.bench == 'profile' || inputs.bench == 'restore') }}
+    if: ${{ !(github.event_name == 'schedule' || inputs.weekly) && inputs.upgrade_from != '' && !(inputs.bench == 'startup' || inputs.bench == 'jank' || inputs.bench == 'profile' || inputs.bench == 'restore') }}
     uses: ./.github/workflows/upgrade-check.yml
     permissions:
       contents: read
@@ -112,16 +122,44 @@ jobs:
       tv: ${{ inputs.tv }}
     secrets: inherit
 
+  # r51 P1 item 2: the weekly run upgrades from the Stable release before the latest one (users move N-1 -> N; the
+  # build here is the latest release's code or newer, so its versionCode is higher).
+  weekly-upgrade-from:
+    if: ${{ github.event_name == 'schedule' || inputs.weekly }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 2 --json tagName -q '.[1].tagName')
+          [ -n "$TAG" ] || { echo "::error::no previous Stable release"; exit 1; }
+          echo "Upgrade from $TAG"; echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  weekly-upgrade:
+    needs: weekly-upgrade-from
+    uses: ./.github/workflows/upgrade-check.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      from: ${{ needs.weekly-upgrade-from.outputs.tag }}
+    secrets: inherit
+
   emulator:
-    if: ${{ inputs.upgrade_from == '' && !(inputs.bench == 'startup' || inputs.bench == 'jank' || inputs.bench == 'profile' || inputs.bench == 'restore') }}
+    if: ${{ github.event_name == 'schedule' || inputs.weekly || (inputs.upgrade_from == '' && !(inputs.bench == 'startup' || inputs.bench == 'jank' || inputs.bench == 'profile' || inputs.bench == 'restore')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards || '[1]') }}
+        shard: ${{ fromJSON((github.event_name != 'schedule' && !inputs.weekly && inputs.shards) || '[1]') }}
         # G12 X9: tv=true swaps the two phones for one Android TV box at the TV app's minSdk.
-        device: ${{ fromJSON(inputs.tv && inputs.tv_api == '34' && '[{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv"}]' || inputs.tv && '[{"name":"tv-api24","api":24,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"2048M","heap":"256M","flavor":"Tv"}]' || inputs.minsdk && '[{"name":"api28","api":28,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api29' && '[{"name":"api29","api":29,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api33-lowram' && '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"}]' || inputs.phone == 'api36' && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]' || '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]') }}
+        # r51: the weekly run (schedule or input weekly) has its own five jobs; "suite" picks the classes in device-check.sh.
+        device: ${{ fromJSON((github.event_name == 'schedule' || inputs.weekly) && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile","suite":"weekly-phone-a"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile","suite":"weekly-phone-b"},{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile","suite":"weekly-phone-a"},{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile","suite":"weekly-phone-b"},{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv","suite":"weekly-tv"}]' || inputs.tv && inputs.tv_api == '34' && '[{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv"}]' || inputs.tv && '[{"name":"tv-api24","api":24,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"2048M","heap":"256M","flavor":"Tv"}]' || inputs.minsdk && '[{"name":"api28","api":28,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api29' && '[{"name":"api29","api":29,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api33-lowram' && '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"}]' || inputs.phone == 'api36' && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]' || '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
@@ -156,7 +194,9 @@ jobs:
           # r39 item 32: the built-in MyAnimeList app id (public client id, sent as X-MAL-CLIENT-ID; never echoed) so the
           # MAL tracking device test searches the real API.
           MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
-          TEST_FILTER: ${{ github.event.inputs.test || (inputs.tv && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest,dev.asfakul.yumeiro.BackNavigationDeviceTest,dev.asfakul.yumeiro.StabilityStressDeviceTest' || '') }}
+          # r51: weekly jobs take their classes from SUITE (scripts/device-check.sh).
+          SUITE: ${{ matrix.device.suite || '' }}
+          TEST_FILTER: ${{ !matrix.device.suite && (github.event.inputs.test || (inputs.tv && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest,dev.asfakul.yumeiro.BackNavigationDeviceTest,dev.asfakul.yumeiro.StabilityStressDeviceTest' || '')) || '' }}
           FLAVOR: ${{ matrix.device.flavor }}
           REPEAT: ${{ github.event.inputs.repeat || '1' }}
           HPROF: ${{ inputs.hprof && 'true' || 'false' }}
@@ -177,7 +217,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: device-check-${{ matrix.device.name }}-${{ matrix.shard }}
+          name: device-check-${{ matrix.device.name }}-${{ matrix.shard }}${{ matrix.device.suite && format('-{0}', matrix.device.suite) || '' }}
           path: |
             stress/
             logcat.txt

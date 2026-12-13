@@ -154,7 +154,9 @@ class OnlineFeaturesTest {
         OnlineHistory.record(context, m, "", null, 100_000, 6_000_000)
         assertEquals(1, OnlineHistory.entries.value.size)
         OnlineHistory.record(context, m, "", null, 5_900_000, 6_000_000)
-        assertTrue(OnlineHistory.entries.value.isEmpty())
+        // Q3 (r52): a finished movie leaves Continue watching (the feeds) but stays on the History page, marked.
+        assertTrue(OnlineHistory.forFeed(OnlineHistory.entries.value, adultOn = true, private = false).isEmpty())
+        assertTrue(OnlineHistory.entries.value.single().finished)
         assertTrue(OnlineHistory.progressOf("Prov", "movie-data")!!.finished)
     }
 }

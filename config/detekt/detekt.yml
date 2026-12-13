@@ -1,0 +1,19 @@
+# detekt (static analysis for Kotlin), built on detekt's default rules (--build-upon-default-config).
+# Existing findings are in config/detekt/baseline.xml (generated r51 from the code at that point); CI fails on any
+# finding that is not in the baseline, so new code is held to the rules while old code never blocks a change.
+# Formatting is ktlint's job (.editorconfig), so detekt's formatting-style rules that clash with the house style are off.
+# To refresh the baseline after a deliberate clean-up: see scripts/lint/detekt.sh --create-baseline.
+
+style:
+  # Line length is a formatting rule; the house style uses long lines (ktlint covers formatting).
+  MaxLineLength:
+    active: false
+  # The code base states timeouts, sizes and HTTP codes inline with a comment (7,780 sites in r51);
+  # requiring a named constant for each would add noise, not safety.
+  MagicNumber:
+    active: false
+
+naming:
+  FunctionNaming:
+    # Compose functions are PascalCase by convention.
+    ignoreAnnotated: ['Composable']

@@ -135,6 +135,10 @@ object OnlineErrors {
                 451 -> tr(R.string.not_available_in_your_country_http, "Not available in your country (HTTP 451)")
                 else -> tr(R.string.server_error, "Server error (%1\$s)", m)
             }
+            // r52 Q11: Jackson's "No content to map due to end-of-input" (DoFlix home rows) means the site's answer was
+            // empty; say that instead of the parser's words.
+            isEmptyAnswer(chain) -> tr(R.string.the_site_sent_an_empty_answer,
+                "The site sent an empty answer. It may be down or blocking your network. Try again later, or try another source")
             root is org.json.JSONException -> tr(R.string.the_server_sent_unreadable_data, "The server sent unreadable data")
             root is NotImplementedError -> tr(R.string.this_extension_doesnt_support_that, "This extension doesn't support that")
             isBadLink(root) || isBadLink(e) -> tr(R.string.the_site_sent_a_broken_link, "The site sent a broken link for this source — try another source")
@@ -149,6 +153,13 @@ object OnlineErrors {
             m.isNotBlank() -> m.take(160)
             else -> fallback
         }
+    }
+
+    /** r52 Q11: a JSON parser that was given nothing to read (an empty HTTP body), whichever library the extension used. */
+    internal fun isEmptyAnswer(chain: List<Throwable>): Boolean = chain.any { t ->
+        val m = t.message.orEmpty()
+        (t.javaClass.name.startsWith("com.fasterxml.jackson") && "No content to map due to end-of-input" in m) ||
+            (t is org.json.JSONException && "End of input at character 0" in m)
     }
 
     /** True for an app class that failed to start (its static setup threw), or a load error whose text is only a class name. */

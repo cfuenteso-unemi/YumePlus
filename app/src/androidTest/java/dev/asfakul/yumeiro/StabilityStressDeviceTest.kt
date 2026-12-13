@@ -282,7 +282,10 @@ class StabilityStressDeviceTest {
             n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.firstOrNull()?.text?.take(24)?.let { if (texts.size < 12) texts += it }
             n.children.forEach { walk(it) }
         }
-        nodes.forEach { walk(it) }
+        // r52 BUG-TV-MLD-1: children/config compute semantics from the live layout tree; walking it on the test
+        // thread while the main thread lays out is a data race (FirstRun.tapVisible reads bounds on the UI thread
+        // for the same reason). TV34 run 49006363889 crashed 1.8 s after this walk ran off main.
+        rule.runOnUiThread { nodes.forEach { walk(it) } }
         "roots=${nodes.size} · tags=${tags.take(30)} · text=$texts"
     }.getOrElse { "(could not read: ${it.javaClass.simpleName})" }
 

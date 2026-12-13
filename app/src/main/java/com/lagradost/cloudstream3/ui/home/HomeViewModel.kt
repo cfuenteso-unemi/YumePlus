@@ -19,7 +19,7 @@ class HomeViewModel : ViewModel() {
          * Yumeiro, across every extension, most recent first.
          */
         suspend fun getResumeWatching(): List<DataStoreHelper.ResumeWatchingResult>? = runCatching {
-            OnlineHistory.entries.value.filter { it.positionMs > 0 }.map { e ->
+            OnlineHistory.entries.value.filter { it.positionMs > 0 && !it.finished }.map { e ->
                 val parentId = e.url.hashCode()
                 DataStoreHelper.ResumeWatchingResult(
                     name = e.name,

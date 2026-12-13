@@ -8,6 +8,12 @@ plugins {
   id("yumeiro.jsoup-doctype-fix")
 }
 
+// r52 B1 (P3): code coverage is a report, not a gate, and stays out of the PR checks. Kover is applied only when
+// -Pyumeiro.coverage=true is passed (coverage.yml, weekly + manual); every other build is unchanged.
+if (providers.gradleProperty("yumeiro.coverage").orNull == "true") {
+  pluginManager.apply("org.jetbrains.kotlinx.kover")
+}
+
 // ---------------------------------------------------------------------------------------------
 // Version — single source of truth lives in /version.properties (bumped by the Release workflow)
 // ---------------------------------------------------------------------------------------------
@@ -471,9 +477,15 @@ dependencies {
   androidTestImplementation(libs.androidx.uiautomator)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.okhttp.mockwebserver)
+  // r51 P2 item 8: LeakAssertions.assertNoLeaks() in LeakDetectionDeviceTest (weekly device check).
+  androidTestImplementation(libs.leakcanary.android.instrumentation)
 
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
+  // r51 P2 item 8: LeakCanary watches destroyed activities, view models and views in debug builds only (never in
+  // preview/release). Under instrumentation it does not dump on its own (JUnit is on the classpath); the device test
+  // asserts instead. Its launcher icon is off (src/debug/res/values/leakcanary.xml).
+  debugImplementation(libs.leakcanary.android)
   // GATE-1-RENDER: composable names in system traces of debug builds (scripts/gate-trace.pbtxt).
   debugImplementation(libs.androidx.compose.runtime.tracing)
   // PERF-A1: composable names in macrobenchmark traces of the preview build (macrobenchmark.yml what=jank-trace,
@@ -508,6 +520,17 @@ configurations.matching { it.name.startsWith("tv") && it.name.endsWith("Classpat
     if (requested.group.startsWith("com.fasterxml.jackson")) {
       useVersion(libs.versions.jacksonTv.get())
       because("Jackson 2.14+ needs Android 8; the TV build runs on Android 7 (databind#4653)")
+    }
+  }
+}
+
+// r52: org.json:json arrives transitively in both editions; 20251224 ships GHSA-ghc9-756g-vrcv (unbounded numeric
+// string DoS in JSONTokener). Force the first fixed release on every classpath (OSV gate, codeql.yml).
+configurations.configureEach {
+  resolutionStrategy.eachDependency {
+    if (requested.group == "org.json" && requested.name == "json") {
+      useVersion(libs.versions.orgJson.get())
+      because("GHSA-ghc9-756g-vrcv fixed in 20260719")
     }
   }
 }

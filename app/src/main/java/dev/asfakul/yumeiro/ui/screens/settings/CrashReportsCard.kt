@@ -152,6 +152,11 @@ private fun DiagLogDialog(onClose: () -> Unit) {
     var cat by remember { mutableStateOf<dev.asfakul.yumeiro.diagnostics.DiagLog.Cat?>(null) }
     val shown = remember(all, cat) { if (cat == null) all else all.filter { it.cat == cat } }
     val text = remember(shown) { dev.asfakul.yumeiro.diagnostics.DiagLog.format(shown.take(400)) }
+    // Q10 (r52): what Save and Share send: a report with the app, device and filter on top, not bare lines.
+    fun report(): String = dev.asfakul.yumeiro.diagnostics.DiagLog.report(diagMeta(context), shown.take(400), cat)
+    // r52 Q10 TV: a fixed 380 dp log pushed Copy / Save .txt / Clear out of the dialog on a 1080p TV (about 540 dp tall),
+    // so they could not be reached. The log takes at most 40 % of the screen height.
+    val logMax = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.4f).coerceIn(120f, 380f).dp
     dev.asfakul.yumeiro.ui.components.TsukiDialog(
         onDismissRequest = onClose,
         title = { Text(tr(R.string.diag_log, "Diagnostics log")) },
@@ -164,7 +169,7 @@ private fun DiagLogDialog(onClose: () -> Unit) {
                     }
                 }
                 SelectionContainer {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()).testTag("diag_text")) {
+                    Column(Modifier.fillMaxWidth().heightIn(max = logMax).verticalScroll(rememberScrollState()).testTag("diag_text")) {
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
                             Text(text.ifBlank { tr(R.string.diag_empty, "Nothing recorded yet.") }, color = TextPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
                         }
@@ -173,9 +178,10 @@ private fun DiagLogDialog(onClose: () -> Unit) {
                 Row(Modifier.padding(top = 6.dp)) {
                     TextButton(onClick = {
                         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Yumeiro diagnostics", text))
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Yumeiro diagnostics", report()))
                         dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.diag_copied, "Diagnostics log copied"))
                     }, modifier = Modifier.testTag("diag_copy")) { Text(tr(R.string.diag_copy, "Copy")) }
+                    DiagSaveButton { report() }
                     TextButton(onClick = {
                         dev.asfakul.yumeiro.diagnostics.DiagLog.clear(context); onClose()
                     }, modifier = Modifier.testTag("diag_clear")) { Text(tr(R.string.diag_clear, "Clear")) }
@@ -186,10 +192,46 @@ private fun DiagLogDialog(onClose: () -> Unit) {
             TextButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, "Yumeiro diagnostics log")
-                    .putExtra(Intent.EXTRA_TEXT, "Yumeiro ${dev.asfakul.yumeiro.BuildConfig.VERSION_NAME} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}\n\n" + text.take(200_000))
+                    .putExtra(Intent.EXTRA_TEXT, report().take(200_000))
                 runCatching { context.startActivity(Intent.createChooser(send, tr(R.string.diag_share, "Share diagnostics log")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }, modifier = Modifier.testTag("diag_share")) { Text(stringResource(R.string.share)) }
         },
         dismissButton = { TextButton(onClick = onClose, modifier = Modifier.testTag("diag_close")) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+/** Q10 (r52): Save .txt — writes [report] to Download/Yumeiro/Diagnostics and says where. No picker, so TV boxes without one work. */
+@Composable
+private fun DiagSaveButton(report: () -> String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    TextButton(enabled = !saving, onClick = {
+        saving = true
+        val body = report()
+        val name = "yumeiro-diagnostics-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(Date()) + ".txt"
+        scope.launch {
+            val where = withContext(Dispatchers.IO) {
+                dev.asfakul.yumeiro.diagnostics.CrashExport.saveText(context, dev.asfakul.yumeiro.diagnostics.CrashExport.DIAG_FOLDER, name, body)
+            }
+            saving = false
+            if (where != null) dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.diag_saved, "Saved to %1\$s", where))
+            else dev.asfakul.yumeiro.ui.components.AppMessages.error(context, tr(R.string.diag_save_failed, "Couldn't save the report. Use Share or Copy instead."))
+        }
+    }, modifier = Modifier.testTag("diag_save")) { Text(tr(R.string.diag_save, "Save .txt")) }
+}
+
+/** Q10 (r52): the header of a diagnostics report. Only the app build and the device model; nothing about the user. */
+internal fun diagMeta(context: android.content.Context): dev.asfakul.yumeiro.diagnostics.DiagLog.ReportMeta {
+    val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+    return dev.asfakul.yumeiro.diagnostics.DiagLog.ReportMeta(
+        app = "Yumeiro ${dev.asfakul.yumeiro.BuildConfig.VERSION_NAME}",
+        build = "${dev.asfakul.yumeiro.BuildConfig.VERSION_CODE} · ${dev.asfakul.yumeiro.BuildConfig.BUILD_TYPE}",
+        device = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+        android = "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
+        abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+        lowRam = am?.isLowRamDevice == true,
+        at = System.currentTimeMillis(),
+        zone = java.util.TimeZone.getDefault().id,
     )
 }

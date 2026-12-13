@@ -523,6 +523,8 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     var onlySaved by rememberSaveable { mutableStateOf(false) }
     var onlyUnread by rememberSaveable { mutableStateOf(false) }
     var categoriesOpen by remember { mutableStateOf(false) }
+    // Q4 (r52): saving asks for the title's categories right away.
+    var askCategories by remember { mutableStateOf(false) }
     var migrateOpen by remember { mutableStateOf(false) }
     var relatedAsked by rememberSaveable(url) { mutableStateOf(false) }
     var related by remember(url) { mutableStateOf<List<MangaItem>?>(null) }
@@ -688,6 +690,10 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(key, picked.toSet()) }
         }
     }
+    if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.title,
+        dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(item.providerId, item.url),
+    ) { askCategories = false }
     if (migrateOpen) entry?.let { e ->
         dev.asfakul.yumeiro.fork.SourceMigrationSheet(e, onDismiss = { migrateOpen = false }, onDone = onBack)
     }
@@ -724,7 +730,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             item("actions") {
                 dev.asfakul.yumeiro.fork.MangaActionRow(
                     saved = entry?.saved == true,
-                    onToggleSaved = { MangaLibrary.toggleSaved(context, item) },
+                    onToggleSaved = { val adding = entry?.saved != true; MangaLibrary.toggleSaved(context, item); askCategories = adding },
                     nextText = dev.asfakul.yumeiro.fork.nextChapterText(chapters),
                     onNext = {
                         val today = dev.asfakul.yumeiro.fork.ChapterCalendar.localDay(System.currentTimeMillis())

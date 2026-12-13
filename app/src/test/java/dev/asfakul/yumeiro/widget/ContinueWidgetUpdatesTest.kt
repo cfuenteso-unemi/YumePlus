@@ -33,6 +33,12 @@ import java.net.Socket
  * G12 "widget data updates" (deferred from OMT-8): the placed widget follows the watch history.
  * The widget is hosted by Robolectric's AppWidgetManager; every update the app sends is applied to
  * the hosted view, which is what a launcher shows.
+ *
+ * r51 (P0 flake): Robolectric applies an update on the thread that sends it, here the widget's IO render
+ * thread, one view at a time, while the test reads the views on the main thread. A read could see the new
+ * title next to the old subtitle (CI 48948066107: empty title, subtitle still "E1 · Demo"). A launcher
+ * applies an update in one go on its own thread, so the app never shows that mix. Every check now waits
+ * for the title and the subtitle together ([awaitShown]); the expected states are as strict as before.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -54,15 +60,27 @@ class ContinueWidgetUpdatesTest {
     private fun title() = view().findViewById<TextView>(R.id.widget_title).text.toString()
     private fun subtitle() = view().findViewById<TextView>(R.id.widget_subtitle).text.toString()
 
-    private fun awaitTitle(want: String, ms: Long = 5_000) {
+    /** What the widget shows, title and subtitle read together. */
+    private data class Shown(val title: String, val subtitle: String)
+    private fun shown() = Shown(title(), subtitle())
+
+    /**
+     * Waits until the widget shows [want] as its title and a subtitle that passes [subtitleOk], both in the
+     * same read, so a half-applied update (new title, old subtitle) is never taken as the final state.
+     */
+    private fun awaitShown(want: String, why: String = "any", ms: Long = 5_000, subtitleOk: (String) -> Boolean = { true }): Shown {
         val end = System.currentTimeMillis() + ms
+        var last = shown()
         while (System.currentTimeMillis() < end) {
             shadowOf(Looper.getMainLooper()).idle()
-            if (title() == want) return
+            last = shown()
+            if (last.title == want && subtitleOk(last.subtitle)) return last
             Thread.sleep(25)
         }
-        assertEquals("widget title", want, title())
+        throw AssertionError("widget never showed title \"$want\" with subtitle $why; last shown: $last")
     }
+    private fun awaitTitle(want: String, ms: Long = 5_000) { awaitShown(want, ms = ms) }
+    private fun awaitHidden() = awaitShown(ctx.getString(R.string.widget_empty_title), "containing \"Hidden\"") { it.contains("Hidden") }
 
     private fun detail(name: String, poster: String? = null) = OnlineDetail(
         "Demo", "https://x/$name", name, OnlineKind.SERIES, "TvSeries", poster, null, emptyMap(), null, 2020,
@@ -72,8 +90,7 @@ class ContinueWidgetUpdatesTest {
 
     @Test fun showsTheLastWatchedTitleAndItsProgress() {
         OnlineHistory.record(ctx, detail("Frieren"), "", ep(1), 300_000, 1_200_000)
-        awaitTitle("Frieren")
-        assertTrue(subtitle(), subtitle().startsWith("E1"))
+        awaitShown("Frieren", "starting with \"E1\"") { it.startsWith("E1") }
         assertEquals(View.VISIBLE, view().findViewById<View>(R.id.widget_progress).visibility)
     }
 
@@ -92,19 +109,42 @@ class ContinueWidgetUpdatesTest {
         OnlineHistory.record(ctx, detail("Frieren"), "", ep(1), 1_150_000, 1_200_000)
         awaitTitle("Frieren")
         OnlineHistory.record(ctx, detail("Frieren"), "", ep(2), 5_000, 1_200_000)
-        val end = System.currentTimeMillis() + 5_000
-        while (System.currentTimeMillis() < end && !subtitle().startsWith("E2")) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(25) }
-        assertTrue("still shows the old episode: ${subtitle()}", subtitle().startsWith("E2"))
+        awaitShown("Frieren", "starting with \"E2\" (still shows the old episode?)") { it.startsWith("E2") }
     }
 
     @Test fun incognitoHidesAndRestores() {
         OnlineHistory.record(ctx, detail("Frieren"), "", ep(1), 300_000, 1_200_000)
         awaitTitle("Frieren")
         Privacy.setIncognito(ctx, true)
-        awaitTitle(ctx.getString(R.string.widget_empty_title))
+        awaitHidden()
+        // Once hidden it stays hidden: no older render may repaint the title over it.
+        val until = System.currentTimeMillis() + 500
+        while (System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("incognito widget repainted", ctx.getString(R.string.widget_empty_title), title())
+            Thread.sleep(25)
+        }
         assertTrue(subtitle(), subtitle().contains("Hidden"))
         Privacy.setIncognito(ctx, false)
-        awaitTitle("Frieren")
+        awaitShown("Frieren", "starting with \"E1\"") { it.startsWith("E1") }
+    }
+
+    /**
+     * r51: the flake above, repeated. 200 incognito on/off cycles; every cycle must reach the complete hidden
+     * state and then the complete title state again. With the old read (title first, subtitle on its own) this
+     * found the half-applied update; see the class note.
+     */
+    @Test fun incognitoOnOffManyTimesAlwaysShowsACompleteState() {
+        OnlineHistory.record(ctx, detail("Frieren"), "", ep(1), 300_000, 1_200_000)
+        awaitShown("Frieren", "starting with \"E1\"") { it.startsWith("E1") }
+        repeat(200) { cycle ->
+            Privacy.setIncognito(ctx, true)
+            val hidden = awaitHidden()
+            assertTrue("cycle $cycle: $hidden", hidden.subtitle.contains("Hidden"))
+            Privacy.setIncognito(ctx, false)
+            val back = awaitShown("Frieren", "starting with \"E1\"") { it.startsWith("E1") }
+            assertTrue("cycle $cycle: $back", back.subtitle.startsWith("E1"))
+        }
     }
 
     @Test fun aSlowPosterNeverPaintsAnOlderStateOverANewerOne() {

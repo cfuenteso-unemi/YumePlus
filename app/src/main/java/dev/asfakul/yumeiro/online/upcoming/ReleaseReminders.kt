@@ -115,6 +115,32 @@ object ReleaseReminders {
         return next ?: r
     }
 
+    /**
+     * Q12 (r52, owner: "reminders for upcoming stream episodes, per provider or all providers"). Any extension that
+     * lists a title's next episode (CloudStream `nextAiring`) gives the title page a bell. Its reminder has the same
+     * key as the calendars' one for that title, so both bells are one reminder and the calendars keep moving it to the
+     * next episode. Null when the source lists no next episode. Pure.
+     */
+    fun fromSource(title: String, anime: Boolean, poster: String?, next: dev.asfakul.yumeiro.online.OnlineNextAiring?, zone: ZoneId): Reminder? {
+        val folded = UpcomingFilter.fold(title)
+        val n = next?.takeIf { it.unixTime > 0 && folded.isNotBlank() } ?: return null
+        val kind = if (anime) Upcoming.Kind.ANIME else Upcoming.Kind.SERIES
+        val at = Instant.ofEpochSecond(n.unixTime).atZone(zone)
+        val label = if (n.season != null) "S${n.season} E${n.episode}" else "E${n.episode}"
+        return Reminder(kind.name + ":" + folded, kind, title, poster, at.toLocalDate(), at.toLocalTime().withSecond(0).withNano(0), label)
+    }
+
+    /**
+     * Pure: [list] with the reminder of [r]'s title moved to [r]'s release when that release was not notified yet and
+     * the kept one has no date, was already notified, or is later. Anything else stays as it is.
+     */
+    fun refreshFrom(list: List<Reminder>, r: Reminder): List<Reminder> = list.map { cur ->
+        if (cur.key != r.key) return@map cur
+        val fresh = r.copy(lastFired = cur.lastFired, auto = cur.auto, poster = r.poster ?: cur.poster)
+        val take = fireKey(fresh) != cur.lastFired && (cur.day == null || fireKey(cur) == cur.lastFired || r.day?.isBefore(cur.day) == true)
+        if (take) fresh else cur
+    }
+
     /** "in 2 d 3 h", "in 3 h 20 min", "in 12 min", "Out now", "Date not announced". */
     fun countdown(r: Reminder, now: Instant, zone: ZoneId): String {
         val at = fireAt(r, zone) ?: return tr(R.string.rr_no_date, "Date not announced")
@@ -199,6 +225,24 @@ object ReleaseReminders {
         save(c, next)
         schedule(c)
         return on
+    }
+
+    /** Q12 (r52): the title page's bell (any extension that lists the next episode). */
+    fun toggle(c: Context, r: Reminder): Boolean {
+        load(c)
+        val next = toggle(_all.value, r)
+        val on = next.any { it.key == r.key }
+        setOff(c, r.key, !on)
+        save(c, next)
+        schedule(c)
+        return on
+    }
+
+    /** Q12 (r52): a title page or the episode check saw the source's next episode: an existing reminder follows it. */
+    fun noteSource(c: Context, r: Reminder) {
+        load(c)
+        val next = refreshFrom(_all.value, r)
+        if (next != _all.value) { save(c, next); schedule(c) }
     }
 
     fun remove(c: Context, key: String) { load(c); setOff(c, key, true); save(c, _all.value.filterNot { it.key == key }); schedule(c) }

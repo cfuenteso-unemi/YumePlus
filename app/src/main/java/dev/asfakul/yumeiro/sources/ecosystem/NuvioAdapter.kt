@@ -14,6 +14,7 @@ import dev.asfakul.yumeiro.FeatureFlags
 import dev.asfakul.yumeiro.online.LinkEvent
 import dev.asfakul.yumeiro.online.OnlineLink
 import dev.asfakul.yumeiro.online.OnlineSubtitle
+import dev.asfakul.yumeiro.online.SkipKind
 import dev.asfakul.yumeiro.online.StreamAddon
 import dev.asfakul.yumeiro.online.StreamRequest
 import dev.asfakul.yumeiro.sources.SourceHub
@@ -139,9 +140,9 @@ object NuvioAdapter : RuntimeAdapter {
             val s = e as? JsonObject ?: continue
             val url = s.str("url")?.trim() ?: continue
             if (s["drm"].let { it != null && it !is JsonNull } || s["drmKey"] != null || s["licenseUrl"] != null) {
-                out += LinkEvent.Skipped("DRM"); continue
+                out += LinkEvent.Skipped("DRM", kind = SkipKind.DRM); continue
             }
-            if (url.startsWith("magnet:", true) || s.str("infoHash") != null) { out += LinkEvent.Skipped("Torrent", url); continue }
+            if (url.startsWith("magnet:", true) || s.str("infoHash") != null) { out += LinkEvent.Skipped("Torrent", url, SkipKind.TORRENT); continue }
             if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) continue
             val headers = (s["headers"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty()
             val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
@@ -229,7 +230,7 @@ object NuvioStreams : StreamAddon {
                     for (ev in NuvioAdapter.eventsOf(p.name, result)) { if (ev is LinkEvent.Link) any.set(true); send(ev) }
                 } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                     // The call budget ran out for this scraper only; the others go on.
-                    send(LinkEvent.Skipped("${p.name}: ${ScriptRuntime.STOPPED}"))
+                    send(LinkEvent.Skipped("${p.name}: ${ScriptRuntime.STOPPED}", kind = SkipKind.TIMEOUT))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {

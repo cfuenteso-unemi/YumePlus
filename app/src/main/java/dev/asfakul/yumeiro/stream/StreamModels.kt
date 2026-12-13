@@ -69,6 +69,8 @@ data class StreamRequest(
     val drmLicenseUrl: String? = null,
     /** ClearKey pairs "kid:key" (hex), one per line or comma separated. */
     val clearKeys: String? = null,
+    /** Q1 (r52): optional key-request parameters a DRM source asks for (CloudStream `keyRequestParameters`). Not persisted. */
+    val drmKeyRequestParameters: Map<String, String> = emptyMap(),
     val logoUrl: String? = null,
     val group: String? = null,
     /**

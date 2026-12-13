@@ -319,7 +319,10 @@ private fun ActionButton(
  * 3 dp margins, so 42 dp from one button to the next; the tray: 8 dp sides, 16 dp corners). The touch slot is 42 x 44.
  */
 object ActionRowSize {
-    val Width = 42.dp
+    // r52 A11Y-PLAYER-1 (AccessibilityDeviceTest, main v2.6.3, api36): at a 42 dp pitch 7 tools-row buttons were
+    // 42 dp wide touch targets (minimum 48 dp, G12 X8). The tile still draws 36 dp; only the touch slot is 48 dp.
+    // The row scrolls sideways when it doesn't fit, as it already did with Episodes/Next.
+    val Width = 48.dp
     val Height = 44.dp
     val Tile = 36.dp
     val Icon = 20.dp

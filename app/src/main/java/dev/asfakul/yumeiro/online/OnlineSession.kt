@@ -47,6 +47,8 @@ object OnlineSession {
     const val PAGE = 10
     /** Hard cap on waiting for any link. */
     private const val FIRST_LINK_TIMEOUT_MS = 80_000L
+    /** Longest the link gathering runs before [State.linksDone] is set (all sources answered, or this bound). */
+    internal const val LINKS_DONE_BOUND_MS = FIRST_LINK_TIMEOUT_MS + 60_000L
 
     enum class Phase { RESOLVING, PLAYING, FAILED }
 
@@ -67,6 +69,8 @@ object OnlineSession {
         val linkIndex: Int = 0,
         val linksDone: Boolean = false,
         val skipped: Int = 0,
+        /** Q1 (r52): [skipped] split by the real reason (the player used to call them all "protected"). */
+        val skips: Map<SkipKind, Int> = emptyMap(),
         val message: String? = null,
         val videoId: String? = null,
         /** Links that already failed in this session (skipped by automatic fallback). */
@@ -121,6 +125,8 @@ object OnlineSession {
     private var failoverJob: kotlinx.coroutines.Job? = null
     private const val FAILOVER_GAP_MS = 900L
     private const val PUBLISH_GAP_MS = 700L
+    /** Q1 (r52): at most this many distinct skip reasons per title reach the diagnostics log. */
+    private const val SKIP_LOG_MAX = 24
     private val _state = MutableStateFlow<State?>(null)
     /** BUG-1 (D4): the session that just closed, for the player's final position save. */
     @Volatile private var ended: State? = null
@@ -489,6 +495,8 @@ object OnlineSession {
             val subs = LinkedHashMap<String, OnlineSubtitle>()
             val matched = LinkedHashSet<String>()
             var skipped = 0
+            val skipKinds = java.util.EnumMap<SkipKind, Int>(SkipKind::class.java)
+            val skipNoted = HashSet<String>()
             // B17: other extensions join at once (PARALLEL), or once the own one is slow, empty or refused (WHEN_NEEDED).
             val mode = OtherSources.mode.value
             val need = CompletableDeferred<Boolean>()
@@ -502,9 +510,13 @@ object OnlineSession {
             // here and handed to the UI in staggered batches, never one recomposition per link.
             var lastPublish = 0L
             var pendingPublish = false
-            fun publish(done: Boolean, error: String? = null) {
+            // r52 (run 49019290636 d_, api33-lowram): the list finished in 301 ms, before the picture started; the start that
+            // followed published again with done=false and the list stayed "not done" for good. Once gathered, it stays done.
+            var gathered = false
+            fun publish(doneNow: Boolean, error: String? = null) {
                 val t = System.currentTimeMillis()
-                if (!done && t - lastPublish < PUBLISH_GAP_MS) { pendingPublish = true; return }
+                if (!doneNow && t - lastPublish < PUBLISH_GAP_MS) { pendingPublish = true; return }
+                val done = doneNow || gathered
                 lastPublish = t; pendingPublish = false
                 val audio = AudioLanguages.preferred.value ?: defaultAudioKey()
                 val v = _state.value?.version.orEmpty()
@@ -524,7 +536,7 @@ object OnlineSession {
                     // Keep the link in use at the same position when the list re-sorts.
                     val keep = cur.link?.url
                     val idx = keep?.let { u -> sorted.indexOfFirst { it.url == u } }?.takeIf { it >= 0 } ?: cur.linkIndex
-                    cur.copy(links = sorted, subtitles = subList, linkIndex = idx, linksDone = done, skipped = skipped, others = matched.toList(),
+                    cur.copy(links = sorted, subtitles = subList, linkIndex = idx, linksDone = done, skipped = skipped, skips = skipKinds.toMap(), others = matched.toList(),
                         focused = focused, held = held, ownDone = ownDone, fallback = (fallback || (cur.fallback && !show)) && !startedOutside,
                         message = if (done && sorted.isEmpty() && held.isEmpty()) error ?: tr(R.string.no_playable_sources_were_found, "No playable sources were found.") else cur.message)
                 }
@@ -574,7 +586,7 @@ object OnlineSession {
             val market = MarketProbe.sweep(context, start.detail, start.version, start.episode, AdultContent.isAdult(start.detail.api, start.detail.type), begun,
                 anyPlayable = { started || links.values.any { !it.audioOnly } },
                 loaded = { p -> p.apis.forEach { a -> probeApis[a.name] = p } })
-            val ok = withTimeoutOrNull(FIRST_LINK_TIMEOUT_MS + 60_000L) {
+            val ok = withTimeoutOrNull(LINKS_DONE_BOUND_MS) {
                 merge(ownFlow, sweep, market).transformWhile { ev ->
                     emit(ev)
                     // Round 2 (heat): once a video plays and enough backups are in, stop asking the
@@ -594,7 +606,13 @@ object OnlineSession {
                             if (started) publish(false) else startIfReady(false)
                         }
                         is LinkEvent.Subtitle -> { subs.putIfAbsent(ev.subtitle.url, ev.subtitle); if (started) publish(false) }
-                        is LinkEvent.Skipped -> skipped++
+                        is LinkEvent.Skipped -> {
+                            skipped++
+                            skipKinds[ev.kind] = (skipKinds[ev.kind] ?: 0) + 1
+                            // Q1 (r52): the reason reaches the diagnostics log once per extension and reason (scrubbed).
+                            val from = via ?: start.api
+                            if (skipNoted.add("$from|${ev.kind}|${ev.reason}") && skipNoted.size <= SKIP_LOG_MAX) SkipReport.log(from, ev)
+                        }
                         is LinkEvent.Done -> if (via == null && !ownDone) {
                             ownDone = true; ownError = ev.error
                             // WHEN_NEEDED: an own extension that gave a picture skips the sweep; one that gave nothing starts it.
@@ -606,7 +624,10 @@ object OnlineSession {
                 true
             }
             ticker.cancel()
+            // r52 (run 49016559367 d_): say when and how the gathering ended; a list that never reached "done" left no trace.
+            Log.i(TAG, "links gathered ok=$ok links=${links.size} subs=${subs.size} skipped=$skipped after ${System.currentTimeMillis() - begun} ms")
             need.complete(false)
+            gathered = true
             // Probes that found nothing are unloaded now; the one offered for install stays until the session ends.
             ExtensionManager.releaseProbes(keep = _state.value?.suggest?.remote?.key)
             if (ok == true && _state.value?.let { it.data == data && !it.linksDone } == true) publish(true, ownError)
@@ -909,7 +930,7 @@ object OnlineSession {
         // B20 S6: another episode starts, so the last one's translation files go (and its translation stops).
         dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate.cancel()
         dev.asfakul.yumeiro.subtitles.translate.SubtitleTemp.keepOnly(context, dev.asfakul.yumeiro.subtitles.translate.SubtitleTemp.keyFor(s.api, s.detail.url, s.episodes[index].data))
-        _state.value = s.copy(index = index, videoId = null, phase = Phase.RESOLVING, links = emptyList(), subtitles = emptyList(), linkIndex = 0, linksDone = false, skipped = 0, message = null, failed = emptySet(), visible = PAGE,
+        _state.value = s.copy(index = index, videoId = null, phase = Phase.RESOLVING, links = emptyList(), subtitles = emptyList(), linkIndex = 0, linksDone = false, skipped = 0, skips = emptyMap(), message = null, failed = emptySet(), visible = PAGE,
             // NBUG-12 NB12-5: each episode gets its own refresh and page step.
             refreshed = false, captured = false, offer = null)
         if (playSaved(context.applicationContext, _state.value ?: return, null)) return

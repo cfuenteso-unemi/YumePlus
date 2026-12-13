@@ -17,6 +17,19 @@ import sys
 import tarfile
 import xml.etree.ElementTree as ET
 
+# r52 A4 (main v2.6.3 run 48986298855): data the new version removes on purpose. Keep this list narrow, each with
+# the code that removes it; anything else that disappears still fails.
+EXPECTED_GONE_PREFS = {
+    # UpdateManager.showRememberedUpdate / checkForUpdates: the remembered "update available" is cleared once the
+    # installed app is that version (the upgrade under test installs it).
+    ("shared_prefs/mt_updater.xml", "last_available"): "remembered update cleared after installing it",
+}
+
+
+def expected_gone_file(name):
+    """SharedPreferences writes <name>.xml.bak during a commit and deletes it after: not stored data."""
+    return name.startswith("shared_prefs/") and name.endswith(".xml.bak")
+
 
 def load(path):
     out = {}
@@ -83,7 +96,10 @@ def main():
     print(f"UPGRADE_COMPARE files before={len(before)} after={len(after)}")
     for name, blob in sorted(before.items()):
         if name not in after:
-            fails.append(f"MISSING file {name} ({len(blob)} B)")
+            if expected_gone_file(name):
+                print(f"UPGRADE_COMPARE expected gone file {name} (SharedPreferences backup)")
+            else:
+                fails.append(f"MISSING file {name} ({len(blob)} B)")
             continue
         nb = after[name]
         if name.startswith("shared_prefs/") and name.endswith(".xml"):
@@ -92,7 +108,9 @@ def main():
                 fails.append(f"UNREADABLE prefs {name}")
                 continue
             for k, v in po.items():
-                if k not in pn:
+                if k not in pn and (name, k) in EXPECTED_GONE_PREFS:
+                    print(f"UPGRADE_COMPARE expected gone pref {name} :: {k} ({EXPECTED_GONE_PREFS[(name, k)]})")
+                elif k not in pn:
                     fails.append(f"MISSING pref {name} :: {k}")
                 elif pn[k] != v:
                     changed.append(f"CHANGED pref {name} :: {k}: {str(v[1])[:60]} -> {str(pn[k][1])[:60]}")
