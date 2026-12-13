@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -78,7 +77,6 @@ internal fun nextEpisodeShort(next: OnlineNextAiring?, now: Long = System.curren
 @Composable
 fun VideoActionRow(d: OnlineDetail, tracking: @Composable () -> Unit) {
     val context = LocalContext.current
-    val uri = LocalUriHandler.current
     val items by OnlineBookmarks.items.collectAsState()
     val b = items.firstOrNull { it.api == d.api && it.url == d.url }?.takeIf { it.listed }
     // 2.6.4: saving a title asks which categories it goes in.
@@ -118,7 +116,7 @@ fun VideoActionRow(d: OnlineDetail, tracking: @Composable () -> Unit) {
             Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) { tracking() }
             Text("Seguimiento", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
         }
-        if (d.url.startsWith("http")) TitleAction("Web", "video_open_browser", { runCatching { uri.openUri(d.url) } }) {
+        if (d.url.startsWith("http")) TitleAction("Web", "video_open_browser", { WebOpen.open(context, d.url) }) {
             Icon(Icons.Default.Public, null, tint = TextPrimary)
         }
     }

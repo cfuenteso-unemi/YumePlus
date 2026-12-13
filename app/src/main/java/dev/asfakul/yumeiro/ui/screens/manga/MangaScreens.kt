@@ -177,7 +177,7 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 
 private enum class Feed { POPULAR, LATEST, SEARCH }
 
-private object MangaDetailMemory {
+internal object MangaDetailMemory {
     data class Page(val details: MangaDetails?, val chapters: List<MangaChapter>?)
     // forkbycarl PERF-1: at most 40 title pages in memory (it grew without limit with a big library).
     private val pages = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Page>(48, 0.75f, true) {
@@ -1835,6 +1835,8 @@ internal object MangaSpot {
 
 /** r44: the title's web page in the browser the person picked; a message when no browser is installed. */
 internal fun openMangaInBrowser(context: android.content.Context, url: String) {
+    // forkbycarl WEB-INAPP: the app's own WebView (Chimahon-like).
+    if (dev.asfakul.yumeiro.fork.WebOpen.inApp(url)) { dev.asfakul.yumeiro.fork.WebOpen.open(context, url); return }
     val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
         .addCategory(android.content.Intent.CATEGORY_BROWSABLE).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(i) }.onFailure {

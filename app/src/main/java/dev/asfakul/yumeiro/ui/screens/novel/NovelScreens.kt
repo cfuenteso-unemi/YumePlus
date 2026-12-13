@@ -630,6 +630,7 @@ private fun PluginRow(p: NovelPlugin, installed: Boolean, busy: Boolean, update:
 }
 
 /** A novel: cover, author, status, summary, save, resume, chapter list (with more pages when the site splits it). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: String?, onBack: () -> Unit, onRead: (NovelItem, NovelChapter) -> Unit) {
     val context = LocalContext.current
@@ -637,11 +638,14 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     var details by remember { mutableStateOf(NovelSources.cachedDetails(pluginId, path)) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    var pulling by remember { mutableStateOf(false) }
+    LaunchedEffect(pulling) { if (pulling) { kotlinx.coroutines.delay(20_000); pulling = false } }
     var morePage by remember { mutableIntStateOf(1) }
     var loadingMore by remember { mutableStateOf(false) }
     var newestFirst by rememberSaveable { mutableStateOf(false) }
     var markFor by remember { mutableStateOf<NovelChapter?>(null) }
     var onlySaved by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(details, error) { pulling = false }
     val library by NovelLibrary.entries.collectAsState()
     val entry = library[NovelLibrary.key(pluginId, path)]
     LaunchedEffect(pluginId, path, attempt) {
@@ -660,6 +664,16 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             val online = NovelSources.details(context, pluginId, path)
             details = withContext(Dispatchers.IO) { NovelOffline.merge(online, NovelOffline.details(context, pluginId, path)) }; morePage = 1
             details?.let { dd -> withContext(Dispatchers.IO) { NovelOffline.keepPage(context, dd) } }
+            // forkbycarl NEWS-NOW: a saved novel refreshed here sends its new chapters to Novedades now (Chimahon-like).
+            NovelLibrary.get(pluginId, path)?.takeIf { it.saved }?.let { saved ->
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val all = online.chapters + if (online.totalPages > 1) NovelSources.chapterPage(context, pluginId, path, online.totalPages) else emptyList()
+                        val fresh = dev.asfakul.yumeiro.fork.UpdateBaseline.novelSeen(context, saved, all.distinctBy { it.path })
+                        if (fresh.isNotEmpty()) dev.asfakul.yumeiro.fork.NewsHistory.addNovelChapters(context, saved, fresh)
+                    }
+                }
+            }
         }
         catch (e: CancellationException) { throw e } catch (e: Exception) {
             // r39 item 31: no connection, or the source broke / was removed: the chapters saved on this phone open.
@@ -774,6 +788,8 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             )
         }
         Box(Modifier.fillMaxSize()) {
+        // forkbycarl CACHE-ALL: pull down to ask the site again (the kept page shows until then).
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; attempt++ }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("novel_chapters"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp)) {
             myBanner?.let { bn -> item("banner") {
                 coil.compose.AsyncImage(model = bn, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -825,7 +841,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                     } },
                     nextText = "Sin datos",
                     onNext = { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Las fuentes de novelas no dan fechas para calcularlo") },
-                    onWeb = webUrl?.let { w -> { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(w)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } } },
+                    onWeb = webUrl?.let { w -> { dev.asfakul.yumeiro.fork.WebOpen.open(context, w) } },
                 ) { dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.novelKey(pluginId, path), item.name, manga = true, novel = true) }
                 d.summary?.takeIf { it.isNotBlank() }?.let { text ->
                     var open by rememberSaveable { mutableStateOf(false) }
@@ -904,6 +920,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                     }
                 }, modifier = Modifier.fillMaxWidth().testTag("novel_more_chapters")) { Text(if (loadingMore) "Loading…" else "Load more chapters (${morePage}/${d.totalPages})", color = SpotifyGreen) }
             }
+        }
         }
         val resume = entry?.chapterPath?.let { p -> d.chapters.firstOrNull { it.path == p } }
         (resume ?: d.chapters.firstOrNull())?.let { start ->
@@ -1142,7 +1159,7 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
     }
     val size = st.size
     val webUrl = remember(current) { NovelSources.webUrl(context, pluginId, current) }
-    fun openWeb() { webUrl?.let { url -> runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } } }
+    fun openWeb() { webUrl?.let { url -> dev.asfakul.yumeiro.fork.WebOpen.open(context, url) } }
 
     Column(Modifier.fillMaxSize().testTag("novel_reader")) {
         val progress = if (paras != null) " · ${NovelReaderPrefs.percent(spot)}%" else ""

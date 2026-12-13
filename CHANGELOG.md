@@ -5,6 +5,23 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.0 (forkbycarl): primera versión estable
+
+### Nuevo
+- Novedades agrupa los capítulos/episodios nuevos de un mismo título en una fila con flecha para desplegarlos (manga, anime y novelas).
+- Caché permanente de fichas: cada obra abierta guarda su ficha (datos, portada, capítulos/episodios de cada versión) en los archivos de la app y se abre al instante sin recargar. Se renueva al deslizar hacia abajo o con el actualizador.
+- Deslizar para actualizar en las fichas de manga y novela. Al actualizar una ficha guardada, los capítulos nuevos pasan a Novedades sin usar el actualizador.
+- El botón Web de manga, anime y novela abre la WebView de la app (con sus cookies), no otro navegador.
+- Fuentes protegidas por Cloudflare: se pide la verificación en la WebView en vez de mostrar "error 403".
+
+### Arreglado
+- El actualizador de manga ya no termina en 1 segundo sin hacer nada; las actualizaciones manuales no se reintentan solas.
+- Novedades muestra capítulos recién publicados y junta los de la última semana del mismo título.
+- Menos lentitud en Explorar con bibliotecas grandes.
+
+### Quitado
+- Botón "Probar notificación" de depuración.
+
 ## v2.6.4: steadier pages, bigger player buttons, less memory held
 
 A stability release. Every change below was checked in the real app on Android emulators (phone API 36, phone API 33

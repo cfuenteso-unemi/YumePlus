@@ -76,4 +76,23 @@ object UpdateBaseline {
             }.getOrElse { Log.w(TAG, "mangaSeen", it); emptyList() }
         }
     }
+
+    /** forkbycarl NEWS-NOW for novels: same as [mangaSeen], keyed by chapter path. Returns the new chapters. Off main. */
+    fun novelSeen(ctx: Context, entry: dev.asfakul.yumeiro.sources.novel.NovelLibrary.Entry, all: List<dev.asfakul.yumeiro.sources.novel.NovelChapter>): List<dev.asfakul.yumeiro.sources.novel.NovelChapter> {
+        if (all.isEmpty()) return emptyList()
+        return synchronized(lock) {
+            runCatching {
+                val f = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, NOVEL).also { it.parentFile?.mkdirs() }
+                val seen = runCatching { JSONObject(f.readText()) }.getOrElse { JSONObject() }
+                val old = seen.optJSONObject(entry.key)
+                val oldPaths = strings(old?.optJSONArray("paths"))
+                val fresh = if (old == null || all.none { it.path in oldPaths }) emptyList()
+                    else all.filter { it.path !in oldPaths && it.path !in entry.readChapters }.distinctBy { it.path }
+                seen.put(entry.key, (old ?: JSONObject().put("at", 0L)).put("paths", JSONArray((oldPaths + all.map { it.path }).toList())))
+                val tmp = java.io.File(f.path + ".tmp"); tmp.writeText(seen.toString())
+                if (!tmp.renameTo(f)) f.writeText(seen.toString())
+                fresh
+            }.getOrElse { Log.w(TAG, "novelSeen", it); emptyList() }
+        }
+    }
 }

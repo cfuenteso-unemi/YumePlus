@@ -65,8 +65,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.asfakul.yumeiro.notify.AppNotifier
-import dev.asfakul.yumeiro.notify.Inbox
 import dev.asfakul.yumeiro.online.ExtensionManager
 import dev.asfakul.yumeiro.online.NewEpisodesWorker
 import dev.asfakul.yumeiro.online.OnlineBookmarks
@@ -217,11 +215,6 @@ fun NewsPage(
                 }
                 Toast.makeText(context, "Buscando novedades…", Toast.LENGTH_SHORT).show()
             }) { Icon(Icons.Default.Refresh, "Actualizar", tint = palette.textPrimary) }
-        }
-        if (dev.asfakul.yumeiro.BuildConfig.DEBUG) {
-            TextButton(onClick = { scope.test(context, tab) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text("Probar notificación (solo debug)")
-            }
         }
         if (tabFailures.isNotEmpty()) {
             TextButton(onClick = { if (onOpenErrors != null) onOpenErrors() else showFailures = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_failures")) {
@@ -502,52 +495,6 @@ private fun day(c: Context, at: Long): String = when {
     DateUtils.isToday(at) -> "Hoy"
     DateUtils.isToday(at + DateUtils.DAY_IN_MILLIS) -> "Ayer"
     else -> DateUtils.formatDateTime(c, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_YEAR)
-}
-
-/**
- * Debug only: posts a notification and adds an entry. With something saved it uses the newest real chapter or
- * episode, so cover, opening and download can be tried; without, a sample entry.
- */
-private fun CoroutineScope.test(c: Context, tab: Int) = launch {
-    val anime = tab == 1
-    val novel = tab == 2
-    val now = System.currentTimeMillis()
-    val added = withContext(Dispatchers.IO) {
-        runCatching {
-            if (novel) {
-                NovelLibrary.ensureLoaded(c)
-                NovelSources.ensureLoaded(c)
-                val n = NovelLibrary.saved().firstOrNull() ?: return@runCatching null
-                val last = NovelUpdateWorker.latestChapters(c, n.pluginId, n.path).lastOrNull() ?: return@runCatching null
-                NewsHistory.addNovelChapters(c, n, listOf(last))
-                return@runCatching NewsHistory.read(c).entries.firstOrNull { it.novel && it.sourceId == n.pluginId && it.chapterUrl == last.path }
-            }
-            ExtensionManager.ensureLoaded(c)
-            if (anime) {
-                OnlineBookmarks.ensureLoaded(c)
-                val b = NewEpisodesWorker.due(OnlineBookmarks.items.value).firstOrNull() ?: return@runCatching null
-                val api = ExtensionManager.provider(b.api) ?: return@runCatching null
-                NewsHistory.addEpisodes(c, b, OnlineRepository.load(api, b.url), 1)
-                NewsHistory.read(c).entries.firstOrNull { it.anime && it.sourceId == b.api && it.url == b.url }
-            } else {
-                MangaLibrary.load(c)
-                val m = MangaLibrary.entries.value.firstOrNull { it.saved } ?: return@runCatching null
-                val provider = SourceHub.manga(m.providerId) ?: return@runCatching null
-                val last = MangaChapterOrder.newestFirst(provider.chapters(m.url)).firstOrNull() ?: return@runCatching null
-                NewsHistory.addChapters(c, m, listOf(last))
-                NewsHistory.read(c).entries.firstOrNull { !it.anime && !it.novel && it.sourceId == m.providerId && it.chapterUrl == last.url }
-            }
-        }.getOrNull()
-    }
-    val entry = added ?: NewsHistory.Entry(
-        "test|$now", anime, "", "", if (anime) "Anime de prueba" else if (novel) "Novela de prueba" else "Manga de prueba", null, null,
-        if (anime) "E1 · Episodio de prueba" else "Capítulo de prueba", now, novel = novel,
-    ).also { NewsHistory.add(c, listOf(it)) }
-    val sent = AppNotifier.post(c, Inbox.Item("fork-test-$now", Inbox.Kind.EPISODE, entry.title, entry.label, now), immediate = true)
-    Toast.makeText(
-        c, if (sent) "Enviada. Si no aparece, revisa el permiso de notificaciones." else "Los avisos de episodios están apagados en Ajustes.",
-        Toast.LENGTH_LONG,
-    ).show()
 }
 
 /** forkbycarl NEWS-GROUP: pure rules for the grouped Novedades list (unit tested). */

@@ -179,7 +179,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
                 streak = 0
                 UpdateFailures.clear(ctx, KIND, entry.key)
-                if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry)
+                val meta = if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry) else null
                 val old = synchronized(seenLock) { seen.optJSONObject(entry.key) }
                     ?: UpdateBaseline.read(ctx, UpdateBaseline.MANGA, entry.key)
                 val oldUrls = strings(old?.optJSONArray("urls"))
@@ -194,10 +194,24 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
                     if (fresh.isNotEmpty()) {
                         NewsHistory.addChapters(ctx, entry, fresh)
-                        // forkbycarl CACHE-LIB: the kept title page gets the new chapters, so the library opens up to date.
-                        runCatching { dev.asfakul.yumeiro.sources.manga.MangaOfflineBook.get(ctx, entry.providerId, entry.url)?.let { b -> dev.asfakul.yumeiro.sources.manga.MangaOfflineBook.save(ctx, b.details, all) } }
                         notify(ctx, entry, fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
+                    }
+                }
+                // forkbycarl CACHE-ALL: the update renews the kept title page (chapters, and the details when it
+                // refreshes them), so the page opens up to date with no reload. A title never opened gets its page on the
+                // first open (no extra request per title here).
+                runCatching {
+                    val book = dev.asfakul.yumeiro.sources.manga.MangaOfflineBook
+                    val kept = book.get(ctx, entry.providerId, entry.url)
+                    val details = when {
+                        meta != null -> book.merge(meta, kept?.details)
+                        else -> kept?.details
+                    }
+                    if (details != null) {
+                        val list = all.distinctBy { it.url }
+                        book.save(ctx, details, list)
+                        dev.asfakul.yumeiro.ui.screens.manga.MangaDetailMemory.put(entry.providerId, entry.url, details, list)
                     }
                 }
                 // Like the Chimahon list: whatever the source published this week and is unread shows up, even when the
@@ -243,9 +257,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     /** A new cover of the title, if the source has one (the title page is asked once per update). */
-    private suspend fun refreshMeta(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry) {
-        val details = withTimeoutOrNull(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return
+    private suspend fun refreshMeta(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry): dev.asfakul.yumeiro.sources.manga.MangaDetails? {
+        val details = withTimeoutOrNull(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return null
         MangaLibrary.refreshMeta(ctx, entry.providerId, entry.url, null, details.cover)
+        return details
     }
 
     private fun strings(a: JSONArray?): Set<String> =

@@ -145,6 +145,11 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); continue }
                 streak = 0
                 UpdateFailures.clear(ctx, KIND, entry.key)
+                // forkbycarl CACHE-ALL: the update renews the kept novel page (latestChapters just loaded it), so it
+                // opens up to date with no reload. Novels whose list is split in pages keep theirs (only the ends load here).
+                NovelSources.cachedDetails(entry.pluginId, entry.path)?.takeIf { it.totalPages <= 1 }?.let { d ->
+                    runCatching { dev.asfakul.yumeiro.sources.novel.NovelOffline.keepPage(ctx, d.copy(chapters = all)) }
+                }
                 // latestChapters just loaded the title page: its cover is in the cache, no new request.
                 if (UpdateOptions.refreshMeta(ctx)) {
                     NovelSources.cachedDetails(entry.pluginId, entry.path)?.cover
