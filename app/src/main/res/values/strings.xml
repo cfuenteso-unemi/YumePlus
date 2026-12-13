@@ -1867,6 +1867,7 @@
     <string name="add_script_repository">Add script repository</string>
     <string name="name_language_or_source">Name, language or source</string>
     <string name="discover">Discover</string>
+    <string name="explore">Explore</string>
     <string name="repositories_found_on_github_ranked_by">%1$s repositories found on GitHub, ranked by stars, updates and size</string>
     <string name="add_ons_from_stremios_official_and">Add-ons from Stremio\'s official and community catalogs, each one checked</string>
     <string name="link_or_short_code">Link or short code</string>

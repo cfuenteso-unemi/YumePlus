@@ -46,7 +46,7 @@ class GroupR31BarTest {
         override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { ticks += hapticFeedbackType }
     }
 
-    private val five = NavPrefs.barItems(NavPrefs.Config())
+    private val defaultItems = NavPrefs.barItems(NavPrefs.Config())
 
     private fun width(tag: String) = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { it.right - it.left }
 
@@ -61,57 +61,57 @@ class GroupR31BarTest {
     }
 
     @Test fun activeLinkIsAWidePillWithItsLabel() {
-        var route by mutableStateOf(five[0].route)
+        var route by mutableStateOf(defaultItems[0].route)
         val h = Haptics()
-        setBar(false, h, five, { route }) { route = it }
+        setBar(false, h, defaultItems, { route }) { route = it }
         rule.waitForIdle()
         rule.onNodeWithTag("nav_label_nav_tab_yumix", useUnmergedTree = true).assertExists()
-        five.drop(1).forEach { rule.onNodeWithTag("nav_label_${it.testTag}", useUnmergedTree = true).assertDoesNotExist() }
+        defaultItems.drop(1).forEach { rule.onNodeWithTag("nav_label_${it.testTag}", useUnmergedTree = true).assertDoesNotExist() }
         // Every link keeps one TalkBack name.
-        five.forEach { rule.onNodeWithContentDescription(it.label).assertExists() }
-        assertTrue("the lit link is wider than an icon-only link", width(five[0].testTag) > width(five[1].testTag) * 1.6f)
-        rule.onNodeWithTag(five[0].testTag).assertIsSelected()
+        defaultItems.forEach { rule.onNodeWithContentDescription(it.label).assertExists() }
+        assertTrue("the lit link is wider than an icon-only link", width(defaultItems[0].testTag) > width(defaultItems[1].testTag) * 1.6f)
+        rule.onNodeWithTag(defaultItems[0].testTag).assertIsSelected()
 
-        rule.onNodeWithTag(five[2].testTag).performClick()
+        rule.onNodeWithTag(defaultItems[2].testTag).performClick()
         rule.waitForIdle()
-        assertEquals(five[2].route, route)
-        rule.onNodeWithTag(five[2].testTag).assertIsSelected()
-        rule.onNodeWithTag(five[0].testTag).assertIsNotSelected()
+        assertEquals(defaultItems[2].route, route)
+        rule.onNodeWithTag(defaultItems[2].testTag).assertIsSelected()
+        rule.onNodeWithTag(defaultItems[0].testTag).assertIsNotSelected()
         rule.onNodeWithTag("nav_label_nav_tab_reading", useUnmergedTree = true).assertExists()
         assertEquals("one haptic tick per change", 1, h.ticks.size)
-        rule.onNodeWithTag(five[2].testTag).performClick()
+        rule.onNodeWithTag(defaultItems[2].testTag).performClick()
         rule.waitForIdle()
         assertEquals("tapping the open link: no tick", 1, h.ticks.size)
     }
 
     @Test fun pillGrowsSmoothlyAndJumpsWithReducedMotion() {
-        var route by mutableStateOf(five[0].route)
-        setBar(false, Haptics(), five, { route }) { route = it }
+        var route by mutableStateOf(defaultItems[0].route)
+        setBar(false, Haptics(), defaultItems, { route }) { route = it }
         rule.waitForIdle()
-        val before = width(five[3].testTag)
+        val before = width(defaultItems[3].testTag)
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithTag(five[3].testTag).performClick()
+        rule.onNodeWithTag(defaultItems[3].testTag).performClick()
         val seen = mutableListOf<Float>()
-        repeat(24) { rule.mainClock.advanceTimeByFrame(); seen += width(five[3].testTag).value }
+        repeat(24) { rule.mainClock.advanceTimeByFrame(); seen += width(defaultItems[3].testTag).value }
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        val after = width(five[3].testTag).value
+        val after = width(defaultItems[3].testTag).value
         assertTrue("grows: $before → $after", after > before.value * 1.6f)
         assertTrue("passes through sizes on the way: $seen", seen.filter { it > before.value + 2f && it < after - 2f }.distinct().size >= 3)
     }
 
     @Test fun reducedMotionJumps() {
-        var route by mutableStateOf(five[0].route)
-        setBar(true, Haptics(), five, { route }) { route = it }
+        var route by mutableStateOf(defaultItems[0].route)
+        setBar(true, Haptics(), defaultItems, { route }) { route = it }
         rule.waitForIdle()
-        val start = width(five[1].testTag).value
+        val start = width(defaultItems[1].testTag).value
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithTag(five[1].testTag).performClick()
+        rule.onNodeWithTag(defaultItems[1].testTag).performClick()
         val seen = mutableListOf<Float>()
-        repeat(24) { rule.mainClock.advanceTimeByFrame(); seen += width(five[1].testTag).value }
+        repeat(24) { rule.mainClock.advanceTimeByFrame(); seen += width(defaultItems[1].testTag).value }
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        val end = width(five[1].testTag).value
+        val end = width(defaultItems[1].testTag).value
         assertTrue("grew: $start → $end", end > start * 1.6f)
         assertTrue("reduced motion: no in-between widths: $seen", seen.none { it > start + 2f && it < end - 2f })
     }
@@ -119,7 +119,7 @@ class GroupR31BarTest {
     @Test fun customLinksScrollSideways() {
         val more = NavPrefs.Config(shortcuts = NavPrefs.Shortcut.offered().take(4))
         val items = NavPrefs.barItems(NavPrefs.sanitize(more))
-        assertEquals(9, items.size)
+        assertEquals(10, items.size)
         var route by mutableStateOf(items.last().route)
         setBar(false, Haptics(), items, { route }) { route = it }
         rule.waitForIdle()

@@ -82,7 +82,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "${WORK}_category", ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<MangaUpdateWorker>().setConstraints(network)
-                    .setInputData(androidx.work.Data.Builder().putBoolean("only", true).build()).build(),
+                    .setInputData(androidx.work.Data.Builder().putBoolean("only", true).putBoolean("manual", true).build()).build(),
             )
         }
 
@@ -90,7 +90,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "${WORK}_now", ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<MangaUpdateWorker>().setConstraints(network).build(),
+                OneTimeWorkRequestBuilder<MangaUpdateWorker>().setConstraints(network)
+                    .setInputData(androidx.work.Data.Builder().putBoolean("manual", true).build()).build(),
             )
         }
     }
@@ -110,6 +111,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val saved = if (only != null) all.filter { it.key in only } else UpdateFilter.manga(ctx, all)
         if (saved.isEmpty()) {
             NewsHistory.checked(ctx, anime = false)
+            if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
             return@withLock Result.success()
         }
         SourceReady.clearLegacy(ctx, KIND)
@@ -120,46 +122,54 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
         val order = UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) }
             .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+        if (order.isEmpty()) {
+            if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
+            if (!isStopped) NewsHistory.checked(ctx, anime = false)
+            return@withLock Result.success()
+        }
 
-        // Starts the source bridges (Mihon, Aniyomi, JS...) and waits for them: up to 2 minutes, less when they are all there.
-        SourceReady.await(ctx) { order.any { SourceHub.manga(it.providerId) == null } }
-
-        val progress = UpdateProgress.start(ctx, order.size)
-        val complete = AtomicBoolean(true)
+        val progress = UpdateProgress.start(
+            ctx, order.size, manual = inputData.getBoolean("manual", false), initialTitle = "Preparando fuentes…",
+        )
         val pending = AtomicBoolean(false)
         val seenLock = Any()
+        var retryPending = false
         try {
+            // Starts the source bridges (Mihon, Aniyomi, JS...) and waits for them: up to 2 minutes, less when they are all there.
+            SourceReady.await(ctx) { order.any { SourceHub.manga(it.providerId) == null } }
             // Like Mihon / Chimahon: up to 5 sources at the same time, the titles of one source one after another.
             val gate = Semaphore(PARALLEL_SOURCES)
             coroutineScope {
                 order.groupBy { it.providerId }.values.map { group ->
-                    async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, complete, pending) } }
+                    async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, pending) } }
                 }.awaitAll()
             }
+            retryPending = pending.get() && !isStopped && runAttemptCount < 2
         } finally {
-            progress.end()
+            progress.end(showSummary = !retryPending && !isStopped)
         }
-        if (!isStopped) NewsHistory.checked(ctx, anime = false)
-        if (pending.get() && !isStopped && runAttemptCount < 2) return@withLock Result.retry()
+        if (retryPending) return@withLock Result.retry()
+        if (!isStopped && !UpdateProgress.cancelRequested) NewsHistory.checked(ctx, anime = false)
         Result.success()
     }
 
     /** The titles of one source. After [GIVE_UP_AFTER] failures in a row the rest of that source is skipped (no more waiting). */
     private suspend fun checkSource(
         ctx: Context, group: List<MangaLibrary.Entry>, seen: JSONObject, seenLock: Any, file: File,
-        progress: UpdateProgress.Run, complete: AtomicBoolean, pending: AtomicBoolean,
+        progress: UpdateProgress.Run, pending: AtomicBoolean,
     ) {
         var streak = 0
         var lastMessage = ""
         for (entry in group) {
-            if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); break }
+            if (isStopped || UpdateProgress.cancelRequested) break
             progress.checking(entry.title)
             try {
                 val provider = SourceHub.manga(entry.providerId)
                 if (provider == null) {
                     val why = SourceReady.why(entry.providerId)
                     // Sources still loading are not the title's fault: no error, and the run is tried again.
-                    if (why.pending) { pending.set(true); complete.set(false) } else fail(ctx, entry, why.source, why.message)
+                    if (why.pending && runAttemptCount < 2) pending.set(true)
+                    else fail(ctx, entry, why.source, if (why.pending) "La fuente no terminó de cargar tras los reintentos" else why.message)
                     continue
                 }
                 if (streak >= GIVE_UP_AFTER) { fail(ctx, entry, provider.name, lastMessage); continue }

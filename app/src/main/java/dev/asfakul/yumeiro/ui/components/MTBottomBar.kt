@@ -83,8 +83,8 @@ val DockJunctionCorner = 6.dp
 
 /**
  * r31 §4 (owner): the Yumeiro navigation bar, a compact floating capsule (AnymeX-style idea, own
- * code). Five fixed links (Yumix, Music, Reading, Library, Settings), then any custom links; with
- * more than five the row scrolls sideways and keeps the lit link in view.
+ * code). Built-in links include Yumix, Music, Reading, Library, Explore and Settings, followed by
+ * custom links; with more than five the row scrolls sideways and keeps the lit link in view.
  *
  * - Active link: a wide pill holding its filled icon and its label; inactive links: icon only
  *   (the label stays the TalkBack name). The pill grows and fades in with one spring; with
@@ -342,7 +342,7 @@ object NavCapsule {
     const val POP_FROM = 0.82f
     val LabelSize = 10.5.sp // r41 item 53 (was 11); r33 item 25: Zangetsu 10-11, a step under Material / AnymeX 12
     val LabelLine = 16.sp
-    val PillPad = 12.dp
+    val PillPad = 14.dp
     val RowPad = 8.dp
     /** Links that fit the bar's width before it scrolls sideways. */
     const val FitCount = 5

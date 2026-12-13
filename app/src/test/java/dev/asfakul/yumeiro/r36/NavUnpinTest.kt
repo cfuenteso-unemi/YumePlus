@@ -42,6 +42,7 @@ class NavUnpinTest {
     private val music = Screen.Music.route
     private val library = Screen.Library.route
     private val reading = p + "reading"
+    private val explore = p + "explore"
     private val settings = p + "settings"
     private fun routes() = NavPrefs.config.value.routes
 
@@ -51,22 +52,22 @@ class NavUnpinTest {
     @Test fun yumixAndSettingsComeOffAndBack() {
         assertTrue(NavPrefs.setTab(ctx, yumix, false))
         assertTrue(NavPrefs.setTab(ctx, settings, false))
-        assertEquals(listOf(music, reading, library), routes())
+        assertEquals(listOf(music, reading, library, explore), routes())
         assertEquals("the pager starts at the first link shown", music, NavPrefs.tabItems(NavPrefs.config.value).first().route)
         assertTrue(NavPrefs.setTab(ctx, yumix, true))
-        assertEquals(listOf(music, reading, library, yumix), routes())
+        assertEquals(listOf(music, reading, library, explore, yumix), routes())
     }
 
     @Test fun anyLinkMovesToAnySlot() {
         assertTrue(NavPrefs.move(ctx, settings, 0))
-        assertEquals(listOf(settings, yumix, music, reading, library), routes())
+        assertEquals(listOf(settings, yumix, music, reading, library, explore), routes())
         assertTrue(NavPrefs.move(ctx, yumix, 4))
-        assertEquals(listOf(settings, music, reading, library, yumix), routes())
-        assertFalse("outside the bar", NavPrefs.move(ctx, yumix, 5))
+        assertEquals(listOf(settings, music, reading, library, yumix, explore), routes())
+        assertFalse("outside the bar", NavPrefs.move(ctx, yumix, 6))
     }
 
     @Test fun theLastLinkStays() {
-        listOf(yumix, music, reading, library).forEach { assertTrue(NavPrefs.setTab(ctx, it, false)) }
+        listOf(yumix, music, reading, library, explore).forEach { assertTrue(NavPrefs.setTab(ctx, it, false)) }
         assertTrue(NavPrefs.isLast(NavPrefs.config.value, settings))
         assertFalse(NavPrefs.setTab(ctx, settings, false))
         assertEquals(listOf(settings), routes())
@@ -76,7 +77,7 @@ class NavUnpinTest {
         // r34 saved the order without Yumix (first) and Settings (last).
         ctx.getSharedPreferences("yu_nav", Context.MODE_PRIVATE).edit().putString("order", "$library,$music,$reading").commit()
         NavPrefs.unloadForTests(); NavPrefs.init(ctx)
-        assertEquals(listOf(yumix, library, music, reading, settings), routes())
+        assertEquals(listOf(yumix, library, music, reading, explore, settings), routes())
     }
 
     @Test fun eachProfileHasItsOwnBar() {
@@ -84,12 +85,12 @@ class NavUnpinTest {
         val kid = Profiles.add(ctx, "Kid", AccentTone.entries.first())
         assertTrue(Profiles.select(ctx, kid.id))
         NavPrefs.unloadForTests(); NavPrefs.init(ctx)
-        assertEquals("a new profile starts from the default bar", listOf(yumix, reading, library, settings), routes())
+        assertEquals("a new profile starts from the default bar", listOf(yumix, reading, library, explore, settings), routes())
         assertTrue(NavPrefs.setTab(ctx, yumix, false))
-        assertEquals(listOf(reading, library, settings), routes())
+        assertEquals(listOf(reading, library, explore, settings), routes())
         assertTrue(Profiles.select(ctx, Profiles.DEFAULT))
         NavPrefs.unloadForTests(); NavPrefs.init(ctx)
-        assertEquals("the default profile's bar is untouched", listOf(yumix, reading, library, settings), routes())
+        assertEquals("the default profile's bar is untouched", listOf(yumix, reading, library, explore, settings), routes())
         assertTrue("yu_nav" in Profiles.SCOPED_PREFS)
     }
 

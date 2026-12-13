@@ -64,7 +64,8 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "${WORK}_now", ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<NovelUpdateWorker>().setConstraints(network).build(),
+                OneTimeWorkRequestBuilder<NovelUpdateWorker>().setConstraints(network)
+                    .setInputData(androidx.work.Data.Builder().putBoolean("manual", true).build()).build(),
             )
         }
 
@@ -87,6 +88,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val saved = UpdateFilter.novels(ctx, NovelLibrary.saved())
             if (saved.isEmpty()) {
                 NewsHistory.checkedNovels(ctx)
+                if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
                 return@withLock Result.success()
             }
             runCatching { NovelSources.ensureLoaded(ctx) }
@@ -100,7 +102,14 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 return (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) }
             }
             val order = UpdateOptions.skipNovels(ctx, saved, ::known).sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
-            val progress = UpdateProgress.start(ctx, order.size)
+            if (order.isEmpty()) {
+                if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
+                NewsHistory.checkedNovels(ctx)
+                return@withLock Result.success()
+            }
+            val progress = UpdateProgress.start(
+                ctx, order.size, manual = inputData.getBoolean("manual", false), initialTitle = "Preparando fuentes…",
+            )
             val complete = AtomicBoolean(true)
             val seenLock = Any()
             try {
@@ -112,9 +121,9 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }.awaitAll()
                 }
             } finally {
-                progress.end()
+                progress.end(showSummary = !isStopped)
             }
-            if (complete.get() && !isStopped) NewsHistory.checkedNovels(ctx)
+            if (complete.get() && !isStopped && !UpdateProgress.cancelRequested) NewsHistory.checkedNovels(ctx)
             Result.success()
         }
     }

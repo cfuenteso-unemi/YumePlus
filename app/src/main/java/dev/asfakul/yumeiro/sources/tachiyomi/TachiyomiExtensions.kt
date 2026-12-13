@@ -462,7 +462,11 @@ object TachiyomiExtensions {
             AniyomiProvider(src, SourceHub.uniqueName(src.name, src.lang, taken).also(taken::add))
         }
         SourceHub.publishVideo("aniyomi", SourceHub.Ecosystem.ANIYOMI, animeApis)
-        SourceHub.publishManga("mihon", manga.map { MihonMangaProvider(it, MemoStore(File(context.filesDir, "tachiyomi/memo/${it.id}.json"))) })
+        val takenMangaNames = HashSet<String>()
+        SourceHub.publishManga("mihon", manga.map { source ->
+            val name = SourceHub.uniqueName(source.name, source.lang, takenMangaNames).also(takenMangaNames::add)
+            MihonMangaProvider(source, MemoStore(File(context.filesDir, "tachiyomi/memo/${source.id}.json")), name)
+        })
         _state.update { State(repos, installed.sortedBy { it.name.lowercase() }, ready = true) }
     }
 

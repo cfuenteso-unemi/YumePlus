@@ -33,9 +33,10 @@ class NavMoreDestinationsTest {
         val tags = NavPrefs.Shortcut.entries.map { it.item.testTag }
         assertEquals("nav tags must be unique", tags.size, tags.toSet().size)
         val offered = NavPrefs.Shortcut.offered().map { it.id }
-        // r31 §4: Reading is now one of the five fixed links, so it is not offered as a custom link.
+        // Reading and Explore are built-in links, so neither is offered as a duplicate custom link.
         for (id in newer - "reading") assertTrue("'$id' is not offered in Settings -> Navigation bar", id in offered)
-        assertTrue("Reading is a fixed link", NavPrefs.FIXED.contains(NavPrefs.SHORTCUT_PREFIX + "reading"))
+        assertTrue("Reading is a built-in link", NavPrefs.FIXED.contains(NavPrefs.SHORTCUT_PREFIX + "reading"))
+        assertTrue("Explore is a built-in link", NavPrefs.FIXED.contains(NavPrefs.SHORTCUT_PREFIX + "explore"))
     }
 
     @Test fun ol10_flagOffHidesOnlyTheNewerOnes() {

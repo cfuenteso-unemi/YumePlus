@@ -13,6 +13,21 @@ class ExploreSourceFilterTest {
     }
 
     @Test
+    fun usesExtensionSourceNameInsteadOfInternalProviderId() {
+        assertEquals("MangaDex", ExploreSourceFilter.displayName("  MangaDex  ", "mihon:691541826598362561"))
+        assertEquals("mihon:691541826598362561", ExploreSourceFilter.displayName(" ", "mihon:691541826598362561"))
+    }
+
+    @Test
+    fun catalogSearchMatchesNamesLanguagesAndEcosystems() {
+        assertTrue(ExploreSourceFilter.matches("mangadex", "MangaDex", "es", "Mihon / Aniyomi"))
+        assertTrue(ExploreSourceFilter.matches("es", "MangaDex", "es", "Mihon / Aniyomi"))
+        assertTrue(ExploreSourceFilter.matches("aniyomi", "MangaDex", "es", "Mihon / Aniyomi"))
+        assertFalse(ExploreSourceFilter.matches("id-123", "MangaDex", "es", "Mihon / Aniyomi"))
+        assertTrue(ExploreSourceFilter.matches("", "MangaDex", "es", "Mihon / Aniyomi"))
+    }
+
+    @Test
     fun selectedFiltersIncludeOnlyMatchingSourceFamilies() {
         val selected = setOf("Mihon / Aniyomi", "CloudStream")
 

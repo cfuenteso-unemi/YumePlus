@@ -1860,6 +1860,7 @@
     <string name="add_script_repository">Añadir repositorio de scripts</string>
     <string name="name_language_or_source">Nombre, idioma o fuente</string>
     <string name="discover">Descubrir</string>
+    <string name="explore">Explorar</string>
     <string name="repositories_found_on_github_ranked_by">%1$s repositorios encontrados en GitHub, ordenados por estrellas, actualizaciones y tamaño</string>
     <string name="add_ons_from_stremios_official_and">Complementos de los catálogos oficiales y de la comunidad de Stremio, todos verificados</string>
     <string name="link_or_short_code">Enlace o código corto</string>

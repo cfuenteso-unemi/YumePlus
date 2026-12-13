@@ -37,9 +37,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Calls for the same manga are serialised (1.6 sources refuse concurrent ones), and the sources'
  * hidden memo data is kept in [memos] and handed back.
  */
-class MihonMangaProvider(private val source: CatalogueSource, private val memos: MemoStore = MemoStore(null)) : MangaProvider {
+class MihonMangaProvider(
+    private val source: CatalogueSource,
+    private val memos: MemoStore = MemoStore(null),
+    displayName: String = source.name,
+) : MangaProvider {
     override val id = "mihon:" + source.id
-    override val name = source.name
+    override val name = displayName
     override val lang = source.lang
     override val ecosystem = "Mihon"
     override val nsfw = false

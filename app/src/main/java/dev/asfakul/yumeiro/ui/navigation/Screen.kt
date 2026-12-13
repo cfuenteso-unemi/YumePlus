@@ -155,8 +155,8 @@ data class BottomNavItem(
 )
 
 /**
- * r31 §4: the pager tabs, in bar order. With Reading and Settings (fixed links, see
- * [NavPrefs.FIXED]) they make the fixed five. The first is the Yumix slot: it holds the Yumix
+ * r31 §4: the pager tabs, in bar order. Reading, Explore and Settings (built-in links, see
+ * [NavPrefs.FIXED]) sit beside them. The first is the Yumix slot: it holds the Yumix
  * feed and, when opened from Space, YouTube, Gallery or Live TV in the same place.
  */
 val bottomNavItems = listOf(

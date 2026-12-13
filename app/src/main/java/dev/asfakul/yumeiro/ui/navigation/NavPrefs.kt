@@ -17,10 +17,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Settings → Navigation bar.
  *
- * r31 §4 (owner): five fixed links, always on the bar in this order: Yumix, Music, Reading,
- * Library, Settings. Yumix, Music and Library are the pager tabs; Reading and Settings are pages
- * opened like pinned links. The person can add custom links after them (the bar scrolls
- * sideways when they do not fit) and reorder those; the fixed five never move or hide.
+ * r31 §4 (owner): the built-in links include Yumix, Music, Reading, Library, Explore and Settings.
+ * Yumix, Music and Library are pager tabs; the other links open their own pages. The person can
+ * add custom links and reorder or hide any built-in link.
  *
  * r34 item 16 (owner): Yumix (first) and Settings (last) stay fixed. Music, Reading and Library are editable: they
  * move anywhere between the two (among the custom links too) and can be taken off the bar and put back.
@@ -31,11 +30,12 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object NavPrefs {
     const val SHORTCUT_PREFIX = "shortcut:"
-    /** r31 §4: up to six custom links after the fixed five (the bar scrolls sideways). */
+    private const val EXPLORE_ROUTE = SHORTCUT_PREFIX + "explore"
+    /** Up to six custom links after the built-in destinations (the bar scrolls sideways). */
     const val MAX_SHORTCUTS = 6
-    /** The fixed five, in bar order. */
+    /** Built-in destinations, in their initial bar order. */
     val FIXED: List<String> = listOf(
-        Screen.Videos.route, Screen.Music.route, SHORTCUT_PREFIX + "reading", Screen.Library.route, SHORTCUT_PREFIX + "settings",
+        Screen.Videos.route, Screen.Music.route, SHORTCUT_PREFIX + "reading", Screen.Library.route, EXPLORE_ROUTE, SHORTCUT_PREFIX + "settings",
     )
     /** r36 B10: no link is locked (kept for callers; always empty). */
     val LOCKED: List<String> = emptyList()
@@ -44,7 +44,7 @@ object NavPrefs {
     /** r36 B10: the bar never goes empty. */
     const val MIN_BAR = 1
     private val SETTINGS = SHORTCUT_PREFIX + "settings"
-    const val MIN_ITEMS = 5
+    const val MIN_ITEMS = 6
     const val MAX_ITEMS = MIN_ITEMS + MAX_SHORTCUTS
 
     /** A shortcut the user can pin to the bar; tapping it opens that page. */
@@ -57,7 +57,7 @@ object NavPrefs {
         SOURCES("sources", tr(R.string.as_sources, "Sources"), tr(R.string.repositories_health_and_sites, "Repositories, health and sites"), nav("sources", tr(R.string.as_sources, "Sources"), dev.asfakul.yumeiro.ui.icons.HugeIcons.HierarchyDuo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Hierarchy)),
         YOUTUBE("youtube", tr(R.string.youtube, "YouTube"), tr(R.string.videos_from_youtube, "Videos from YouTube"), nav("youtube", tr(R.string.youtube, "YouTube"), dev.asfakul.yumeiro.ui.icons.HugeIcons.YoutubeDuo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Youtube)),
         SEARCH("search", tr(R.string.search, "Search"), tr(R.string.search_every_extension_at_once, "Search every extension at once"), nav("search", tr(R.string.search, "Search"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Search01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Search01)),
-        EXPLORE("explore", tr(R.string.discover, "Explore"), "Search manga, video and novel sources", nav("explore", tr(R.string.discover, "Explore"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Search01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Search01)),
+        EXPLORE("explore", tr(R.string.explore, "Explore"), "Search manga, anime and novel sources", nav("explore", tr(R.string.explore, "Explore"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Search01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Search01)),
         WEBSITES("websites", tr(R.string.websites, "Websites"), tr(R.string.play_videos_from_sites_you_saved, "Play videos from sites you saved"), nav("websites", tr(R.string.sites, "Sites"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Globe02Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Globe02)),
         TELEGRAM("telegram", tr(R.string.telegram, "Telegram"), tr(R.string.videos_from_public_telegram_channels, "Videos from public Telegram channels"), nav("telegram", tr(R.string.telegram, "Telegram"), dev.asfakul.yumeiro.ui.icons.HugeIcons.TelegramDuo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Telegram)),
         // R28 item 23: public subreddit feeds (clips play with their sound).
@@ -106,7 +106,7 @@ object NavPrefs {
     data class Config(
         /** The pager tabs on the bar, in bar order (Yumix first). */
         val tabs: List<String> = DEFAULT_TABS,
-        /** Custom links the person added (never one of the fixed five). */
+        /** Custom links the person added (never one of the built-in destinations). */
         val shortcuts: List<Shortcut> = emptyList(),
         /** r34 item 16: order of everything between Yumix and Settings (editable built-ins and custom links). */
         val order: List<String> = emptyList(),
@@ -132,8 +132,8 @@ object NavPrefs {
     }
 
     private val DEFAULT_TABS = bottomNavItems.map { it.route }
-    /** Shortcuts that duplicate a fixed link or the Yumix slot itself: never a custom link. */
-    private val NOT_CUSTOM = setOf("reading", "settings", "yumix")
+    /** Shortcuts that are already built-in destinations or duplicate the Yumix slot. */
+    private val NOT_CUSTOM = setOf("explore", "reading", "settings", "yumix")
     private const val PREFS = "yu_nav"
     /** r36 N2: the open profile's bar (the default profile keeps "yu_nav"; a new profile starts from it). */
     private fun prefs(context: Context): android.content.SharedPreferences {
@@ -144,6 +144,13 @@ object NavPrefs {
     }
     private fun ownPrefs(context: Context) = context.getSharedPreferences(
         runCatching { dev.asfakul.yumeiro.profiles.Profiles.prefsName(context, PREFS) }.getOrDefault(PREFS), Context.MODE_PRIVATE)
+
+    private fun includeExplore(order: List<String>): List<String> {
+        if (order.isEmpty() || EXPLORE_ROUTE in order) return order
+        val settingsIndex = order.indexOf(SETTINGS)
+        return if (settingsIndex >= 0) order.toMutableList().apply { add(settingsIndex, EXPLORE_ROUTE) } else order + EXPLORE_ROUTE
+    }
+
     private val _config = MutableStateFlow(Config())
     val config: StateFlow<Config> = _config.asStateFlow()
     @Volatile private var loaded = false
@@ -151,10 +158,11 @@ object NavPrefs {
     fun init(context: Context) {
         if (loaded) return
         val p = prefs(context)
+        val savedOrder = p.getString("order", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
         _config.value = sanitize(
             Config(
                 shortcuts = p.getString("shortcuts", null)?.split(',')?.mapNotNull { Shortcut.of(it) }.orEmpty(),
-                order = p.getString("order", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty(),
+                order = includeExplore(savedOrder),
                 hidden = p.getString("hidden", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty().toSet(),
             ),
         )
@@ -164,7 +172,7 @@ object NavPrefs {
     /** Tests: forget the loaded bar so the next [init] reads the open profile's. */
     fun unloadForTests() { loaded = false; _config.value = Config() }
 
-    /** True for a link the person can add, move and remove (not one of the fixed five). */
+    /** True for a custom link the person can add to the built-in destinations. */
     fun isCustom(s: Shortcut): Boolean = s.id !in NOT_CUSTOM
 
     /** All three tabs, no fixed duplicates, no repeats, at most [MAX_SHORTCUTS] custom links. */
@@ -211,7 +219,7 @@ object NavPrefs {
     /** True when [route] is the only link left, so it cannot come off. */
     fun isLast(c: Config, route: String): Boolean = c.routes.size <= MIN_BAR && route in c.routes
 
-    /** r34 item 16: Music, Reading or Library items that are off the bar now. */
+    /** Built-in destinations currently taken off the bar. */
     fun barHidden(c: Config): List<BottomNavItem> = EDITABLE.filter { it in c.hidden }.mapNotNull { r ->
         bottomNavItems.firstOrNull { it.route == r } ?: Shortcut.of(r.removePrefix(SHORTCUT_PREFIX))?.item
     }
@@ -249,7 +257,7 @@ object NavPrefs {
     /** The pager tabs on the bar, in bar order (Yumix first). Hidden ones follow as pages (see MTPlayerApp). */
     fun tabItems(c: Config): List<BottomNavItem> = c.tabs.mapNotNull { r -> bottomNavItems.firstOrNull { it.route == r } }
 
-    /** Everything on the bar: the fixed five, then the custom links. */
+    /** Every built-in destination and user-pinned shortcut, in bar order. */
     fun barItems(c: Config): List<BottomNavItem> = c.routes.mapNotNull { r ->
         bottomNavItems.firstOrNull { it.route == r } ?: Shortcut.of(r.removePrefix(SHORTCUT_PREFIX))?.item
     }

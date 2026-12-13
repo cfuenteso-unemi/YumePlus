@@ -53,6 +53,7 @@ object UpdateFailures {
     fun add(c: Context, kind: String, id: String, title: String, source: String, message: String) {
         val rest = read(c).filterNot { it.kind == kind && it.id == id }
         write(c, (listOf(Failure(kind, id, title, source, message, System.currentTimeMillis())) + rest).take(MAX))
+        UpdateProgress.recordFailure(kind, id)
     }
 
     /** The title was checked well: it leaves the list. */

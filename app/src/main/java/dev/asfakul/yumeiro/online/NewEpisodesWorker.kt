@@ -67,7 +67,8 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             val k = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
             androidx.work.WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "new_episodes_now", androidx.work.ExistingWorkPolicy.KEEP,
-                androidx.work.OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).build(),
+                androidx.work.OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k)
+                    .setInputData(androidx.work.Data.Builder().putBoolean("manual", true).build()).build(),
             )
         }
 
@@ -86,17 +87,22 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         val watch = dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, due(OnlineBookmarks.items.value)))
         if (watch.isEmpty()) {
             dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
+            if (inputData.getBoolean("manual", false)) dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, 0, manual = true).end()
             return@withContext Result.success()
         }
         dev.asfakul.yumeiro.fork.SourceReady.clearLegacy(ctx, "anime")
-        // forkbycarl: starts the Aniyomi / Mihon bridges and waits for them (before, only CloudStream plugins loaded here).
-        dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.any { ExtensionManager.provider(it.api) == null } }
         val pending = java.util.concurrent.atomic.AtomicBoolean(false)
         val gate = kotlinx.coroutines.sync.Semaphore(5)
         // forkbycarl: a source that failed 3 times in a row is skipped for the rest of this run.
         val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
-        val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, watch.size)
-        val found = try { kotlinx.coroutines.coroutineScope {
+        val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(
+            ctx, watch.size, manual = inputData.getBoolean("manual", false), initialTitle = "Preparando fuentes…",
+        )
+        var retryPending = false
+        val found = try {
+            // forkbycarl: starts the Aniyomi / Mihon bridges and waits for them (before, only CloudStream plugins loaded here).
+            dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.any { ExtensionManager.provider(it.api) == null } }
+            val results = kotlinx.coroutines.coroutineScope {
             watch.map { b ->
                 async {
                     gate.withPermit {
@@ -105,9 +111,12 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                         try {
                             val api = ExtensionManager.provider(b.api)
                             if (api == null) {
-                                // Sources still loading: not an error of the title, the run is tried again.
-                                if (!dev.asfakul.yumeiro.fork.SourceReady.settled()) pending.set(true)
-                                else dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no está instalada o no se pudo cargar")
+                                val stillLoading = !dev.asfakul.yumeiro.fork.SourceReady.settled()
+                                if (stillLoading && runAttemptCount < 2) pending.set(true)
+                                else dev.asfakul.yumeiro.fork.UpdateFailures.add(
+                                    ctx, "anime", b.key, b.name, b.api,
+                                    if (stillLoading) "La fuente no terminó de cargar tras los reintentos" else "La fuente no está instalada o no se pudo cargar",
+                                )
                                 return@withPermit null
                             }
                             val streak = streaks.getOrPut(b.api) { java.util.concurrent.atomic.AtomicInteger() }
@@ -140,12 +149,17 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }
                 }
             }.awaitAll().filterNotNull()
-        } } finally { progress.end() }
+            }
+            retryPending = pending.get() && runAttemptCount < 2 && !isStopped
+            results
+        } finally { progress.end(showSummary = !retryPending && !isStopped) }
         val toNotify = found.filter { it.first.notify }
         if (toNotify.isNotEmpty()) notify(ctx, toNotify)
-        if (pending.get() && runAttemptCount < 2) return@withContext Result.retry()
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
-        dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
+        if (retryPending) return@withContext Result.retry()
+        if (!isStopped && !dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
+            dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
+        }
         Result.success()
     }
 

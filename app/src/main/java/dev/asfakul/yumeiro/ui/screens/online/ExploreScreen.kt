@@ -88,9 +88,18 @@ import kotlinx.coroutines.sync.withPermit
 
 private enum class ExploreKind(val label: String, val tag: String) {
     MANGA("Manga", "explore_manga"),
-    VIDEO("Vídeo", "explore_video"),
+    VIDEO("Anime / vídeo", "explore_video"),
     NOVELS("Novelas", "explore_novels"),
 }
+
+private enum class ExploreSection { SEARCH, SOURCES }
+
+private data class ExploreSourceDescriptor(
+    val key: String,
+    val name: String,
+    val language: String,
+    val ecosystem: String,
+)
 
 private sealed interface ExploreResult<out T> {
     data object Loading : ExploreResult<Nothing>
@@ -98,14 +107,28 @@ private sealed interface ExploreResult<out T> {
     data class Failed(val message: String) : ExploreResult<Nothing>
 }
 
+private data class ExploreSourceResult<T>(
+    val key: String,
+    val name: String,
+    val state: ExploreResult<T>,
+)
+
 internal object ExploreSourceFilter {
     fun label(ecosystem: String): String = when (ecosystem.trim().lowercase()) {
         "mihon", "aniyomi" -> "Mihon / Aniyomi"
         else -> ecosystem.trim().ifEmpty { "Other" }
     }
 
+    fun displayName(name: String, id: String): String = name.trim().ifEmpty { id }
+
     fun includes(selected: Set<String>, ecosystem: String): Boolean =
         selected.isEmpty() || label(ecosystem) in selected
+
+    fun matches(query: String, name: String, language: String, ecosystem: String): Boolean {
+        val q = query.trim()
+        return q.isEmpty() || name.contains(q, ignoreCase = true) ||
+            language.contains(q, ignoreCase = true) || ecosystem.contains(q, ignoreCase = true)
+    }
 }
 
 /** Global search across the installed manga, video and novel sources. */
@@ -125,9 +148,14 @@ fun ExploreScreen(
     val sourceHub by SourceHub.state.collectAsState()
     val adult by OnlineSettings.adult.collectAsState()
     val novels by NovelSources.state.collectAsState()
+    var section by rememberSaveable { mutableStateOf(ExploreSection.SEARCH) }
     var kind by rememberSaveable { mutableStateOf(ExploreKind.MANGA) }
     var query by rememberSaveable { mutableStateOf("") }
+    var sourceQuery by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
+    var selectedSourceId by rememberSaveable { mutableStateOf("") }
+    var selectedSourceKind by rememberSaveable { mutableStateOf("") }
+    var selectedSourceName by rememberSaveable { mutableStateOf("") }
     var mangaFilters by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var videoFilters by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var novelFilters by rememberSaveable { mutableStateOf(emptySet<String>()) }
@@ -176,11 +204,39 @@ fun ExploreScreen(
         ExploreKind.NOVELS -> novelLabels
     }
     val filterOptions = sourceLabels.values.groupingBy { it }.eachCount().toList().sortedBy { it.first }
-    val filteredVideoProviders = videoProviders.filter { ExploreSourceFilter.includes(videoFilters, videoLabels[it.name].orEmpty()) }
-    val filteredMangaProviders = mangaProviders.filter { ExploreSourceFilter.includes(mangaFilters, mangaLabels[it.id].orEmpty()) }
-    val filteredNovelPlugins = novelPlugins.filter { ExploreSourceFilter.includes(novelFilters, novelLabels[it.id].orEmpty()) }
+    val selectedSourceActive = selectedSourceId.isNotBlank() && selectedSourceKind == kind.name
+    val filteredVideoProviders = videoProviders.filter {
+        ExploreSourceFilter.includes(videoFilters, videoLabels[it.name].orEmpty()) &&
+            (!selectedSourceActive || kind != ExploreKind.VIDEO || it.name == selectedSourceId)
+    }
+    val filteredMangaProviders = mangaProviders.filter {
+        ExploreSourceFilter.includes(mangaFilters, mangaLabels[it.id].orEmpty()) &&
+            (!selectedSourceActive || kind != ExploreKind.MANGA || it.id == selectedSourceId)
+    }
+    val filteredNovelPlugins = novelPlugins.filter {
+        ExploreSourceFilter.includes(novelFilters, novelLabels[it.id].orEmpty()) &&
+            (!selectedSourceActive || kind != ExploreKind.NOVELS || it.id == selectedSourceId)
+    }
+    val sourceCatalog = when (kind) {
+        ExploreKind.VIDEO -> videoProviders.map { source ->
+            ExploreSourceDescriptor(source.name, source.name, source.lang, SourceHub.ecosystemOf(source).label)
+        }
+        ExploreKind.MANGA -> mangaProviders.map { source ->
+            ExploreSourceDescriptor(source.id, ExploreSourceFilter.displayName(source.name, source.id), source.lang, source.ecosystem)
+        }
+        ExploreKind.NOVELS -> novelPlugins.map { source ->
+            ExploreSourceDescriptor(source.id, ExploreSourceFilter.displayName(source.name, source.id), source.language, source.formatLabel)
+        }
+    }.sortedWith(compareBy({ it.ecosystem.lowercase() }, { it.language.lowercase() }, { it.name.lowercase() }))
+        .filter { ExploreSourceFilter.matches(sourceQuery, it.name, it.language, it.ecosystem) }
+    val manageSources = when (kind) {
+        ExploreKind.VIDEO -> tr(R.string.extensions, "Extensions") to onOpenExtensions
+        ExploreKind.MANGA -> tr(R.string.as_sources, "Manga sources") to onOpenMangaSources
+        ExploreKind.NOVELS -> tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources
+    }
 
-    LaunchedEffect(query, kind) {
+    LaunchedEffect(query, kind, section) {
+        if (section != ExploreSection.SEARCH) return@LaunchedEffect
         val q = query.trim()
         if (q.length < 2) {
             submitted = ""
@@ -190,9 +246,9 @@ fun ExploreScreen(
         submitted = q
     }
 
-    LaunchedEffect(submitted, filteredVideoProviders.map { it.name }) {
+    LaunchedEffect(submitted, section, filteredVideoProviders.map { it.name }) {
         videoResults.clear()
-        if (submitted.isBlank() || filteredVideoProviders.isEmpty()) return@LaunchedEffect
+        if (section != ExploreSection.SEARCH || submitted.isBlank() || filteredVideoProviders.isEmpty()) return@LaunchedEffect
         filteredVideoProviders.forEach { videoResults[it.name] = ExploreResult.Loading }
         OnlineRepository.search(submitted, filteredVideoProviders).collect { update ->
             videoResults[update.api] = if (update.error != null) ExploreResult.Failed(update.error)
@@ -203,9 +259,9 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(submitted, filteredMangaProviders.map { it.id }) {
+    LaunchedEffect(submitted, section, filteredMangaProviders.map { it.id }) {
         mangaResults.clear()
-        if (submitted.isBlank() || filteredMangaProviders.isEmpty()) return@LaunchedEffect
+        if (section != ExploreSection.SEARCH || submitted.isBlank() || filteredMangaProviders.isEmpty()) return@LaunchedEffect
         filteredMangaProviders.forEach { mangaResults[it.id] = ExploreResult.Loading }
         val semaphore = Semaphore(5)
         kotlinx.coroutines.coroutineScope {
@@ -224,9 +280,9 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(submitted, filteredNovelPlugins.map { it.id }) {
+    LaunchedEffect(submitted, section, filteredNovelPlugins.map { it.id }) {
         novelResults.clear()
-        if (submitted.isBlank() || filteredNovelPlugins.isEmpty()) return@LaunchedEffect
+        if (section != ExploreSection.SEARCH || submitted.isBlank() || filteredNovelPlugins.isEmpty()) return@LaunchedEffect
         filteredNovelPlugins.forEach { novelResults[it.id] = ExploreResult.Loading }
         val groups = NovelSources.searchAll(context, submitted, only = filteredNovelPlugins.mapTo(mutableSetOf()) { it.id })
         groups.forEach { group ->
@@ -236,15 +292,37 @@ fun ExploreScreen(
     }
 
     Column(Modifier.fillMaxSize().imePadding().testTag("explore_screen")) {
-        SubPageHeader(title = tr(R.string.discover, "Explore"), onBack = onBack)
+        SubPageHeader(title = tr(R.string.explore, "Explore"), onBack = onBack)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item("search") {
+                FilterPill(tr(R.string.search, "Search"), section == ExploreSection.SEARCH, { section = ExploreSection.SEARCH }, testTag = "explore_tab_search")
+            }
+            item("sources") {
+                FilterPill(tr(R.string.as_sources, "Sources"), section == ExploreSection.SOURCES, { section = ExploreSection.SOURCES }, testTag = "explore_tab_sources")
+            }
+        }
         OutlinedTextField(
-            value = query,
-            onValueChange = { query = it.take(120) },
-            placeholder = { Text("Manga, series o novelas", color = TextTertiary, fontSize = 13.sp) },
+            value = if (section == ExploreSection.SEARCH) query else sourceQuery,
+            onValueChange = { value ->
+                if (section == ExploreSection.SEARCH) query = value.take(120) else sourceQuery = value.take(120)
+            },
+            placeholder = {
+                Text(
+                    if (section == ExploreSection.SEARCH) "Anime, manga, series o novelas" else tr(R.string.name_language_or_source, "Nombre, idioma o fuente"),
+                    color = TextTertiary,
+                    fontSize = 13.sp,
+                )
+            },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = SpotifyGreen, modifier = Modifier.size(20.dp)) },
             trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = ""; submitted = "" }) {
+                val value = if (section == ExploreSection.SEARCH) query else sourceQuery
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = {
+                        if (section == ExploreSection.SEARCH) { query = ""; submitted = "" } else sourceQuery = ""
+                    }) {
                         Icon(Icons.Default.Close, tr(R.string.clear, "Clear"), tint = TextSecondary)
                     }
                 }
@@ -253,7 +331,7 @@ fun ExploreScreen(
             shape = yuRound(24),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
-                submitted = query.trim()
+                if (section == ExploreSection.SEARCH) submitted = query.trim()
                 keyboard?.hide()
             }),
             colors = OutlinedTextFieldDefaults.colors(
@@ -264,82 +342,145 @@ fun ExploreScreen(
                 focusedTextColor = TextPrimary,
                 unfocusedTextColor = TextPrimary,
             ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("explore_search_input"),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .testTag(if (section == ExploreSection.SEARCH) "explore_search_input" else "explore_source_search_input"),
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(ExploreKind.entries, key = { it.name }) { item ->
-                FilterPill(item.label, kind == item, { kind = item }, testTag = item.tag)
-            }
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.testTag("explore_source_filters"),
-        ) {
-            item("all") {
-                FilterPill(
-                    "Todas",
-                    selectedFilters.isEmpty(),
-                    { updateFilters(emptySet()) },
-                    testTag = "explore_filter_all",
-                )
-            }
-            items(filterOptions, key = { it.first }) { (label, count) ->
-                val selected = label in selectedFilters
-                val tag = "explore_filter_" + label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-                FilterPill(
-                    "$label · $count",
-                    selected,
-                    { updateFilters(if (selected) selectedFilters - label else selectedFilters + label) },
-                    testTag = tag,
-                )
+                FilterPill(item.label, kind == item, {
+                    if (kind != item) {
+                        kind = item
+                        selectedSourceId = ""
+                        selectedSourceKind = ""
+                        selectedSourceName = ""
+                    }
+                }, testTag = item.tag)
             }
         }
 
-        if (submitted.length < 2) {
-            StateMessage(
-                Icons.Default.Search,
-                "Busca en tus fuentes",
-                "Escribe al menos dos caracteres y elige Manga, Vídeo o Novelas.",
-                testTag = "explore_prompt",
+        if (section == ExploreSection.SOURCES) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item("manage") {
+                    FilterPill(manageSources.first, onClick = manageSources.second, testTag = "explore_manage_sources")
+                }
+            }
+            ExploreSourceCatalog(
+                sources = sourceCatalog,
+                emptyAction = manageSources,
+                onSelect = { source ->
+                    selectedSourceId = source.key
+                    selectedSourceKind = kind.name
+                    selectedSourceName = source.name
+                    when (kind) {
+                        ExploreKind.MANGA -> mangaFilters = emptySet()
+                        ExploreKind.VIDEO -> videoFilters = emptySet()
+                        ExploreKind.NOVELS -> novelFilters = emptySet()
+                    }
+                    section = ExploreSection.SEARCH
+                },
             )
         } else {
-            when (kind) {
-                ExploreKind.MANGA -> ExploreResults(
-                    entries = filteredMangaProviders.map { it.id to (mangaResults[it.id] ?: ExploreResult.Loading) },
-                    query = submitted,
-                    emptyTitle = "No hay fuentes de manga",
-                    emptyBody = "Instala o activa fuentes desde Fuentes para buscar manga.",
-                    emptyAction = tr(R.string.as_sources, "Sources") to onOpenMangaSources,
-                    itemKey = { "${it.providerId}|${it.url}" },
-                ) { item ->
-                    ExploreCover(item.title, item.cover, item.providerId, onClick = { onOpenManga(item) }, manga = item)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("explore_source_filters"),
+            ) {
+                item("all") {
+                    FilterPill(
+                        "Todas",
+                        selectedFilters.isEmpty(),
+                        { updateFilters(emptySet()) },
+                        testTag = "explore_filter_all",
+                    )
                 }
-                ExploreKind.VIDEO -> ExploreResults(
-                    entries = filteredVideoProviders.map { it.name to (videoResults[it.name] ?: ExploreResult.Loading) },
-                    query = submitted,
-                    emptyTitle = "No hay extensiones de vídeo",
-                    emptyBody = "Instala extensiones para buscar series y películas.",
-                    emptyAction = tr(R.string.extensions, "Extensions") to onOpenExtensions,
-                    itemKey = { it.key },
-                ) { item ->
-                    ExploreCover(item.name, item.posterUrl, item.api, item.posterHeaders, onClick = {
-                        OnlineRepository.previews[item.key] = item
-                        onOpenVideo(item)
-                    })
+                items(filterOptions, key = { it.first }) { (label, count) ->
+                    val selected = label in selectedFilters
+                    val tag = "explore_filter_" + label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                    FilterPill(
+                        "$label · $count",
+                        selected,
+                        { updateFilters(if (selected) selectedFilters - label else selectedFilters + label) },
+                        testTag = tag,
+                    )
                 }
-                ExploreKind.NOVELS -> ExploreResults(
-                    entries = filteredNovelPlugins.map { it.id to (novelResults[it.id] ?: ExploreResult.Loading) },
-                    query = submitted,
-                    emptyTitle = "No hay fuentes de novelas",
-                    emptyBody = "Instala plugins o fuentes de novelas para empezar.",
-                    emptyAction = tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources,
-                    itemKey = { "${it.pluginId}|${it.path}" },
-                ) { item ->
-                    ExploreCover(item.name, item.cover, item.pluginId, onClick = { onOpenNovel(item) }, novel = true)
+            }
+            if (selectedSourceActive) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item("selected") {
+                        FilterPill("Solo: $selectedSourceName", true, {
+                            selectedSourceId = ""
+                            selectedSourceKind = ""
+                            selectedSourceName = ""
+                        }, testTag = "explore_selected_source")
+                    }
+                }
+            }
+
+            if (submitted.length < 2) {
+                StateMessage(
+                    Icons.Default.Search,
+                    "Busca en tus fuentes",
+                    "Escribe al menos dos caracteres y elige Anime / vídeo, Manga o Novelas.",
+                    testTag = "explore_prompt",
+                )
+            } else {
+                when (kind) {
+                    ExploreKind.MANGA -> ExploreResults(
+                        entries = filteredMangaProviders.map { source ->
+                            ExploreSourceResult(
+                                source.id,
+                                ExploreSourceFilter.displayName(source.name, source.id),
+                                mangaResults[source.id] ?: ExploreResult.Loading,
+                            )
+                        },
+                        query = submitted,
+                        emptyTitle = "No hay fuentes de manga",
+                        emptyBody = "Instala o activa fuentes desde Fuentes para buscar manga.",
+                        emptyAction = tr(R.string.as_sources, "Sources") to onOpenMangaSources,
+                        itemKey = { "${it.providerId}|${it.url}" },
+                    ) { item ->
+                        ExploreCover(item.title, item.cover, item.providerId, onClick = { onOpenManga(item) }, manga = item)
+                    }
+                    ExploreKind.VIDEO -> ExploreResults(
+                        entries = filteredVideoProviders.map { source ->
+                            ExploreSourceResult(source.name, source.name, videoResults[source.name] ?: ExploreResult.Loading)
+                        },
+                        query = submitted,
+                        emptyTitle = "No hay extensiones de vídeo",
+                        emptyBody = "Instala extensiones para buscar anime, series y películas.",
+                        emptyAction = tr(R.string.extensions, "Extensions") to onOpenExtensions,
+                        itemKey = { it.key },
+                    ) { item ->
+                        ExploreCover(item.name, item.posterUrl, item.api, item.posterHeaders, onClick = {
+                            OnlineRepository.previews[item.key] = item
+                            onOpenVideo(item)
+                        })
+                    }
+                    ExploreKind.NOVELS -> ExploreResults(
+                        entries = filteredNovelPlugins.map { source ->
+                            ExploreSourceResult(
+                                source.id,
+                                ExploreSourceFilter.displayName(source.name, source.id),
+                                novelResults[source.id] ?: ExploreResult.Loading,
+                            )
+                        },
+                        query = submitted,
+                        emptyTitle = "No hay fuentes de novelas",
+                        emptyBody = "Instala plugins o fuentes de novelas para empezar.",
+                        emptyAction = tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources,
+                        itemKey = { "${it.pluginId}|${it.path}" },
+                    ) { item ->
+                        ExploreCover(item.name, item.cover, item.pluginId, onClick = { onOpenNovel(item) }, novel = true)
+                    }
                 }
             }
         }
@@ -347,8 +488,58 @@ fun ExploreScreen(
 }
 
 @Composable
+private fun ExploreSourceCatalog(
+    sources: List<ExploreSourceDescriptor>,
+    emptyAction: Pair<String, () -> Unit>,
+    onSelect: (ExploreSourceDescriptor) -> Unit,
+) {
+    if (sources.isEmpty()) {
+        StateMessage(
+            Icons.AutoMirrored.Filled.MenuBook,
+            "No hay fuentes activas",
+            "Instala una extensión o activa una fuente para buscar desde aquí.",
+            primary = emptyAction,
+            testTag = "explore_sources_empty",
+        )
+        return
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("explore_sources"),
+        contentPadding = PaddingValues(bottom = 48.dp),
+    ) {
+        item("count") {
+            Text(
+                "${sources.size} fuentes activas · toca una para buscar ahí",
+                color = TextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
+        items(sources, key = { it.key }) { source ->
+            val details = listOf(source.language, source.ecosystem).filter { it.isNotBlank() }.joinToString(" · ")
+            val tag = source.key.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable { onSelect(source) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("explore_source_$tag"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(source.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (details.isNotBlank()) {
+                        Text(details, color = TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Icon(Icons.Default.Search, "Buscar en ${source.name}", tint = SpotifyGreen, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun <T> ExploreResults(
-    entries: List<Pair<String, ExploreResult<T>>>,
+    entries: List<ExploreSourceResult<T>>,
     query: String,
     emptyTitle: String,
     emptyBody: String,
@@ -360,8 +551,8 @@ private fun <T> ExploreResults(
         StateMessage(Icons.AutoMirrored.Filled.MenuBook, emptyTitle, emptyBody, primary = emptyAction, testTag = "explore_no_sources")
         return
     }
-    val allFinishedEmpty = entries.all { (_, state) ->
-        state is ExploreResult.Failed || state is ExploreResult.Ready && state.items.isEmpty()
+    val allFinishedEmpty = entries.all { entry ->
+        entry.state is ExploreResult.Failed || entry.state is ExploreResult.Ready && entry.state.items.isEmpty()
     }
     LazyColumn(
         Modifier.fillMaxSize().testTag("explore_results"),
@@ -377,10 +568,11 @@ private fun <T> ExploreResults(
                 )
             }
         }
-        items(entries, key = { it.first }) { (source, result) ->
+        items(entries, key = { it.key }) { entry ->
+            val result = entry.state
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Text(
-                    source + if (result is ExploreResult.Ready && result.items.isNotEmpty()) " · ${result.items.size}" else "",
+                    entry.name + if (result is ExploreResult.Ready && result.items.isNotEmpty()) " · ${result.items.size}" else "",
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,

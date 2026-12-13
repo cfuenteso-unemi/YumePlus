@@ -16,11 +16,17 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.asfakul.yumeiro.R
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Like Chimahon / Mihon: while the library updates, one ongoing notification shows "Actualizando biblioteca… (33%)",
@@ -34,15 +40,22 @@ object UpdateProgress {
     private const val TAG = "UpdateProgress"
     private const val CHANNEL = "fork_update_progress"
     private const val NOTIFICATION_ID = 0x7150
+    private const val SUMMARY_NOTIFICATION_ID = 0x7151
     private const val ACTION_CANCEL = "dev.asfakul.yumeiro.fork.CANCEL_UPDATE"
     private const val MIN_GAP_MS = 400L
+    private const val FINISH_DELAY_MS = 1_000L
 
     private val lock = Any()
     private var runs = 0
+    private var sessionActive = false
+    private var finishGeneration = 0
     private var total = 0
     private var done = 0
     private var current = ""
     private var lastPostAt = 0L
+    private var summaryOnSuccess = false
+    private var summarySuppressed = false
+    private val failures = UpdateErrorCounter()
     private var receiver: BroadcastReceiver? = null
 
     /** True after the person tapped Cancelar, until every running update has ended. */
@@ -54,11 +67,11 @@ object UpdateProgress {
     class Run internal constructor(private val app: Context) {
         private var ended = false
         fun checking(title: String) = UpdateProgress.checking(app, title)
-        fun done() = UpdateProgress.advance()
-        fun end() {
+        fun done() = UpdateProgress.advance(app)
+        suspend fun end(showSummary: Boolean = true) {
             if (ended) return
             ended = true
-            UpdateProgress.end(app)
+            UpdateProgress.end(app, showSummary && !cancelRequested)
         }
     }
 
@@ -82,16 +95,33 @@ object UpdateProgress {
     }
 
     /** Starts a worker's part: [count] titles will be checked. */
-    fun start(c: Context, count: Int): Run {
+    fun start(c: Context, count: Int, manual: Boolean = false, initialTitle: String = ""): Run {
         val app = c.applicationContext
         synchronized(lock) {
-            if (runs == 0) { cancelRequested = false; total = 0; done = 0; current = "" }
+            if (!sessionActive) {
+                cancelRequested = false
+                total = 0
+                done = 0
+                current = ""
+                summaryOnSuccess = false
+                summarySuppressed = false
+                failures.clear()
+                sessionActive = true
+            }
             runs++
+            finishGeneration++
             total += count
+            summaryOnSuccess = summaryOnSuccess || manual
+            if (initialTitle.isNotBlank()) current = initialTitle
             register(app)
             post(app, force = true)
         }
         return Run(app)
+    }
+
+    /** Counts each failed title once for this update session. */
+    fun recordFailure(kind: String, id: String) = synchronized(lock) {
+        if (sessionActive) failures.add(kind, id)
     }
 
     private fun checking(app: Context, title: String) = synchronized(lock) {
@@ -99,18 +129,78 @@ object UpdateProgress {
         post(app, force = false)
     }
 
-    private fun advance() = synchronized(lock) { done++ }
+    private fun advance(app: Context) = synchronized(lock) {
+        done++
+        post(app, force = false)
+    }
 
-    private fun end(app: Context) = synchronized(lock) {
-        runs = (runs - 1).coerceAtLeast(0)
-        if (runs == 0) {
-            runCatching { NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID) }
-            cancelRequested = false
-            total = 0; done = 0; current = ""
-        } else {
-            post(app, force = true)
+    // Keep the worker alive briefly so parallel requests can join one session before reporting completion.
+    private suspend fun end(app: Context, showSummary: Boolean) {
+        val generation = synchronized(lock) {
+            if (!showSummary) summarySuppressed = true
+            runs = (runs - 1).coerceAtLeast(0)
+            if (runs == 0) ++finishGeneration else {
+                post(app, force = true)
+                null
+            }
+        } ?: return
+
+        withContext(NonCancellable) {
+            delay(FINISH_DELAY_MS)
+            synchronized(lock) {
+                if (runs == 0 && generation == finishGeneration && sessionActive) {
+                    val errorCount = failures.count()
+                    if (!summarySuppressed && (summaryOnSuccess || errorCount > 0)) postSummary(app, errorCount)
+                    runCatching { NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID) }
+                    cancelRequested = false
+                    sessionActive = false
+                    summaryOnSuccess = false
+                    summarySuppressed = false
+                    total = 0
+                    done = 0
+                    current = ""
+                    failures.clear()
+                }
+            }
         }
     }
+
+    @SuppressLint("MissingPermission")
+    private fun postSummary(app: Context, errorCount: Int) {
+        val message = completionMessage(errorCount)
+        if (!allowed(app)) {
+            mainHandler().post { Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
+            return
+        }
+        runCatching {
+            ensureChannel(app)
+            val builder = NotificationCompat.Builder(app, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_yumeiro)
+                .setContentTitle("Actualización completada")
+                .setContentText(message)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+            app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
+                builder.setContentIntent(PendingIntent.getActivity(app, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            }
+            NotificationManagerCompat.from(app).notify(SUMMARY_NOTIFICATION_ID, builder.build())
+        }.onFailure {
+            Log.w(TAG, "summary notification", it)
+            mainHandler().post { Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    internal fun completionMessage(errorCount: Int): String = when (errorCount) {
+        0 -> "No se encontraron errores"
+        1 -> "Se encontró 1 error"
+        else -> "Se encontraron $errorCount errores"
+    }
+
+    private fun mainHandler() = Handler(Looper.getMainLooper())
 
     private fun register(app: Context) {
         if (receiver != null) return
@@ -132,7 +222,12 @@ object UpdateProgress {
     private fun allowed(app: Context): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
-        return NotificationManagerCompat.from(app).areNotificationsEnabled()
+        if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL)
+            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
     }
 
     private fun ensureChannel(app: Context) {
@@ -180,4 +275,12 @@ object UpdateProgress {
             NotificationManagerCompat.from(app).notify(NOTIFICATION_ID, b.build())
         }.onFailure { Log.w(TAG, "post", it) }
     }
+}
+
+internal class UpdateErrorCounter {
+    private val keys = mutableSetOf<Pair<String, String>>()
+
+    fun add(kind: String, id: String) { keys.add(kind to id) }
+    fun count(): Int = keys.size
+    fun clear() = keys.clear()
 }
