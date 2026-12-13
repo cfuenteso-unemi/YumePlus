@@ -139,6 +139,10 @@ jobs:
           HEAP="-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           timeout 45m ./gradlew --no-configuration-cache --no-build-cache "$HEAP" assembleMobileRelease $SPLITS
           timeout 45m ./gradlew --no-configuration-cache --no-build-cache "$HEAP" assembleTvRelease $SPLITS
+          # 2.6.4 (run 49059898308): the two 6 GB release daemons stayed alive while the unit tests started a third
+          # (other JVM args), memory reached 15.4 of 16 GB and the step was killed (exit 143). Stop them first.
+          ./gradlew --stop || true
+          free -m | awk '/Mem:/{print "[mem] before unit tests: used "$3" of "$2" MB, avail "$7}'
           # One retry, and only when the Robolectric jar download failed (no test ran); a real test failure stops the release.
           tests() { ./gradlew --no-configuration-cache --no-build-cache testMobileDebugUnitTest ${{ vars.YUMEIRO_ABI_SPLITS == 'true' && '-Pyumeiro.abiSplits=true' || '' }} 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"; return "${PIPESTATUS[0]}"; }
           if ! tests; then
