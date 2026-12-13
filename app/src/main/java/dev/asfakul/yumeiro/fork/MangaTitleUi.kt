@@ -78,12 +78,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 fun MangaTitleHeader(providerId: String, cover: String?, title: String, author: String?, status: String?, source: String?) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
+    TitleHeader(headers, cover, title, author, status, source) { MangaCoverImage(providerId, cover, Modifier.fillMaxSize()) }
+}
+
+/** The header itself, shared with novels. */
+@Composable
+fun TitleHeader(headers: Map<String, String>, cover: String?, title: String, author: String?, status: String?, source: String?, poster: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().clip(yuRound(18))) {
         SoftBackdrop(cover, headers, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.68f)))
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.width(112.dp).aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
-                MangaCoverImage(providerId, cover, Modifier.fillMaxSize())
+                poster()
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {

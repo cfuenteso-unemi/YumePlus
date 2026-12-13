@@ -742,6 +742,13 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             IconButton(onClick = { scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, !saved) }; askCategories = !saved }, modifier = Modifier.testTag("novel_save")) {
                 Icon(if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, if (saved) tr(R.string.remove_from_saved, "Remove from saved") else tr(R.string.save, "Save"), tint = if (saved) SpotifyGreen else TextPrimary)
             }
+            dev.asfakul.yumeiro.fork.MangaTitleMenu(
+                onRefresh = { attempt++ },
+                onCategories = { if (!saved) scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, true) }; askCategories = true },
+                onMigrate = null,
+                onShare = { dev.asfakul.yumeiro.fork.shareTitle(context, item.name, null) },
+                onMarkAll = d?.chapters?.takeIf { it.isNotEmpty() }?.let { all -> { on: Boolean -> scope.launch(Dispatchers.IO) { NovelLibrary.markRead(context, item, all.map { it.path }, on) }; Unit } },
+            )
         }
         if (d == null) {
             val e = error
@@ -750,6 +757,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             return@Column
         }
         // Issue #79: "Downloaded" shows only the chapters saved on this phone.
+        var onlyUnread by rememberSaveable { mutableStateOf(false) }
         val savedOnly = onlySaved && savedPaths.isNotEmpty()
         val chapters = (if (newestFirst) d.chapters.asReversed() else d.chapters).let { all -> if (savedOnly) all.filter { it.path in savedPaths } else all }
         // r36 B1 (#62-1): hold a chapter to mark it (and every earlier one) read or not read.
@@ -762,35 +770,33 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 onDismiss = { markFor = null },
             )
         }
-        LazyColumn(Modifier.fillMaxSize().testTag("novel_chapters"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp)) {
+        Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().testTag("novel_chapters"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp)) {
             myBanner?.let { bn -> item("banner") {
                 coil.compose.AsyncImage(model = bn, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().height(150.dp).padding(bottom = 10.dp).clip(yuRound(16)).testTag("title_custom_banner"))
             } }
             item("head") {
-                Row {
-                    Box(Modifier.width(108.dp).aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill)) {
-                        dev.asfakul.yumeiro.ui.screens.online.PosterImage(myCover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook)
-                    }
-                    Column(Modifier.padding(start = 14.dp)) {
-                        d.author?.let { Text(it, color = TextSecondary, fontSize = 13.sp, maxLines = 2) }
-                        d.status?.let { Text(it, color = TextTertiary, fontSize = 12.sp) }
-                        Text("${d.chapters.size}${if (d.totalPages > morePage) "+" else ""} chapters", color = TextTertiary, fontSize = 12.sp)
-                        val cleanGenres = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.genres, 6)
-                        if (cleanGenres.isNotEmpty()) Text(cleanGenres.joinToString(" · "), color = TextTertiary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // forkbycarl: the same header and action row as the manga page.
+                dev.asfakul.yumeiro.fork.TitleHeader(dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), myCover, d.name, d.author, d.status, NovelSources.plugin(pluginId)?.name) {
+                    dev.asfakul.yumeiro.ui.screens.online.PosterImage(myCover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook)
+                }
+                dev.asfakul.yumeiro.fork.MangaActionRow(
+                    saved = entry?.saved == true,
+                    onToggleSaved = { val on = entry?.saved != true; scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, on) } },
+                    nextText = "Sin datos",
+                    onNext = { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Las fuentes de novelas no dan fechas para calcularlo") },
+                    onWeb = null,
+                ) { dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.novelKey(pluginId, path), item.name, manga = true, novel = true) }
+                d.summary?.takeIf { it.isNotBlank() }?.let { text ->
+                    var open by rememberSaveable { mutableStateOf(false) }
+                    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(top = 8.dp)) {
+                        Text(text, color = TextSecondary, fontSize = 13.sp, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+                        Text(if (open) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
-                d.summary?.let { s ->
-                    var open by remember { mutableStateOf(false) }
-                    Text(s, color = TextSecondary, fontSize = 14.sp, maxLines = if (open) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 12.dp).clickable(onClickLabel = if (open) tr(R.string.show_less, "Show less") else tr(R.string.show_more_2, "Show more")) { open = !open })
-                }
-                val resume = entry?.chapterPath?.let { p -> d.chapters.firstOrNull { it.path == p } }
-                val start = resume ?: d.chapters.firstOrNull()
-                if (start != null) Button(
-                    onClick = { openChapter(item, start) }, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent),
-                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 48.dp).testTag("novel_read"),
-                ) { Text(if (resume != null) "Continue · ${resume.name}" else tr(R.string.start_reading, "Start reading"), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) }
+                val genres = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.genres)
+                if (genres.isNotEmpty()) dev.asfakul.yumeiro.fork.MangaGenreChips(genres.distinct(), null)
                 dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey, Modifier.padding(top = 12.dp))
                 dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 12.dp))
                 // B20: novels alike in characters and story (AniList tags).
@@ -802,6 +808,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                         stringResource(R.string.ym_downloaded) + " · " + d.chapters.count { it.path in savedPaths }, savedOnly,
                         onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("novel_filter_downloaded"),
                     )
+                    dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread, onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("novel_filter_unread"))
                     TextButton(onClick = { newestFirst = !newestFirst }, modifier = Modifier.testTag("novel_order")) { Text(if (newestFirst) "Newest first" else "First first", color = TextSecondary) }
                 }
             }
@@ -810,12 +817,14 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 richTabItems(richTab, it, progress, showSynopsis = d.summary.isNullOrBlank(), onOpen = openRecNovel)
             }
             if (onChapters && d.chapters.isEmpty()) item("none") { Text(stringResource(R.string.this_source_listed_no_chapters), color = TextTertiary, modifier = Modifier.padding(vertical = 12.dp)) }
-            if (onChapters) items(chapters, key = { it.path }) { ch ->
+            if (onChapters) items(if (onlyUnread) chapters.filter { entry?.readChapters?.contains(it.path) != true } else chapters, key = { it.path }) { ch ->
                 val current = entry?.chapterPath == ch.path
                 val read = entry?.readChapters?.contains(ch.path) == true
-                Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { markFor = ch }) { openChapter(item, ch) }.padding(vertical = 12.dp).testTag("novel_chapter"), verticalAlignment = Alignment.CenterVertically) {
-                    Text(ch.name, color = if (current) SpotifyGreen else if (read) TextTertiary else TextPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    ch.released?.let { Text(it.take(16), color = TextTertiary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp)) }
+                dev.asfakul.yumeiro.fork.MangaChapterLine(
+                    name = ch.name, read = read,
+                    meta = listOfNotNull(ch.released?.take(16), if (current) "Continuar aquí" else null).joinToString(" • "),
+                    onClick = { openChapter(item, ch) }, onLongClick = { markFor = ch },
+                ) {
                     // r39 item 31: save this chapter / waiting (tap to stop) / saved (tap to remove).
                     val waitingCh = NovelOffline.chapterKey(pluginId, ch.path) in saving
                     val isSaved = ch.path in savedPaths
@@ -851,6 +860,14 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                     }
                 }, modifier = Modifier.fillMaxWidth().testTag("novel_more_chapters")) { Text(if (loadingMore) "Loading…" else "Load more chapters (${morePage}/${d.totalPages})", color = SpotifyGreen) }
             }
+        }
+        val resume = entry?.chapterPath?.let { p -> d.chapters.firstOrNull { it.path == p } }
+        (resume ?: d.chapters.firstOrNull())?.let { start ->
+            androidx.compose.material3.ExtendedFloatingActionButton(
+                onClick = { openChapter(item, start) }, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("novel_read"),
+            ) { Text(if (resume != null) "Continuar" else tr(R.string.start_reading, "Start reading"), maxLines = 1) }
+        }
         }
     }
 }

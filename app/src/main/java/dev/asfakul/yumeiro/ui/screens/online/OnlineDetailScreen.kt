@@ -368,6 +368,8 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     val listState = androidx.compose.runtime.saveable.rememberSaveable(d.api, d.url, saver = androidx.compose.foundation.lazy.LazyListState.Saver, key = "online_detail_list|${d.api}|${d.url}") {
         androidx.compose.foundation.lazy.LazyListState()
     }
+    var floatingPlay by remember(d.api, d.url) { mutableStateOf<(() -> Unit)?>(null) }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().testTag("online_detail_list")
         // r33 item 28: swipe left / right on the page moves to the next / previous detail tab.
         .tabSwipe(tabs.indexOf(tab).coerceAtLeast(0), tabs.size, { pickedTab = tabs[it].id }), state = listState, contentPadding = PaddingValues(bottom = 48.dp)) {
@@ -417,6 +419,7 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
             }
         }
 
+        item("chima_actions") { dev.asfakul.yumeiro.fork.VideoActionRow(d) } // forkbycarl
         item("actions") {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 d.unsupportedReason?.let {
@@ -435,13 +438,15 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                 Row(Modifier.fillMaxWidth().testTag("online_detail_actions"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (canPlay) {
                         val resumeText = resume?.takeIf { it.positionMs > 15_000 }?.let { r -> " · " + formatClock(r.positionMs) + " left of " + formatClock(r.durationMs) }
-                        Button(
-                            onClick = {
+                        val playNow: () -> Unit = {
                                 // r50 item 46/47: continued from the other version or another source: same episode, same spot.
                                 val at = dev.asfakul.yumeiro.online.DetailProgress.crossResumeMs(newestHistory, targetEp, target == resumeIndex)
                                 if (targetEp != null && at != null && dev.asfakul.yumeiro.network.Connectivity.isOnline(ctx)) OnlineSession.play(ctx, d, version, target!!, resumeMs = at)
                                 else if (targetEp != null) onPlay(version, target!!) else onPlay(version, -1)
-                            },
+                        }
+                        androidx.compose.runtime.SideEffect { floatingPlay = playNow }
+                        Button(
+                            onClick = playNow,
                             shape = yuRound(24), colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent),
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             modifier = Modifier.weight(1f).height(50.dp).testTag("online_detail_play"),
@@ -476,13 +481,12 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                         maxLines = if (plotExpanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.animateContentSize().clickable { plotExpanded = !plotExpanded }.testTag("online_detail_plot"),
                     )
+                    Text(if (plotExpanded) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp, modifier = Modifier.clickable { plotExpanded = !plotExpanded }.padding(top = 2.dp))
                 }
                 val cleanTags = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.tags)
                 if (cleanTags.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        cleanTags.forEach { Pill(it, TextTertiary) }
-                    }
+                    dev.asfakul.yumeiro.fork.MangaGenreChips(cleanTags, null)
                 }
                 // r39 item 42: the person's note on this title (on the phone only; shows offline too).
                 Spacer(Modifier.height(12.dp))
@@ -573,6 +577,17 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                 }
             }
         }
+    }
+    val scrolledPast by remember(listState) { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 2 } }
+    val play = floatingPlay
+    if (scrolledPast && play != null) androidx.compose.material3.ExtendedFloatingActionButton(
+        onClick = play, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
+        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("online_detail_fab"),
+    ) {
+        Icon(Icons.Default.PlayArrow, null)
+        Spacer(Modifier.width(8.dp))
+        Text("Reproducir", maxLines = 1)
+    }
     }
 }
 
