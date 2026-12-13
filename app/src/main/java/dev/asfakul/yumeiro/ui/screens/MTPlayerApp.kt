@@ -866,6 +866,7 @@ fun MTPlayerApp(
             null -> navigateTop(route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.MANGA -> navigateSub(Screen.Manga.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NEWS -> navigateSub(Screen.News.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.UPDATE_ERRORS -> navigateSub(Screen.UpdateErrors.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NOVELS -> navigateSub(Screen.Novels.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.LIVE -> openVideos(dev.asfakul.yumeiro.ui.screens.online.VideoSource.LIVE)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.EXTENSIONS -> navigateSub(Screen.Extensions.route)
@@ -1520,6 +1521,21 @@ fun MTPlayerApp(
                                     onOpenManga = { p, u, t, i -> navigateSub(Screen.MangaTitle.route(p, u, t, i)) },
                                     onReadChapter = { p, u, t, c, n -> navigateSub(Screen.MangaReader.route(p, u, t, c, n)) },
                                     onReadNovel = { p, u, t, c -> navigateSub(Screen.NovelReader.route(p, u, t, c)) },
+                                    onOpenErrors = { navigateSub(Screen.UpdateErrors.route) },
+                                )
+                            }
+                        }
+                    }
+                    page(subPad, Screen.UpdateErrors.route) {
+                        OpaquePage {
+                            val onBar = barItemsShown.any { it.route == dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX + "update_errors" }
+                            Column(Modifier.fillMaxSize()) {
+                                if (onBar) pageTopBar("Errores de actualización")
+                                else dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar("Errores de actualización", onBack = popSub)
+                                dev.asfakul.yumeiro.fork.UpdateErrorsPage(
+                                    onOpenTitle = openOnline,
+                                    onOpenManga = { p, u, t, i -> navigateSub(Screen.MangaTitle.route(p, u, t, i)) },
+                                    onOpenNovel = { p, u, t, i -> navigateSub(Screen.NovelTitle.route(p, u, t, i)) },
                                 )
                             }
                         }
@@ -1807,6 +1823,7 @@ fun MTPlayerApp(
                                     "telegram" -> Screen.Telegram.route
                                     "extensions" -> Screen.Extensions.route
                                     "market" -> Screen.ExtensionMarket.route
+                                    "updateerrors" -> Screen.UpdateErrors.route
                                     else -> Screen.Privacy.route
                                 })
                             },

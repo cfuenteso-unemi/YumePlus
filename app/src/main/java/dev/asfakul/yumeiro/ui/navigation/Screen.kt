@@ -100,6 +100,8 @@ sealed class Screen(val route: String) {
     }
     /** forkbycarl: new chapters and episodes of what the person follows. */
     data object News : Screen("fork/news")
+    /** forkbycarl: titles the library update could not check, grouped by error. */
+    data object UpdateErrors : Screen("fork/update-errors")
     data object Manga : Screen("manga")
     data object MangaTitle : Screen("manga/title?p={p}&u={u}&t={t}&i={i}") {
         fun route(provider: String, url: String, title: String, cover: String? = null): String =

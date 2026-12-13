@@ -577,7 +577,7 @@ private fun CategoryPage(
                         }
                     }
                 }
-                Category.BACKGROUND -> item("c") { BackgroundActivityCard() }
+                Category.BACKGROUND -> item("c") { BackgroundActivityCard(onOpenPage) }
                 Category.NETWORK -> {
                     item("c") { NetworkSettingsCard() }
                     if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.APP_PROXY)) item("proxy") { GroupLabel(tr(R.string.proxy, "Proxy")); ProxySettingsCard() }

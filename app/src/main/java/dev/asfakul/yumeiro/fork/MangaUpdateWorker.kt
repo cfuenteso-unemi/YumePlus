@@ -27,7 +27,13 @@ import dev.asfakul.yumeiro.sources.manga.MangaProvider
 import dev.asfakul.yumeiro.sources.manga.MangaScanlators
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -51,6 +57,9 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val TAG = "MangaUpdate"
         private const val KIND = "manga"
         private val running = Mutex()
+        private const val PARALLEL_SOURCES = 5
+        private const val GIVE_UP_AFTER = 3
+        private const val TIMEOUT_MS = 30_000L
 
         /** Called from BackgroundWork.apply so it follows the Background and Wi-Fi only switches. */
         fun schedule(context: Context, constraints: Constraints, enabled: Boolean) {
@@ -94,65 +103,86 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         SourceReady.await(ctx) { order.any { SourceHub.manga(it.providerId) == null } }
 
         val progress = UpdateProgress.start(ctx, order.size)
-        var complete = true
-        var pending = false
+        val complete = AtomicBoolean(true)
+        val pending = AtomicBoolean(false)
+        val seenLock = Any()
         try {
-            for (entry in order) {
-                if (isStopped || UpdateProgress.cancelRequested) { complete = false; break }
-                progress.checking(entry.title)
-                try {
-                    val provider = SourceHub.manga(entry.providerId)
-                    if (provider == null) {
-                        val why = SourceReady.why(entry.providerId)
-                        // Sources still loading are not the title's fault: no error, and the run is tried again.
-                        if (why.pending) { pending = true; complete = false } else fail(ctx, entry, why.source, why.message)
-                        continue
-                    }
-                    val all = withTimeoutOrNull(30_000) { provider.chapters(entry.url) }
-                    if (all == null) { fail(ctx, entry, provider.name, "La fuente no respondió a tiempo"); continue }
-                    if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
-                    UpdateFailures.clear(ctx, KIND, entry.key)
-                    if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry)
-                    val old = seen.optJSONObject(entry.key)
-                    val oldUrls = strings(old?.optJSONArray("urls"))
-                    val oldNumbers = strings(old?.optJSONArray("numbers"))
-                    // First check, or the source changed all its addresses: remember silently.
-                    val baseline = old == null || all.none { it.url in oldUrls }
-                    if (!baseline) {
-                        val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
-                        val fresh = visible.filter {
-                            it.url !in oldUrls && it.url !in entry.readChapters &&
-                                (it.number < 0 || it.number.toString() !in oldNumbers)
-                        }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
-                        if (fresh.isNotEmpty()) {
-                            NewsHistory.addChapters(ctx, entry, fresh)
-                            notify(ctx, entry, fresh)
-                            if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
-                        }
-                    }
-                    seen.put(
-                        entry.key,
-                        JSONObject()
-                            .put("at", System.currentTimeMillis())
-                            .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
-                            .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList())),
-                    )
-                    save(file, seen)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "check failed: ${entry.title}", e)
-                    fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, e.message ?: e.javaClass.simpleName)
-                } finally {
-                    progress.done()
-                }
+            // Like Mihon / Chimahon: up to 5 sources at the same time, the titles of one source one after another.
+            val gate = Semaphore(PARALLEL_SOURCES)
+            coroutineScope {
+                order.groupBy { it.providerId }.values.map { group ->
+                    async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, complete, pending) } }
+                }.awaitAll()
             }
         } finally {
             progress.end()
         }
-        if (complete && !isStopped) NewsHistory.checked(ctx, anime = false)
-        if (pending && !isStopped && runAttemptCount < 2) return@withLock Result.retry()
+        if (complete.get() && !isStopped) NewsHistory.checked(ctx, anime = false)
+        if (pending.get() && !isStopped && runAttemptCount < 2) return@withLock Result.retry()
         Result.success()
+    }
+
+    /** The titles of one source. After [GIVE_UP_AFTER] failures in a row the rest of that source is skipped (no more waiting). */
+    private suspend fun checkSource(
+        ctx: Context, group: List<MangaLibrary.Entry>, seen: JSONObject, seenLock: Any, file: File,
+        progress: UpdateProgress.Run, complete: AtomicBoolean, pending: AtomicBoolean,
+    ) {
+        var streak = 0
+        var lastMessage = ""
+        for (entry in group) {
+            if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); break }
+            progress.checking(entry.title)
+            try {
+                val provider = SourceHub.manga(entry.providerId)
+                if (provider == null) {
+                    val why = SourceReady.why(entry.providerId)
+                    // Sources still loading are not the title's fault: no error, and the run is tried again.
+                    if (why.pending) { pending.set(true); complete.set(false) } else fail(ctx, entry, why.source, why.message)
+                    continue
+                }
+                if (streak >= GIVE_UP_AFTER) { fail(ctx, entry, provider.name, lastMessage); continue }
+                val all = withTimeoutOrNull(TIMEOUT_MS) { provider.chapters(entry.url) }
+                if (all == null) { streak++; lastMessage = "La fuente no respondió a tiempo"; fail(ctx, entry, provider.name, lastMessage); continue }
+                if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
+                streak = 0
+                UpdateFailures.clear(ctx, KIND, entry.key)
+                if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry)
+                val old = synchronized(seenLock) { seen.optJSONObject(entry.key) }
+                val oldUrls = strings(old?.optJSONArray("urls"))
+                val oldNumbers = strings(old?.optJSONArray("numbers"))
+                // First check, or the source changed all its addresses: remember silently.
+                val baseline = old == null || all.none { it.url in oldUrls }
+                if (!baseline) {
+                    val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
+                    val fresh = visible.filter {
+                        it.url !in oldUrls && it.url !in entry.readChapters &&
+                            (it.number < 0 || it.number.toString() !in oldNumbers)
+                    }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
+                    if (fresh.isNotEmpty()) {
+                        NewsHistory.addChapters(ctx, entry, fresh)
+                        notify(ctx, entry, fresh)
+                        if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
+                    }
+                }
+                val now = JSONObject()
+                    .put("at", System.currentTimeMillis())
+                    .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
+                    .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList()))
+                synchronized(seenLock) {
+                    seen.put(entry.key, now)
+                    save(file, seen)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "check failed: ${entry.title}", e)
+                streak++
+                lastMessage = e.message ?: e.javaClass.simpleName
+                fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, lastMessage)
+            } finally {
+                progress.done()
+            }
+        }
     }
 
     private fun fail(ctx: Context, entry: MangaLibrary.Entry, source: String, message: String) =

@@ -202,7 +202,7 @@ fun NotificationSettingsCard() {
 }
 
 @Composable
-fun BackgroundActivityCard() {
+fun BackgroundActivityCard(onOpenPage: (String) -> Unit = {}) {
     val context = LocalContext.current
     remember(context) { NotifySettings.init(context); 0 }
     val bg by keyState(Key.BACKGROUND)
@@ -233,6 +233,14 @@ fun BackgroundActivityCard() {
             dev.asfakul.yumeiro.online.NewEpisodesWorker.runNow(context)
             android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
         })
+        SettingsDivider()
+        // forkbycarl: the titles the update could not check, grouped by error (like Mihon's "Update errors").
+        val errTick by dev.asfakul.yumeiro.fork.UpdateFailures.changes.collectAsState()
+        val errCount by androidx.compose.runtime.produceState(0, errTick) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.fork.UpdateFailures.read(context).size }
+        }
+        SettingsActionRow("Errores de actualización", "Títulos que no se pudieron revisar y por qué", "fork_update_errors",
+            status = if (errCount == 0) "Ninguno" else errCount.toString(), onClick = { onOpenPage("updateerrors") })
         SettingsDivider()
         // forkbycarl: categories to include in / exclude from the update.
         var catKind by remember { mutableStateOf<dev.asfakul.yumeiro.fork.UpdateFilter.Kind?>(null) }

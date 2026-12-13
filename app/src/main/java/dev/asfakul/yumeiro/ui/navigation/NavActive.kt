@@ -42,6 +42,7 @@ object NavActive {
             NavPrefs.Shortcut.AUDIO -> music && s.musicMode == "device"
             NavPrefs.Shortcut.MANGA -> under("manga")
             NavPrefs.Shortcut.NEWS -> r == Screen.News.route
+            NavPrefs.Shortcut.UPDATE_ERRORS -> r == Screen.UpdateErrors.route
             NavPrefs.Shortcut.NOVELS -> under("novels")
             NavPrefs.Shortcut.EXTENSIONS -> r == Screen.Extensions.route
             NavPrefs.Shortcut.SOURCES -> under("sources") && !r.startsWith(Screen.SourceHealth.route)

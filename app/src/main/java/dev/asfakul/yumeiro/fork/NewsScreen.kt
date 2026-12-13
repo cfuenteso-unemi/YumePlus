@@ -108,6 +108,8 @@ fun NewsPage(
     onOpenManga: (provider: String, url: String, title: String, cover: String?) -> Unit,
     onReadChapter: (provider: String, url: String, title: String, chapter: String, name: String) -> Unit,
     onReadNovel: (plugin: String, path: String, name: String, chapter: String) -> Unit,
+    /** Opens the full "Errores de actualización" page; without it the errors show in a dialog. */
+    onOpenErrors: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val palette = LocalMtPalette.current
@@ -215,7 +217,7 @@ fun NewsPage(
             }
         }
         if (tabFailures.isNotEmpty()) {
-            TextButton(onClick = { showFailures = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_failures")) {
+            TextButton(onClick = { if (onOpenErrors != null) onOpenErrors() else showFailures = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_failures")) {
                 Text("Fuentes con error (${tabFailures.size})", color = palette.danger)
             }
         }

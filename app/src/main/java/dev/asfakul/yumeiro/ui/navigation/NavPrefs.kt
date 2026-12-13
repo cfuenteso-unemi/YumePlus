@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.ui.navigation
 
+import androidx.compose.material.icons.filled.Error as ErrorIconSel
+import androidx.compose.material.icons.outlined.ErrorOutline as ErrorIconUnsel
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
 import android.content.Context
@@ -87,6 +89,8 @@ object NavPrefs {
         NETWORK_STREAM("network_stream", tr(R.string.network_stream, "Network stream"), tr(R.string.play_a_link_url_m3u8_dash, "Play a link: URL, M3U8, DASH, RTSP or magnet"), nav("network_stream", tr(R.string.stream, "Stream"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Link01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Link01)),
         // forkbycarl: new chapters and episodes.
         NEWS("news", "Novedades", "Capítulos y episodios nuevos de lo que sigues", nav("news", "Novedades", dev.asfakul.yumeiro.ui.icons.HugeIcons.Notification01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Notification01)),
+        // forkbycarl: titles the update could not check, grouped by error (like Mihon's "Update errors").
+        UPDATE_ERRORS("update_errors", "Errores de actualización", "Títulos que no se pudieron revisar y por qué", nav("update_errors", "Errores", androidx.compose.material.icons.Icons.Filled.ErrorIconSel, androidx.compose.material.icons.Icons.Outlined.ErrorIconUnsel)),
         ;
         companion object {
             fun of(id: String?): Shortcut? = entries.firstOrNull { it.id == id }

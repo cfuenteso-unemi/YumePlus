@@ -78,7 +78,7 @@ class GroupB13NavActiveTest {
         val states = listOf("live", "youtube", "online", "device").map { videos(it) } +
             listOf("online", "mix", "device").map { State(Screen.Music.route, "online", it) } +
             listOf(
-                "manga", "novels", Screen.News.route, Screen.Downloads.route, Screen.Extensions.route, Screen.SourcesHub.route, Screen.OnlineSearch.route,
+                "manga", "novels", Screen.News.route, Screen.UpdateErrors.route, Screen.Downloads.route, Screen.Extensions.route, Screen.SourcesHub.route, Screen.OnlineSearch.route,
                 Screen.WebSites.route, Screen.Telegram.route, Screen.Reddit.route, Screen.Sports.route, Screen.OnlineLibrary.route, Screen.OnlineHistory.route,
                 Screen.ExtensionMarket.route, Screen.SourceHealth.route, Screen.Equalizer.route, Screen.WatchTogether.route,
                 Screen.Settings.route, Screen.Tracking.route, Screen.Stats.route, Screen.OnlineUpcoming.route, Screen.ReadingLibrary.route, Screen.Assistant.route(),

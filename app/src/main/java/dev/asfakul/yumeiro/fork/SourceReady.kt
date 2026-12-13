@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
 object SourceReady {
     private const val TAG = "SourceReady"
     private const val MAX_WAIT_MS = 120_000L
-    private const val QUIET_MS = 8_000L
+    private const val QUIET_MS = 5_000L
 
     /** What older versions of the workers wrote; those entries are stale and are removed at the start of a run. */
     private const val LEGACY = "La fuente no está cargada"

@@ -24,8 +24,14 @@ import dev.asfakul.yumeiro.sources.novel.NovelLibrary
 import dev.asfakul.yumeiro.sources.novel.NovelOffline
 import dev.asfakul.yumeiro.sources.novel.NovelSources
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,6 +45,8 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val TAG = "NovelUpdate"
         private const val KIND = "novel"
         private val running = Mutex()
+        private const val PARALLEL_SOURCES = 5
+        private const val GIVE_UP_AFTER = 3
 
         /** Same interval and switches as manga. */
         fun schedule(context: Context, constraints: Constraints, enabled: Boolean) {
@@ -81,6 +89,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 return@withLock Result.success()
             }
             runCatching { NovelSources.ensureLoaded(ctx) }
+            SourceReady.clearLegacy(ctx, KIND)
 
             val file = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, "novel/fork_seen.json")
             val seen = SafeJsonFile.read(file) { JSONObject(it) }.value ?: JSONObject()
@@ -91,52 +100,73 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
             val order = UpdateOptions.skipNovels(ctx, saved, ::known).sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
             val progress = UpdateProgress.start(ctx, order.size)
-            var complete = true
+            val complete = AtomicBoolean(true)
+            val seenLock = Any()
             try {
-                for (entry in order) {
-                    if (isStopped || UpdateProgress.cancelRequested) { complete = false; break }
-                    progress.checking(entry.name)
-                    try {
-                        val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
-                        if (all == null) { fail(ctx, entry, "La fuente no respondió a tiempo"); continue }
-                        if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); continue }
-                        UpdateFailures.clear(ctx, KIND, entry.key)
-                        // latestChapters just loaded the title page: its cover is in the cache, no new request.
-                        if (UpdateOptions.refreshMeta(ctx)) {
-                            NovelSources.cachedDetails(entry.pluginId, entry.path)?.cover
-                                ?.let { NovelLibrary.refreshCover(ctx, entry.pluginId, entry.path, it) }
-                        }
-                        val old = seen.optJSONObject(entry.key)?.optJSONArray("paths")
-                        val oldPaths = if (old == null) emptySet() else (0 until old.length()).mapTo(LinkedHashSet()) { old.getString(it) }
-                        // First check, or the source changed all its addresses: remember silently.
-                        if (all.any { it.path in oldPaths }) {
-                            val fresh = all.filter { it.path !in oldPaths && it.path !in entry.readChapters }
-                            if (fresh.isNotEmpty()) {
-                                NewsHistory.addNovelChapters(ctx, entry, fresh)
-                                notify(ctx, entry, fresh)
-                                if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
-                            }
-                        }
-                        seen.put(
-                            entry.key,
-                            JSONObject().put("at", System.currentTimeMillis())
-                                .put("paths", JSONArray((oldPaths + all.map { it.path }).toList())),
-                        )
-                        SafeJsonFile.write(file, seen.toString())
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "check failed: ${entry.name}", e)
-                        fail(ctx, entry, e.message ?: e.javaClass.simpleName)
-                    } finally {
-                        progress.done()
-                    }
+                // Like manga: up to 5 plugins at the same time, the titles of one plugin one after another.
+                val gate = Semaphore(PARALLEL_SOURCES)
+                coroutineScope {
+                    order.groupBy { it.pluginId }.values.map { group ->
+                        async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, complete) } }
+                    }.awaitAll()
                 }
             } finally {
                 progress.end()
             }
-            if (complete && !isStopped) NewsHistory.checkedNovels(ctx)
+            if (complete.get() && !isStopped) NewsHistory.checkedNovels(ctx)
             Result.success()
+        }
+    }
+
+    /** The titles of one plugin. After [GIVE_UP_AFTER] failures in a row the rest of that plugin is skipped. */
+    private suspend fun checkSource(
+        ctx: Context, group: List<NovelLibrary.Entry>, seen: JSONObject, seenLock: Any, file: java.io.File,
+        progress: UpdateProgress.Run, complete: AtomicBoolean,
+    ) {
+        var streak = 0
+        var lastMessage = ""
+        for (entry in group) {
+            if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); break }
+            progress.checking(entry.name)
+            try {
+                if (streak >= GIVE_UP_AFTER) { fail(ctx, entry, lastMessage); continue }
+                val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
+                if (all == null) { streak++; lastMessage = "La fuente no respondió a tiempo"; fail(ctx, entry, lastMessage); continue }
+                if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); continue }
+                streak = 0
+                UpdateFailures.clear(ctx, KIND, entry.key)
+                // latestChapters just loaded the title page: its cover is in the cache, no new request.
+                if (UpdateOptions.refreshMeta(ctx)) {
+                    NovelSources.cachedDetails(entry.pluginId, entry.path)?.cover
+                        ?.let { NovelLibrary.refreshCover(ctx, entry.pluginId, entry.path, it) }
+                }
+                val old = synchronized(seenLock) { seen.optJSONObject(entry.key)?.optJSONArray("paths") }
+                val oldPaths = if (old == null) emptySet() else (0 until old.length()).mapTo(LinkedHashSet()) { old.getString(it) }
+                // First check, or the source changed all its addresses: remember silently.
+                if (all.any { it.path in oldPaths }) {
+                    val fresh = all.filter { it.path !in oldPaths && it.path !in entry.readChapters }
+                    if (fresh.isNotEmpty()) {
+                        NewsHistory.addNovelChapters(ctx, entry, fresh)
+                        notify(ctx, entry, fresh)
+                        if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
+                    }
+                }
+                val now = JSONObject().put("at", System.currentTimeMillis())
+                    .put("paths", JSONArray((oldPaths + all.map { it.path }).toList()))
+                synchronized(seenLock) {
+                    seen.put(entry.key, now)
+                    SafeJsonFile.write(file, seen.toString())
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "check failed: ${entry.name}", e)
+                streak++
+                lastMessage = e.message ?: e.javaClass.simpleName
+                fail(ctx, entry, lastMessage)
+            } finally {
+                progress.done()
+            }
         }
     }
 

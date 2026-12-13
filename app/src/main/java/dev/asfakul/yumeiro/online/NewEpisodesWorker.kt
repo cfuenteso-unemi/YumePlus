@@ -92,7 +92,9 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         // forkbycarl: starts the Aniyomi / Mihon bridges and waits for them (before, only CloudStream plugins loaded here).
         dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.take(MAX_CHECKS).any { ExtensionManager.provider(it.api) == null } }
         val pending = java.util.concurrent.atomic.AtomicBoolean(false)
-        val gate = kotlinx.coroutines.sync.Semaphore(3)
+        val gate = kotlinx.coroutines.sync.Semaphore(5)
+        // forkbycarl: a source that failed 3 times in a row is skipped for the rest of this run.
+        val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
         val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, watch.take(MAX_CHECKS).size)
         val found = try { kotlinx.coroutines.coroutineScope {
             watch.take(MAX_CHECKS).map { b ->
@@ -108,11 +110,18 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                                 else dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no está instalada o no se pudo cargar")
                                 return@withPermit null
                             }
-                            val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
-                            if (detail == null) {
+                            val streak = streaks.getOrPut(b.api) { java.util.concurrent.atomic.AtomicInteger() }
+                            if (streak.get() >= 3) {
                                 dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no respondió o falló")
                                 return@withPermit null
                             }
+                            val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
+                            if (detail == null) {
+                                streak.incrementAndGet()
+                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no respondió o falló")
+                                return@withPermit null
+                            }
+                            streak.set(0)
                             if (dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(ctx)) OnlineBookmarks.refreshPoster(ctx, b.api, b.url, detail.posterUrl, detail.posterHeaders)
                             if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) return@withPermit null
                             // R16 (G5): an answer with no episodes says nothing about new ones.
