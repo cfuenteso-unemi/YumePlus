@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -281,12 +282,16 @@ fun MangaChapterLine(
     meta: String,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    thumb: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().clip(yuRound(10)).combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("manga_chapter"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (thumb != null && ChapterView.withCover(LocalContext.current)) {
+            Box(Modifier.padding(end = 12.dp, top = 4.dp, bottom = 4.dp).width(64.dp).aspectRatio(0.75f).clip(yuRound(8)).background(GlassFill)) { thumb() }
+        }
         Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!read) {

@@ -784,6 +784,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                 item("ch_head") {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.chapters_2, all.size), color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        dev.asfakul.yumeiro.fork.ChapterViewToggle()
                         dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread,
                             onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("manga_filter_unread"))
                         if (savedUrls.isNotEmpty()) dev.asfakul.yumeiro.ui.screens.online.OnlineChip(
@@ -803,6 +804,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     dev.asfakul.yumeiro.fork.MangaChapterLine(
                         name = ch.name, read = ch.url in readUrls, meta = meta,
                         onClick = { openChapter(item, ch) }, onLongClick = { markFor = ch },
+                        thumb = { MangaCoverImage(providerId, myCover, Modifier.fillMaxSize()) },
                     ) {
                         // F-13: save this chapter on the phone / saving (tap to stop) / saved (tap to remove).
                         val key = MangaOffline.folderName(providerId, ch.url)

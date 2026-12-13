@@ -17,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,9 +54,14 @@ fun VideoActionRow(d: OnlineDetail) {
     val items by OnlineBookmarks.items.collectAsState()
     val saved = items.any { it.api == d.api && it.url == d.url && it.listed }
     val next = DetailFacts.nextAiringText(d.nextAiring, System.currentTimeMillis())
+    // 2.6.4: saving a title asks which categories it goes in.
+    var ask by remember { mutableStateOf(false) }
+    if (ask) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
+    ) { ask = false }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Action(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (saved) "En biblioteca" else "Añadir", saved) {
-            OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type), NewEpisodesWorker.episodeCount(d))
+            ask = OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type), NewEpisodesWorker.episodeCount(d))
         }
         Action(Icons.Default.HourglassEmpty, next ?: "Sin datos") {}
         Action(Icons.Default.Share, "Compartir") { shareTitle(context, d.name, d.url.takeIf { it.startsWith("http") }) }

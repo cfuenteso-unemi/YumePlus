@@ -781,9 +781,14 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 dev.asfakul.yumeiro.fork.TitleHeader(dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), myCover, d.name, d.author, d.status, NovelSources.plugin(pluginId)?.name) {
                     dev.asfakul.yumeiro.ui.screens.online.PosterImage(myCover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook)
                 }
+                var askSave by remember { mutableStateOf(false) }
+                if (askSave) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+                    dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.name,
+                    dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey(item.pluginId, item.path),
+                ) { askSave = false }
                 dev.asfakul.yumeiro.fork.MangaActionRow(
                     saved = entry?.saved == true,
-                    onToggleSaved = { val on = entry?.saved != true; scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, on) } },
+                    onToggleSaved = { val on = entry?.saved != true; askSave = on; scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, on) } },
                     nextText = "Sin datos",
                     onNext = { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Las fuentes de novelas no dan fechas para calcularlo") },
                     onWeb = null,
@@ -808,6 +813,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                         stringResource(R.string.ym_downloaded) + " · " + d.chapters.count { it.path in savedPaths }, savedOnly,
                         onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("novel_filter_downloaded"),
                     )
+                    dev.asfakul.yumeiro.fork.ChapterViewToggle()
                     dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread, onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("novel_filter_unread"))
                     TextButton(onClick = { newestFirst = !newestFirst }, modifier = Modifier.testTag("novel_order")) { Text(if (newestFirst) "Newest first" else "First first", color = TextSecondary) }
                 }
@@ -824,6 +830,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                     name = ch.name, read = read,
                     meta = listOfNotNull(ch.released?.take(16), if (current) "Continuar aquí" else null).joinToString(" • "),
                     onClick = { openChapter(item, ch) }, onLongClick = { markFor = ch },
+                    thumb = { dev.asfakul.yumeiro.ui.screens.online.PosterImage(myCover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook) },
                 ) {
                     // r39 item 31: save this chapter / waiting (tap to stop) / saved (tap to remove).
                     val waitingCh = NovelOffline.chapterKey(pluginId, ch.path) in saving
