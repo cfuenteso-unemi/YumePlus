@@ -91,6 +91,9 @@ object OnlineErrors {
         val m = (e.message ?: root.message).orEmpty()
         return when {
             e is ExtensionManager.ExtensionException -> m
+            // forkbycarl CF-UI: a Cloudflare block says so (the screen offers the WebView).
+            chain.any { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException } ->
+                chain.first { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException }.message.orEmpty()
             dev.asfakul.yumeiro.youtube.YtAccount.accountCanHelp(e) -> dev.asfakul.yumeiro.youtube.YtAccount.blockedHint()
             // Any link, not only the root: Android's UnknownHostException carries a GaiException as its
             // cause, so a root-only check showed the raw "Unable to resolve host" text (device run 43702633505).

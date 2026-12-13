@@ -120,7 +120,7 @@ private data class ExploreSourceDescriptor(
 private sealed interface ExploreResult<out T> {
     data object Loading : ExploreResult<Nothing>
     data class Ready<T>(val items: List<T>) : ExploreResult<T>
-    data class Failed(val message: String) : ExploreResult<Nothing>
+    data class Failed(val message: String, val cloudflareUrl: String? = null) : ExploreResult<Nothing>
 }
 
 private data class ExploreSourceResult<T>(
@@ -362,7 +362,7 @@ fun ExploreScreen(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            ExploreResult.Failed(OnlineErrors.friendly(e))
+            ExploreResult.Failed(OnlineErrors.friendly(e), dev.asfakul.yumeiro.online.web.CloudflareBlockedException.urlOf(e))
         }
         mangaResults[provider.id] = result
     }
@@ -843,14 +843,7 @@ private fun <T> ExploreMixedSection(
                         CircularProgressIndicator(Modifier.size(16.dp), color = SpotifyGreen, strokeWidth = 2.dp)
                         Text("Buscando…", color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
                     }
-                    is ExploreResult.Failed -> Text(
-                        result.message,
-                        color = TextTertiary,
-                        fontSize = 12.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    is ExploreResult.Failed -> ExploreFailedLine(result, onRetry)
                     is ExploreResult.Ready -> if (result.items.isEmpty()) {
                         Text(tr(R.string.no_results, "No results"), color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     } else {
@@ -1051,14 +1044,7 @@ private fun <T> ExploreResults(
                         CircularProgressIndicator(Modifier.size(16.dp), color = SpotifyGreen, strokeWidth = 2.dp)
                         Text("Buscando…", color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
                     }
-                    is ExploreResult.Failed -> Text(
-                        result.message,
-                        color = TextTertiary,
-                        fontSize = 12.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    is ExploreResult.Failed -> ExploreFailedLine(result, onRetry)
                     is ExploreResult.Ready -> if (result.items.isEmpty()) {
                         Text(tr(R.string.no_results, "No results"), color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     } else {
@@ -1102,5 +1088,26 @@ private fun ExploreCover(
         }
         Spacer(Modifier.height(6.dp))
         Text(title, color = TextPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** forkbycarl CF-UI: a failed source; a Cloudflare block says so and offers the WebView, like Mihon / Chimahon. */
+@Composable
+private fun ExploreFailedLine(result: ExploreResult.Failed, onRetry: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            result.message,
+            color = if (result.cloudflareUrl != null) WarnColor else TextTertiary,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        result.cloudflareUrl?.let { url ->
+            TextButton(
+                onClick = { dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(url) { ok -> if (ok) onRetry() } },
+                modifier = Modifier.testTag("explore_cloudflare_webview"),
+            ) { Text("WebView", color = SpotifyGreen) }
+        }
     }
 }

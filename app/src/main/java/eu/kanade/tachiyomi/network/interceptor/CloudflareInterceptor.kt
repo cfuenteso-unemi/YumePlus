@@ -19,7 +19,9 @@ class CloudflareInterceptor(private val userAgent: () -> String) : Interceptor {
         // forkbycarl CF-403: the pass the phone holds was just refused; it must not count as solved again.
         val rejected = runCatching { BrowserCheck.refusedClearance(url) }.getOrNull()
         val page = BrowserCheck.challengePage(url, request.method, request.header("Accept"))
-        val cleared = runCatching { BrowserCheck.solveBlocking(url, page = page, rejected = rejected) }.getOrNull() ?: return response
+        val cleared = runCatching { BrowserCheck.solveBlocking(url, page = page, rejected = rejected) }.getOrNull()
+        // forkbycarl CF-UI: say "Cloudflare" (with the WebView offer) instead of a bare HTTP 403.
+            ?: run { response.close(); throw dev.asfakul.yumeiro.online.web.CloudflareBlockedException(url) }
         response.close()
         val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
         val retry = request.newBuilder()
@@ -27,6 +29,8 @@ class CloudflareInterceptor(private val userAgent: () -> String) : Interceptor {
             .apply { if (cookies.isNotBlank()) header("Cookie", cookies) }
             .build()
         @Suppress("UNUSED_VARIABLE") val unused = cleared
-        return chain.proceed(retry)
+        val again = chain.proceed(retry)
+        if (BrowserCheck.isChallenge(again)) { again.close(); throw dev.asfakul.yumeiro.online.web.CloudflareBlockedException(url) }
+        return again
     }
 }

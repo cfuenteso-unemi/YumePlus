@@ -151,6 +151,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                         ?.let { NovelLibrary.refreshCover(ctx, entry.pluginId, entry.path, it) }
                 }
                 val old = synchronized(seenLock) { seen.optJSONObject(entry.key)?.optJSONArray("paths") }
+                    ?: UpdateBaseline.read(ctx, UpdateBaseline.NOVEL, entry.key)?.optJSONArray("paths")
                 val oldPaths = if (old == null) emptySet() else (0 until old.length()).mapTo(LinkedHashSet()) { old.getString(it) }
                 // First check, or the source changed all its addresses: remember silently.
                 if (all.any { it.path in oldPaths }) {

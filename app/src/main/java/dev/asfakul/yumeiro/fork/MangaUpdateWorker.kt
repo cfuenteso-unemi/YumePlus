@@ -180,6 +180,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 UpdateFailures.clear(ctx, KIND, entry.key)
                 if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry)
                 val old = synchronized(seenLock) { seen.optJSONObject(entry.key) }
+                    ?: UpdateBaseline.read(ctx, UpdateBaseline.MANGA, entry.key)
                 val oldUrls = strings(old?.optJSONArray("urls"))
                 val oldNumbers = strings(old?.optJSONArray("numbers"))
                 // First check, or the source changed all its addresses: remember silently.
