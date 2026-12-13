@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -43,6 +44,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +69,7 @@ import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.online.OnlineSettings
 import dev.asfakul.yumeiro.sources.SourceHub
 import dev.asfakul.yumeiro.sources.manga.MangaItem
+import dev.asfakul.yumeiro.sources.manga.MangaProvider
 import dev.asfakul.yumeiro.sources.novel.NovelItem
 import dev.asfakul.yumeiro.sources.novel.NovelSources
 import dev.asfakul.yumeiro.ui.components.FilterPill
@@ -80,6 +85,7 @@ import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -246,11 +252,17 @@ fun ExploreScreen(
         submitted = q
     }
 
-    LaunchedEffect(submitted, section, filteredVideoProviders.map { it.name }) {
-        videoResults.clear()
-        if (section != ExploreSection.SEARCH || submitted.isBlank() || filteredVideoProviders.isEmpty()) return@LaunchedEffect
-        filteredVideoProviders.forEach { videoResults[it.name] = ExploreResult.Loading }
-        OnlineRepository.search(submitted, filteredVideoProviders).collect { update ->
+    // Only the kind on screen is searched (before, all three ran at once and competed for the same connections).
+    val scope = rememberCoroutineScope()
+    val searchVideo = section == ExploreSection.SEARCH && kind == ExploreKind.VIDEO
+    val searchManga = section == ExploreSection.SEARCH && kind == ExploreKind.MANGA
+    val searchNovels = section == ExploreSection.SEARCH && kind == ExploreKind.NOVELS
+    val latestVideo = rememberUpdatedState(filteredVideoProviders)
+
+    suspend fun searchVideoBatch(q: String, batch: List<com.lagradost.cloudstream3.MainAPI>, retry: Boolean, still: () -> Boolean) {
+        batch.forEach { videoResults[it.name] = ExploreResult.Loading }
+        OnlineRepository.search(q, batch, retry = retry).collect { update ->
+            if (!still()) return@collect
             videoResults[update.api] = if (update.error != null) ExploreResult.Failed(update.error)
             else ExploreResult.Ready(
                 if (adult) update.items
@@ -259,35 +271,89 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(submitted, section, filteredMangaProviders.map { it.id }) {
-        mangaResults.clear()
-        if (section != ExploreSection.SEARCH || submitted.isBlank() || filteredMangaProviders.isEmpty()) return@LaunchedEffect
-        filteredMangaProviders.forEach { mangaResults[it.id] = ExploreResult.Loading }
-        val semaphore = Semaphore(5)
-        kotlinx.coroutines.coroutineScope {
-            filteredMangaProviders.forEach { provider ->
-                launch {
-                    val result = try {
-                        ExploreResult.Ready(semaphore.withPermit { provider.search(submitted, 1).items })
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        ExploreResult.Failed(OnlineErrors.friendly(e))
-                    }
-                    mangaResults[provider.id] = result
-                }
+    suspend fun searchMangaOne(q: String, provider: MangaProvider, gate: Semaphore) {
+        mangaResults[provider.id] = ExploreResult.Loading
+        val result = try {
+            ExploreResult.Ready(gate.withPermit { provider.search(q, 1).items })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ExploreResult.Failed(OnlineErrors.friendly(e))
+        }
+        mangaResults[provider.id] = result
+    }
+
+    suspend fun searchNovelBatch(q: String, ids: Set<String>) {
+        ids.forEach { novelResults[it] = ExploreResult.Loading }
+        NovelSources.searchAll(context, q, only = ids).forEach { group ->
+            novelResults[group.plugin.id] = group.error?.let { ExploreResult.Failed(it) } ?: ExploreResult.Ready(group.items)
+        }
+    }
+
+    // Video: like the app's own search, the words start the search and sources that finish loading later (Aniyomi,
+    // CloudStream, Stremio…) join it, instead of cancelling it and starting over each time one more loads.
+    LaunchedEffect(submitted, searchVideo) {
+        videoResults.clear()
+        if (!searchVideo || submitted.isBlank()) return@LaunchedEffect
+        val q = submitted
+        val started = mutableSetOf<String>()
+        coroutineScope {
+            snapshotFlow { latestVideo.value }.collect { now ->
+                val step = dev.asfakul.yumeiro.online.SearchJoin.plan(started, now.map { it.name })
+                step.drop.forEach { videoResults.remove(it); started.remove(it) }
+                val batch = now.filter { it.name in step.start }
+                if (batch.isEmpty()) return@collect
+                started += step.start
+                launch { searchVideoBatch(q, batch, retry = false) { true } }
             }
         }
     }
 
-    LaunchedEffect(submitted, section, filteredNovelPlugins.map { it.id }) {
+    // A site's browser check was just passed: its sources that failed or found nothing are asked again.
+    LaunchedEffect(submitted, searchVideo) {
+        if (!searchVideo || submitted.isBlank()) return@LaunchedEffect
+        val q = submitted
+        dev.asfakul.yumeiro.online.web.VerificationCenter.passed.collect { host ->
+            val again = latestVideo.value.filter { api ->
+                dev.asfakul.yumeiro.online.web.SitePass.matches(runCatching { api.mainUrl }.getOrNull(), host) &&
+                    videoResults[api.name].let { it is ExploreResult.Failed || (it is ExploreResult.Ready && it.items.isEmpty()) }
+            }
+            if (again.isNotEmpty()) launch { searchVideoBatch(q, again, retry = true) { submitted == q } }
+        }
+    }
+
+    LaunchedEffect(submitted, searchManga, filteredMangaProviders.map { it.id }) {
+        mangaResults.clear()
+        if (!searchManga || submitted.isBlank() || filteredMangaProviders.isEmpty()) return@LaunchedEffect
+        val gate = Semaphore(5)
+        coroutineScope { filteredMangaProviders.forEach { provider -> launch { searchMangaOne(submitted, provider, gate) } } }
+    }
+
+    LaunchedEffect(submitted, searchNovels, filteredNovelPlugins.map { it.id }) {
         novelResults.clear()
-        if (section != ExploreSection.SEARCH || submitted.isBlank() || filteredNovelPlugins.isEmpty()) return@LaunchedEffect
-        filteredNovelPlugins.forEach { novelResults[it.id] = ExploreResult.Loading }
-        val groups = NovelSources.searchAll(context, submitted, only = filteredNovelPlugins.mapTo(mutableSetOf()) { it.id })
-        groups.forEach { group ->
-            novelResults[group.plugin.id] = group.error?.let { ExploreResult.Failed(it) }
-                ?: ExploreResult.Ready(group.items)
+        if (!searchNovels || submitted.isBlank() || filteredNovelPlugins.isEmpty()) return@LaunchedEffect
+        searchNovelBatch(submitted, filteredNovelPlugins.mapTo(mutableSetOf()) { it.id })
+    }
+
+    /** "Reintentar": asks again only the sources of this kind that failed. */
+    val retryFailed: () -> Unit = {
+        val q = submitted
+        when (kind) {
+            ExploreKind.VIDEO -> {
+                val again = filteredVideoProviders.filter { videoResults[it.name] is ExploreResult.Failed }
+                if (again.isNotEmpty()) scope.launch { searchVideoBatch(q, again, retry = true) { submitted == q } }
+            }
+            ExploreKind.MANGA -> {
+                val again = filteredMangaProviders.filter { mangaResults[it.id] is ExploreResult.Failed }
+                if (again.isNotEmpty()) scope.launch {
+                    val gate = Semaphore(5)
+                    coroutineScope { again.forEach { provider -> launch { searchMangaOne(q, provider, gate) } } }
+                }
+            }
+            ExploreKind.NOVELS -> {
+                val ids = filteredNovelPlugins.filter { novelResults[it.id] is ExploreResult.Failed }.mapTo(mutableSetOf()) { it.id }
+                if (ids.isNotEmpty()) scope.launch { searchNovelBatch(q, ids) }
+            }
         }
     }
 
@@ -443,6 +509,7 @@ fun ExploreScreen(
                             )
                         },
                         query = submitted,
+                        onRetry = retryFailed,
                         emptyTitle = "No hay fuentes de manga",
                         emptyBody = "Instala o activa fuentes desde Fuentes para buscar manga.",
                         emptyAction = tr(R.string.as_sources, "Sources") to onOpenMangaSources,
@@ -450,11 +517,17 @@ fun ExploreScreen(
                     ) { item ->
                         ExploreCover(item.title, item.cover, item.providerId, onClick = { onOpenManga(item) }, manga = item)
                     }
-                    ExploreKind.VIDEO -> ExploreResults(
+                    ExploreKind.VIDEO -> if (filteredVideoProviders.isEmpty() && !engine.ready) StateMessage(
+                        Icons.Default.Search,
+                        "Cargando extensiones…",
+                        "Las fuentes de Aniyomi, CloudStream y otras todavía se están cargando. La búsqueda empieza sola cuando estén listas.",
+                        testTag = "explore_loading_sources",
+                    ) else ExploreResults(
                         entries = filteredVideoProviders.map { source ->
                             ExploreSourceResult(source.name, source.name, videoResults[source.name] ?: ExploreResult.Loading)
                         },
                         query = submitted,
+                        onRetry = retryFailed,
                         emptyTitle = "No hay extensiones de vídeo",
                         emptyBody = "Instala extensiones para buscar anime, series y películas.",
                         emptyAction = tr(R.string.extensions, "Extensions") to onOpenExtensions,
@@ -474,6 +547,7 @@ fun ExploreScreen(
                             )
                         },
                         query = submitted,
+                        onRetry = retryFailed,
                         emptyTitle = "No hay fuentes de novelas",
                         emptyBody = "Instala plugins o fuentes de novelas para empezar.",
                         emptyAction = tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources,
@@ -545,6 +619,7 @@ private fun <T> ExploreResults(
     emptyBody: String,
     emptyAction: Pair<String, () -> Unit>,
     itemKey: (T) -> String,
+    onRetry: () -> Unit = {},
     itemContent: @Composable (T) -> Unit,
 ) {
     if (entries.isEmpty()) {
@@ -566,6 +641,19 @@ private fun <T> ExploreResults(
                     fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 )
+            }
+        }
+        val loading = entries.count { it.state is ExploreResult.Loading }
+        val failed = entries.count { it.state is ExploreResult.Failed }
+        item("summary") {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${entries.size - loading}/${entries.size} fuentes" + if (failed > 0) " · $failed con error" else "",
+                    color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f).testTag("explore_summary"),
+                )
+                if (failed > 0 && loading == 0) TextButton(onClick = onRetry, modifier = Modifier.testTag("explore_retry")) {
+                    Text("Reintentar", color = SpotifyGreen)
+                }
             }
         }
         items(entries, key = { it.key }) { entry ->

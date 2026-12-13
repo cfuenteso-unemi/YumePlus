@@ -807,16 +807,19 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 // B20: novels alike in characters and story (AniList tags).
                 dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp))
                 if (richTabs.size > 1) dev.asfakul.yumeiro.ui.screens.details.RichTabRow(richTabs, richTab, dev.asfakul.yumeiro.meta.MediaDetails.Kind.NOVEL) { richTabId = it.id }
-                if (onChapters) Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.chapters), color = TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    if (savedPaths.isNotEmpty()) dev.asfakul.yumeiro.ui.screens.online.OnlineChip(
-                        stringResource(R.string.ym_downloaded) + " · " + d.chapters.count { it.path in savedPaths }, savedOnly,
-                        onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("novel_filter_downloaded"),
-                    )
-                    dev.asfakul.yumeiro.fork.ChapterViewToggle()
-                    dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread, onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("novel_filter_unread"))
-                    TextButton(onClick = { newestFirst = !newestFirst }, modifier = Modifier.testTag("novel_order")) { Text(if (newestFirst) "Newest first" else "First first", color = TextSecondary) }
-                }
+                if (onChapters) dev.asfakul.yumeiro.fork.ChapterHeader(
+                    title = stringResource(R.string.chapters),
+                    actions = {
+                        TextButton(onClick = { newestFirst = !newestFirst }, modifier = Modifier.testTag("novel_order")) { Text(if (newestFirst) "Newest first" else "First first", color = TextSecondary) }
+                    },
+                    chips = {
+                        dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread, onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("novel_filter_unread"))
+                        if (savedPaths.isNotEmpty()) dev.asfakul.yumeiro.ui.screens.online.OnlineChip(
+                            stringResource(R.string.ym_downloaded) + " · " + d.chapters.count { it.path in savedPaths }, savedOnly,
+                            onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("novel_filter_downloaded"),
+                        )
+                    },
+                )
             }
             if (!onChapters) rich?.let {
                 val progress = dev.asfakul.yumeiro.ui.screens.details.RichDetails.Progress(entry?.readChapters?.size ?: 0, it.chapters ?: d.chapters.size.takeIf { n -> n > 0 && d.totalPages <= morePage }, dev.asfakul.yumeiro.ui.screens.details.RichDetails.Measure.CHAPTER)

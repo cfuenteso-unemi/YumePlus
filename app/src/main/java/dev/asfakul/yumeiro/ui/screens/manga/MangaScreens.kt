@@ -782,19 +782,22 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                 val readUrls = entry?.readChapters.orEmpty().toHashSet()
                 val list = if (onlyUnread) downloaded.filter { it.url !in readUrls } else downloaded
                 item("ch_head") {
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.chapters_2, all.size), color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        dev.asfakul.yumeiro.fork.ChapterViewToggle()
-                        dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread,
-                            onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("manga_filter_unread"))
-                        if (savedUrls.isNotEmpty()) dev.asfakul.yumeiro.ui.screens.online.OnlineChip(
-                            stringResource(R.string.ym_downloaded) + " · " + all.count { it.url in savedUrls }, savedOnly,
-                            onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("manga_filter_downloaded"),
-                        )
-                        if (groups.size > 1) dev.asfakul.yumeiro.ui.components.FilterIconButton(hiddenGroups.count { h -> groups.any { it.first == h } }, { groupSheet = true },
-                            "manga_scanlators", tr(R.string.scan_groups, "Scanlation groups"))
-                        IconButton(onClick = { newestFirst = !newestFirst }) { Icon(Icons.Default.SwapVert, stringResource(R.string.sort), tint = TextSecondary) }
-                    }
+                    dev.asfakul.yumeiro.fork.ChapterHeader(
+                        title = stringResource(R.string.chapters_2, all.size),
+                        actions = {
+                            if (groups.size > 1) dev.asfakul.yumeiro.ui.components.FilterIconButton(hiddenGroups.count { h -> groups.any { it.first == h } }, { groupSheet = true },
+                                "manga_scanlators", tr(R.string.scan_groups, "Scanlation groups"))
+                            IconButton(onClick = { newestFirst = !newestFirst }) { Icon(Icons.Default.SwapVert, stringResource(R.string.sort), tint = TextSecondary) }
+                        },
+                        chips = {
+                            dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread,
+                                onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("manga_filter_unread"))
+                            if (savedUrls.isNotEmpty()) dev.asfakul.yumeiro.ui.screens.online.OnlineChip(
+                                stringResource(R.string.ym_downloaded) + " · " + all.count { it.url in savedUrls }, savedOnly,
+                                onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("manga_filter_downloaded"),
+                            )
+                        },
+                    )
                 }
                 items(list, key = { it.url }) { ch ->
                     val meta = listOfNotNull(

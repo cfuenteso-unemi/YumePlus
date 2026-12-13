@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -273,7 +274,11 @@ fun chapterDateText(ms: Long, now: Long = System.currentTimeMillis()): String {
     }
 }
 
-/** One chapter, flat like Mihon: an accent dot while unread; the download button goes in [trailing]. */
+/**
+ * One chapter. With the cover view on it is a card like the anime episode list (the title's cover, the chapter's name
+ * and details, the download button); otherwise flat like Mihon: an accent dot while unread. The download button goes
+ * in [trailing].
+ */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MangaChapterLine(
@@ -285,13 +290,29 @@ fun MangaChapterLine(
     thumb: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
+    if (thumb != null && ChapterView.withCover(LocalContext.current)) {
+        Surface(
+            shape = yuRound(16), color = GlassFill,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(yuRound(16))
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("manga_chapter"),
+        ) {
+            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(72.dp).aspectRatio(0.72f).clip(yuRound(10)).background(GlassFill)) { thumb() }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, color = if (read) TextTertiary else TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (meta.isNotEmpty()) Text(meta, color = TextTertiary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Text(if (read) "Leído" else "Sin leer", color = if (read) TextTertiary else SpotifyGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
+                }
+                trailing()
+            }
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().clip(yuRound(10)).combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("manga_chapter"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (thumb != null && ChapterView.withCover(LocalContext.current)) {
-            Box(Modifier.padding(end = 12.dp, top = 4.dp, bottom = 4.dp).width(64.dp).aspectRatio(0.75f).clip(yuRound(8)).background(GlassFill)) { thumb() }
-        }
         Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!read) {
