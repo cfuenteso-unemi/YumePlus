@@ -63,11 +63,15 @@ class R42GlassAndPlayerSizesTest {
         assertTrue(src("ui/screens/youtube/ShortsPlayer.kt").contains("VideoOnScreenEffect()"))
     }
 
-    /** AnymeX ControlButton (compact): 36 dp tile, 20 dp icon, 3 dp margins (42 dp pitch); time 14 sp semibold. */
+    /**
+     * AnymeX ControlButton (compact): 36 dp tile, 20 dp icon; time 14 sp semibold. r52 A11Y-PLAYER-1: the touch slot is
+     * 48 dp wide (accessibility minimum, AccessibilityDeviceTest), not AnymeX's 42 dp pitch; the tile look is unchanged.
+     */
     @Test fun d_playerRowAtAnymexMeasures() {
         assertEquals(36.dp, ActionRowSize.Tile)
         assertEquals(20.dp, ActionRowSize.Icon)
-        assertEquals(42.dp, ActionRowSize.Width)
+        assertEquals(48.dp, ActionRowSize.Width)
+        assertFalse(src("ui/screens/video/VideoPlayerControls.kt").contains("slot = 42.dp"))
         assertTrue(ActionRowSize.Height >= 44.dp)
         assertEquals(14f, PlayerTimeSize.SP)
         assertTrue(src("ui/screens/video/VideoPlayerControls.kt").contains("fontFeatureSettings = \"tnum\""))

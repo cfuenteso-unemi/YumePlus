@@ -66,6 +66,41 @@ object CrashExport {
         return ok
     }
 
+    /** Q10 (r52): where saved diagnostics reports go, next to the crash reports. */
+    const val DIAG_FOLDER = "Yumeiro/Diagnostics"
+
+    /**
+     * Q10 (r52): saves [text] as `Download/<folder>/<name>` (Android 10+, no permission) or in the app's external
+     * folder on Android 9 and older. Returns where it went, as shown to the user, or null when it couldn't be saved.
+     */
+    fun saveText(context: Context, folder: String, name: String, text: String): String? = runCatching {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + folder)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val cr = context.contentResolver
+            val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return@runCatching null.also { android.util.Log.w("CrashExport", "saveText: Downloads refused the file") }
+            val ok = runCatching { cr.openOutputStream(uri, "w")?.use { it.write(bytes) } != null }.getOrDefault(false)
+            if (!ok) { runCatching { cr.delete(uri, null, null) }; return@runCatching null }
+            cr.update(uri, ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+                put(MediaStore.Downloads.SIZE, bytes.size.toLong())
+            }, null, null)
+            "Download/$folder/$name"
+        } else {
+            val base = context.getExternalFilesDir(null)
+                ?: return@runCatching null.also { android.util.Log.w("CrashExport", "saveText: no app external folder") }
+            val dir = File(base, folder.substringAfterLast('/')).apply { mkdirs() }
+            File(dir, name).writeBytes(bytes)
+            "Android/data/${context.packageName}/files/${dir.name}/$name"
+        }
+    }.onFailure { android.util.Log.w("CrashExport", "saveText failed: ${it.javaClass.simpleName}: ${it.message}") }.getOrNull()
+
     /** On start: anything not exported yet (a crash that killed the process before the copy finished). */
     fun exportPending(context: Context) {
         val dir = File(context.filesDir, "crash")

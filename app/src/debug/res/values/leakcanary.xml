@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- r51 P2 item 8: LeakCanary (debug builds only) must not add a second "Leaks" icon to the launcher:
+     device tests and scripts resolve the app's single launcher activity. Leaks still show as a notification
+     and in `adb shell am start -n <package>/leakcanary.internal.activity.LeakActivity`. -->
+<resources>
+    <bool name="leak_canary_add_launcher_icon">false</bool>
+</resources>

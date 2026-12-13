@@ -120,11 +120,14 @@ class GroupR48LocalLibraryDeviceTest {
 
     @Test fun b_findDetailsFromAniListAndRemove() {
         makeTitle()
+        // Q7 (issue #97): the title's actions are in its top-right menu.
+        tap("local_title_menu")
         tap("local_title_rename")
         wait("rename sheet") { has("local_title_rename_sheet_field") }
         rule.onAllNodesWithTag("local_title_rename_sheet_field", true)[0].performTextReplacement("Frieren")
         tap("local_title_rename_sheet_save")
         wait("renamed", 10_000) { LocalLibrary.titles.value.any { it.name == "Frieren" } }
+        tap("local_title_menu")
         tap("local_title_find")
         wait("find sheet") { has("local_find_go") }
         tap("local_find_go")
@@ -135,7 +138,8 @@ class GroupR48LocalLibraryDeviceTest {
         val t = LocalLibrary.titles.value.first { it.name == "Frieren" }
         assertTrue("AniList id and description saved: $t", t.anilistId != null && !t.description.isNullOrBlank())
         // Remove asks first, then goes; the clip stays.
-        FirstRun.scrollTo(rule, "local_title_remove")
+        FirstRun.scrollTo(rule, "local_title_menu")
+        tap("local_title_menu")
         tap("local_title_remove")
         wait("remove confirmation") { has("local_title_remove_ok") }
         tap("local_title_remove_ok")

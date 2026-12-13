@@ -84,6 +84,9 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                     gate.withPermit {
                         val api = ExtensionManager.provider(b.api) ?: return@withPermit null
                         val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() } ?: return@withPermit null
+                        // Q12 (r52): a reminder for this title follows the next episode its source lists now.
+                        dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.fromSource(detail.name, detail.kind == OnlineKind.ANIME, detail.posterUrl, detail.nextAiring, java.time.ZoneId.systemDefault())
+                            ?.let { r -> runCatching { dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.noteSource(ctx, r) } }
                         if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) return@withPermit null
                         // R16 (G5): an answer with no episodes says nothing about new ones.
                         if (episodeCount(detail) == 0) return@withPermit null

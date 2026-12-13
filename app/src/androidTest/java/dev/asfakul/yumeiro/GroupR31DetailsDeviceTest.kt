@@ -150,6 +150,10 @@ class GroupR31DetailsDeviceTest {
         check("mylist_top_right", my != null && poster != null && my.right > width * 0.75f && my.bottom < poster.top, "mylist=$my poster=$poster w=$width")
         tap("online_detail_mylist")
         check("mylist_added", waitOk { OnlineBookmarks.items.value.any { it.api == api && it.url == url && it.listed } })
+        // Q4 (r52): adding asks for the title's categories; Save keeps the default (Planning).
+        check("mylist_asks_category", waitOk(8_000) { has("lib_cat_pick_sheet") })
+        tap("lib_cat_pick_save")
+        check("mylist_category_closed", waitOk { !has("lib_cat_pick_sheet") })
         tap("online_detail_mylist")
         check("mylist_menu", waitOk { has("online_mylist_remove") && has("online_mylist_status") })
         FirstRun.shot("r31_det_b_mylist_menu")

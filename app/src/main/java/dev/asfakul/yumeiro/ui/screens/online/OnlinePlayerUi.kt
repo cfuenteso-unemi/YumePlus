@@ -496,7 +496,7 @@ internal fun ResolveCard(state: OnlineSession.State, onClose: () -> Unit, inPlay
                 Icon(Icons.Default.ErrorOutline, null, tint = WarnColor, modifier = Modifier.size(34.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    listOfNotNull(state.message ?: tr(R.string.couldnt_play_this, "Couldn't play this."), if (state.skipped > 0) "${state.skipped} protected or torrent source${if (state.skipped == 1) " was" else "s were"} skipped." else null).joinToString("\n"),
+                    listOfNotNull(state.message ?: tr(R.string.couldnt_play_this, "Couldn't play this."), dev.asfakul.yumeiro.online.SkipReport.summary(state.skips, state.skipped)).joinToString("\n"),
                     color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp, modifier = Modifier.testTag("online_resolve_error"),
                 )
                 Spacer(Modifier.height(12.dp))
@@ -598,8 +598,8 @@ private fun BoxScope.CompactResolve(state: OnlineSession.State, onClose: () -> U
             Icon(Icons.Default.ErrorOutline, null, tint = WarnColor, modifier = Modifier.size(28.dp))
             Spacer(Modifier.height(6.dp))
             Text(
-                listOfNotNull(state.message ?: tr(R.string.couldnt_play_this, "Couldn't play this."), if (state.skipped > 0) "${state.skipped} protected source${if (state.skipped == 1) "" else "s"} skipped." else null).joinToString(" "),
-                color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                listOfNotNull(state.message ?: tr(R.string.couldnt_play_this, "Couldn't play this."), dev.asfakul.yumeiro.online.SkipReport.summary(state.skips, state.skipped)).joinToString(" "),
+                color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("online_resolve_error"),
             )
             val tip = remember(state.message) { dev.asfakul.yumeiro.ui.components.ErrorHelp.forExtension(state.message ?: "").firstOrNull() }

@@ -37,9 +37,10 @@ object BackgroundWork {
     const val FEED_HOURS = 2L
     const val EPISODE_HOURS = 4L
     /** Bump when periods/constraints change so existing installs pick up the new schedule. */
-    private const val SCHEDULE_VERSION = 3 // 3: FE-5 feed warm-up added
+    private const val SCHEDULE_VERSION = 4 // 3: FE-5 feed warm-up added; 4: Q5 chapter updates
     private const val CATCH_UP = "background_catch_up"
     private const val CATCH_UP_EPISODES = "background_catch_up_episodes"
+    private const val CATCH_UP_CHAPTERS = "background_catch_up_chapters"
     private const val CATCH_UP_GAP_MS = 15L * 60 * 1000
     private const val PREFS = "background_work"
 
@@ -56,6 +57,7 @@ object BackgroundWork {
         if (!NotifySettings.get(c, NotifySettings.Key.BACKGROUND)) {
             wm.cancelUniqueWork(DiscoveryWorker.WORK)
             wm.cancelUniqueWork(NewEpisodesWorker.WORK)
+            wm.cancelUniqueWork(dev.asfakul.yumeiro.library.ChapterUpdates.WORK)
             wm.cancelUniqueWork(dev.asfakul.yumeiro.online.FeedWarm.WORK)
             return
         }
@@ -68,6 +70,10 @@ object BackgroundWork {
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             wm.enqueueUniquePeriodicWork(NewEpisodesWorker.WORK, effective,
                 PeriodicWorkRequestBuilder<NewEpisodesWorker>(EPISODE_HOURS, TimeUnit.HOURS).setConstraints(k)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
+            // Q5 (r52): saved manga and novels are checked for new chapters on the same rhythm.
+            wm.enqueueUniquePeriodicWork(dev.asfakul.yumeiro.library.ChapterUpdates.WORK, effective,
+                PeriodicWorkRequestBuilder<dev.asfakul.yumeiro.library.ChapterUpdatesWorker>(EPISODE_HOURS, TimeUnit.HOURS).setConstraints(k)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             // FE-5: reserve cache. Wi-Fi (unmetered) and battery not low only, every 6 h; kill switch fe5_feed_warm.
             if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE5_FEED_WARM)) {
@@ -96,11 +102,13 @@ object BackgroundWork {
         runCatching {
             wm.enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<DiscoveryWorker>().setConstraints(k).build())
             wm.enqueueUniqueWork(CATCH_UP_EPISODES, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).build())
+            wm.enqueueUniqueWork(CATCH_UP_CHAPTERS, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<dev.asfakul.yumeiro.library.ChapterUpdatesWorker>().setConstraints(k).build())
         }
     }
 
     private const val PUSH_CATCH_UP = "push_catch_up"
     private const val PUSH_CATCH_UP_EPISODES = "push_catch_up_episodes"
+    private const val PUSH_CATCH_UP_CHAPTERS = "push_catch_up_chapters"
     private const val PUSH_GAP_MS = 20L * 60 * 1000
 
     /**
@@ -119,6 +127,7 @@ object BackgroundWork {
         runCatching {
             wm.enqueueUniqueWork(PUSH_CATCH_UP, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<DiscoveryWorker>().setConstraints(k).setExpedited(fast).build())
             wm.enqueueUniqueWork(PUSH_CATCH_UP_EPISODES, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).setExpedited(fast).build())
+            wm.enqueueUniqueWork(PUSH_CATCH_UP_CHAPTERS, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<dev.asfakul.yumeiro.library.ChapterUpdatesWorker>().setConstraints(k).setExpedited(fast).build())
         }
     }
 

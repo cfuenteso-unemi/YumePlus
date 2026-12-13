@@ -62,14 +62,22 @@ class OnlinePlaybackDeviceTest {
     }
 
     /** Waits while letting Compose run (Thread.sleep would freeze the test clock). */
-    private fun waitForPlayback(name: String, timeoutMs: Long = 75_000): PlaybackDiagnostics.Snapshot {
+    /**
+     * Waits for the first picture, or for playback to have really failed. With [viaSession] the session rotates
+     * sources on its own: an error on one source is only a step (r52, api33-lowram run 49006360919: the .ogv source
+     * errored, the session moved on to the 512 kb mp4, and the old check returned IDLE 4 s later). Then only the
+     * session giving up ([OnlineSession.Phase.FAILED]) ends the wait early.
+     */
+    private fun waitForPlayback(name: String, timeoutMs: Long = 75_000, viaSession: Boolean = false): PlaybackDiagnostics.Snapshot {
         val start = System.currentTimeMillis()
         var shotTaken = false
         runCatching {
             rule.waitUntil(timeoutMs) {
                 if (!shotTaken && System.currentTimeMillis() - start > 8_000) { shotTaken = true; runCatching { shot("${name}_8s") } }
                 val s = PlaybackDiagnostics.state.value
-                s.firstFrame || (s.error != null && s.state == "IDLE")
+                val failed = s.error != null && s.state == "IDLE"
+                val sessionGaveUp = dev.asfakul.yumeiro.online.OnlineSession.state.value?.phase == dev.asfakul.yumeiro.online.OnlineSession.Phase.FAILED
+                s.firstFrame || (failed && (!viaSession || sessionGaveUp))
             }
         }
         val settleUntil = System.currentTimeMillis() + 3_000
@@ -104,26 +112,38 @@ class OnlinePlaybackDeviceTest {
     @Test fun b_extensionLinkPlays() {
         installArchive()
         val api = ExtensionManager.provider("Internet Archive")!!
-        val (title, link, subs) = runBlocking {
-            // Archive's featured list changes daily and may lead with restricted (403) TV recordings,
-            // so search public-domain films as well and skip links the host refuses.
-            // Known public-domain films come first; the live home list (often podcasts today) is a fallback.
-            val urls = listOf("https://archive.org/details/his_girl_friday", "https://archive.org/details/f20110625mad") +
-                runCatching { OnlineRepository.home(api, force = true).flatMap { it.items }.map { it.url } }.getOrDefault(emptyList()).take(15)
-            for (url in urls) {
-                val d = runCatching { OnlineRepository.load(api, url) }.getOrNull() ?: continue
-                val data = d.playData ?: d.episodes.values.firstOrNull()?.firstOrNull()?.data ?: continue
+        // Archive's featured list changes daily and may lead with restricted (403) TV recordings, so known
+        // public-domain films come first; the live home list (often podcasts today) is a fallback.
+        // r52 (api33-lowram run 49011278197): every his_girl_friday video file answered 502 after 10 s, so one
+        // title is not enough. A title is skipped only when its link is dead again right after the attempt (the
+        // host's fault, logged); a link that answers but does not play still fails the test.
+        val urls = listOf(
+            "https://archive.org/details/his_girl_friday",
+            "https://archive.org/details/house_on_haunted_hill_ipod",
+            "https://archive.org/details/charlie_chaplin_film_fest",
+            "https://archive.org/details/JungleBook",
+        ) + runCatching { runBlocking { OnlineRepository.home(api, force = true) }.flatMap { it.items }.map { it.url } }.getOrDefault(emptyList()).take(10)
+        val tried = mutableListOf<String>()
+        for (url in urls) {
+            val found = runBlocking {
+                val d = runCatching { OnlineRepository.load(api, url) }.getOrNull() ?: return@runBlocking null
+                val data = d.playData ?: d.episodes.values.firstOrNull()?.firstOrNull()?.data ?: return@runBlocking null
                 val events = OnlineRepository.links(api, data).toList()
                 Log.i("MTDeviceTest", "links for ${d.name}: ${events.joinToString { it.toString().take(200) }}")
                 val links = OnlineRepository.sortLinks(events.filterIsInstance<LinkEvent.Link>().map { it.link })
-                val ok = links.firstOrNull { !it.audioOnly && reachable(it.url) }
-                if (ok != null) { playableTitle = d.name; playableUrl = url; return@runBlocking Triple(d.name, ok, events.filterIsInstance<LinkEvent.Subtitle>().map { it.subtitle }) }
-            }
-            error("no links")
+                links.firstOrNull { !it.audioOnly && reachable(it.url) }?.let { Triple(d, it, events.filterIsInstance<LinkEvent.Subtitle>().map { e -> e.subtitle }) }
+            } ?: continue
+            val (d, link, subs) = found
+            PlaybackDiagnostics.reset("")
+            rule.runOnUiThread { OnlinePlayback.play(ctx, d.name, link, subs) }
+            val s = waitForPlayback("extension_link")
+            if (s.firstFrame) { playableTitle = d.name; playableUrl = url; return }
+            val deadNow = !reachable(link.url)
+            Log.i("MTDeviceTest", "extension link did not play: ${link.url} deadNow=$deadNow state=$s")
+            assertTrue("extension link answers but did not play: $s / $link", deadNow)
+            tried += link.url
         }
-        rule.runOnUiThread { OnlinePlayback.play(ctx, title, link, subs) }
-        val s = waitForPlayback("extension_link")
-        assertTrue("extension link: $s / $link", s.firstFrame)
+        error("no reachable extension link played; every chosen link was dead on the host: $tried")
     }
 
     @Test fun c_uiFlowPlays() {
@@ -165,20 +185,20 @@ class OnlinePlaybackDeviceTest {
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < 20_000 && !PlaybackDiagnostics.state.value.firstFrame) {
             runCatching {
-                rule.onAllNodes(androidx.compose.ui.test.isRoot(), true).fetchSemanticsNodes().forEach { root ->
-                    fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
-                        n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
-                            ?.forEach { t -> if (':' in t.text && t.text.length <= 12) seen += t.text }
-                        n.children.forEach { walk(it) }
-                    }
-                    walk(root)
+                val roots = rule.onAllNodes(androidx.compose.ui.test.isRoot(), true).fetchSemanticsNodes()
+                fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+                    n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
+                        ?.forEach { t -> if (':' in t.text && t.text.length <= 12) seen += t.text }
+                    n.children.forEach { walk(it) }
                 }
+                // The live semantics tree is read on the UI thread (r52 BUG-TV-MLD-1, as in StabilityStressDeviceTest.onScreen).
+                rule.runOnUiThread { roots.forEach { walk(it) } }
             }
             Thread.sleep(150)
         }
         Log.i("MTDeviceTest", "time labels while opening: $seen")
         assertTrue("time row showed --:-- while opening: $seen", seen.none { "--:--" in it })
-        val s = waitForPlayback("ui_flow")
+        val s = waitForPlayback("ui_flow", viaSession = true)
         assertTrue("ui flow: $s", s.firstFrame)
     }
 
@@ -193,9 +213,20 @@ class OnlinePlaybackDeviceTest {
         val url = playableUrl ?: "https://archive.org/details/his_girl_friday"
         val detail = runBlocking { OnlineRepository.load(api, url) }
         rule.runOnUiThread { dev.asfakul.yumeiro.online.OnlineSession.play(ctx, detail) }
-        val first = waitForPlayback("dead_pick_first", 120_000)
+        val first = waitForPlayback("dead_pick_first", 120_000, viaSession = true)
         assertTrue("title did not play first: $first", first.firstFrame)
-        rule.waitUntil(60_000) { dev.asfakul.yumeiro.online.OnlineSession.state.value?.linksDone == true }
+        // r52 (main v2.6.3 run 48988792767: not done 74 s after start): other sources keep answering after the first
+        // picture; the session marks the list done when all have answered or at its own bound. Wait for that bound.
+        val listed = runCatching {
+            rule.waitUntil(dev.asfakul.yumeiro.online.OnlineSession.LINKS_DONE_BOUND_MS + 10_000) { dev.asfakul.yumeiro.online.OnlineSession.state.value?.linksDone == true }
+        }.isSuccess
+        if (!listed) {
+            // r52 (run 49016559367, both phones): the list never reached "done"; record where every thread was.
+            val s0 = dev.asfakul.yumeiro.online.OnlineSession.state.value
+            Log.i("MTDeviceTest", "links not done: phase=${s0?.phase} links=${s0?.links?.size} message=${s0?.message}")
+            HangDumpRule.dump("d_ links never done")
+        }
+        assertTrue("the source list never finished after the first picture", listed)
         val dead = "http://127.0.0.1:9/yumeiro-dead-source.mp4"
         val deadIndex = dev.asfakul.yumeiro.online.OnlineSession.addLinkForTest(
             dev.asfakul.yumeiro.online.OnlineLink("Dead source", "test", dead, null, 720, isHls = false, isDash = false, headers = emptyMap()),

@@ -194,7 +194,7 @@ fun OnlineRowScreen(api: String, title: String, pageName: String, pageData: Stri
  * delete them together, remove one, and Undo every delete for a few seconds (nothing is lost by a slip of the finger).
  */
 @Composable
-fun OnlineHistoryScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit) {
+fun OnlineHistoryScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, tabRow: (@Composable () -> Unit)? = null) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { OnlineHistory.ensureLoaded(context) }
     val all by OnlineHistory.entries.collectAsState()
@@ -204,7 +204,7 @@ fun OnlineHistoryScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit) {
     var showAdult by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val adultCount = remember(all) { all.count { OnlineHistory.isAdult(it) } }
     val entries = remember(all, adultOn, adultPrivate, showAdult) {
-        if (showAdult) all.filter { OnlineHistory.isAdult(it) } else OnlineHistory.forFeed(all, adultOn, adultPrivate)
+        if (showAdult) all.filter { OnlineHistory.isAdult(it) } else OnlineHistory.forFeed(all, adultOn, adultPrivate, keepFinished = true)
     }
     var selecting by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
@@ -243,7 +243,7 @@ fun OnlineHistoryScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit) {
                 IconButton(onClick = { confirmSelected = true }, enabled = selected.isNotEmpty(), modifier = Modifier.testTag("history_delete_selected")) {
                     Icon(Icons.Default.Delete, stringResource(R.string.hx_delete_selected), tint = if (selected.isNotEmpty()) ErrorColor else TextTertiary)
                 }
-            } else SubPageHeader(title = if (showAdult) "18+ history" else tr(R.string.widget_name, "Continue watching"), subtitle = "${entries.size} title${if (entries.size == 1) "" else "s"}", onBack = { if (showAdult) showAdult = false else onBack() }) {
+            } else SubPageHeader(title = if (showAdult) "18+ history" else tr(R.string.history, "History"), subtitle = "${entries.size} title${if (entries.size == 1) "" else "s"}", onBack = { if (showAdult) showAdult = false else onBack() }) {
                 if (adultCount > 0 && adultOn) TextButton(onClick = { showAdult = !showAdult }, modifier = Modifier.testTag("online_history_adult")) {
                     Text(if (showAdult) tr(R.string.all, "All") else "18+ ($adultCount)", color = TextSecondary, fontSize = 12.sp)
                 }
@@ -252,6 +252,8 @@ fun OnlineHistoryScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit) {
                     IconButton(onClick = { sheet = true }, modifier = Modifier.testTag("online_history_clear")) { Icon(Icons.Default.DeleteSweep, stringResource(R.string.hx_delete_history), tint = TextPrimary) }
                 }
             }
+            // Q3 (r52): the History tabs (Streams / On this phone / Music), when [HistoryPage] has more than streams.
+            if (!selecting && !showAdult) tabRow?.invoke()
             if (entries.isEmpty()) StateMessage(Icons.Default.History, tr(R.string.nothing_yet, "Nothing yet"), tr(R.string.titles_you_watch_online_show_up, "Titles you watch online show up here so you can pick up where you left off."), tint = TextSecondary, testTag = "online_history_empty")
             else LazyVerticalGrid(
                 columns = GridCells.Fixed(gridColumns()), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp),
@@ -264,7 +266,7 @@ fun OnlineHistoryScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit) {
                             PosterCard(e.toItem(), onClick = { onOpenTitle(e.toItem()) }, modifier = Modifier.fillMaxWidth(), progress = e.fraction, showSource = true, actions = !selecting)
                             if (selecting) HistoryPickOverlay(on, e.name, Modifier.matchParentSize().testTag("history_pick_${e.url}")) { if (on) selected.remove(e.key) else selected.add(e.key) }
                         }
-                        e.episodeLabel?.let { Text(it, color = TextTertiary, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
+                        (e.episodeLabel ?: if (e.finished) tr(R.string.watched, "Watched") else null)?.let { Text(it, color = TextTertiary, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
                         val removeLabel = stringResource(R.string.hx_remove_title, e.name)
                         if (!selecting) TextButton(
                             onClick = { removed(OnlineHistory.removeWhere(context) { it.key == e.key }) },

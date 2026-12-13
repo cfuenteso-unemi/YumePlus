@@ -26,7 +26,7 @@ jobs:
       matrix:
         abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
         run: |
           sudo apt-get update -q && sudo apt-get install -yq gperf php-cli ninja-build >/dev/null
@@ -46,7 +46,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmake/3.22.1/bin:$PATH"
           scripts/tdlib/build-abi.sh td "${{ matrix.abi }}" out
           echo "$TD_COMMIT" > out/${{ matrix.abi }}/TD_COMMIT
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tdlib-${{ matrix.abi }}
           path: |

@@ -102,6 +102,35 @@ object DiagLog {
         return list.joinToString("\n") { e -> df.format(Date(e.at)) + "  " + e.cat.name.padEnd(11) + " " + e.where + ": " + e.msg }
     }
 
+    /** Q10 (r52): who/where a saved or shared diagnostics report comes from. No account, link or user data. */
+    data class ReportMeta(
+        val app: String, val build: String, val device: String, val android: String, val abi: String,
+        val lowRam: Boolean, val at: Long, val zone: String,
+    )
+
+    /**
+     * Q10 (r52): the diagnostics log as a report a developer can read without asking questions: a header (app,
+     * device, Android, time, the filter, counts per category), then the events newest first. The lines are the same
+     * scrubbed lines the dialog shows. Pure.
+     */
+    fun report(meta: ReportMeta, list: List<Event>, filter: Cat?): String = buildString {
+        val df = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone(meta.zone) }
+        appendLine("Yumeiro diagnostics report")
+        appendLine("=".repeat(26))
+        appendLine("App:      ${meta.app} (${meta.build})")
+        appendLine("Device:   ${meta.device}")
+        appendLine("Android:  ${meta.android} · ${meta.abi}${if (meta.lowRam) " · low-RAM device" else ""}")
+        appendLine("Saved:    ${df.format(Date(meta.at))} ${meta.zone}")
+        appendLine("Showing:  ${filter?.label ?: "All categories"} · ${list.size} event${if (list.size == 1) "" else "s"}")
+        val counts = counts(list)
+        if (counts.isNotEmpty()) appendLine("Counts:   " + Cat.entries.filter { (counts[it] ?: 0) > 0 }.joinToString(" · ") { "${it.label} ${counts[it]}" })
+        appendLine()
+        appendLine("Events (newest first)")
+        appendLine("-".repeat(21))
+        if (list.isEmpty()) appendLine("Nothing recorded.") else append(format(list))
+        appendLine()
+    }
+
     /** Pure: counts per category, for the Settings summary. */
     fun counts(list: List<Event>): Map<Cat, Int> = list.groupingBy { it.cat }.eachCount()
 

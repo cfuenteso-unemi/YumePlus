@@ -41,6 +41,11 @@ object OnlinePlayback {
                 StreamSubtitle(url = s.url, label = s.language, language = languageTag(s.language), mimeType = subtitleMime(s.url), headers = s.headers)
             },
             audioTracks = link.audioTracks.map { (url, h) -> StreamAudio(url = url, headers = h) },
+            // Q1 (r52): DRM links from extensions play like Live TV's licensed channels (and are never saved).
+            drmScheme = link.drm?.scheme ?: dev.asfakul.yumeiro.stream.DrmScheme.NONE,
+            drmLicenseUrl = link.drm?.licenseUrl,
+            clearKeys = link.drm?.clearKeys,
+            drmKeyRequestParameters = link.drm?.keyRequestParameters.orEmpty(),
         )
     }
 

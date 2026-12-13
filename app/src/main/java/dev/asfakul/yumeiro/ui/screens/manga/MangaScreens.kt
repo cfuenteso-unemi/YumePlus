@@ -681,7 +681,13 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             }
             if (offlineOn && (provider != null || savedUrls.isNotEmpty()) && !chapters.isNullOrEmpty())
                 dev.asfakul.yumeiro.ui.components.ReadingDownloadButton(saved = savedUrls.isNotEmpty()) { dlSheet = true }
-            IconButton(onClick = { MangaLibrary.toggleSaved(context, item) }, modifier = Modifier.testTag("manga_save")) {
+            // Q4 (r52): saving asks for the title's categories right away.
+            var askCategories by remember { mutableStateOf(false) }
+            if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+                dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.title,
+                dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(item.providerId, item.url),
+            ) { askCategories = false }
+            IconButton(onClick = { val adding = entry?.saved != true; MangaLibrary.toggleSaved(context, item); askCategories = adding }, modifier = Modifier.testTag("manga_save")) {
                 Icon(if (entry?.saved == true) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, stringResource(R.string.save), tint = if (entry?.saved == true) SpotifyGreen else TextPrimary)
             }
         }

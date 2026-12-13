@@ -42,6 +42,22 @@ object UrlFix {
     }
 
     fun isHttp(u: String?): Boolean = u != null && (u.startsWith("http://", true) || u.startsWith("https://", true))
+
+    /**
+     * Q1 (r52): links the player can open. CloudStream's player also opens `data:` links (an extension that builds
+     * the playlist itself hands it over inline); Media3's DefaultDataSource reads them. Nothing else counts.
+     */
+    fun isPlayable(u: String?): Boolean = isHttp(u) || (u != null && u.startsWith("data:", true) && u.length > 5)
+
+    /** Q1 (r52): the scheme of a link that can't be played, for the skip reason (never the link itself). */
+    fun schemeOf(u: String?): String {
+        val v = u?.trim().orEmpty()
+        if (v.isEmpty()) return "empty link"
+        val i = v.indexOf(':')
+        return if (i in 1..15 && v.substring(0, i).all(::isSchemeChar)) v.substring(0, i).lowercase() + ":" else "no scheme"
+    }
+
+    private fun isSchemeChar(c: Char): Boolean = c.isLetterOrDigit() || c in "+-."
 }
 
 /** The extension whose code is running, so relative links can be resolved against its site. */

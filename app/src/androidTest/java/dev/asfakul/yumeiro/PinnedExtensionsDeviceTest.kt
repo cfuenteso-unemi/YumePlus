@@ -11,7 +11,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,6 +39,10 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class PinnedExtensionsDeviceTest {
+    private companion object {
+        /** Tags under "online_filter_" that are not one source's row. */
+        val NOT_ROWS = listOf("online_filter_pin_", "online_filter_provider_", "online_filter_member_", "online_filter_default")
+    }
     @get:Rule val hang = HangDumpRule()
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -93,9 +99,23 @@ class PinnedExtensionsDeviceTest {
     /** Extension rows in the filter sheet, top to bottom (without "All"). */
     private fun sheetOrder(): List<String> = rule.onAllNodes(SemanticsMatcher("filter row") { n ->
         val t = n.config.getOrElseNullable(SemanticsProperties.TestTag) { null } ?: return@SemanticsMatcher false
-        t.startsWith("online_filter_") && !t.startsWith("online_filter_pin_") &&
-            t !in setOf("online_filter_all", "online_filter_sheet", "online_filter_clear", "online_filter_empty", "online_filter_search", "online_filter_search_clear", "online_filter_active", "online_filter_active_clear")
+        t.startsWith("online_filter_") && NOT_ROWS.none { t.startsWith(it) } &&
+            t !in setOf("online_filter_all", "online_filter_list", "online_filter_sheet", "online_filter_clear", "online_filter_empty", "online_filter_search", "online_filter_search_clear", "online_filter_active", "online_filter_active_clear")
     }, true).fetchSemanticsNodes().sortedBy { it.positionInRoot.y }.map { it.config[SemanticsProperties.TestTag].removePrefix("online_filter_") }
+        .distinct() // r44 N8: a pinned source is listed under Pinned and again under its provider
+
+    /**
+     * r44 N8 (modern layout): extensions sit under one collapsed header per provider (CloudStream,
+     * Yumeiro, …). A user opens the headers to see them; so does the test. Main v2.6.3 run
+     * 48988792767 read the headers themselves as sources and looked for a pin on "provider_Yumeiro".
+     */
+    private fun openProviders() {
+        val heads = rule.onAllNodes(SemanticsMatcher("provider header") { n ->
+            n.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("online_filter_provider_") == true
+        }, true).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
+        heads.forEach { h -> val node = rule.onNodeWithTag(h, true); runCatching { node.performScrollTo() }; node.performClick(); rule.waitForIdle() }
+        log("opened provider headers: $heads")
+    }
 
     /** True if a node with [tag] lies fully inside the window. */
     private fun onWindow(tag: String): Boolean = runCatching {
@@ -151,6 +171,7 @@ class PinnedExtensionsDeviceTest {
         openYumix()
         tap("online_filter"); waitTag("online_filter_sheet")
         assertNoKeyboardOnTv("opening the sheet")
+        openProviders()
         val before = sheetOrder()
         log("sheet before: $before")
         assertTrue("need two sources in the sheet: $before", before.size >= 2)

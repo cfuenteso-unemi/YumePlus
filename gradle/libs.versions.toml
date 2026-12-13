@@ -2,6 +2,8 @@
 # Build tooling (official Google / JetBrains / Gradle releases)
 agp = "9.5.1"
 kotlin = "2.4.21"
+# r52 B1: coverage report only (opt-in -Pyumeiro.coverage=true, coverage.yml); not a gate.
+kover = "0.9.11"
 
 # AndroidX
 coreKtx = "1.19.1"
@@ -43,6 +45,9 @@ jackson = "2.18.11" # phone (minSdk 28). X13-6 (ADR-035): 2.19 line unpatched (1
 # (ExceptionUtil -> java.lang.BootstrapMethodError, databind#4653; seen on the TV api24 emulator,
 # run 43765162241). 2.13 is the last line upstream supports on SDK 24, and CloudStream 4.8.0 asks for 2.13.1.
 jacksonTv = "2.13.5"
+# r52: org.json comes in transitively (both editions). 20251224 has GHSA-ghc9-756g-vrcv (JSONTokener numeric DoS);
+# 20260719 is the first fixed release: same classes, same Java 8 bytecode. Forced in app/build.gradle.kts.
+orgJson = "20260719"
 # B-31 (ADR-053): Java part only; the native engine is fetched and pinned at runtime (TorrentEngine.PINS).
 # Phone 2.1.0-39 (needs Android 9 = phone minSdk 28); TV 2.1.0-38 (Android 7, TV minSdk 24), see app/build.gradle.kts.
 libtorrent4j = "2.1.0-39"
@@ -61,6 +66,9 @@ androidxJunit = "1.3.0"
 # G12 X2: cold-start Macrobenchmark and baseline profile generation (:benchmark module).
 benchmarkMacro = "1.5.0"
 uiautomator = "2.3.0"
+# r51 P2 item 8: memory-leak detection in debug builds and leak assertions in device tests (Apache-2.0, square/leakcanary).
+# 2.14 is the latest stable release (3.0 is alpha).
+leakcanary = "2.14"
 androidxTestCore = "1.7.0"
 androidxTestRunner = "1.7.0"
 espressoCore = "3.7.0"
@@ -69,6 +77,8 @@ robolectric = "4.18"
 [libraries]
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmarkMacro" }
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
+leakcanary-android = { group = "com.squareup.leakcanary", name = "leakcanary-android", version.ref = "leakcanary" }
+leakcanary-android-instrumentation = { group = "com.squareup.leakcanary", name = "leakcanary-android-instrumentation", version.ref = "leakcanary" }
 # X13-3: the _nio flavour backs java.nio.charset users such as URLDecoder.decode(String, Charset)
 # (API 33). NewPipeExtractor requires it below minSdk 33 (its README); plain desugar_jdk_libs
 # crashed YouTube on Android 9 (minSdk run 43771214803, NoSuchMethodError in Utils.decodeUrlUtf8).
@@ -171,6 +181,7 @@ quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt-android", version 
 smbj = { group = "com.hierynomus", name = "smbj", version = "0.15.0" }
 
 [plugins]
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-test = { id = "com.android.test", version.ref = "agp" }

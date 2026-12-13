@@ -1,0 +1,22 @@
+// r51 P1 item 3: used only by the weekly OSV-Scanner job (codeql.yml), never by normal builds.
+// Turns on Gradle dependency locking so that `--write-locks` writes gradle.lockfile / buildscript-gradle.lockfile
+// with the versions Gradle really resolves (after conflict resolution and BOMs), which OSV-Scanner then checks.
+// OSV_SCOPE=shipping (environment, so the included build-logic build sees it too; a -P property does not): only the release runtime classpaths (what is inside the published APKs; the job fails on these).
+// Otherwise: every configuration and the plugin classpath (build tools, lint, tests; reported, not failing).
+// The lockfiles are generated fresh in the job, not committed: committed locks would freeze every build and fight
+// Dependabot's updates.
+def shipping = System.getenv('OSV_SCOPE') == 'shipping'
+allprojects {
+    if (shipping) {
+        configurations.matching { it.name.endsWith('ReleaseRuntimeClasspath') && !it.name.contains('Test') }.configureEach {
+            resolutionStrategy.activateDependencyLocking()
+        }
+    } else {
+        buildscript {
+            configurations.configureEach { resolutionStrategy.activateDependencyLocking() }
+        }
+        dependencyLocking {
+            lockAllConfigurations()
+        }
+    }
+}

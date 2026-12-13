@@ -733,7 +733,13 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             }
             if (d != null && d.chapters.isNotEmpty()) dev.asfakul.yumeiro.ui.components.ReadingDownloadButton(saved = savedPaths.isNotEmpty()) { dlSheet = true }
             val saved = entry?.saved == true
-            IconButton(onClick = { scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, !saved) } }, modifier = Modifier.testTag("novel_save")) {
+            // Q4 (r52): saving asks for the title's categories right away.
+            var askCategories by remember { mutableStateOf(false) }
+            if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+                dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.name,
+                dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey(item.pluginId, item.path),
+            ) { askCategories = false }
+            IconButton(onClick = { scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, !saved) }; askCategories = !saved }, modifier = Modifier.testTag("novel_save")) {
                 Icon(if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, if (saved) tr(R.string.remove_from_saved, "Remove from saved") else tr(R.string.save, "Save"), tint = if (saved) SpotifyGreen else TextPrimary)
             }
         }

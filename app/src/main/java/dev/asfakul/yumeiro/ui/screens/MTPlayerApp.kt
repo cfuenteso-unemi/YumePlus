@@ -1228,6 +1228,7 @@ fun MTPlayerApp(
                                 onOpenDownloadedTitle = { a, u, t -> navigateSub(Screen.DownloadedTitle.route(a, u, t)) },
                                 onOpenTogether = { navigateSub(Screen.WatchTogether.route) },
                                 onOpenLocalTitles = { navigateSub(Screen.LocalTitles.route) },
+                                onOpenLocalTitle = { navigateSub(Screen.LocalTitle.route(it)) },
                                 onOpenTracking = { navigateSub(Screen.TrackedLists.route) },
                                 onOpenStats = if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.PROFILE_STATS)) ({ navigateSub(Screen.Stats.route) }) else null,
                                 onOpenOnlineTitle = openOnline,
@@ -1487,7 +1488,15 @@ fun MTPlayerApp(
                     }
                     page(subPad, Screen.OnlineHistory.route) {
                         OpaquePage {
-                        dev.asfakul.yumeiro.ui.screens.online.OnlineHistoryScreen(onBack = popSub, onOpenTitle = openOnline)
+                        // Q3 (r52): videos played from the phone and songs have their own tabs here.
+                        dev.asfakul.yumeiro.ui.screens.online.HistoryPage(onBack = popSub, onOpenTitle = openOnline,
+                            device = dev.asfakul.yumeiro.ui.screens.online.DeviceHistory(
+                                if (showDeviceVideos) recentlyWatchedVideos else emptyList(), viewModel::playVideo,
+                                { viewModel.toggleVideoFavorite(it.id) }, viewModel::showVideoDetails,
+                            ),
+                            music = dev.asfakul.yumeiro.ui.screens.online.MusicHistoryData(
+                                recentlyPlayed, playbackState.currentTrack?.id, { t, q -> viewModel.playTrack(t, q) }, { viewModel.onToggleFavorite(it) },
+                            ))
                         }
                     }
                     page(subPad, Screen.Extensions.route) {

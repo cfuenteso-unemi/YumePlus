@@ -304,3 +304,36 @@ private fun RemoveTabButton(enabled: Boolean, id: String, onClick: () -> Unit) {
 /** Reading item keys: manga and novels share one category set, so each key says which it is. */
 internal fun mangaCategoryKey(e: dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry) = "m:" + e.key
 internal fun novelCategoryKey(e: dev.asfakul.yumeiro.sources.novel.NovelLibrary.Entry) = "n:" + e.key
+
+/**
+ * Q4 (r52, owner: "choose a category at save time for manga, novel and stream"). Right after a title is saved its
+ * categories are asked for, with the same sheet the library uses. Closing it keeps the title saved where it would
+ * have gone anyway (Planning for streams, no category for reading). The sheet shows once the profile's categories
+ * are read (off the main thread), so it never opens empty.
+ */
+@Composable
+internal fun SaveCategoryPrompt(domain: Domain, title: String, key: String, onDone: () -> Unit) {
+    val context = LocalContext.current
+    var ready by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(domain) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { LibraryCategories.Store.ensureLoaded(context, domain) } }
+        ready = true
+    }
+    if (!ready) return
+    val data = LibraryCategories.Store.state(domain).collectAsState().value
+    if (domain == Domain.VIDEO) {
+        val saved = dev.asfakul.yumeiro.online.OnlineBookmarks.items.collectAsState().value
+        val b = saved.firstOrNull { it.key == key } ?: return onDone()
+        CategoryPickSheet(domain, title, LibraryCategories.videoIds(data, b), onDismiss = onDone, onRemove = null) { picked ->
+            LibraryCategories.Store.applyVideo(context, b, picked)
+        }
+    } else {
+        CategoryPickSheet(domain, title, data.of(key), onDismiss = onDone, onRemove = null) { picked ->
+            LibraryCategories.Store.update(context, domain) { it.assign(key, picked.toSet()) }
+        }
+    }
+}
+
+/** Q4 (r52): the category keys of a saved manga / novel (the same ones the Reading shelves use). */
+internal fun mangaCategoryKey(providerId: String, url: String) = "m:$providerId|$url"
+internal fun novelCategoryKey(pluginId: String, path: String) = "n:" + dev.asfakul.yumeiro.sources.novel.NovelLibrary.key(pluginId, path)

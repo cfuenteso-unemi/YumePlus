@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -270,11 +271,30 @@ fun YuMenu(
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var shown by remember { mutableStateOf(expanded) }
+    // r52 (TV API 24, run 49031279610, GroupR48 b_): a menu opened again shortly after it (or another sheet) closed
+    // reused the sheet state its last hide() left behind and stopped partway up, its lower items under the screen
+    // edge and no scrim. Each opening now gets a fresh sheet state, so it always slides fully into view.
+    var opening by remember { mutableIntStateOf(0) }
+    val state = androidx.compose.runtime.key(opening) { rememberModalBottomSheetState(skipPartiallyExpanded = true) }
+    var hiding by remember { mutableStateOf(false) }
     LaunchedEffect(expanded) {
-        if (expanded) shown = true
-        else if (shown) { runCatching { state.hide() }; shown = false }
+        // Also when it is opened again while still sliding away (that hide was cancelled half way).
+        when {
+            expanded -> {
+                if (!shown || hiding) opening++
+                hiding = false
+                shown = true
+            }
+            shown -> {
+                hiding = true
+                // A cancelled hide (opened again meanwhile) must not go on to remove the sheet it no longer owns.
+                val hidden = runCatching { state.hide() }
+                hidden.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                hiding = false
+                shown = false
+            }
+        }
     }
     if (!shown) return
     YuSheet(onDismissRequest = onDismissRequest, sheetState = state) {

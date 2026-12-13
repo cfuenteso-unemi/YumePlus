@@ -1,0 +1,37 @@
+# r52 B4 (P3): run before a Stable release. Fast checks stay on every PR (ci.yml); the long suites run weekly; this
+# runs all of them on one branch and gives one verdict. Manual only. It dispatches the existing workflows
+# (scripts/ci/pre_release_gate.sh) and never builds, tags or publishes anything itself.
+# Note: device-check cancels an in-progress run of the same kind on the same branch (its concurrency group).
+name: Pre-release gate
+on:
+  # A branch gate-run/<release-branch> pushed at the release head runs the gate on <release-branch> (dispatch needs
+  # this file on main, which a release PR doesn't have yet).
+  push:
+    branches: ["gate-run/**"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to check (the release PR branch)"
+        required: true
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: pre-release-gate-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  gate:
+    name: Complete suite verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dispatch and wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          REF=${INPUT_REF:-${GITHUB_REF_NAME#gate-run/}}
+          scripts/ci/pre_release_gate.sh "$REF" | tee -a "$GITHUB_STEP_SUMMARY"

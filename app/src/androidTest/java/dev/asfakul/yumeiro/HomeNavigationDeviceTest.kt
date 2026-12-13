@@ -5,7 +5,9 @@
  */
 package dev.asfakul.yumeiro
 
-import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.util.Log
@@ -72,56 +74,76 @@ class HomeNavigationDeviceTest {
         FirstRun.toTabs(rule)
     }
 
+    // r52: since r31 the pager holds three tabs (Yumix 0, Music 1, Library 2; Reading and Settings are fixed links),
+    // and the start page is the Yumix feed (online_home). The old Home screen (home_screen_root) is no longer shown.
     @Test fun h1_h4_everyTabOpensAndBackReturnsHome() {
-        waitTag("home_screen_root")
-        val tabs = listOf("nav_tab_yumix", "nav_tab_music", "nav_tab_yumix", "nav_tab_library")
+        waitTag("online_home")
+        val tabs = listOf("nav_tab_yumix", "nav_tab_music", "nav_tab_library")
         tabs.forEach { waitTag(it) }
         for ((i, t) in tabs.withIndex().drop(1)) {
             tap(t); waitPage(i); log("tab $t → page $i")
         }
         back(); waitPage(0)
-        waitTag("home_screen_root")
+        waitTag("online_home")
     }
 
-    @Test fun h2_continueVideoCardOpensVideosWhenEmpty() {
-        // Nothing watched: the card says "Open videos" and goes to the Videos tab. In the full
-        // suite earlier classes leave a watched video (43697438813), and then the same button is
-        // "Resume" and opens the player. Both are right; check the one that applies.
-        // TV (43768054941, 540 dp tall): the Continue row is below the setup card and Spaces, so
-        // the lazy list has not composed it yet. Scroll to it, as a user does.
+    /**
+     * r52: the Yumix feed's "Continue watching" row (online_continue) replaced the old Home card. Nothing watched: no
+     * row. Something watched (earlier classes in the suite): a card resumes it, in the player at the saved spot, or
+     * on its title page when it can't play (r48 item 38). Either way Back returns to the feed.
+     */
+    private fun boundsOf(tag: String) = runCatching {
+        // The first placed node: a lazy list's prefetched item is in the tree with empty bounds.
+        val nodes = rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes()
+        rule.runOnUiThread { nodes.map { it.boundsInRoot }.firstOrNull { it.width > 0f && it.height > 0f } }
+    }.getOrNull()
+
+    /** Scrolls the feed so the first [tag] node is fully between the top header and the bottom dock. */
+    private fun clearOfOverlays(tag: String) {
+        repeat(3) {
+            val card = boundsOf(tag) ?: return
+            val dockTop = boundsOf("app_dock")?.top ?: Float.MAX_VALUE
+            val headerBottom = boundsOf("hide_on_scroll_header")?.bottom ?: 0f
+            log("$tag bounds=$card dockTop=$dockTop headerBottom=$headerBottom")
+            val dy = when {
+                card.bottom > dockTop - 16f -> card.bottom - dockTop + 48f
+                card.top < headerBottom + 16f -> card.top - headerBottom - 48f
+                else -> return
+            }
+            rule.onNodeWithTag("online_home_list", true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, dy) }
+            rule.waitForIdle()
+        }
+    }
+
+    @Test fun h2_continueWatchingCardResumes() {
         closeGuide()
-        if (!has("home_continue_video")) runCatching {
-            rule.onNodeWithTag("home_list", true).performScrollToKey("continue_row"); rule.waitForIdle()
+        waitTag("online_home")
+        // r52 (api36 run 49016559367): the card was in the tree but not placed (bounds 0,0,0,0: the feed had composed it
+        // ahead, below the screen), so "has" skipped the scroll and the tap went nowhere. Always scroll to it.
+        runCatching {
+            rule.onNodeWithTag("online_home_list", true).performScrollToNode(androidx.compose.ui.test.hasTestTag("online_continue")); rule.waitForIdle()
         }
-        waitTag("home_continue_video")
-        val resume = rule.onAllNodesWithTag("home_continue_video_play", true).fetchSemanticsNodes()
-            .any { n -> n.config.getOrElseNullable(SemanticsProperties.ContentDescription) { null }.orEmpty().contains("Resume") }
-        log("continue video card: resume=$resume")
-        tap("home_continue_video_play")
-        // Resume of an online title opens its detail page ("Continue S1E1"), by design
-        // (MTPlayerApp: openOnline); device and YouTube videos open the player. Run 43724760853:
-        // the drama test watched last, so the card held a drama.
-        if (resume) {
-            val until = android.os.SystemClock.uptimeMillis() + 30_000
-            while (android.os.SystemClock.uptimeMillis() < until && !has("video_player_root") && !has("online_detail_screen")) Thread.sleep(300)
-        }
-        if (resume && has("online_detail_screen")) {
-            log("continue video (online title) → its detail page")
-            back(); waitGone("online_detail_screen", 15_000)
-        } else if (resume) {
-            waitTag("video_player_root", 30_000)
-            log("continue video (watched) → player")
-            // Same exit as h7: back (twice at most: the first may only hide the controls) leaves
-            // the floating window, then close it.
+        if (!has("online_continue_card")) { log("continue: nothing watched, no row (by design)"); return }
+        rule.waitUntil(10_000) { boundsOf("online_continue_card") != null }
+        // r52 (api36 run 49011278197): the tap left no trace (no opening layer, no session line). performScrollToNode
+        // only brings the card into the list's bounds, and the list runs under the dock (edge-to-edge on API 35+),
+        // so the centre tap could land on the dock. Bring the card clear of the dock and the header, as a user would.
+        clearOfOverlays("online_continue_card")
+        log("online_continue_card tapped at ${boundsOf("online_continue_card")}")
+        tap("online_continue_card")
+        val until = android.os.SystemClock.uptimeMillis() + 60_000
+        while (android.os.SystemClock.uptimeMillis() < until && !has("video_player_root") && !has("online_detail_screen")) Thread.sleep(300)
+        log("continue card → player=${has("video_player_root")} detail=${has("online_detail_screen")}")
+        assertTrue("continue card opened neither the player nor the title page · ${FirstRun.onScreen(rule)}", has("video_player_root") || has("online_detail_screen"))
+        if (has("video_player_root")) {
             var presses = 0
             while (presses < 3 && !has("video_floating_player")) { back(); presses++; Thread.sleep(1_200) }
             waitTag("video_floating_player", 10_000)
             tap("floating_close"); waitGone("video_player_root", 15_000)
         } else {
-            waitPage(2, 15_000)
-            log("continue video (empty) → page ${TabPagerProbe.page}")
-            back(); waitPage(0, 15_000)
+            back(); waitGone("online_detail_screen", 15_000)
         }
+        waitTag("online_home", 15_000)
     }
 
     @Test fun h3_navBarShortcutOpensItsPage() {
@@ -201,11 +223,15 @@ class HomeNavigationDeviceTest {
             assertTrue("rail entered on ${focusedTags()}, not on the selected tab", "tv_nav_tab_music" in focusedTags())
             assertEquals("D-pad Left must open the rail, not change the tab", 1, TabPagerProbe.page)
             FirstRun.shell("input keyevent KEYCODE_DPAD_DOWN"); Thread.sleep(600); rule.waitForIdle()
+            val next = focusedTags().firstOrNull { it.startsWith("tv_nav_") }
             log("tv rail: after DOWN focused=${focusedTags()}")
+            assertTrue("D-pad Down did not move to the next rail item; focus ${focusedTags()}", next != null && next != "tv_nav_tab_music")
             FirstRun.shell("input keyevent KEYCODE_DPAD_CENTER")
-            val moved = runCatching { rule.waitUntil(10_000) { TabPagerProbe.page != 1 }; true }.getOrDefault(false)
-            log("tv rail: dpad down + centre from page 1 → page ${TabPagerProbe.page} moved=$moved")
-            assertTrue("D-pad down + centre on the rail did not change tab (page ${TabPagerProbe.page}) · ${FirstRun.onScreen(rule)}", moved)
+            // r52: the rail is Yumix, Music, then the fixed Reading link (NavPrefs.FIXED), which opens the Reading page
+            // over the tabs; a pager tab below Music changes the page instead. Either is "centre opened the item".
+            val moved = runCatching { rule.waitUntil(10_000) { TabPagerProbe.page != 1 || (next == "tv_nav_tab_reading" && has("reading_page")) || (next == "tv_nav_tab_settings" && has("settings_layer_home")) }; true }.getOrDefault(false)
+            log("tv rail: dpad down to $next + centre from page 1 → page ${TabPagerProbe.page} reading=${has("reading_page")} moved=$moved")
+            assertTrue("D-pad down + centre on $next opened nothing (page ${TabPagerProbe.page}) · ${FirstRun.onScreen(rule)}", moved)
         } finally {
             inst.runOnMainSync { dev.asfakul.yumeiro.ui.tv.TvMode.set(ctx, dev.asfakul.yumeiro.ui.tv.TvMode.Pref.AUTO) }
         }
@@ -238,10 +264,10 @@ class HomeNavigationDeviceTest {
     }
 
     @Test fun h8_openTabSurvivesRecreate() {
-        tap("nav_tab_library"); waitPage(3)
+        tap("nav_tab_library"); waitPage(2)
         rule.activityRule.scenario.recreate()
         FirstRun.toTabs(rule)
-        waitPage(3, 15_000)
+        waitPage(2, 15_000)
         log("after recreate page=${TabPagerProbe.page}")
     }
 
@@ -255,6 +281,9 @@ class HomeNavigationDeviceTest {
 
     @Test fun h10_topBarSearchSuggestsARecentSearch() {
         dev.asfakul.yumeiro.ui.components.RecentSearches.add(ctx, "library", "yumeiro nightfall")
+        // r52: on the Yumix tab the search button opens the every-extension search page (by design, MTPlayerApp
+        // onSearchClick); the bar's own field with recent "library" searches is the Library tab's search.
+        tap("nav_tab_library"); waitPage(2)
         waitTag("topbar_search_action")
         tap("topbar_search_action")
         waitTag("topbar_search_input")
@@ -277,7 +306,7 @@ class HomeNavigationDeviceTest {
         }
         waitTag("support_screen")
         back(); waitGone("support_screen")
-        waitTag("home_screen_root")
+        waitTag("online_home")
     }
 
     @Test fun h12_continueWidgetIsOffered() {

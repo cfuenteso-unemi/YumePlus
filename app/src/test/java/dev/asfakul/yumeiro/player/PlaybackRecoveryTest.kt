@@ -17,10 +17,10 @@ class PlaybackRecoveryTest {
         ErrorFacts(code, http, retryAfter, dns)
     private val badHttp = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
 
-    @Test fun serverErrors_boundedExponentialBackoff() {
+    @Test fun serverErrors_oneReprepareThenTheError() {
+        // r52: the loader already retried the request; a second ladder of 3 re-prepares hid a 502 for over 100 s.
         val r = recovery()
-        val delays = (1..3).map { (r.decide(facts(badHttp, 503), true, true) as RecoveryAction.Retry).delayMs }
-        assertEquals(listOf(2_000L, 4_000L, 8_000L), delays)
+        assertEquals(2_000L, (r.decide(facts(badHttp, 503), true, true) as RecoveryAction.Retry).delayMs)
         assertTrue(r.decide(facts(badHttp, 503), true, true) is RecoveryAction.Fail)
         r.onStablePlayback()
         assertTrue(r.decide(facts(badHttp, 500), true, true) is RecoveryAction.Retry)

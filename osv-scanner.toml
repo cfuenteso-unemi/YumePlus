@@ -1,0 +1,91 @@
+# OSV-Scanner (weekly, codeql.yml job "Dependency vulnerabilities (OSV-Scanner)").
+# Every ignore needs: the advisory, why it does not affect users, and an ignoreUntil date (at most ~5 weeks),
+# so it comes back on its own if the fix has not landed. Review: main-repo-docs/docs/quality/SECURITY-SCANS.md.
+
+[[IgnoredVulns]]
+id = "GHSA-37g9-w4hg-h9qr"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = """ws 8.21.0 (pong flood DoS), server/ dev tooling only: pinned exactly by miniflare, which wrangler uses
+for `wrangler dev`. Nothing of ws is in the deployed Worker bundle or the app. Fix arrives with the grouped monthly
+Dependabot npm update of wrangler/miniflare (r51, 2026-12-12)."""
+
+# r52 (2026-12-12): Jackson 2.13.5 on the TV edition ONLY (tvReleaseRuntimeClasspath). The phone ships 2.18.11, where
+# all of these are fixed. Why the TV cannot upgrade: Jackson 2.14+ needs Android 8 (SDK 26); 2.15+ makes ObjectMapper
+# fail to load on Android 7 (databind#4653, seen on the TV api24 emulator, run 43765162241). TV minSdk is 24 and many
+# Android TV boxes still run 7.x, so upgrading would crash the app for them. 2.13.5 is the last line upstream supports
+# there. Exposure: Yumeiro's own code uses none of the affected features (no default/polymorphic typing, @JsonView,
+# @JsonUnwrapped, case-insensitive properties, InetSocketAddress or Path fields). Jackson is present for
+# CloudStream-compatible extensions, which already run as trusted in-process code; the remaining items are
+# DoS-by-malicious-JSON from a site an extension reads. The codeql.yml lock step fails if Jackson 2.13.x ever
+# reaches the phone classpath, so these ignores cannot hide a phone regression. Re-review at every expiry; drop when
+# the TV minSdk moves to 26. Decision record: yumeiro-docs sessions/..._r52/DECISIONS.md D52-1.
+
+[[IgnoredVulns]]
+id = "GHSA-7hhh-6rmp-j9qf"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (core: error token length); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-h46c-h94j-95f3"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (core: deep nesting StackOverflowError); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-r7wm-3cxj-wff9"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (core: async parser number length); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-3wrr-7qpf-2prh"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: JsonNode.toString deep nesting); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-5gvw-p9qm-jgwh"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: @JsonView + @JsonUnwrapped); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-5jmj-h7xm-6q6v"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: case-insensitive + @JsonIgnoreProperties); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-cxp5-3px4-pw24"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: forward-reference quadratic); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-gx83-3vf8-gh7j"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: DefaultBaseTypeLimitingValidator); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-hgj6-7826-r7m5"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: InetSocketAddress DNS); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-j3rv-43j4-c7qm"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: PolymorphicTypeValidator generics); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-rmj7-2vxq-3g9f"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: array subtype allowlist); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-vvgp-rfg2-7rr6"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: InetSocketAddress DNS (incomplete fix)); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-wjgm-6hv5-3cvf"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: Path deserialization); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."
+
+[[IgnoredVulns]]
+id = "GHSA-wv8q-qhhj-9h54"
+ignoreUntil = 2027-01-20T00:00:00Z
+reason = "jackson 2.13.5, TV edition only (databind: unknown raw type IDs retained); Android 7 TV cannot run Jackson 2.14+. See the r52 note above (D52-1)."

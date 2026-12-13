@@ -127,6 +127,7 @@ fun LibraryScreen(
     onOpenDownloadedTitle: (api: String, titleUrl: String, title: String) -> Unit = { _, _, _ -> },
     onOpenTogether: () -> Unit = {},
     onOpenLocalTitles: (() -> Unit)? = null,
+    onOpenLocalTitle: ((String) -> Unit)? = null, // Q7 (issue #97): a title from the My titles row
     onOpenTracking: () -> Unit = {},
     onOpenStats: (() -> Unit)? = null,
     onOpenOnlineTitle: (dev.asfakul.yumeiro.online.OnlineItem) -> Unit = {},
@@ -623,6 +624,8 @@ fun LibraryScreen(
                         // r50 item 48 (owner: "Library must show all liked items"): favourite titles and liked videos.
                         // It belongs to the All tab: a picked category (Dropped, Planning…) shows only that category.
                         if (catData.tabFor(catSelected) == null) likedVideoSection(likedVideos, onPlayVideo, onOpenTitle = { onOpenOnlineTitle(it) })
+                        // Q7 (issue #97): the person's own titles sit in the Library itself (All tab), not only in Tools.
+                        if (catData.tabFor(catSelected) == null && onOpenLocalTitle != null && onOpenLocalTitles != null) myTitlesSection(onOpenLocalTitle, onOpenLocalTitles)
                         // r39 item 37: one list. Downloaded titles sit with the saved ones (marked, and they open their
                         // normal page, offline too); the Downloaded shelf is gone.
                         videoCategorySection(

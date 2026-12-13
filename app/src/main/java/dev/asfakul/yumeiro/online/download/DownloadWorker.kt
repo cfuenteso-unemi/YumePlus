@@ -199,7 +199,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
         }
-        val sorted = OnlineRepository.sortLinks(links)
+        // Q1 (r52): DRM links (now playable) and inline data: links are never saved.
+        val sorted = OnlineRepository.sortLinks(links.filter { it.drm == null && dev.asfakul.yumeiro.online.UrlFix.isHttp(it.url) })
         // Links that need a separate audio file can't be saved as one file; use them only as a last resort.
         // R15 forced download: a plain file first, then split video/audio, then DASH (ForceGrab).
         val link = DownloadNaming.pickLink(sorted.filter { it.audioTracks.isEmpty() }, item.heightWanted())

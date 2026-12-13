@@ -129,6 +129,13 @@ fun QualityAndAudioCard() {
         remember(context) { dev.asfakul.yumeiro.online.OtherSources.init(context); true }
         val others by dev.asfakul.yumeiro.online.OtherSources.mode.collectAsState()
         ChoiceRow(tr(R.string.other_extensions, "Other extensions"), "qa_other_sources", dev.asfakul.yumeiro.online.OtherSources.Mode.entries, others, { it.label }, { it.detail }) { dev.asfakul.yumeiro.online.OtherSources.setMode(context, it) }
+        // Q2 (r52): what Yumix opens on (last source / the mix / ask at start).
+        remember(context) { dev.asfakul.yumeiro.online.YumixDefaults.init(context); true }
+        val openMode by dev.asfakul.yumeiro.online.YumixStart.mode.collectAsState()
+        SettingsDivider()
+        ChoiceRow(tr(R.string.yumix_opens_on, "Yumix opens on"), "qa_yumix_open", dev.asfakul.yumeiro.online.YumixStart.OpenMode.entries, openMode, { it.label }, { it.detail }) {
+            dev.asfakul.yumeiro.online.YumixStart.set(context, it)
+        }
         // B23: the Anticipation Engine (prepares the next episodes while one plays) and its alternative-source offer.
         remember(context) { dev.asfakul.yumeiro.online.anticipation.AnticipationPrefs.init(context); true }
         val prepare by dev.asfakul.yumeiro.online.anticipation.AnticipationPrefs.enabled.collectAsState()

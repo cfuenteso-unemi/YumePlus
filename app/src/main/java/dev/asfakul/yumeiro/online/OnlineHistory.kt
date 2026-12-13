@@ -44,6 +44,11 @@ object OnlineHistory {
         /** r48 item 40: season and episode number of [episodeData], so another source of the title can resume it. */
         val season: Int? = null,
         val number: Int? = null,
+        /**
+         * Q3 (r52): a movie watched to the end. It used to be deleted from this list (to leave Continue watching), and
+         * this list is also the History page, so finished movies vanished from History. Now it stays, marked.
+         */
+        val finished: Boolean = false,
     ) {
         val key: String get() = "$api|$url"
         val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -165,7 +170,7 @@ object OnlineHistory {
             episode?.data, episode?.label, positionMs, durationMs, now,
             adult = AdultContent.isAdult(detail.api, detail.type), season = episode?.season, number = episode?.episode,
         )
-        _entries.value = (if (finishedMovie) emptyList() else listOf(entry)) + _entries.value.filterNot { it.key == entry.key }.take(MAX_TITLES - 1)
+        _entries.value = listOf(entry.copy(finished = finishedMovie)) + _entries.value.filterNot { it.key == entry.key }.take(MAX_TITLES - 1)
         _version.value++
         save()
         dev.asfakul.yumeiro.widget.ContinueWidget.maybeRefresh(context, "${entry.key}|${entry.episodeData}")
@@ -178,7 +183,8 @@ object OnlineHistory {
     fun elsewhere(list: List<Entry>, api: String, url: String, name: String, series: Boolean): Entry? {
         fun fold(t: String) = SearchRanker.normalize(t.replace("'", "").replace("\u2019", ""))
         val want = fold(name).ifEmpty { return null }
-        return list.filter { !(it.api == api && it.url == url) && (it.episodeData != null) == series && fold(it.name) == want }
+        // Q3 (r52): a finished movie is kept for History only; it is nothing to continue (it used to be deleted).
+        return list.filter { !it.finished && !(it.api == api && it.url == url) && (it.episodeData != null) == series && fold(it.name) == want }
             .maxByOrNull { it.updatedAt }
     }
 
@@ -322,8 +328,14 @@ object OnlineHistory {
      * What feeds, Home and Continue watching may show. 18+ titles are left out when 18+ content is
      * off, or when it is on but kept private; they stay saved and findable through search.
      */
-    fun forFeed(list: List<Entry>, adultOn: Boolean = OnlineSettings.adult.value, private: Boolean = OnlineSettings.adultPrivate.value): List<Entry> =
-        if (adultOn && !private) list else list.filterNot { isAdult(it) }
+    fun forFeed(
+        list: List<Entry>, adultOn: Boolean = OnlineSettings.adult.value, private: Boolean = OnlineSettings.adultPrivate.value,
+        keepFinished: Boolean = false,
+    ): List<Entry> {
+        // Q3 (r52): finished movies stay in History ([keepFinished]) but never in Continue watching.
+        val open = if (keepFinished) list else list.filterNot { it.finished }
+        return if (adultOn && !private) open else open.filterNot { isAdult(it) }
+    }
 
     fun clear(context: Context) {
         ensureLoaded(context)
@@ -366,7 +378,7 @@ object OnlineHistory {
         .put("posterHeaders", JSONObject(e.posterHeaders)).put("type", e.type).put("version", e.version)
         .put("episodeData", e.episodeData).put("episodeLabel", e.episodeLabel)
         .put("position", e.positionMs).put("duration", e.durationMs).put("at", e.updatedAt).put("adult", e.adult)
-        .apply { e.season?.let { put("season", it) }; e.number?.let { put("epNo", it) } }
+        .apply { e.season?.let { put("season", it) }; e.number?.let { put("epNo", it) }; if (e.finished) put("finished", true) }
 
     internal fun entryFrom(o: JSONObject): Entry? {
         val api = o.optString("api").ifBlank { return null }
@@ -378,6 +390,7 @@ object OnlineHistory {
             o.optString("episodeLabel").ifBlank { null }, o.optLong("position"), o.optLong("duration"), o.optLong("at"),
             adult = o.optBoolean("adult", false),
             season = if (o.has("season")) o.optInt("season") else null, number = if (o.has("epNo")) o.optInt("epNo") else null,
+            finished = o.optBoolean("finished", false),
         )
     }
 

@@ -1,0 +1,52 @@
+# r52 B1 (P3): unit-test coverage of the phone app (all shared code), as a report. Not a gate and not a PR
+# check: weekly on Monday plus manual. Kover is applied only here (-Pyumeiro.coverage=true, app/build.gradle.kts).
+name: Coverage
+on:
+  # Before this file is on main it cannot be dispatched: push a throwaway branch coverage-run/<name> to run it.
+  push:
+    branches: ["coverage-run/**"]
+  schedule:
+    - cron: "40 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  kover:
+    name: Kover report (phone unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Cache Robolectric Android jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+      - name: Unit tests with coverage
+        run: ./gradlew -Pyumeiro.coverage=true testMobileDebugUnitTest koverXmlReportMobileDebug koverHtmlReportMobileDebug
+      - name: Summary
+        if: always()
+        run: |
+          X=$(ls app/build/reports/kover/reportMobileDebug.xml 2>/dev/null || find app/build/reports/kover -name '*.xml' | head -1)
+          if [ -z "$X" ]; then echo "::error::no Kover XML report"; exit 1; fi
+          python3 scripts/ci/kover_summary.py "$X" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-kover
+          path: app/build/reports/kover
+          retention-days: 30

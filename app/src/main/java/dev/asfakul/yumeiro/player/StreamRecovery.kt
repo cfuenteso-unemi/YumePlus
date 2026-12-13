@@ -190,8 +190,11 @@ class PlaybackRecovery(
         }
         451 -> RecoveryAction.Fail(tr(R.string.unavailable_in_your_region_http_451, "Unavailable in your region (HTTP 451)"), tr(R.string.the_provider_blocks_this_content_here, "The provider blocks this content here for legal or licensing reasons. Yumeiro doesn't bypass regional restrictions."))
         in 500..599 -> {
+            // r52 (archive.org 502 after 10 s, api33-lowram run 49011278197): the loader policy below has already
+            // retried this request, so a second ladder of 3 re-prepares kept the user on "Reading video details…"
+            // for over 100 s with no error. One re-prepare, then the error (and a source switch in a session).
             val n = next("5xx")
-            if (n <= 3) RecoveryAction.Retry(backoff(n), n, 3, tr(R.string.server_error_retrying, "Server error %1\$s — retrying", code))
+            if (n <= SERVER_ERROR_REPREPARES) RecoveryAction.Retry(backoff(n), n, SERVER_ERROR_REPREPARES, tr(R.string.server_error_retrying, "Server error %1\$s — retrying", code))
             else RecoveryAction.Fail(tr(R.string.server_error_http, "Server error (HTTP %1\$s)", code), tr(R.string.the_stream_server_keeps_failing_try, "The stream server keeps failing. Try again later."))
         }
         else -> RecoveryAction.Fail("HTTP $code", tr(R.string.the_server_answered_with_http_and, "The server answered with HTTP %1\$s and the stream can't be loaded.", code))
@@ -199,6 +202,10 @@ class PlaybackRecovery(
 
     companion object {
         const val STABLE_RESET_MS = 30_000L
+        /** Re-prepares after an HTTP 5xx that [StreamLoadErrorPolicy] already retried [LOADER_SERVER_RETRIES] times. */
+        const val SERVER_ERROR_REPREPARES = 1
+        /** Loader retries of one request answered 408/5xx (media3's default is 3 for every error). */
+        const val LOADER_SERVER_RETRIES = 2
         /** H-3: shown while Auto moves a video that failed to decode onto the software decoder. */
         val AUTO_SOFTWARE: String get() = tr(R.string.switching_to_the_software_decoder, "Switching to the software decoder")
         /** The setting that helps: Settings › Audio quality & sound › Quality and audio › Video decoder. */
@@ -232,7 +239,7 @@ class StreamLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(/* minimumLoadableR
         }
         if (http != null) return when (val code = http.responseCode) {
             429 -> if (n <= 3) ((RetryAfter.fromHeaders(http.headerFields) ?: (2L * n)) * 1000L).coerceIn(500L, 30_000L) else C.TIME_UNSET
-            408, in 500..599 -> if (n <= 4 && code != 501) backoff(n) else C.TIME_UNSET
+            408, in 500..599 -> if (n <= PlaybackRecovery.LOADER_SERVER_RETRIES && code != 501) backoff(n) else C.TIME_UNSET
             else -> C.TIME_UNSET
         }
         if (dns) return if (n <= 2) 1_000L * n else C.TIME_UNSET
