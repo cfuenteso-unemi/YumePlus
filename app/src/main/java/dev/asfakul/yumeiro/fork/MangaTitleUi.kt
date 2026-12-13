@@ -1,0 +1,296 @@
+/*
+ * Yumeiro — Copyright (C) 2026 siamform
+ * forkbycarl changes (2026-12-12): manga title page pieces in the style of Aniyomi / Mihon / Chimahon,
+ * drawn with Yumeiro's theme.
+ * Licensed under the GNU General Public License v3.0 or later.
+ */
+package dev.asfakul.yumeiro.fork
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.asfakul.yumeiro.sources.SourceHub
+import dev.asfakul.yumeiro.sources.manga.MangaChapter
+import dev.asfakul.yumeiro.sources.manga.MangaItem
+import dev.asfakul.yumeiro.sources.manga.MangaProvider
+import dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage
+import dev.asfakul.yumeiro.ui.screens.online.SoftBackdrop
+import dev.asfakul.yumeiro.ui.theme.GlassFill
+import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
+import dev.asfakul.yumeiro.ui.theme.TextPrimary
+import dev.asfakul.yumeiro.ui.theme.TextSecondary
+import dev.asfakul.yumeiro.ui.theme.TextTertiary
+import dev.asfakul.yumeiro.ui.theme.yuRound
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Cover over its own blurred picture, with title, author, status and source. */
+@Composable
+fun MangaTitleHeader(providerId: String, cover: String?, title: String, author: String?, status: String?, source: String?) {
+    val hub by SourceHub.state.collectAsState()
+    val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
+    Box(Modifier.fillMaxWidth().clip(yuRound(18))) {
+        SoftBackdrop(cover, headers, Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.68f)))
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.width(112.dp).aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
+                MangaCoverImage(providerId, cover, Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                author?.takeIf { it.isNotBlank() }?.let {
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Person, null, tint = TextSecondary, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(it, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                val line = listOfNotNull(status?.takeIf { it.isNotBlank() }, source).joinToString(" • ")
+                if (line.isNotEmpty()) Text(line, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+/** Short text for the next expected chapter: "Hoy", "3 días", "Atrasado" or "Sin datos". */
+fun nextChapterText(chapters: List<MangaChapter>?, now: Long = System.currentTimeMillis()): String {
+    val today = ChapterCalendar.localDay(now)
+    val p = ChapterCalendar.predict(chapters.orEmpty().map { it.dateUpload }, today) ?: return "Sin datos"
+    val left = p.day - today
+    return when {
+        p.late -> "Atrasado"
+        left <= 0L -> "Hoy"
+        left == 1L -> "1 día"
+        else -> "$left días"
+    }
+}
+
+@Composable
+private fun RowScope.TitleAction(label: String, tag: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Column(
+        Modifier.weight(1f).clip(yuRound(12)).clickable(onClick = onClick).padding(vertical = 4.dp).testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { icon() }
+        Text(label, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** In library · next chapter · tracking · website. */
+@Composable
+fun MangaActionRow(
+    saved: Boolean,
+    onToggleSaved: () -> Unit,
+    nextText: String,
+    onNext: () -> Unit,
+    onWeb: (() -> Unit)?,
+    tracking: @Composable () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+        TitleAction(if (saved) "En biblioteca" else "Añadir", "manga_save", onToggleSaved) {
+            Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (saved) SpotifyGreen else TextPrimary)
+        }
+        TitleAction(nextText, "manga_next_chapter", onNext) { Icon(Icons.Default.HourglassEmpty, null, tint = TextPrimary) }
+        Column(Modifier.weight(1f).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) { tracking() }
+            Text("Seguimiento", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+        }
+        if (onWeb != null) TitleAction("Web", "manga_open_browser", onWeb) { Icon(Icons.Default.Public, null, tint = TextPrimary) }
+    }
+}
+
+/** Genres as chips; a tap searches that genre. */
+@Composable
+fun MangaGenreChips(genres: List<String>, onTap: ((String) -> Unit)?) {
+    LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("manga_genres"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(genres, key = { it }) { g ->
+            val base = Modifier.clip(yuRound(10)).background(GlassFill)
+            Text(
+                g, color = TextSecondary, fontSize = 12.sp,
+                modifier = (if (onTap != null) base.clickable { onTap(g) } else base).padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** The "⋮" menu of the title page. A null action is not listed. */
+@Composable
+fun MangaTitleMenu(
+    onRefresh: () -> Unit,
+    onCategories: () -> Unit,
+    onMigrate: (() -> Unit)?,
+    onShare: () -> Unit,
+    onMarkAll: ((Boolean) -> Unit)?,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("manga_menu")) {
+            Icon(Icons.Default.MoreVert, "Más opciones", tint = TextPrimary)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            @Composable
+            fun entry(text: String, action: () -> Unit) =
+                DropdownMenuItem(text = { Text(text) }, onClick = { open = false; action() })
+            entry("Actualizar", onRefresh)
+            entry("Editar categorías", onCategories)
+            onMigrate?.let { entry("Migrar de fuente", it) }
+            entry("Compartir", onShare)
+            onMarkAll?.let { mark ->
+                entry("Marcar todo como leído") { mark(true) }
+                entry("Marcar todo como no leído") { mark(false) }
+            }
+        }
+    }
+}
+
+fun shareTitle(context: Context, title: String, url: String?) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, listOfNotNull(title, url).joinToString("\n"))
+    runCatching { context.startActivity(Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** Titles of the same source that share a word of the name. Empty when the source finds nothing. */
+suspend fun relatedTitles(provider: MangaProvider, title: String, url: String): List<MangaItem> = withContext(Dispatchers.IO) {
+    val words = title.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 4 }.distinctBy { it.lowercase() }.take(2)
+    val queries = words.ifEmpty { listOf(title) }
+    val found = ArrayList<MangaItem>()
+    for (q in queries) {
+        try {
+            withTimeoutOrNull(20_000) { provider.search(q, 1).items }?.let { found.addAll(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // One word failing keeps what the other found.
+        }
+    }
+    found.filter { it.url != url }.distinctBy { it.url }.take(20)
+}
+
+/** The "Suggestions" row: asked for with a button, so opening a title costs the source nothing extra. */
+@Composable
+fun MangaRelatedRow(
+    asked: Boolean,
+    onAsk: () -> Unit,
+    list: List<MangaItem>?,
+    inLibrary: Set<String>,
+    onOpen: (MangaItem) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        if (!asked) {
+            OutlinedButton(onClick = onAsk, shape = yuRound(20), modifier = Modifier.fillMaxWidth().testTag("manga_related_ask")) {
+                Text("Ver sugerencias de esta fuente  →", color = SpotifyGreen)
+            }
+            return@Column
+        }
+        Text("Sugerencias", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
+        when {
+            list == null -> Text("Buscando…", color = TextSecondary, fontSize = 13.sp)
+            list.isEmpty() -> Text("La fuente no encontró títulos parecidos.", color = TextTertiary, fontSize = 13.sp)
+            else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(list, key = { it.url }) { m ->
+                    Column(Modifier.width(96.dp).clickable { onOpen(m) }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(0.7f).clip(yuRound(10)).background(GlassFill)) {
+                            MangaCoverImage(m.providerId, m.cover, Modifier.fillMaxSize())
+                            if (m.url in inLibrary) Text(
+                                "En biblioteca", color = TextPrimary, fontSize = 9.sp,
+                                modifier = Modifier.padding(4.dp).clip(yuRound(6)).background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(m.title, color = TextSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "Hoy", "Ayer", "Hace 3 días", or the date for older chapters. */
+fun chapterDateText(ms: Long, now: Long = System.currentTimeMillis()): String {
+    val days = ChapterCalendar.localDay(now) - ChapterCalendar.localDay(ms)
+    return when {
+        days == 0L -> "Hoy"
+        days == 1L -> "Ayer"
+        days in 2L..6L -> "Hace $days días"
+        else -> DateFormat.getDateInstance().format(Date(ms))
+    }
+}
+
+/** One chapter, flat like Mihon: an accent dot while unread; the download button goes in [trailing]. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun MangaChapterLine(
+    name: String,
+    read: Boolean,
+    meta: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(yuRound(10)).combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("manga_chapter"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!read) {
+                    Box(Modifier.size(7.dp).clip(yuRound(4)).background(SpotifyGreen))
+                    Spacer(Modifier.width(7.dp))
+                }
+                Text(name, color = if (read) TextTertiary else TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (meta.isNotEmpty()) Text(meta, color = TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
+        trailing()
+    }
+}

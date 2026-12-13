@@ -511,7 +511,8 @@ private fun Cover(m: MangaItem, subtitle: String?, width: androidx.compose.ui.un
 
 /** Title page: cover, description, save toggle and the chapter list. */
 @Composable
-fun MangaDetailScreen(providerId: String, url: String, title: String, cover: String? = null, onBack: () -> Unit, onRead: (MangaItem, MangaChapter) -> Unit) {
+fun MangaDetailScreen(providerId: String, url: String, title: String, cover: String? = null, onBack: () -> Unit, onRead: (MangaItem, MangaChapter) -> Unit,
+    onOpenTitle: ((MangaItem) -> Unit)? = null, onSearchGenre: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     val provider = remember(providerId) { SourceHub.manga(providerId) }
     var details by remember { mutableStateOf<MangaDetails?>(null) }
@@ -520,6 +521,14 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     var newestFirst by rememberSaveable { mutableStateOf(true) }
     var markFor by remember { mutableStateOf<MangaChapter?>(null) }
     var onlySaved by rememberSaveable { mutableStateOf(false) }
+    var onlyUnread by rememberSaveable { mutableStateOf(false) }
+    var categoriesOpen by remember { mutableStateOf(false) }
+    var migrateOpen by remember { mutableStateOf(false) }
+    var relatedAsked by rememberSaveable(url) { mutableStateOf(false) }
+    var related by remember(url) { mutableStateOf<List<MangaItem>?>(null) }
+    LaunchedEffect(url, relatedAsked) {
+        if (relatedAsked && related == null) provider?.let { related = dev.asfakul.yumeiro.fork.relatedTitles(it, title, url) }
+    }
     var attempt by remember { mutableStateOf(0) }
     val library by MangaLibrary.entries.collectAsState()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaLibrary.load(context) } }
@@ -668,61 +677,86 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     val myBanner = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = true, fallback = null)
     var artSheet by remember { mutableStateOf(false) }
     dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
+    val web = remember(provider, url) { provider?.let { p -> runCatching { p.webUrl(url) }.getOrNull() } }
+    if (categoriesOpen) entry?.takeIf { it.saved }?.let { e ->
+        val cats = dev.asfakul.yumeiro.ui.screens.library.readingCategories()
+        val key = dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(e)
+        dev.asfakul.yumeiro.ui.screens.library.CategoryPickSheet(
+            dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.title, cats.of(key),
+            onDismiss = { categoriesOpen = false }, onRemove = null,
+        ) { picked ->
+            dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(key, picked.toSet()) }
+        }
+    }
+    if (migrateOpen) entry?.let { e ->
+        dev.asfakul.yumeiro.fork.SourceMigrationSheet(e, onDismiss = { migrateOpen = false }, onDone = onBack)
+    }
     Column(Modifier.fillMaxSize().testTag("manga_detail")) {
         SubPageHeader(title = item.title, onBack = onBack, subtitle = provider?.name) {
-            dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.mangaKey(providerId, url), item.title, manga = true)
-            // r44 (owner): open the title on the source's own website, in the phone's browser.
-            val web = remember(provider, url) { provider?.let { p -> runCatching { p.webUrl(url) }.getOrNull() } }
-            if (web != null) IconButton(onClick = { openMangaInBrowser(context, web) }, modifier = Modifier.testTag("manga_open_browser")) {
-                Icon(Icons.Default.OpenInBrowser, tr(R.string.open_in_browser, "Open in browser"), tint = TextPrimary)
-            }
             IconButton(onClick = { artSheet = true }, modifier = Modifier.testTag("title_art_button")) {
                 Icon(Icons.Default.Wallpaper, tr(R.string.title_art_edit, "Poster & banner"), tint = TextPrimary)
             }
             if (offlineOn && (provider != null || savedUrls.isNotEmpty()) && !chapters.isNullOrEmpty())
                 dev.asfakul.yumeiro.ui.components.ReadingDownloadButton(saved = savedUrls.isNotEmpty()) { dlSheet = true }
-            IconButton(onClick = { MangaLibrary.toggleSaved(context, item) }, modifier = Modifier.testTag("manga_save")) {
-                Icon(if (entry?.saved == true) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, stringResource(R.string.save), tint = if (entry?.saved == true) SpotifyGreen else TextPrimary)
-            }
+            dev.asfakul.yumeiro.fork.MangaTitleMenu(
+                onRefresh = { attempt++; dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Actualizando…") },
+                onCategories = {
+                    if (entry?.saved != true) MangaLibrary.toggleSaved(context, item)
+                    categoriesOpen = true
+                },
+                onMigrate = if (entry?.saved == true) ({ migrateOpen = true }) else null,
+                onShare = { dev.asfakul.yumeiro.fork.shareTitle(context, item.title, web) },
+                onMarkAll = shown?.takeIf { it.isNotEmpty() }?.let { all -> { read: Boolean -> MangaLibrary.markRead(context, item, all.map { it.url }, read) } },
+            )
         }
-        LazyColumn(Modifier.fillMaxSize().testTag("manga_detail_list"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val resume = entry?.lastChapterUrl?.let { u -> chapters?.firstOrNull { it.url == u } }
+        val target = resume ?: shown?.lastOrNull()
+        Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().testTag("manga_detail_list"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // r39 item 41: the person's own banner over the title page (manga sources have none of their own).
             myBanner?.let { bn -> item("banner") {
                 coil.compose.AsyncImage(model = bn, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().height(150.dp).clip(yuRound(16)).testTag("title_custom_banner"))
             } }
             item("head") {
-                Row {
-                    Box(Modifier.width(112.dp).aspectRatio(0.7f).clip(yuRound(14)).background(GlassFill), contentAlignment = Alignment.Center) {
-                        MangaCoverImage(providerId, myCover, Modifier.fillMaxSize())
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(item.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        details?.author?.let { Text(it, color = TextSecondary, fontSize = 13.sp) }
-                        details?.status?.let { Text(it, color = TextTertiary, fontSize = 12.sp) }
-                        Spacer(Modifier.height(10.dp))
-                        val resume = entry?.lastChapterUrl?.let { u -> chapters?.firstOrNull { it.url == u } }
-                        val first = shown?.lastOrNull()
-                        (resume ?: first)?.let { ch ->
-                            Button(onClick = { openChapter(item, ch) }, shape = yuRound(20),
-                                colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent), modifier = Modifier.testTag("manga_read")) {
-                                Text(if (resume != null) "Continue · ${ch.name}" else tr(R.string.start_reading, "Start reading"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
+                dev.asfakul.yumeiro.fork.MangaTitleHeader(providerId, myCover, item.title, details?.author, details?.status, provider?.name)
+            }
+            item("actions") {
+                dev.asfakul.yumeiro.fork.MangaActionRow(
+                    saved = entry?.saved == true,
+                    onToggleSaved = { MangaLibrary.toggleSaved(context, item) },
+                    nextText = dev.asfakul.yumeiro.fork.nextChapterText(chapters),
+                    onNext = {
+                        val today = dev.asfakul.yumeiro.fork.ChapterCalendar.localDay(System.currentTimeMillis())
+                        val p = dev.asfakul.yumeiro.fork.ChapterCalendar.predict(chapters.orEmpty().map { it.dateUpload }, today)
+                        dev.asfakul.yumeiro.ui.components.AppMessages.success(context,
+                            if (p == null) "La fuente no da fechas suficientes para calcularlo"
+                            else "Suele salir cada ${p.everyDays} días. Próximo: ${dev.asfakul.yumeiro.fork.ChapterCalendar.label(p.day, today)}")
+                    },
+                    onWeb = web?.let { w -> { openMangaInBrowser(context, w) } },
+                ) {
+                    dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.mangaKey(providerId, url), item.title, manga = true)
                 }
             }
+            details?.description?.takeIf { it.isNotBlank() }?.let { d -> item("desc") {
+                var open by rememberSaveable { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(top = 4.dp)) {
+                    Text(d, color = TextSecondary, fontSize = 13.sp, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+                    Text(if (open) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                }
+            } }
             details?.genres?.takeIf { it.isNotEmpty() }?.let { raw -> item("genres") {
                 // Group W (B2): one tidy name per genre, as everywhere else.
                 val g = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(raw)
-                if (g.isNotEmpty()) Text(g.joinToString(" · "), color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp).testTag("manga_genres"))
+                if (g.isNotEmpty()) dev.asfakul.yumeiro.fork.MangaGenreChips(g.distinct(), onSearchGenre)
             } }
-            details?.description?.takeIf { it.isNotBlank() }?.let { d -> item("desc") {
-                var open by remember { mutableStateOf(false) }
-                Text(d, color = TextSecondary, fontSize = 13.sp, maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 8.dp).clickable { open = !open })
-            } }
+            if (details != null && provider != null && onOpenTitle != null) item("related") {
+                dev.asfakul.yumeiro.fork.MangaRelatedRow(
+                    asked = relatedAsked, onAsk = { relatedAsked = true }, list = related,
+                    inLibrary = library.filter { it.saved && it.providerId == providerId }.mapTo(HashSet()) { it.url },
+                    onOpen = onOpenTitle,
+                )
+            }
             item("note") { dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey, Modifier.padding(top = 10.dp)) }
             if (details != null) item("taste") { dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp)) }
             // B20: manga alike in characters and story (AniList tags).
@@ -738,10 +772,14 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             if (richTab == dev.asfakul.yumeiro.ui.screens.details.RichTab.CHAPTERS) sorted?.let { all ->
                 // Issue #79: "Downloaded" shows only the chapters saved on this phone.
                 val savedOnly = onlySaved && savedUrls.isNotEmpty()
-                val list = if (savedOnly) all.filter { it.url in savedUrls } else all
+                val downloaded = if (savedOnly) all.filter { it.url in savedUrls } else all
+                val readUrls = entry?.readChapters.orEmpty().toHashSet()
+                val list = if (onlyUnread) downloaded.filter { it.url !in readUrls } else downloaded
                 item("ch_head") {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.chapters_2, all.size), color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        dev.asfakul.yumeiro.ui.screens.online.OnlineChip("No leídos", onlyUnread,
+                            onClick = { onlyUnread = !onlyUnread }, modifier = Modifier.testTag("manga_filter_unread"))
                         if (savedUrls.isNotEmpty()) dev.asfakul.yumeiro.ui.screens.online.OnlineChip(
                             stringResource(R.string.ym_downloaded) + " · " + all.count { it.url in savedUrls }, savedOnly,
                             onClick = { onlySaved = !onlySaved }, modifier = Modifier.testTag("manga_filter_downloaded"),
@@ -752,18 +790,14 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     }
                 }
                 items(list, key = { it.url }) { ch ->
-                    val read = entry?.readChapters?.contains(ch.url) == true
-                    Surface(shape = yuRound(12), color = GlassFill, modifier = Modifier.fillMaxWidth().clip(yuRound(12))
-                        .combinedClickable(onLongClick = { markFor = ch }) { openChapter(item, ch) }.testTag("manga_chapter")) {
-                      Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text(ch.name, color = if (read) TextTertiary else TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val meta = listOfNotNull(
-                                ch.dateUpload.takeIf { it > 0 }?.let { java.text.DateFormat.getDateInstance().format(java.util.Date(it)) },
-                                ch.scanlator, if (entry?.lastChapterUrl == ch.url) tr(R.string.page_2, "Page %1\$s", entry.lastPage + 1) else null,
-                            )
-                            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = TextTertiary, fontSize = 11.sp)
-                        }
+                    val meta = listOfNotNull(
+                        ch.dateUpload.takeIf { it > 0 }?.let { dev.asfakul.yumeiro.fork.chapterDateText(it) },
+                        ch.scanlator, if (entry?.lastChapterUrl == ch.url) tr(R.string.page_2, "Page %1\$s", entry.lastPage + 1) else null,
+                    ).joinToString(" • ")
+                    dev.asfakul.yumeiro.fork.MangaChapterLine(
+                        name = ch.name, read = ch.url in readUrls, meta = meta,
+                        onClick = { openChapter(item, ch) }, onLongClick = { markFor = ch },
+                    ) {
                         // F-13: save this chapter on the phone / saving (tap to stop) / saved (tap to remove).
                         val key = MangaOffline.folderName(providerId, ch.url)
                         val pct = saving[key]
@@ -786,10 +820,20 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                                 else -> Icon(Icons.Default.Download, stringResource(R.string.save_for_offline_reading), tint = TextSecondary)
                             }
                         }
-                      }
                     }
                 }
             }
+        }
+        target?.let { ch ->
+            androidx.compose.material3.ExtendedFloatingActionButton(
+                onClick = { openChapter(item, ch) }, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("manga_read"),
+            ) {
+                Icon(Icons.Default.PlayArrow, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (resume != null) "Continuar" else tr(R.string.start_reading, "Start reading"), maxLines = 1)
+            }
+        }
         }
     }
 }

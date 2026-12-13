@@ -1633,6 +1633,14 @@ fun MTPlayerApp(
                                 cover = a?.getString("i")?.takeIf { it.isNotBlank() },
                                 onBack = popSub,
                                 onRead = { m, ch -> navigateSub(Screen.MangaReader.route(m.providerId, m.url, m.title, ch.url, ch.name)) },
+                                onOpenTitle = { m -> navigateSub(Screen.MangaTitle.route(m.providerId, m.url, m.title, m.cover)) },
+                                onSearchGenre = { genre ->
+                                    // The manga home reads both when it opens: this title's source, searching the genre.
+                                    context.getSharedPreferences("manga_home", 0).edit()
+                                        .putString("source", a?.getString("p").orEmpty()).apply()
+                                    dev.asfakul.yumeiro.ui.screens.intel.IntelSearchPending.manga = genre
+                                    navigateSub(Screen.Manga.route)
+                                },
                             )
                         }
                         }
