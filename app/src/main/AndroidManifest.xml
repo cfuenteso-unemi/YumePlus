@@ -119,6 +119,14 @@
         android:theme="@style/Theme.MyApplication"
         tools:targetApi="37">
 
+        <!-- forkbycarl WEB-SYSTEM: a source's site on the System WebView (Mihon-like WebView screen). -->
+        <activity
+            android:name=".fork.SystemWebActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:label="WebView"
+            android:theme="@style/Theme.MyApplication" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

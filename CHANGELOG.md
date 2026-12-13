@@ -11,7 +11,7 @@ are now in [`licenses/`](licenses/).
 - Novedades agrupa los capítulos/episodios nuevos de un mismo título en una fila con flecha para desplegarlos (manga, anime y novelas).
 - Caché permanente de fichas: cada obra abierta guarda su ficha (datos, portada, capítulos/episodios de cada versión) en los archivos de la app y se abre al instante sin recargar. Se renueva al deslizar hacia abajo o con el actualizador.
 - Deslizar para actualizar en las fichas de manga y novela. Al actualizar una ficha guardada, los capítulos nuevos pasan a Novedades sin usar el actualizador.
-- El botón Web de manga, anime y novela abre la WebView de la app (con sus cookies), no otro navegador.
+- Los botones Web y WebView (fichas de manga, anime y novela, fuentes con Cloudflare, Explorar, inicio de sesión en extensiones) abren una pantalla con la System WebView del teléfono, como en Mihon/Chimahon, no otro navegador. Al cerrarla, sus cookies pasan a la fuente.
 - Fuentes protegidas por Cloudflare: se pide la verificación en la WebView en vez de mostrar "error 403".
 
 ### Arreglado

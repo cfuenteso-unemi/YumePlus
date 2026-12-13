@@ -8,8 +8,9 @@ package dev.asfakul.yumeiro.fork
 import android.content.Context
 
 /**
- * forkbycarl WEB-INAPP: the Web button of a title (manga, anime, novel) opens the site in the app's own WebView, like
- * Chimahon, not in another browser. Cookies and logins made there are kept for that source (Cloudflare too).
+ * forkbycarl WEB-INAPP / WEB-SYSTEM: the Web button of a title (manga, anime, novel) opens the site on the phone's
+ * System WebView screen ([SystemWebActivity]), like Mihon / Chimahon, not in another browser. Cookies and logins made
+ * there are kept for that source (Cloudflare too).
  * A non-web address falls back to the system.
  */
 object WebOpen {

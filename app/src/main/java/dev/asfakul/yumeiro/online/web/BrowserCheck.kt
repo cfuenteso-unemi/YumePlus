@@ -611,7 +611,12 @@ object BrowserCheck {
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return
         _pending.value?.done?.complete(false)
         val done = CompletableDeferred<Boolean>()
-        _pending.value = Pending(url, host, done, manual = true, purpose = purpose)
+        // forkbycarl WEB-SYSTEM: the page opens on the phone's System WebView screen (Mihon / Chimahon-like); closing
+        // it counts as Done, so its cookies (cf_clearance, logins) reach this site's requests. The old window is only
+        // the fallback when that screen can't open.
+        val ctx = appContext
+        val opened = ctx != null && dev.asfakul.yumeiro.fork.SystemWebActivity.open(ctx, url) { done.complete(true) }
+        if (!opened) _pending.value = Pending(url, host, done, manual = true, purpose = purpose)
         scope.launch {
             val ok = try { done.await() } finally { if (_pending.value?.done === done) _pending.value = null }
             if (ok) {
