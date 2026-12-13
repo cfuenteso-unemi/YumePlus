@@ -43,6 +43,10 @@ internal class UpdatePreferences(context: Context) {
         get() = prefs.getLong(KEY_LAST_CHECK, 0L)
         set(value) = prefs.edit { putLong(KEY_LAST_CHECK, value) }
 
+    var updateRepository: String
+        get() = prefs.getString(KEY_UPDATE_REPOSITORY, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_UPDATE_REPOSITORY, value) }
+
     /** "Remind me later" snooze: the popup stays hidden for this version until the time passes. */
     fun snooze(versionName: String, untilMillis: Long) = prefs.edit {
         putString(KEY_SNOOZE_VERSION, versionName)
@@ -123,5 +127,6 @@ internal class UpdatePreferences(context: Context) {
         const val KEY_NEXT_AUTO = "next_auto_check"
         const val KEY_LAST_AVAILABLE = "last_available"
         const val KEY_CHECK_FAILURES = "check_failures"
+        const val KEY_UPDATE_REPOSITORY = "update_repository"
     }
 }

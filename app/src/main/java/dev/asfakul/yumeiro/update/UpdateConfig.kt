@@ -6,11 +6,23 @@
 package dev.asfakul.yumeiro.update
 
 import dev.asfakul.yumeiro.BuildConfig
+import dev.asfakul.yumeiro.security.TrustedSources
 
 /** Build-time configuration for the GitHub Releases updater. */
 internal object UpdateConfig {
     val owner: String = BuildConfig.UPDATE_REPO_OWNER
     val repo: String = BuildConfig.UPDATE_REPO_NAME
+
+    /** The hosted Yumeiro manifest tracks siamform/yumeiro, not fork releases. */
+    val usesOfficialUpdateManifest: Boolean
+        get() = usesOfficialUpdateManifest(owner, repo)
+
+    internal fun usesOfficialUpdateManifest(owner: String, repo: String): Boolean =
+        owner.equals(TrustedSources.OWNER, ignoreCase = true) &&
+            repo.equals(TrustedSources.REPO, ignoreCase = true)
+
+    fun isConfiguredReleaseAsset(url: String?): Boolean =
+        TrustedSources.isOfficialReleaseAssetUrl(url, owner, repo)
 
     /** Build channel: "beta" for builds from beta-main (gradle.properties), "stable" otherwise. Same package either way. */
     val channel: String = BuildConfig.UPDATE_CHANNEL

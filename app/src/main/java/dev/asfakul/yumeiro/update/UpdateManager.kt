@@ -49,7 +49,7 @@ class UpdateManager private constructor(context: Context) {
     private val prefs = UpdatePreferences(app)
     // Round 12: the phone app running on a TV fetches Yumeiro TV (same package: it installs over).
     private val client = GitHubReleaseClient(wantTv = { wantsTvEdition() })
-    // Updater task: Yumeiro's cached manifest first; GitHub directly only when it can't be used.
+    // The hosted manifest tracks only the upstream repository; forks query their own Releases directly.
     private val manifest = UpdateManifestClient(prefs.manifestCache)
     /** Updater task: the last good answer (time, channel+edition, release) for the 60-second manual reuse. */
     @Volatile private var lastAnswer: Triple<Long, String, ReleaseInfo>? = null
@@ -109,6 +109,7 @@ class UpdateManager private constructor(context: Context) {
         scope.launch {
             // R28 item 36: the old separate Beta app is still here: say once that its data can come over.
             withContext(Dispatchers.IO) { runCatching { LegacyBetaMigration.postInboxOnce(app) } }
+            resetForUpdateRepositoryChange()
             if (restoreDownload()) return@launch
             if (!autoCheckAllowedForBuild || !prefs.autoCheckEnabled) return@launch
             val now = System.currentTimeMillis()
@@ -126,10 +127,39 @@ class UpdateManager private constructor(context: Context) {
     /** Updater task: the update found by the last check, while it is still newer than this app. */
     private fun showRememberedUpdate() {
         val r = ReleaseCodec.decode(prefs.lastAvailable) ?: return
-        if (!isNewer(r) || !sameChannel(r)) { prefs.lastAvailable = null; return }
+        if (!UpdateConfig.isConfiguredReleaseAsset(r.asset.browserUrl) || !isNewer(r) || !sameChannel(r)) {
+            prefs.lastAvailable = null
+            return
+        }
         if (_state.value !is UpdateState.Idle) return
         _state.value = UpdateState.Available(r)
         if (!prefs.isSnoozed(r.versionName)) _dialogVisible.value = true
+    }
+
+    private suspend fun resetForUpdateRepositoryChange() {
+        val repository = "${UpdateConfig.owner}/${UpdateConfig.repo}"
+        if (prefs.updateRepository == repository) return
+
+        pollJob?.cancel()
+        if (prefs.downloadEngine == ENGINE_STREAM) {
+            prefs.downloadEngine = ""
+            UpdateDownloadWorker.cancel(app)
+            deletePartFiles()
+        }
+        val downloadId = prefs.downloadId
+        if (downloadId >= 0) withContext(Dispatchers.IO) { downloadManager.remove(downloadId) }
+        UpdateNotifier.cancel(app)
+        prefs.clearDownload()
+        prefs.lastAvailable = null
+        prefs.lastCheckedAt = 0L
+        prefs.nextAutoCheckAt = 0L
+        prefs.checkFailures = 0
+        prefs.clearSnooze()
+        prefs.updateRepository = repository
+        lastAnswer = null
+        _lastChecked.value = 0L
+        _state.value = UpdateState.Idle
+        _dialogVisible.value = false
     }
 
     private fun sameChannel(r: ReleaseInfo): Boolean =
@@ -138,12 +168,11 @@ class UpdateManager private constructor(context: Context) {
     private fun answerKey(): String = UpdateConfig.manifestChannel + "/" + (if (wantsTvEdition()) "tv" else "phone")
 
     /**
-     * Updater task: one release lookup. The manifest on Yumeiro's server first (no GitHub API call from the app);
-     * GitHub directly when the manifest can't be used (server down, old schema, missing edition), never when our
-     * server asked to slow down. The old Beta app's bridge build keeps the GitHub path (the manifest leaves its files out).
+     * Updater task: use the hosted manifest for upstream builds; fork builds query their configured GitHub Releases.
+     * The old Beta app's bridge build also keeps the GitHub path (the manifest leaves its files out).
      */
     private suspend fun fetchRelease(): ReleaseInfo = withContext(Dispatchers.IO) {
-        if (!dev.asfakul.yumeiro.BuildConfig.LEGACY_BETA_BRIDGE) {
+        if (!dev.asfakul.yumeiro.BuildConfig.LEGACY_BETA_BRIDGE && UpdateConfig.usesOfficialUpdateManifest) {
             try {
                 return@withContext manifest.fetch(UpdateConfig.manifestChannel, wantsTvEdition(), GitHubReleaseClient.deviceAbis())
             } catch (e: UpdateManifestClient.RateLimited) {

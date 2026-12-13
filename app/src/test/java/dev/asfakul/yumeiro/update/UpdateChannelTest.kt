@@ -54,15 +54,27 @@ class UpdateChannelTest {
         JSONObject(GitHubReleaseClient.pickRelease(list.toString(), includeBeta = beta, tv = tv, bridge = bridge)).getString("tag_name")
 
     @Test fun `one app id for both channels and Beta updates start off`() {
-        assertEquals("dev.asfakul.yumeiro.debug", BuildConfig.APPLICATION_ID)
+        assertEquals("dev.asfakul.yumeiro.forkbycarl.debug", BuildConfig.APPLICATION_ID)
         assertFalse(BuildConfig.LEGACY_BETA_BRIDGE)
         assertEquals("dev.asfakul.yumeiro.beta.debug", BuildConfig.LEGACY_BETA_PACKAGE)
         ctx.getSharedPreferences("mt_updater", Context.MODE_PRIVATE).edit().clear().commit()
         assertFalse(UpdatePreferences(ctx).betaUpdates)
         assertFalse(UpdateConfig.isBeta)
-        assertTrue(UpdateConfig.latestReleaseApi, UpdateConfig.latestReleaseApi.endsWith("/repos/siamform/yumeiro/releases/latest"))
+        assertTrue(UpdateConfig.latestReleaseApi, UpdateConfig.latestReleaseApi.endsWith("/repos/${UpdateConfig.owner}/${UpdateConfig.repo}/releases/latest"))
         UpdateConfig.betaUpdates = true
-        assertTrue(UpdateConfig.latestReleaseApi, UpdateConfig.latestReleaseApi.endsWith("/repos/siamform/yumeiro/releases?per_page=40"))
+        assertTrue(UpdateConfig.latestReleaseApi, UpdateConfig.latestReleaseApi.endsWith("/repos/${UpdateConfig.owner}/${UpdateConfig.repo}/releases?per_page=40"))
+    }
+
+    @Test fun `only upstream builds use the hosted update manifest`() {
+        assertTrue(UpdateConfig.usesOfficialUpdateManifest("siamform", "yumeiro"))
+        assertTrue(UpdateConfig.usesOfficialUpdateManifest("SIAMFORM", "YUMEIRO"))
+        assertFalse(UpdateConfig.usesOfficialUpdateManifest("cfuenteso-unemi", "yumeirofork"))
+        assertTrue(UpdateConfig.isConfiguredReleaseAsset(
+            "https://github.com/cfuenteso-unemi/yumeirofork/releases/download/v1/update.apk",
+        ))
+        assertFalse(UpdateConfig.isConfiguredReleaseAsset(
+            "https://github.com/siamform/yumeiro/releases/download/v1/update.apk",
+        ))
     }
 
     @Test fun `the switch is saved and is never part of a backup`() {
