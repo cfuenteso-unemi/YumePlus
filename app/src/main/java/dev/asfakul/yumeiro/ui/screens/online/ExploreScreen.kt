@@ -744,6 +744,7 @@ private fun ExploreMixedResults(
         }
         item("manga_section") {
             ExploreMixedSection(
+                onRetry = onRetry,
                 title = "Manga",
                 kind = ExploreKind.MANGA,
                 entries = mangaEntries,
@@ -757,6 +758,7 @@ private fun ExploreMixedResults(
         }
         item("video_section") {
             ExploreMixedSection(
+                onRetry = onRetry,
                 title = "Anime / vídeo",
                 kind = ExploreKind.VIDEO,
                 entries = videoEntries,
@@ -773,6 +775,7 @@ private fun ExploreMixedResults(
         }
         item("novel_section") {
             ExploreMixedSection(
+                onRetry = onRetry,
                 title = "Novelas",
                 kind = ExploreKind.NOVELS,
                 entries = novelEntries,
@@ -795,6 +798,7 @@ private fun <T> ExploreMixedSection(
     onlyWithResults: Boolean,
     onSelectSource: (ExploreKind, String, String) -> Unit,
     itemKey: (T) -> String,
+    onRetry: () -> Unit = {},
     itemContent: @Composable (T) -> Unit,
 ) {
     val visibleEntries = if (onlyWithResults) {
