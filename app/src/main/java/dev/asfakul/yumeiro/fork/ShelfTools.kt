@@ -1,0 +1,165 @@
+/*
+ * Yumeiro — Copyright (C) 2026 siamform
+ * forkbycarl changes (2026-12-12): search, sort and filters for the Reading shelf (like Chimahon / Mihon).
+ * Licensed under the GNU General Public License v3.0 or later.
+ */
+package dev.asfakul.yumeiro.fork
+
+import android.content.Context
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.asfakul.yumeiro.ui.components.FilterPill
+import dev.asfakul.yumeiro.ui.components.Icon
+import dev.asfakul.yumeiro.ui.components.YuMenu
+import dev.asfakul.yumeiro.ui.components.YuMenuItem
+import dev.asfakul.yumeiro.ui.components.YuSearchField
+import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
+import dev.asfakul.yumeiro.ui.theme.TextPrimary
+import dev.asfakul.yumeiro.ui.theme.TextTertiary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+enum class ShelfSort(val label: String) {
+    TITLE("Alfabéticamente"), LAST_READ("Última lectura"), LATEST("Capítulo más reciente"),
+    CHECKED("Última comprobación"), TOTAL("Número de capítulos"), REMAINING("Capítulos restantes"), RANDOM("Al azar")
+}
+
+enum class ShelfFilter(val label: String) {
+    ALL("Todos"), NEW("Con novedades"), STARTED("Empezados"), NOT_STARTED("Sin empezar"), DOWNLOADED("Descargados")
+}
+
+/** What one title needs to be searched, sorted and filtered. */
+data class ShelfRow(
+    val title: String,
+    val lastRead: Long = 0,
+    val latest: Long = 0,
+    val checked: Long = 0,
+    val total: Int = 0,
+    val remaining: Int = 0,
+    val started: Boolean = false,
+    val hasNew: Boolean = false,
+    val downloaded: Boolean = false,
+)
+
+/** What the update workers know about the titles. [seen] is the manga worker's file, [news] the newest entry per title. */
+data class ShelfData(val seen: Map<String, JSONObject> = emptyMap(), val news: Map<String, List<NewsHistory.Entry>> = emptyMap())
+
+@Composable
+fun rememberShelfData(): ShelfData {
+    val context = LocalContext.current
+    val changes by NewsHistory.changes.collectAsState()
+    val data by produceState(ShelfData(), changes) {
+        value = withContext(Dispatchers.IO) {
+            val seen = runCatching {
+                val o = JSONObject(dev.asfakul.yumeiro.profiles.Profiles.file(context, "manga/fork_seen.json").readText())
+                o.keys().asSequence().mapNotNull { k -> o.optJSONObject(k)?.let { k to it } }.toMap()
+            }.getOrDefault(emptyMap<String, JSONObject>())
+            ShelfData(seen, NewsHistory.read(context).entries.filter { !it.anime }.groupBy { it.sourceId + "|" + it.url })
+        }
+    }
+    return data
+}
+
+class ShelfTools internal constructor(private val context: Context, private val id: String) {
+    private val prefs = context.getSharedPreferences("fork_shelf", Context.MODE_PRIVATE)
+    var sort by mutableStateOf(ShelfSort.entries.firstOrNull { it.name == prefs.getString("${id}_sort", null) } ?: ShelfSort.TITLE)
+        private set
+    var reversed by mutableStateOf(prefs.getBoolean("${id}_rev", false))
+        private set
+    var filter by mutableStateOf(ShelfFilter.ALL)
+    var query by mutableStateOf("")
+    var searching by mutableStateOf(false)
+    private var seed by mutableStateOf(1)
+
+    /** Picking the current order again turns it round (or shuffles again). */
+    fun pick(s: ShelfSort) {
+        if (s == sort) { if (s == ShelfSort.RANDOM) seed++ else reversed = !reversed } else { sort = s; reversed = false }
+        prefs.edit().putString("${id}_sort", sort.name).putBoolean("${id}_rev", reversed).apply()
+    }
+
+    fun <T> apply(list: List<T>, row: (T) -> ShelfRow): List<T> {
+        val words = query.trim()
+        val rows = list.map { it to row(it) }.filter { (_, r) ->
+            (words.isEmpty() || r.title.contains(words, ignoreCase = true)) && when (filter) {
+                ShelfFilter.ALL -> true
+                ShelfFilter.NEW -> r.hasNew
+                ShelfFilter.STARTED -> r.started
+                ShelfFilter.NOT_STARTED -> !r.started
+                ShelfFilter.DOWNLOADED -> r.downloaded
+            }
+        }
+        // Names go A→Z; dates and counts go biggest first.
+        val order: Comparator<Pair<T, ShelfRow>> = when (sort) {
+            ShelfSort.TITLE -> compareBy { it.second.title.lowercase() }
+            ShelfSort.LAST_READ -> compareByDescending { it.second.lastRead }
+            ShelfSort.LATEST -> compareByDescending { it.second.latest }
+            ShelfSort.CHECKED -> compareByDescending { it.second.checked }
+            ShelfSort.TOTAL -> compareByDescending { it.second.total }
+            ShelfSort.REMAINING -> compareByDescending { it.second.remaining }
+            ShelfSort.RANDOM -> return rows.shuffled(kotlin.random.Random(seed)).map { it.first }
+        }
+        val sorted = rows.sortedWith(order)
+        return (if (reversed) sorted.asReversed() else sorted).map { it.first }
+    }
+}
+
+@Composable
+fun rememberShelfTools(id: String): ShelfTools {
+    val context = LocalContext.current
+    return remember(id) { ShelfTools(context.applicationContext, id) }
+}
+
+@Composable
+fun ShelfToolsBar(tools: ShelfTools, count: Int, sorts: List<ShelfSort>, onUpdate: () -> Unit) {
+    var menu by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$count títulos · ${tools.sort.label}" + if (tools.reversed) " (invertido)" else "",
+                color = TextTertiary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { if (tools.searching) tools.query = ""; tools.searching = !tools.searching }) {
+                Icon(Icons.Filled.Search, "Buscar", tint = if (tools.searching) SpotifyGreen else TextPrimary)
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Ordenar", tint = TextPrimary) }
+                YuMenu(menu, onDismissRequest = { menu = false }) {
+                    sorts.forEach { s ->
+                        YuMenuItem(text = { Text((if (s == tools.sort) "✓ " else "") + s.label) }, onClick = { tools.pick(s); menu = false })
+                    }
+                }
+            }
+            IconButton(onClick = onUpdate) { Icon(Icons.Filled.Refresh, "Actualizar biblioteca", tint = TextPrimary) }
+        }
+        if (tools.searching) YuSearchField(tools.query, { tools.query = it }, "Buscar en tu biblioteca", "fork_shelf_search", Modifier.padding(bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShelfFilter.entries.forEach { f -> FilterPill(f.label, tools.filter == f, { tools.filter = f }) }
+        }
+    }
+}

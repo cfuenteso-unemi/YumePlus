@@ -32,7 +32,6 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         fun schedule(context: Context) = dev.asfakul.yumeiro.notify.BackgroundWork.apply(context, ExistingPeriodicWorkPolicy.KEEP)
 
-        private const val MAX_CHECKS = 60
         private const val PREFS = "new_episodes"
         private const val KEY_LAST = "last_check_at"
         private const val FOREGROUND_GAP_MS = 30L * 60 * 1000
@@ -81,6 +80,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val ctx = applicationContext
+        dev.asfakul.yumeiro.fork.UpdateProgress.goForeground(this@NewEpisodesWorker)
         OnlineBookmarks.ensureLoaded(ctx)
         // Every followed series is checked so Home can badge it; only titles with the bell on notify.
         val watch = dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, due(OnlineBookmarks.items.value)))
@@ -90,14 +90,14 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
         dev.asfakul.yumeiro.fork.SourceReady.clearLegacy(ctx, "anime")
         // forkbycarl: starts the Aniyomi / Mihon bridges and waits for them (before, only CloudStream plugins loaded here).
-        dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.take(MAX_CHECKS).any { ExtensionManager.provider(it.api) == null } }
+        dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.any { ExtensionManager.provider(it.api) == null } }
         val pending = java.util.concurrent.atomic.AtomicBoolean(false)
         val gate = kotlinx.coroutines.sync.Semaphore(5)
         // forkbycarl: a source that failed 3 times in a row is skipped for the rest of this run.
         val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
-        val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, watch.take(MAX_CHECKS).size)
+        val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, watch.size)
         val found = try { kotlinx.coroutines.coroutineScope {
-            watch.take(MAX_CHECKS).map { b ->
+            watch.map { b ->
                 async {
                     gate.withPermit {
                         if (isStopped || dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) return@withPermit null

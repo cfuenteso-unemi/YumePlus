@@ -154,6 +154,16 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<NovelLibrary.Entry?>(null) }
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::novelCategoryKey, catSel) }
+    val tools = dev.asfakul.yumeiro.fork.rememberShelfTools("novel")
+    val data = dev.asfakul.yumeiro.fork.rememberShelfData()
+    val listed = tools.apply(if (tools.query.isBlank()) saved else savedAll) { e ->
+        val news = data.news[e.pluginId + "|" + e.path].orEmpty()
+        dev.asfakul.yumeiro.fork.ShelfRow(
+            title = e.name, lastRead = e.readAt, latest = news.maxOfOrNull { it.at } ?: 0L,
+            started = e.chapterPath != null, hasNew = news.isNotEmpty(),
+            downloaded = dl.any { it.pluginId == e.pluginId && it.path == e.path },
+        )
+    }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
     catFor?.let { e ->
         CategoryPickSheet(
@@ -187,7 +197,14 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
                     )
                 }
             }
-        } else readingSections(saved, spec, available, "nsv", { it.key }, { it.chapterPath != null }) { e, w ->
+        }
+        if (savedAll.isNotEmpty()) item("fork_tools") {
+            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, listOf(dev.asfakul.yumeiro.fork.ShelfSort.TITLE, dev.asfakul.yumeiro.fork.ShelfSort.LAST_READ, dev.asfakul.yumeiro.fork.ShelfSort.LATEST, dev.asfakul.yumeiro.fork.ShelfSort.RANDOM)) {
+                dev.asfakul.yumeiro.fork.NovelUpdateWorker.runNow(context)
+                android.widget.Toast.makeText(context, "Buscando capítulos…", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (saved.isNotEmpty() || tools.query.isNotBlank()) readingSections(listed, spec, available, "nsv", { it.key }, { it.chapterPath != null }) { e, w ->
             ShelfCard(e.name, e.chapterName, spec.card, "reading_novel_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenNovel(item(e)) }) {
                 dev.asfakul.yumeiro.ui.screens.online.PosterImage(
                     e.cover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(e.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,

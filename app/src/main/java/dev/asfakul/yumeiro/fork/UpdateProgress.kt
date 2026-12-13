@@ -62,6 +62,25 @@ object UpdateProgress {
         }
     }
 
+    /** Keeps the worker alive: without a foreground service Android stops it after 10 minutes. */
+    suspend fun goForeground(worker: androidx.work.CoroutineWorker) {
+        val app = worker.applicationContext
+        runCatching {
+            ensureChannel(app)
+            val n = NotificationCompat.Builder(app, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_yumeiro)
+                .setContentTitle("Actualizando biblioteca…")
+                .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
+                .build()
+            val info = if (Build.VERSION.SDK_INT >= 29) {
+                androidx.work.ForegroundInfo(NOTIFICATION_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                androidx.work.ForegroundInfo(NOTIFICATION_ID, n)
+            }
+            worker.setForeground(info)
+        }.onFailure { Log.w(TAG, "foreground", it) }
+    }
+
     /** Starts a worker's part: [count] titles will be checked. */
     fun start(c: Context, count: Int): Run {
         val app = c.applicationContext

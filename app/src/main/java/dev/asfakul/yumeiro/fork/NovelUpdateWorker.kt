@@ -80,6 +80,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        UpdateProgress.goForeground(this@NovelUpdateWorker)
         running.withLock {
             val ctx = applicationContext
             NovelLibrary.ensureLoaded(ctx)

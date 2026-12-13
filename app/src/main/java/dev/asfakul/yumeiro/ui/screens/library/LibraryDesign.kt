@@ -413,6 +413,23 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<MangaLibrary.Entry?>(null) }
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::mangaCategoryKey, catSel) }
+    val tools = dev.asfakul.yumeiro.fork.rememberShelfTools("manga")
+    val data = dev.asfakul.yumeiro.fork.rememberShelfData()
+    // forkbycarl: a search looks in every category.
+    val listed = tools.apply(if (tools.query.isBlank()) saved else savedAll) { e ->
+        val seen = data.seen[e.key]
+        val news = data.news[e.key].orEmpty()
+        val total = seen?.optJSONArray("urls")?.length() ?: 0
+        dev.asfakul.yumeiro.fork.ShelfRow(
+            title = e.title, lastRead = e.updatedAt,
+            latest = seen?.optLong("latest")?.takeIf { it > 0 } ?: news.maxOfOrNull { it.at } ?: 0L,
+            checked = seen?.optLong("at") ?: 0L, total = total,
+            remaining = (total - e.readChapters.size).coerceAtLeast(0),
+            started = e.lastChapterUrl != null || e.readChapters.isNotEmpty(),
+            hasNew = news.any { it.chapterUrl !in e.readChapters },
+            downloaded = dl.any { it.providerId == e.providerId && it.mangaUrl == e.url },
+        )
+    }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
     catFor?.let { e ->
         CategoryPickSheet(
@@ -440,7 +457,14 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
                         modifier = Modifier.clip(yuRound(20)).background(SpotifyGreen).clickable(onClick = onOpenSources).padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
-        } else readingSections(saved, spec, available, "sv", { it.key }, { it.lastChapterName != null }) { e, w ->
+        }
+        if (savedAll.isNotEmpty()) item("fork_tools") {
+            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, dev.asfakul.yumeiro.fork.ShelfSort.entries) {
+                dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
+                android.widget.Toast.makeText(context, "Buscando capítulos…", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (saved.isNotEmpty() || tools.query.isNotBlank()) readingSections(listed, spec, available, "sv", { it.key }, { it.lastChapterName != null }) { e, w ->
             ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) }) {
                 dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize())
             }

@@ -60,6 +60,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val PARALLEL_SOURCES = 5
         private const val GIVE_UP_AFTER = 3
         private const val TIMEOUT_MS = 30_000L
+        private const val RECENT_MS = 3L * 24 * 60 * 60 * 1000
 
         /** Called from BackgroundWork.apply so it follows the Background and Wi-Fi only switches. */
         fun schedule(context: Context, constraints: Constraints, enabled: Boolean) {
@@ -82,7 +83,12 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
     }
 
-    override suspend fun doWork(): Result = running.withLock {
+    override suspend fun doWork(): Result {
+        UpdateProgress.goForeground(this)
+        return check()
+    }
+
+    private suspend fun check(): Result = running.withLock {
         val ctx = applicationContext
         MangaLibrary.load(ctx)
         val saved = UpdateFilter.manga(ctx, MangaLibrary.entries.value.filter { it.saved })
@@ -164,7 +170,16 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
                     }
                 }
+                if (baseline) {
+                    // Nothing to compare with yet: what the source published in the last 3 days still counts (no alert).
+                    val since = System.currentTimeMillis() - RECENT_MS
+                    val recent = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
+                        .filter { it.dateUpload >= since && it.url !in entry.readChapters }
+                        .distinctBy { if (it.number < 0) it.url else it.number.toString() }
+                    if (recent.isNotEmpty()) NewsHistory.addChapters(ctx, entry, recent.take(5))
+                }
                 val now = JSONObject()
+                    .put("latest", all.maxOf { it.dateUpload })
                     .put("at", System.currentTimeMillis())
                     .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
                     .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList()))
