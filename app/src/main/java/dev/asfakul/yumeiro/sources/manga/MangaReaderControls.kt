@@ -90,6 +90,10 @@ object MangaReaderControls {
         return out
     }
 
+    /** The first pages of an adjacent chapter to warm before the reader reaches it. */
+    fun chapterStartPages(total: Int, lowRam: Boolean): List<Int> =
+        (0 until total.coerceAtMost(if (lowRam) 1 else 2).coerceAtLeast(0)).toList()
+
     /** Clamps a pan of a page scaled by [scale] so its edges never come inside the [w] x [h] box. */
     fun clampPan(x: Float, y: Float, scale: Float, w: Float, h: Float): Pair<Float, Float> {
         val mx = (w * (scale - 1f) / 2f).coerceAtLeast(0f)

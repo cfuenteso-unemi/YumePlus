@@ -37,4 +37,56 @@ class ExploreSourceFilterTest {
         assertFalse(ExploreSourceFilter.includes(selected, "JavaScript"))
         assertTrue(ExploreSourceFilter.includes(emptySet(), "JavaScript"))
     }
+
+    @Test
+    fun sourceActionNarrowsMixedSearchToTheExactSourceAndKind() {
+        assertTrue(
+            ExploreSourceFilter.includesSource(
+                selected = true,
+                currentKind = "ALL",
+                selectedKind = "VIDEO",
+                selectedId = "Aniyomi",
+                sourceKind = "VIDEO",
+                sourceId = "Aniyomi",
+            ),
+        )
+        assertFalse(
+            ExploreSourceFilter.includesSource(
+                selected = true,
+                currentKind = "ALL",
+                selectedKind = "VIDEO",
+                selectedId = "Aniyomi",
+                sourceKind = "VIDEO",
+                sourceId = "CloudStream",
+            ),
+        )
+        assertFalse(
+            ExploreSourceFilter.includesSource(
+                selected = true,
+                currentKind = "ALL",
+                selectedKind = "VIDEO",
+                selectedId = "Aniyomi",
+                sourceKind = "MANGA",
+                sourceId = "Aniyomi",
+            ),
+        )
+        assertTrue(
+            ExploreSourceFilter.includesSource(
+                selected = false,
+                currentKind = "ALL",
+                selectedKind = "VIDEO",
+                selectedId = "Aniyomi",
+                sourceKind = "MANGA",
+                sourceId = "mihon:1",
+            ),
+        )
+    }
+
+    @Test
+    fun bridgedAniyomiSourceKeepsItsEcosystemWhenRecombined() {
+        assertEquals(
+            dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.ANIYOMI,
+            dev.asfakul.yumeiro.sources.SourceHub.ecosystemFromSourcePlugin("yumeiro-bridge:aniyomi:source-1"),
+        )
+    }
 }

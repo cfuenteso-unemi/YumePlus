@@ -103,12 +103,19 @@ private object OnlineSearchMemory {
     var results: Map<String, ProviderResult> = emptyMap()
 }
 
+internal fun <T> filterSearchProviders(
+    providers: List<T>,
+    selectedName: String?,
+    name: (T) -> String,
+): List<T> = selectedName?.let { selected -> providers.filter { name(it) == selected } } ?: providers
+
 /** Searches every enabled extension at once; results appear per source as they arrive. */
 @Composable
 fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onOpenExtensions: () -> Unit) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val engine by ExtensionManager.state.collectAsState()
+    val sourceHub by dev.asfakul.yumeiro.sources.SourceHub.state.collectAsState()
     LaunchedEffect(Unit) { ExtensionManager.start(context) }
     LaunchedEffect(Unit) { SearchView.load(context) }
     // R28 item 42: advanced filters (per profile); the native lane reads NativeFilters.current while searching.
@@ -119,13 +126,15 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
     // 18+ off: adult-only extensions that are still installed (18+ was on earlier) are not searched,
     // and NSFW-typed items from mixed sources are dropped. With 18+ on (private or not) search finds them.
     val adultOn by dev.asfakul.yumeiro.online.OnlineSettings.adult.collectAsState()
-    // SPEED-4: search starts with the extensions loaded so far (engine.usable), like Yumix; before it waited for
-    // every installed extension to load (engine.ready).
-    val providers = remember(engine.generation, engine.usable, adultOn) {
-        if (!engine.usable) emptyList()
+    // SPEED-4: search starts with the sources loaded so far. Bridged sources (for example Aniyomi) join
+    // directly from SourceHub even if the CloudStream engine has not become usable yet.
+    val providers = remember(engine.generation, sourceHub.generation, adultOn) {
+        val engineProviders = if (engine.usable) ExtensionManager.providers() else emptyList()
+        val bridgedProviders = dev.asfakul.yumeiro.sources.SourceHub.providers()
+        val merged = (engineProviders + bridgedProviders).distinctBy { it.name }
         // R28 item 39: stream-only scrapers are one source each in Yumix, but they look titles up the same way: one per family is asked.
-        else dev.asfakul.yumeiro.sources.lookup.StreamLookup.oneLookupPerFamily(
-            ExtensionManager.providers().filter { adultOn || !dev.asfakul.yumeiro.online.AdultContent.isAdultApi(it.name) })
+        dev.asfakul.yumeiro.sources.lookup.StreamLookup.oneLookupPerFamily(
+            merged.filter { adultOn || !dev.asfakul.yumeiro.online.AdultContent.isAdultApi(it.name) })
     }
 
     // F-08: a search started from Upcoming arrives with its title already typed and submitted.
@@ -133,6 +142,10 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
     var text by rememberSaveable { mutableStateOf(pending.orEmpty()) }
     var submitted by rememberSaveable { mutableStateOf(pending.orEmpty()) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSearchProvider by rememberSaveable { mutableStateOf<String?>(null) }
+    val searchProviders = remember(providers, selectedSearchProvider) {
+        filterSearchProviders(providers, selectedSearchProvider) { it.name }
+    }
     var attempt by remember { mutableStateOf(0) }
     val results = remember { mutableStateMapOf<String, ProviderResult>() }
     val history = remember { mutableStateListOf<String>().apply { addAll(SearchHistory.load(context)) } }
@@ -189,11 +202,11 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
     }
     // Keyed on the *names* of the sources: a new engine snapshot (another extension finished
     // loading) used to clear the results mid-search and start over.
-    val providerNames = remember(providers) { providers.map { it.name }.sorted() }
+    val providerNames = remember(searchProviders) { searchProviders.map { it.name }.sorted() }
     // SPEED-4: the search is keyed on the words only. Extensions that finish loading during a search join it
     // (SearchJoin.plan); before, every newly loaded extension cancelled the whole search and started it again.
-    val latestProviders = androidx.compose.runtime.rememberUpdatedState(providers)
-    LaunchedEffect(submitted, attempt, providerNames.isEmpty(), nativeKey) {
+    val latestProviders = androidx.compose.runtime.rememberUpdatedState(searchProviders)
+    LaunchedEffect(submitted, attempt, selectedSearchProvider, providerNames.isEmpty(), nativeKey) {
         val key = "$submitted|$nativeKey|" + providerNames.joinToString(",")
         // Retry always asks again; otherwise a finished search for the same words is reused.
         if (attempt == 0 && submitted.isNotBlank() && OnlineSearchMemory.key == key && OnlineSearchMemory.results.values.none { it is ProviderResult.Searching }) {
@@ -201,7 +214,7 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
             return@LaunchedEffect
         }
         results.clear()
-        if (submitted.isBlank() || providers.isEmpty()) return@LaunchedEffect
+        if (submitted.isBlank() || searchProviders.isEmpty()) return@LaunchedEffect
         SearchHistory.add(context, submitted); history.clear(); history.addAll(SearchHistory.load(context))
         val q = submitted
         val started = mutableSetOf<String>()
@@ -244,8 +257,8 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
     Column(Modifier.fillMaxSize().imePadding().testTag("online_search_screen")) {
         SubPageHeader(
             title = tr(R.string.search_online, "Search online"), onBack = onBack,
-            subtitle = if (providers.isEmpty()) null else listOfNotNull(submitted.takeIf { !showField && it.isNotBlank() }?.let { "“$it”" },
-                "${providers.size} source${if (providers.size == 1) "" else "s"}").joinToString(" · "),
+            subtitle = if (searchProviders.isEmpty()) null else listOfNotNull(submitted.takeIf { !showField && it.isNotBlank() }?.let { "“$it”" },
+                "${searchProviders.size} source${if (searchProviders.size == 1) "" else "s"}").joinToString(" · "),
             actions = {
                 // R31c item 9: the search box sits behind the search icon, next to Filters (the shared header icons).
                 val closable = showField && answered && submitted.isNotBlank()
@@ -258,6 +271,41 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
                 }
             },
         )
+        if (providers.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${tr(R.string.source, "Source")}:",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item("all_sources") {
+                        OnlineChip(
+                            tr(R.string.all, "All"),
+                            selectedSearchProvider == null,
+                            { selectedSearchProvider = null; filter = null },
+                            Modifier.testTag("online_search_pick_all"),
+                        )
+                    }
+                    items(providers, key = { it.name }) { provider ->
+                        OnlineChip(
+                            provider.name,
+                            selectedSearchProvider == provider.name,
+                            {
+                                selectedSearchProvider =
+                                    if (selectedSearchProvider == provider.name) null else provider.name
+                                filter = null
+                            },
+                            Modifier.testTag("online_search_pick_${provider.name}"),
+                        )
+                    }
+                }
+            }
+        }
         androidx.compose.animation.AnimatedVisibility(
             showField,
             enter = if (dev.asfakul.yumeiro.ui.components.reducedMotion()) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),

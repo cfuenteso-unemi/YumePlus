@@ -177,6 +177,17 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 
 private enum class Feed { POPULAR, LATEST, SEARCH }
 
+private object MangaDetailMemory {
+    data class Page(val details: MangaDetails?, val chapters: List<MangaChapter>?)
+    private val pages = java.util.concurrent.ConcurrentHashMap<String, Page>()
+    private fun key(providerId: String, url: String) = "$providerId|$url"
+    fun get(providerId: String, url: String): Page? = pages[key(providerId, url)]
+    fun put(providerId: String, url: String, details: MangaDetails?, chapters: List<MangaChapter>?) {
+        if (details == null && chapters.isNullOrEmpty()) return
+        pages[key(providerId, url)] = Page(details, chapters)
+    }
+}
+
 /**
  * Manga home, Round 13 redesign in the Yumix layout: a slim source strip on top (which source,
  * change it, manage sources) that slides away while scrolling down and returns on a small scroll
@@ -535,10 +546,18 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     val library by MangaLibrary.entries.collectAsState()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaLibrary.load(context) } }
     LaunchedEffect(providerId, url, attempt) {
-        // Issue #79: the page kept with the downloads shows at once; with no connection it is the page (no waiting
-        // for the source to fail), online the source's answer replaces it.
+        // CACH-1: show the kept page immediately and only ask the source when it is absent or the person pressed
+        // Refresh. This avoids a network reload and skeleton every time the reader returns to the title.
+        val memory = if (attempt == 0) MangaDetailMemory.get(providerId, url) else null
+        if (memory != null) {
+            if (details == null) details = memory.details
+            if (chapters == null) chapters = memory.chapters
+            if (!memory.chapters.isNullOrEmpty()) return@LaunchedEffect
+        }
         val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.get(context, providerId, url) }
         if (kept != null && chapters == null) { details = kept.details; chapters = kept.chapters }
+        if (attempt == 0 && kept != null) { error = null; return@LaunchedEffect }
+        if (attempt == 0 && chapters != null) { error = null; return@LaunchedEffect }
         if (kept != null && provider != null && !dev.asfakul.yumeiro.network.Connectivity.isOnline(context)) { error = null; return@LaunchedEffect }
         if (provider == null) {
             error = tr(R.string.this_source_isnt_installed_any_more, "This source isn't installed any more")
@@ -560,6 +579,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             // Issue #79: an empty answer (an extension that hides its network error) keeps the kept page.
             details = MangaOfflineBook.merge(d, kept?.details)
             chapters = if (ch.isEmpty() && kept != null) kept.chapters else ch
+            MangaDetailMemory.put(providerId, url, details, chapters)
         }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
@@ -725,7 +745,19 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     modifier = Modifier.fillMaxWidth().height(150.dp).clip(yuRound(16)).testTag("title_custom_banner"))
             } }
             item("head") {
-                dev.asfakul.yumeiro.fork.MangaTitleHeader(providerId, myCover, item.title, details?.author, details?.status, provider?.name)
+                var coverPreview by remember(providerId, url) { mutableStateOf(false) }
+                dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }) { modifier ->
+                    MangaCoverImage(providerId, myCover, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                }
+                dev.asfakul.yumeiro.fork.MangaTitleHeader(
+                    providerId, myCover, item.title, details?.author, details?.status, provider?.name,
+                    onCoverClick = { coverPreview = true },
+                    metadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
+                        provider?.ecosystem,
+                        provider?.lang,
+                        chapters?.size?.takeIf { it > 0 }?.let { stringResource(R.string.chapters_2, it) },
+                    ),
+                )
             }
             item("actions") {
                 dev.asfakul.yumeiro.fork.MangaActionRow(
@@ -889,10 +921,19 @@ private fun ScanlatorSheet(groups: List<Pair<String, Int>>, hidden: Set<String>,
 
 /** Cover art with the headers its source needs; falls back to a book glyph when it can't load. */
 @Composable
-fun MangaCoverImage(providerId: String, cover: String?, modifier: Modifier = Modifier) {
+fun MangaCoverImage(
+    providerId: String,
+    cover: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
-    dev.asfakul.yumeiro.ui.screens.online.PosterImage(cover, headers, modifier, fallbackIcon = Icons.AutoMirrored.Filled.MenuBookMirrored)
+    dev.asfakul.yumeiro.ui.screens.online.PosterImage(
+        cover, headers, modifier,
+        fallbackIcon = Icons.AutoMirrored.Filled.MenuBookMirrored,
+        contentScale = contentScale,
+    )
 }
 
 /** A decoded page: one bitmap, or strips top to bottom for a tall page (G7-MR1, [MangaPagePlan]). */
@@ -947,13 +988,20 @@ fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, 
     var cur by rememberSaveable { mutableStateOf(chapterUrl to chapterName) }
     var chapters by remember { mutableStateOf<List<MangaChapter>>(emptyList()) }
     val readerContext = LocalContext.current
+    val pageListCache = remember(providerId, mangaUrl) { dev.asfakul.yumeiro.sources.manga.MangaChapterPageCache() }
+    val onlineProvider = remember(providerId) { SourceHub.manga(providerId) }
     LaunchedEffect(providerId, mangaUrl) {
         // MANGA-ORDER-1: no connection, a broken source or a removed one: Previous / Next move through the chapters
         // saved on the phone (in chapter order), with no network request for chapters that aren't there.
         // The saved list comes first (from disk, at once), so the buttons work while the source is still timing out.
         chapters = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOffline.chapters(readerContext, providerId, mangaUrl) }
+        val memoryChapters = MangaDetailMemory.get(providerId, mangaUrl)?.chapters.orEmpty()
+        if (memoryChapters.isNotEmpty()) chapters = memoryChapters
+        val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.get(readerContext, providerId, mangaUrl) }
+        kept?.chapters?.takeIf { it.isNotEmpty() }?.let { chapters = it }
         val online = SourceHub.manga(providerId)?.let { p ->
-            try { p.chapters(mangaUrl) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            if (memoryChapters.isNotEmpty() || !kept?.chapters.isNullOrEmpty()) null
+            else try { p.chapters(mangaUrl) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         }
         if (!online.isNullOrEmpty()) chapters = online
     }
@@ -967,9 +1015,29 @@ fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, 
     val navChapters = remember(chapters, hiddenGroups, cur.first) { dev.asfakul.yumeiro.sources.manga.MangaScanlators.filter(chapters, hiddenGroups, keepUrl = cur.first)
         .let { if (dev.asfakul.yumeiro.fork.SkipDuplicates.get(readerContext)) dev.asfakul.yumeiro.fork.SkipDuplicates.filter(it, cur.first) else it } }
     val (prev, next) = remember(navChapters, cur.first) { dev.asfakul.yumeiro.sources.manga.MangaChapterNav.neighbours(navChapters, cur.first) }
+    val lowRamReader = remember {
+        (readerContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
+    }
+    LaunchedEffect(pageListCache, onlineProvider, providerId, next?.url, lowRamReader) {
+        val upcoming = next ?: return@LaunchedEffect
+        val prefetchProvider = MangaOffline.provider(readerContext, providerId, upcoming.url, onlineProvider?.name ?: "Saved")
+            ?: onlineProvider ?: return@LaunchedEffect
+        val upcomingPages = try {
+            pageListCache.get(providerId, upcoming.url) { prefetchProvider.pages(upcoming.url) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@LaunchedEffect
+        }
+        for (index in MangaReaderControls.chapterStartPages(upcomingPages.size, lowRamReader)) {
+            runCatching { loadPage(readerContext, prefetchProvider, upcomingPages[index], lowRamReader) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        }
+    }
     androidx.compose.runtime.key(cur.first) {
         MangaReaderChapter(
             providerId, mangaUrl, mangaTitle, cur.first, cur.second, onBack,
+            pageListCache = pageListCache,
             prev = prev, next = next, onGo = { c -> cur = c.url to c.name },
             // B20: only a known chapter list can say this is the last chapter (completes the title in the taste).
             isLast = navChapters.size > 1 && next == null && navChapters.any { it.url == cur.first },
@@ -980,13 +1048,16 @@ fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, 
 @Composable
 private fun MangaReaderChapter(
     providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit,
+    pageListCache: dev.asfakul.yumeiro.sources.manga.MangaChapterPageCache,
     prev: MangaChapter?, next: MangaChapter?, onGo: (MangaChapter) -> Unit, isLast: Boolean = false,
 ) {
     val context = LocalContext.current
     val online = remember(providerId) { SourceHub.manga(providerId) }
     // F-13: a chapter saved on the phone reads from disk (no network, works with the source removed).
     val provider = remember(providerId, chapterUrl, online) { MangaOffline.provider(context, providerId, chapterUrl, online?.name ?: "Saved") ?: online }
-    var pages by remember { mutableStateOf<List<MangaPageRef>?>(null) }
+    var pages by remember(pageListCache, providerId, chapterUrl) {
+        mutableStateOf(pageListCache.peek(providerId, chapterUrl))
+    }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
     // R29 item 3: reading mode per title (strip, pages left to right, pages right to left) and the reader's options.
@@ -1029,10 +1100,10 @@ private fun MangaReaderChapter(
     val tlUse = if (tlAllowed && tlEff.on && tlReady) tlEff else null
     val item = MangaItem(providerId, mangaUrl, mangaTitle, MangaLibrary.get(providerId, mangaUrl)?.cover)
     val chapter = MangaChapter(chapterUrl, chapterName)
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt, provider, chapterUrl, pageListCache) {
         if (provider == null) { error = tr(R.string.this_source_isnt_installed_any_more, "This source isn't installed any more"); return@LaunchedEffect }
         error = null
-        try { pages = provider.pages(chapterUrl) }
+        try { pages = pageListCache.get(providerId, chapterUrl) { provider.pages(chapterUrl) } }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { error = OnlineErrors.friendly(e) }
     }

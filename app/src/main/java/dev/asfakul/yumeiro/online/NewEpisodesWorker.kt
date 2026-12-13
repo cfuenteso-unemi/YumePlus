@@ -164,7 +164,14 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                             dev.asfakul.yumeiro.fork.UpdateFailures.clear(ctx, "anime", b.key)
                             val added = OnlineBookmarks.checked(ctx, b.api, b.url, episodeCount(detail))
                             // forkbycarl: history for the Novedades page, with or without the bell.
-                            if (added > 0) dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, detail, added)
+                            if (added > 0) {
+                                dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, detail, added)
+                                if (b.status == OnlineBookmarks.Status.WATCHING &&
+                                    dev.asfakul.yumeiro.fork.UpdateOptions.Opt.AUTO_DOWNLOAD_ANIME.get(ctx)
+                                ) {
+                                    autoDownload(ctx, b, detail, added)
+                                }
+                            }
                             if (added > 0) b to added else null
                         } finally {
                             progress.done()
@@ -184,6 +191,28 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
         }
         Result.success()
+    }
+
+    private fun autoDownload(ctx: Context, bookmark: OnlineBookmarks.Bookmark, detail: OnlineDetail, added: Int) {
+        val preferredVersion = OnlineHistory.entry(bookmark.api, bookmark.url)?.version
+        val selection = dev.asfakul.yumeiro.online.download.AutoEpisodeDownload.select(
+            detail.versions,
+            detail.episodes,
+            preferredVersion,
+            added,
+            dev.asfakul.yumeiro.fork.UpdateOptions.MAX_AUTO,
+        ) ?: run {
+            Log.w(TAG, "Skipped automatic episode download: the preferred audio list isn't complete and numbered")
+            return
+        }
+        dev.asfakul.yumeiro.online.download.DownloadSettings.init(ctx)
+        dev.asfakul.yumeiro.online.download.OnlineDownloads.enqueueEpisodes(
+            ctx,
+            detail,
+            selection.version,
+            selection.episodes,
+            maxHeight = dev.asfakul.yumeiro.online.download.DownloadSettings.quality.value,
+        )
     }
 
     private fun notify(ctx: Context, found: List<Pair<OnlineBookmarks.Bookmark, Int>>) {

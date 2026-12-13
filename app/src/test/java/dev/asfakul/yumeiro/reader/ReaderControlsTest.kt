@@ -63,6 +63,13 @@ class ReaderControlsTest {
         assertTrue(MangaReaderControls.preload(0, 0, lowRam = false).isEmpty())
     }
 
+    @Test fun adjacentChapterPreloadIsSmallerOnLowRamDevices() {
+        assertEquals(listOf(0, 1), MangaReaderControls.chapterStartPages(10, lowRam = false))
+        assertEquals(listOf(0), MangaReaderControls.chapterStartPages(10, lowRam = true))
+        assertEquals(listOf(0), MangaReaderControls.chapterStartPages(1, lowRam = false))
+        assertTrue(MangaReaderControls.chapterStartPages(0, lowRam = false).isEmpty())
+    }
+
     @Test fun panNeverShowsPastThePageEdge() {
         assertEquals(0f to 0f, MangaReaderControls.clampPan(300f, -300f, 1f, w, h))
         assertEquals(500f to -1000f, MangaReaderControls.clampPan(9_000f, -9_000f, 2f, w, h))

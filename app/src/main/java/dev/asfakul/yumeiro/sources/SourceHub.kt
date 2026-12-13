@@ -83,7 +83,13 @@ object SourceHub {
 
     /** Ecosystem of [api]; CloudStream when it isn't bridged. */
     fun ecosystemOf(api: MainAPI): Ecosystem =
-        byApi[api] ?: (if (api.sourcePlugin != null) null else ecosystems[api.name]) ?: Ecosystem.CLOUDSTREAM
+        ecosystemFromSourcePlugin(api.sourcePlugin) ?: byApi[api] ?:
+            (if (api.sourcePlugin != null) null else ecosystems[api.name]) ?: Ecosystem.CLOUDSTREAM
+
+    internal fun ecosystemFromSourcePlugin(sourcePlugin: String?): Ecosystem? = when {
+        sourcePlugin?.startsWith("yumeiro-bridge:aniyomi:", ignoreCase = true) == true -> Ecosystem.ANIYOMI
+        else -> null
+    }
 
     /** Unique provider name: adds the language or a counter when two sources share a name. */
     fun uniqueName(base: String, lang: String?, taken: Set<String>): String {

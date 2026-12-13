@@ -700,6 +700,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
         )
     }
     val item = NovelItem(pluginId, d?.name ?: name, path, d?.cover ?: cover)
+    val sourcePlugin = NovelSources.plugin(pluginId)
     // B20: this profile opened the novel (weak interest); its genres stand in until AniList's tags arrive.
     val tasteRef = remember(pluginId, path, item.name, d) { dev.asfakul.yumeiro.intel.TasteRefs.novel(pluginId, path, item.name, item.cover, d?.genres.orEmpty()) }
     // r41 item 63: rich details (AniList novels, then MangaBaka), saved for offline; tabs above the chapters.
@@ -726,7 +727,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     var artSheet by remember { mutableStateOf(false) }
     dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
     Column(Modifier.fillMaxSize().testTag("novel_detail")) {
-        SubPageHeader(title = d?.name ?: name, onBack = onBack, subtitle = NovelSources.plugin(pluginId)?.name) {
+        SubPageHeader(title = d?.name ?: name, onBack = onBack, subtitle = sourcePlugin?.name) {
             dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.novelKey(pluginId, path), item.name, manga = true, novel = true)
             IconButton(onClick = { artSheet = true }, modifier = Modifier.testTag("title_art_button")) {
                 Icon(Icons.Default.Wallpaper, tr(R.string.title_art_edit, "Poster & banner"), tint = TextPrimary)
@@ -778,9 +779,33 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             } }
             item("head") {
                 // forkbycarl: the same header and action row as the manga page.
-                dev.asfakul.yumeiro.fork.TitleHeader(dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), myCover, d.name, d.author, d.status, NovelSources.plugin(pluginId)?.name) {
-                    dev.asfakul.yumeiro.ui.screens.online.PosterImage(myCover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook)
+                val imageHeaders = remember(d.pluginId) { dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId) }
+                var coverPreview by remember(pluginId, path) { mutableStateOf(false) }
+                dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }) { modifier ->
+                    dev.asfakul.yumeiro.ui.screens.online.PosterImage(
+                        myCover, imageHeaders, modifier,
+                        fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    )
                 }
+                dev.asfakul.yumeiro.fork.TitleHeader(
+                    imageHeaders, myCover, d.name, d.author, d.status, sourcePlugin?.name,
+                    onCoverClick = { coverPreview = true },
+                    poster = {
+                        dev.asfakul.yumeiro.ui.screens.online.PosterImage(
+                            myCover, imageHeaders, Modifier.fillMaxSize(),
+                            fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,
+                        )
+                    },
+                    details = {
+                        val count = d.chapters.size.takeIf { it > 0 }?.let {
+                            stringResource(R.string.chapters_2, it) + if (d.totalPages > morePage) "+" else ""
+                        }
+                        dev.asfakul.yumeiro.fork.TitleMetadataChips(
+                            dev.asfakul.yumeiro.fork.titleSourceMetadata(sourcePlugin?.formatLabel, sourcePlugin?.language, count),
+                        )
+                    },
+                )
                 var askSave by remember { mutableStateOf(false) }
                 if (askSave) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
                     dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.name,

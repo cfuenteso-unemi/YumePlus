@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,7 +46,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.HighQuality
@@ -81,9 +79,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -234,6 +230,11 @@ internal fun playOrSaved(
 @Composable
 private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (version: String, index: Int) -> Unit) {
     val versions = d.versions
+    val sourceApi = ExtensionManager.provider(d.api)
+    val sourceMetadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
+        sourceApi?.let { dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).label },
+        sourceApi?.lang,
+    )
     // F-01: a Dub / Sub chip tapped on the poster picks that version first.
     var version by rememberSaveable(d.url) {
         // r48 item 40: a title being watched opens on the version being watched, so Continue finds its episode.
@@ -369,28 +370,41 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
         androidx.compose.foundation.lazy.LazyListState()
     }
     var floatingPlay by remember(d.api, d.url) { mutableStateOf<(() -> Unit)?>(null) }
-    Box(Modifier.fillMaxSize()) {
+    val artKey = dev.asfakul.yumeiro.library.TitleArt.videoKey(d.api, d.url)
+    val myPoster = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = false, fallback = d.posterUrl)
+    val myBanner = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = true, fallback = d.backgroundUrl)
+    var artSheet by remember { mutableStateOf(false) }
+    var posterPreview by remember(d.api, d.url) { mutableStateOf(false) }
+    dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
+    ArtworkPreviewDialog(posterPreview, onDismiss = { posterPreview = false }) { modifier ->
+        PosterImage(myPoster, d.posterHeaders, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+    }
+    Column(Modifier.fillMaxSize()) {
+        SubPageHeader(title = d.name, onBack = onBack, subtitle = d.api) {
+            dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(
+                dev.asfakul.yumeiro.tracking.mal.MalTrack.videoKey(d.api, d.url), d.name, manga = false, year = d.year,
+            )
+            dev.asfakul.yumeiro.ui.components.TitleArtButton { artSheet = true }
+            MyListCorner(d)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxSize().testTag("online_detail_list")
         // r33 item 28: swipe left / right on the page moves to the next / previous detail tab.
         .tabSwipe(tabs.indexOf(tab).coerceAtLeast(0), tabs.size, { pickedTab = tabs[it].id }), state = listState, contentPadding = PaddingValues(bottom = 48.dp)) {
+        myBanner?.let { banner ->
+            item("banner") {
+                PosterImage(
+                    banner, d.posterHeaders,
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(150.dp)
+                        .clip(yuRound(16)).testTag("title_custom_banner"),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                )
+            }
+        }
         item("hero") {
-            // r39 items 40 / 41: the person's own poster and banner first (kept on the phone).
-            val artKey = dev.asfakul.yumeiro.library.TitleArt.videoKey(d.api, d.url)
-            val myPoster = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = false, fallback = d.posterUrl)
-            val myBanner = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = true, fallback = d.backgroundUrl ?: myPoster)
-            var artSheet by remember { mutableStateOf(false) }
-            dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
             DetailHero(
-                name = d.name, api = d.api, poster = myPoster, background = myBanner, headers = d.posterHeaders,
-                logo = d.logoUrl, onBack = onBack,
-                topEnd = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // r44 (message 17): every tracker for this title (it was MyAnimeList only).
-                        dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.videoKey(d.api, d.url), d.name, manga = false, year = d.year, overImage = true)
-                        dev.asfakul.yumeiro.ui.components.TitleArtButton { artSheet = true }
-                        MyListCorner(d)
-                    }
-                },
+                name = d.name, api = d.api, poster = myPoster, headers = d.posterHeaders,
+                logo = d.logoUrl, onPosterClick = { posterPreview = true },
                 pills = {
                     Pill(d.type)
                     year?.let { Pill("$it", TextSecondary) }
@@ -405,6 +419,7 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                     d.altTitles.take(3).joinToString(" · "), color = TextTertiary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp).testTag("online_detail_alt_titles"),
                 )
+                dev.asfakul.yumeiro.fork.TitleMetadataChips(sourceMetadata)
                 // F8 (Group O): every real score, each named by who gives it.
                 val ownSource = if (dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url) != null) "TMDB" else d.api
                 val ratings = remember(d.score, ownSource, facts) { dev.asfakul.yumeiro.online.meta.TitleFacts.ratingChips(d.score, ownSource, facts) }
@@ -589,6 +604,7 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
         Text("Reproducir", maxLines = 1)
     }
     }
+    }
 }
 
 @Composable
@@ -631,9 +647,14 @@ private fun EpisodeRow(e: OnlineEpisode, d: OnlineDetail, stills: Map<String, St
 @Composable
 internal fun DetailSkeleton(preview: OnlineItem?, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("online_detail_loading")) {
+        SubPageHeader(
+            title = preview?.name ?: tr(R.string.title, "Title"),
+            onBack = onBack,
+            subtitle = preview?.api,
+        )
         DetailHero(
-            name = preview?.name.orEmpty(), api = preview?.api.orEmpty(), poster = preview?.posterUrl, background = preview?.posterUrl,
-            headers = preview?.posterHeaders.orEmpty(), logo = null, onBack = onBack,
+            name = preview?.name.orEmpty(), api = preview?.api.orEmpty(), poster = preview?.posterUrl,
+            headers = preview?.posterHeaders.orEmpty(), logo = null,
             pills = {
                 preview?.type?.let { Pill(dev.asfakul.yumeiro.online.OnlineRepository.typeLabel(it)) }
                 preview?.year?.let { Pill("$it", TextSecondary) }
@@ -655,61 +676,35 @@ internal fun DetailSkeleton(preview: OnlineItem?, onBack: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailHero(
-    name: String, api: String, poster: String?, background: String?, headers: Map<String, String>, logo: String?, onBack: () -> Unit,
-    pills: @Composable () -> Unit, topEnd: @Composable () -> Unit = {}, extra: @Composable () -> Unit,
+    name: String, api: String, poster: String?, headers: Map<String, String>, logo: String?,
+    pills: @Composable () -> Unit, onPosterClick: (() -> Unit)? = null, extra: @Composable () -> Unit,
 ) {
-    // r33 item 31: opened from a Yumix card, the hero lands in three beats (backdrop settles, poster rises,
-    // title follows); opened any other way it is simply there.
-    val intro = rememberDetailIntro()
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val rise = with(density) { 28.dp.toPx() }
-    Box(Modifier.fillMaxWidth().testTag("online_detail_hero")) {
-        Box(Modifier.fillMaxWidth().height(260.dp).graphicsLayer {
-            val b = DetailLaunch.beat(intro(), 0); val k = 1.12f - 0.12f * b
-            scaleX = k; scaleY = k; clip = true
-        }) {
-            if (background != null) PosterImage(background, headers, Modifier.fillMaxSize()) else Box(Modifier.fillMaxSize().shimmer(yuRound(0)))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, DarkBackground))))
-        }
-        Row(Modifier.statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).testTag("subpage_back")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+    dev.asfakul.yumeiro.fork.TitleHeader(
+        headers = headers,
+        cover = poster,
+        title = name,
+        author = null,
+        status = null,
+        source = api,
+        modifier = Modifier.testTag("online_detail_hero"),
+        onCoverClick = onPosterClick,
+        titleTag = "online_detail_title",
+        poster = {
+            Box(Modifier.fillMaxSize().testTag("online_detail_poster")) {
+                if (poster != null) PosterImage(poster, headers, Modifier.fillMaxSize())
+                else Box(Modifier.fillMaxSize().shimmer(yuRound(14)))
             }
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.clip(yuRound(14)).background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                dev.asfakul.yumeiro.ui.components.YumeiroMark(light = true)
-                Text(api, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
-        }
-        // r31 §9: My List sits in the top-right corner of the banner.
-        Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp)) { topEnd() }
-        // R28-47: the title is anchored to the poster's top and the logo sits on the backdrop above it, so what
-        // arrives with the details (logo, alternative titles, scores, next episode) never moves the title. Bottom
-        // alignment pushed it up by the logo's height when the page filled in (run 46292085034: 793 → 673 px).
-        if (logo != null) coil.compose.AsyncImage(
-            model = logo, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.CenterStart,
-            modifier = Modifier.padding(start = 140.dp, end = 16.dp, top = 118.dp).fillMaxWidth().height(44.dp).testTag("online_detail_logo"),
-        )
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 170.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.width(110.dp).aspectRatio(2f / 3f).graphicsLayer {
-                val b = DetailLaunch.beat(intro(), 1); translationY = rise * (1f - b); val k = 0.9f + 0.1f * b
-                scaleX = k; scaleY = k; alpha = 0.2f + 0.8f * b
-            }.clip(yuRound(14)).testTag("online_detail_poster")) {
-                if (poster != null) PosterImage(poster, headers, Modifier.fillMaxSize()) else Box(Modifier.fillMaxSize().shimmer(yuRound(14)))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f).graphicsLayer {
-                val b = DetailLaunch.beat(intro(), 2); translationY = rise * 0.6f * (1f - b); alpha = b
-            }.padding(top = 6.dp, bottom = 4.dp)) {
-                if (name.isNotEmpty()) Text(name, color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 25.sp, modifier = Modifier.testTag("online_detail_title"))
-                else SkeletonBlock(180.dp, 22.dp)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { pills() }
-                extra()
-                if (api.isNotEmpty()) Text(api, color = TextTertiary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
-    }
+        },
+        details = {
+            if (logo != null) coil.compose.AsyncImage(
+                model = logo, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().height(32.dp).padding(bottom = 4.dp).testTag("online_detail_logo"),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { pills() }
+            extra()
+            if (api.isNotEmpty()) Text(api, color = TextTertiary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        },
+    )
 }
 
 @Composable

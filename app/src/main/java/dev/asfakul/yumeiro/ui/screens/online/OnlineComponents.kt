@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.asfakul.yumeiro.online.OnlineItem
 import dev.asfakul.yumeiro.ui.components.SkeletonBlock
 import dev.asfakul.yumeiro.ui.components.shimmer
@@ -87,7 +89,13 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 
 /** Poster image with request headers (some sources need a Referer), shimmer while loading and a fallback icon. */
 @Composable
-internal fun PosterImage(url: String?, headers: Map<String, String>, modifier: Modifier = Modifier, fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Movie) {
+internal fun PosterImage(
+    url: String?,
+    headers: Map<String, String>,
+    modifier: Modifier = Modifier,
+    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Movie,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
     val context = LocalContext.current
     // Issue #79: with no connection a web picture comes from the image cache or fails at once (its fallback), it
     // never waits on the network with the loading shimmer. Back online the request is made again.
@@ -100,7 +108,7 @@ internal fun PosterImage(url: String?, headers: Map<String, String>, modifier: M
     }
     if (!PosterImageMode.plain) {
         SubcomposeAsyncImage(
-            model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier,
+            model = request, contentDescription = null, contentScale = contentScale, modifier = modifier,
             loading = { Box(Modifier.fillMaxSize().shimmer(yuRound(0)).testTag(PosterImageMode.LOADING_TAG)) },
             error = { PosterFallback(fallbackIcon) },
         )
@@ -115,10 +123,32 @@ internal fun PosterImage(url: String?, headers: Map<String, String>, modifier: M
     Box(modifier, propagateMinConstraints = true) {
         if (phase == PosterImageMode.LOADING) Box(Modifier.matchParentSize().shimmer(yuRound(0)).testTag(PosterImageMode.LOADING_TAG))
         if (request.data != coil.request.NullRequestData) coil.compose.AsyncImage(
-            model = request, contentDescription = null, contentScale = ContentScale.Crop,
+            model = request, contentDescription = null, contentScale = contentScale,
             onState = { st -> phase = PosterImageMode.next(phase, st) },
         )
         if (phase == PosterImageMode.FAILED) Box(Modifier.matchParentSize()) { PosterFallback(fallbackIcon) }
+    }
+}
+
+@Composable
+internal fun ArtworkPreviewDialog(
+    open: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (Modifier) -> Unit,
+) {
+    if (!open) return
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.fillMaxWidth().padding(24.dp).aspectRatio(2f / 3f).clip(yuRound(12))) {
+                content(Modifier.fillMaxSize())
+            }
+        }
     }
 }
 

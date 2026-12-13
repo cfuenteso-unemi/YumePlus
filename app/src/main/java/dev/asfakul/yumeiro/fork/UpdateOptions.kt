@@ -34,7 +34,8 @@ object UpdateOptions {
         SKIP_COMPLETED("skip_completed", "Omitir completados", "Manga y novelas en la categoría Completados no se revisan (el anime completado ya se omite siempre)"),
         SKIP_NOT_STARTED("skip_not_started", "Omitir sin empezar", "No revisa los títulos de los que no has leído ni visto nada"),
         SKIP_PENDING("skip_pending", "Omitir con pendientes", "No revisa los títulos que todavía tienen capítulos o episodios sin leer"),
-        AUTO_DOWNLOAD("auto_download", "Descargar novedades automáticamente", "Baja los capítulos nuevos de manga y novelas al encontrarlos (hasta $MAX_AUTO por título). El anime no se descarga solo"),
+        AUTO_DOWNLOAD("auto_download", "Descargar novedades automáticamente", "Baja capítulos nuevos de manga y novelas (hasta $MAX_AUTO por título); el anime tiene su propio ajuste"),
+        AUTO_DOWNLOAD_ANIME("auto_download_anime", "Descargar episodios automáticamente", "Descarga hasta $MAX_AUTO episodios nuevos de títulos en Viendo, con el audio y la calidad preferidos"),
         ONLY_CHARGING("only_charging", "Actualizar solo cargando", "Las revisiones automáticas esperan a que el teléfono esté conectado a la corriente");
 
         fun get(c: Context): Boolean = prefs(c).getBoolean("opt_$key", false)

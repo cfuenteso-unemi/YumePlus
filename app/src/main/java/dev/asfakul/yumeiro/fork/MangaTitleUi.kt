@@ -14,6 +14,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +24,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -70,6 +75,7 @@ import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,34 +83,110 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Cover over its own blurred picture, with title, author, status and source. */
 @Composable
-fun MangaTitleHeader(providerId: String, cover: String?, title: String, author: String?, status: String?, source: String?) {
+fun MangaTitleHeader(
+   providerId: String,
+   cover: String?,
+   title: String,
+   author: String?,
+   status: String?,
+   source: String?,
+   onCoverClick: () -> Unit = {},
+   metadata: List<String> = emptyList(),
+) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
-    TitleHeader(headers, cover, title, author, status, source) { MangaCoverImage(providerId, cover, Modifier.fillMaxSize()) }
+    TitleHeader(
+        headers, cover, title, author, status, source,
+        onCoverClick = onCoverClick,
+        poster = {
+            Box(Modifier.fillMaxSize().testTag("manga_title_cover")) {
+                MangaCoverImage(providerId, cover, Modifier.fillMaxSize())
+            }
+        },
+        details = { TitleMetadataChips(metadata) },
+    )
 }
 
-/** The header itself, shared with novels. */
+internal fun titleSourceMetadata(source: String?, language: String?, count: String? = null): List<String> =
+    listOfNotNull(
+        source?.trim()?.takeIf { it.isNotEmpty() },
+        language?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }?.uppercase(Locale.ROOT),
+        count?.trim()?.takeIf { it.isNotEmpty() },
+    ).distinct()
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TitleHeader(headers: Map<String, String>, cover: String?, title: String, author: String?, status: String?, source: String?, poster: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().clip(yuRound(18))) {
+fun TitleMetadataChips(labels: List<String>) {
+    val visible = labels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    if (visible.isEmpty()) return
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("title_source_metadata"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        visible.forEach { label ->
+            Surface(color = GlassFill, shape = yuRound(8)) {
+                Text(label, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        }
+    }
+}
+
+/** The shared title header used by manga, anime, series, and novels. */
+@Composable
+fun TitleHeader(
+    headers: Map<String, String>,
+    cover: String?,
+    title: String,
+    author: String?,
+    status: String?,
+    source: String?,
+    poster: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    onCoverClick: (() -> Unit)? = null,
+    titleTag: String? = null,
+    toolbar: (@Composable RowScope.() -> Unit)? = null,
+    details: @Composable ColumnScope.() -> Unit = {},
+) {
+    Box(modifier.fillMaxWidth().clip(yuRound(18))) {
         SoftBackdrop(cover, headers, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.68f)))
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.width(112.dp).aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
-                poster()
+        Column(Modifier.fillMaxWidth().padding(if (toolbar == null) 14.dp else 8.dp)) {
+            if (toolbar != null) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).statusBarsPadding(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = toolbar,
+                )
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                author?.takeIf { it.isNotBlank() }?.let {
-                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Person, null, tint = TextSecondary, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(it, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+            Row(Modifier.fillMaxWidth().padding(if (toolbar == null) 0.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.width(112.dp).aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill)
+                        .then(if (onCoverClick != null) Modifier.clickable(onClick = onCoverClick) else Modifier)
+                        .testTag("shared_title_cover"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    poster()
                 }
-                val line = listOfNotNull(status?.takeIf { it.isNotBlank() }, source).joinToString(" • ")
-                if (line.isNotEmpty()) Text(line, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    if (title.isNotEmpty()) Text(
+                        title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                        lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                        modifier = titleTag?.let(Modifier::testTag) ?: Modifier,
+                    ) else dev.asfakul.yumeiro.ui.components.SkeletonBlock(180.dp, 22.dp)
+                    author?.takeIf { it.isNotBlank() }?.let {
+                        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Person, null, tint = TextSecondary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(it, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    val line = listOfNotNull(status?.takeIf { it.isNotBlank() }, source).joinToString(" • ")
+                    if (line.isNotEmpty()) Text(line, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                    details()
+                }
             }
         }
     }
