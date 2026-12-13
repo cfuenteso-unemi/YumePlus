@@ -98,6 +98,16 @@ private sealed interface ExploreResult<out T> {
     data class Failed(val message: String) : ExploreResult<Nothing>
 }
 
+internal object ExploreSourceFilter {
+    fun label(ecosystem: String): String = when (ecosystem.trim().lowercase()) {
+        "mihon", "aniyomi" -> "Mihon / Aniyomi"
+        else -> ecosystem.trim().ifEmpty { "Other" }
+    }
+
+    fun includes(selected: Set<String>, ecosystem: String): Boolean =
+        selected.isEmpty() || label(ecosystem) in selected
+}
+
 /** Global search across the installed manga, video and novel sources. */
 @Composable
 fun ExploreScreen(
@@ -118,6 +128,9 @@ fun ExploreScreen(
     var kind by rememberSaveable { mutableStateOf(ExploreKind.MANGA) }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
+    var mangaFilters by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    var videoFilters by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    var novelFilters by rememberSaveable { mutableStateOf(emptySet<String>()) }
     val videoResults = remember { mutableStateMapOf<String, ExploreResult<OnlineItem>>() }
     val mangaResults = remember { mutableStateMapOf<String, ExploreResult<MangaItem>>() }
     val novelResults = remember { mutableStateMapOf<String, ExploreResult<NovelItem>>() }
@@ -138,6 +151,34 @@ fun ExploreScreen(
         SourceHub.mangaProviders().filter { adult || !it.nsfw }
     }
     val novelPlugins = remember(novels.installed) { novels.installed }
+    val videoLabels = remember(videoProviders, sourceHub.generation) {
+        videoProviders.associate { it.name to ExploreSourceFilter.label(SourceHub.ecosystemOf(it).label) }
+    }
+    val mangaLabels = remember(mangaProviders) {
+        mangaProviders.associate { it.id to ExploreSourceFilter.label(it.ecosystem) }
+    }
+    val novelLabels = remember(novelPlugins) {
+        novelPlugins.associate { it.id to ExploreSourceFilter.label(it.formatLabel) }
+    }
+    val selectedFilters = when (kind) {
+        ExploreKind.MANGA -> mangaFilters
+        ExploreKind.VIDEO -> videoFilters
+        ExploreKind.NOVELS -> novelFilters
+    }
+    val updateFilters: (Set<String>) -> Unit = when (kind) {
+        ExploreKind.MANGA -> { selected -> mangaFilters = selected }
+        ExploreKind.VIDEO -> { selected -> videoFilters = selected }
+        ExploreKind.NOVELS -> { selected -> novelFilters = selected }
+    }
+    val sourceLabels = when (kind) {
+        ExploreKind.MANGA -> mangaLabels
+        ExploreKind.VIDEO -> videoLabels
+        ExploreKind.NOVELS -> novelLabels
+    }
+    val filterOptions = sourceLabels.values.groupingBy { it }.eachCount().toList().sortedBy { it.first }
+    val filteredVideoProviders = videoProviders.filter { ExploreSourceFilter.includes(videoFilters, videoLabels[it.name].orEmpty()) }
+    val filteredMangaProviders = mangaProviders.filter { ExploreSourceFilter.includes(mangaFilters, mangaLabels[it.id].orEmpty()) }
+    val filteredNovelPlugins = novelPlugins.filter { ExploreSourceFilter.includes(novelFilters, novelLabels[it.id].orEmpty()) }
 
     LaunchedEffect(query, kind) {
         val q = query.trim()
@@ -149,11 +190,11 @@ fun ExploreScreen(
         submitted = q
     }
 
-    LaunchedEffect(submitted, videoProviders.map { it.name }) {
+    LaunchedEffect(submitted, filteredVideoProviders.map { it.name }) {
         videoResults.clear()
-        if (submitted.isBlank() || videoProviders.isEmpty()) return@LaunchedEffect
-        videoProviders.forEach { videoResults[it.name] = ExploreResult.Loading }
-        OnlineRepository.search(submitted, videoProviders).collect { update ->
+        if (submitted.isBlank() || filteredVideoProviders.isEmpty()) return@LaunchedEffect
+        filteredVideoProviders.forEach { videoResults[it.name] = ExploreResult.Loading }
+        OnlineRepository.search(submitted, filteredVideoProviders).collect { update ->
             videoResults[update.api] = if (update.error != null) ExploreResult.Failed(update.error)
             else ExploreResult.Ready(
                 if (adult) update.items
@@ -162,13 +203,13 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(submitted, mangaProviders.map { it.id }) {
+    LaunchedEffect(submitted, filteredMangaProviders.map { it.id }) {
         mangaResults.clear()
-        if (submitted.isBlank() || mangaProviders.isEmpty()) return@LaunchedEffect
-        mangaProviders.forEach { mangaResults[it.id] = ExploreResult.Loading }
+        if (submitted.isBlank() || filteredMangaProviders.isEmpty()) return@LaunchedEffect
+        filteredMangaProviders.forEach { mangaResults[it.id] = ExploreResult.Loading }
         val semaphore = Semaphore(5)
         kotlinx.coroutines.coroutineScope {
-            mangaProviders.forEach { provider ->
+            filteredMangaProviders.forEach { provider ->
                 launch {
                     val result = try {
                         ExploreResult.Ready(semaphore.withPermit { provider.search(submitted, 1).items })
@@ -183,11 +224,11 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(submitted, novelPlugins.map { it.id }) {
+    LaunchedEffect(submitted, filteredNovelPlugins.map { it.id }) {
         novelResults.clear()
-        if (submitted.isBlank() || novelPlugins.isEmpty()) return@LaunchedEffect
-        novelPlugins.forEach { novelResults[it.id] = ExploreResult.Loading }
-        val groups = NovelSources.searchAll(context, submitted)
+        if (submitted.isBlank() || filteredNovelPlugins.isEmpty()) return@LaunchedEffect
+        filteredNovelPlugins.forEach { novelResults[it.id] = ExploreResult.Loading }
+        val groups = NovelSources.searchAll(context, submitted, only = filteredNovelPlugins.mapTo(mutableSetOf()) { it.id })
         groups.forEach { group ->
             novelResults[group.plugin.id] = group.error?.let { ExploreResult.Failed(it) }
                 ?: ExploreResult.Ready(group.items)
@@ -233,6 +274,30 @@ fun ExploreScreen(
                 FilterPill(item.label, kind == item, { kind = item }, testTag = item.tag)
             }
         }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.testTag("explore_source_filters"),
+        ) {
+            item("all") {
+                FilterPill(
+                    "Todas",
+                    selectedFilters.isEmpty(),
+                    { updateFilters(emptySet()) },
+                    testTag = "explore_filter_all",
+                )
+            }
+            items(filterOptions, key = { it.first }) { (label, count) ->
+                val selected = label in selectedFilters
+                val tag = "explore_filter_" + label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                FilterPill(
+                    "$label · $count",
+                    selected,
+                    { updateFilters(if (selected) selectedFilters - label else selectedFilters + label) },
+                    testTag = tag,
+                )
+            }
+        }
 
         if (submitted.length < 2) {
             StateMessage(
@@ -244,7 +309,7 @@ fun ExploreScreen(
         } else {
             when (kind) {
                 ExploreKind.MANGA -> ExploreResults(
-                    entries = mangaProviders.map { it.id to (mangaResults[it.id] ?: ExploreResult.Loading) },
+                    entries = filteredMangaProviders.map { it.id to (mangaResults[it.id] ?: ExploreResult.Loading) },
                     query = submitted,
                     emptyTitle = "No hay fuentes de manga",
                     emptyBody = "Instala o activa fuentes desde Fuentes para buscar manga.",
@@ -254,7 +319,7 @@ fun ExploreScreen(
                     ExploreCover(item.title, item.cover, item.providerId, onClick = { onOpenManga(item) }, manga = item)
                 }
                 ExploreKind.VIDEO -> ExploreResults(
-                    entries = videoProviders.map { it.name to (videoResults[it.name] ?: ExploreResult.Loading) },
+                    entries = filteredVideoProviders.map { it.name to (videoResults[it.name] ?: ExploreResult.Loading) },
                     query = submitted,
                     emptyTitle = "No hay extensiones de vídeo",
                     emptyBody = "Instala extensiones para buscar series y películas.",
@@ -267,7 +332,7 @@ fun ExploreScreen(
                     })
                 }
                 ExploreKind.NOVELS -> ExploreResults(
-                    entries = novelPlugins.map { it.id to (novelResults[it.id] ?: ExploreResult.Loading) },
+                    entries = filteredNovelPlugins.map { it.id to (novelResults[it.id] ?: ExploreResult.Loading) },
                     query = submitted,
                     emptyTitle = "No hay fuentes de novelas",
                     emptyBody = "Instala plugins o fuentes de novelas para empezar.",

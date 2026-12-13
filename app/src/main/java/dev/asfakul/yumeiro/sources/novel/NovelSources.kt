@@ -289,10 +289,10 @@ object NovelSources {
     /** One result group per source; a source that fails or takes longer than [perSourceMs] is reported, not waited for. */
     data class SearchGroup(val plugin: NovelPlugin, val items: List<NovelItem>, val error: String?)
 
-    suspend fun searchAll(context: Context, query: String, perSourceMs: Long = 25_000L): List<SearchGroup> = withContext(Dispatchers.IO) {
+    suspend fun searchAll(context: Context, query: String, perSourceMs: Long = 25_000L, only: Set<String>? = null): List<SearchGroup> = withContext(Dispatchers.IO) {
         ensureLoaded(context)
         coroutineScope {
-            _state.value.installed.map { p ->
+            _state.value.installed.filter { only == null || it.id in only }.map { p ->
                 async {
                     val r = withTimeoutOrNull(perSourceMs) { runCatching { search(context, p.id, query) } }
                     when {
