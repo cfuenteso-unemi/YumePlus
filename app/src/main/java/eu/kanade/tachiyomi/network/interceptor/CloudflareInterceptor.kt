@@ -16,7 +16,10 @@ class CloudflareInterceptor(private val userAgent: () -> String) : Interceptor {
         val response = chain.proceed(request)
         if (!BrowserCheck.isChallenge(response)) return response
         val url = request.url.toString()
-        val cleared = runCatching { BrowserCheck.solveBlocking(url) }.getOrNull() ?: return response
+        // forkbycarl CF-403: the pass the phone holds was just refused; it must not count as solved again.
+        val rejected = runCatching { BrowserCheck.refusedClearance(url) }.getOrNull()
+        val page = BrowserCheck.challengePage(url, request.method, request.header("Accept"))
+        val cleared = runCatching { BrowserCheck.solveBlocking(url, page = page, rejected = rejected) }.getOrNull() ?: return response
         response.close()
         val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
         val retry = request.newBuilder()

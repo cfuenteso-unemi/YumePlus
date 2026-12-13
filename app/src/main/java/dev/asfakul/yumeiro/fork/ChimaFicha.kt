@@ -1,70 +1,173 @@
+/*
+ * Yumeiro — Copyright (C) 2026 siamform
+ * forkbycarl changes (2026-12-13): the anime / series title page uses the manga page's pieces (same header, same
+ * action row, same menu), drawn with Yumeiro's theme.
+ * Licensed under the GNU General Public License v3.0 or later.
+ */
 package dev.asfakul.yumeiro.fork
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.asfakul.yumeiro.online.NewEpisodesWorker
 import dev.asfakul.yumeiro.online.OnlineBookmarks
 import dev.asfakul.yumeiro.online.OnlineDetail
 import dev.asfakul.yumeiro.online.OnlineItem
-import dev.asfakul.yumeiro.online.NewEpisodesWorker
+import dev.asfakul.yumeiro.online.OnlineNextAiring
 import dev.asfakul.yumeiro.online.meta.DetailFacts
-import dev.asfakul.yumeiro.ui.components.Icon
+import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextSecondary
 
-@Composable
-private fun RowScope.Action(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(icon, null, tint = if (active) SpotifyGreen else TextPrimary)
-        Text(label, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+/** Spanish label of a My List status, as the manga page words its own. */
+internal fun listStatusLabel(status: OnlineBookmarks.Status): String = when (status) {
+    OnlineBookmarks.Status.WATCHING -> "Viendo"
+    OnlineBookmarks.Status.PLAN -> "Ver después"
+    OnlineBookmarks.Status.ON_HOLD -> "En pausa"
+    OnlineBookmarks.Status.COMPLETED -> "Completado"
+    OnlineBookmarks.Status.DROPPED -> "Abandonado"
+    OnlineBookmarks.Status.NONE -> "En biblioteca"
+}
+
+/** Short text for the next episode, like [nextChapterText]: "Hoy", "1 día", "3 días" or "Sin datos". Pure. */
+internal fun nextEpisodeShort(next: OnlineNextAiring?, now: Long = System.currentTimeMillis()): String {
+    val at = next?.unixTime?.takeIf { it > 0 }?.times(1000) ?: return "Sin datos"
+    if (at < now - 6 * 3_600_000L) return "Sin datos"
+    val days = ((at - now).coerceAtLeast(0L) + 86_399_999L) / 86_400_000L
+    return when {
+        days <= 0L -> "Hoy"
+        days == 1L -> "1 día"
+        else -> "$days días"
     }
 }
 
-/** The manga page's action row, for anime and series: library · next episode · website. */
+/**
+ * The manga page's action row for anime and series: My List (its status when listed, a tap picks another one) ·
+ * next episode · tracking · website. Same pieces as [MangaActionRow], so both pages look alike.
+ */
 @Composable
-fun VideoActionRow(d: OnlineDetail) {
+fun VideoActionRow(d: OnlineDetail, tracking: @Composable () -> Unit) {
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val items by OnlineBookmarks.items.collectAsState()
-    val saved = items.any { it.api == d.api && it.url == d.url && it.listed }
-    val next = DetailFacts.nextAiringText(d.nextAiring, System.currentTimeMillis())
+    val b = items.firstOrNull { it.api == d.api && it.url == d.url }?.takeIf { it.listed }
     // 2.6.4: saving a title asks which categories it goes in.
     var ask by remember { mutableStateOf(false) }
+    var statusMenu by remember { mutableStateOf(false) }
     if (ask) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
         dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
     ) { ask = false }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Action(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (saved) "En biblioteca" else "Añadir", saved) {
-            ask = OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type), NewEpisodesWorker.episodeCount(d))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth()) {
+                TitleAction(b?.let { listStatusLabel(it.status) } ?: "Añadir", "video_save", {
+                    if (b == null) ask = OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type), NewEpisodesWorker.episodeCount(d))
+                    else statusMenu = true
+                }) {
+                    Icon(if (b != null) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (b != null) SpotifyGreen else TextPrimary)
+                }
+            }
+            DropdownMenu(expanded = statusMenu, onDismissRequest = { statusMenu = false }) {
+                OnlineBookmarks.Status.picks.forEach { st ->
+                    DropdownMenuItem(
+                        text = { Text(listStatusLabel(st), fontWeight = if (b?.status == st) FontWeight.Bold else FontWeight.Normal) },
+                        leadingIcon = { if (b?.status == st) Icon(Icons.Default.Check, null, tint = SpotifyGreen) },
+                        onClick = { statusMenu = false; OnlineBookmarks.setStatus(context, d.api, d.url, st) },
+                    )
+                }
+                DropdownMenuItem(text = { Text("Quitar de la biblioteca") }, onClick = {
+                    statusMenu = false
+                    OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type))
+                })
+            }
         }
-        Action(Icons.Default.HourglassEmpty, next ?: "Sin datos") {}
-        Action(Icons.Default.Share, "Compartir") { shareTitle(context, d.name, d.url.takeIf { it.startsWith("http") }) }
-        if (d.url.startsWith("http")) Action(Icons.Default.Public, "Web") { runCatching { uri.openUri(d.url) } }
+        TitleAction(nextEpisodeShort(d.nextAiring), "video_next_episode", {
+            AppMessages.success(context, DetailFacts.nextAiringText(d.nextAiring, System.currentTimeMillis()) ?: "La fuente no da la fecha del próximo episodio")
+        }) { Icon(Icons.Default.HourglassEmpty, null, tint = TextPrimary) }
+        Column(Modifier.weight(1f).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) { tracking() }
+            Text("Seguimiento", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+        }
+        if (d.url.startsWith("http")) TitleAction("Web", "video_open_browser", { runCatching { uri.openUri(d.url) } }) {
+            Icon(Icons.Default.Public, null, tint = TextPrimary)
+        }
     }
+}
+
+/** The "⋮" menu of an anime / series page, like [MangaTitleMenu]. A null action is not listed. */
+@Composable
+fun VideoTitleMenu(
+    d: OnlineDetail,
+    onMarkAll: ((Boolean) -> Unit)?,
+) {
+    val context = LocalContext.current
+    val items by OnlineBookmarks.items.collectAsState()
+    val saved = items.firstOrNull { it.api == d.api && it.url == d.url }
+    val fav = saved?.favorite == true
+    var open by remember { mutableStateOf(false) }
+    var categories by remember { mutableStateOf(false) }
+    if (categories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
+    ) { categories = false }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("video_menu")) {
+            Icon(Icons.Default.MoreVert, "Más opciones", tint = TextPrimary)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            @Composable
+            fun entry(text: String, action: () -> Unit) =
+                DropdownMenuItem(text = { Text(text) }, onClick = { open = false; action() })
+            entry(if (fav) "Quitar de favoritos" else "Añadir a favoritos") {
+                val c = OnlineBookmarks.toggleFavorite(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type))
+                AppMessages.show(context, if (c == OnlineBookmarks.Change.ADDED) "Añadido a favoritos" else "Quitado de favoritos")
+            }
+            entry("Editar categorías") {
+                if (saved?.listed != true) OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type), NewEpisodesWorker.episodeCount(d))
+                categories = true
+            }
+            entry("Compartir") { shareTitle(context, d.name, d.url.takeIf { it.startsWith("http") }) }
+            onMarkAll?.let { mark ->
+                entry("Marcar todo como visto") { mark(true) }
+                entry("Marcar todo como no visto") { mark(false) }
+            }
+        }
+    }
+}
+
+/** forkbycarl: the novel's own page on its site (paths from LNReader plugins are relative to the site). Pure. */
+fun novelWebUrl(site: String?, path: String): String? {
+    val p = path.trim()
+    if (p.startsWith("http://", ignoreCase = true) || p.startsWith("https://", ignoreCase = true)) return p
+    val base = site?.trim()?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) } ?: return null
+    return if (p.isEmpty()) base else base.trimEnd('/') + "/" + p.trimStart('/')
 }

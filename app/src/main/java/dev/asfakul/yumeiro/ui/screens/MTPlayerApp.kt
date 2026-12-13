@@ -1413,6 +1413,16 @@ fun MTPlayerApp(
                                 onOpenExtensions = { navigateSub(Screen.Extensions.route) },
                                 onOpenMangaSources = { navigateSub(Screen.SourcesHub.route(1)) },
                                 onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
+                                // forkbycarl: a source tapped in Explore › Sources opens its own catalog.
+                                onBrowseManga = { id ->
+                                    context.getSharedPreferences("manga_home", 0).edit().putString("source", id).apply()
+                                    navigateSub(Screen.Manga.route)
+                                },
+                                onBrowseNovel = { id ->
+                                    context.getSharedPreferences("novel_reader", 0).edit().putString("source", id).apply()
+                                    navigateSub(Screen.Novels.route)
+                                },
+                                onBrowseVideo = { api, pageName, pageData -> navigateSub(Screen.OnlineRow.route(api, api, pageName, pageData)) },
                             )
                         }
                     }

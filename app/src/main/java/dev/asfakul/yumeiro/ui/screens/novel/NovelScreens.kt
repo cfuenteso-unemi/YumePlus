@@ -727,8 +727,9 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     var artSheet by remember { mutableStateOf(false) }
     dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
     Column(Modifier.fillMaxSize().testTag("novel_detail")) {
+        // forkbycarl: the manga page's top bar (artwork · download · menu); tracking and Save are in the row below.
+        val webUrl = remember(sourcePlugin?.site, path) { dev.asfakul.yumeiro.fork.novelWebUrl(sourcePlugin?.site, path) }
         SubPageHeader(title = d?.name ?: name, onBack = onBack, subtitle = sourcePlugin?.name) {
-            dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.novelKey(pluginId, path), item.name, manga = true, novel = true)
             IconButton(onClick = { artSheet = true }, modifier = Modifier.testTag("title_art_button")) {
                 Icon(Icons.Default.Wallpaper, tr(R.string.title_art_edit, "Poster & banner"), tint = TextPrimary)
             }
@@ -740,14 +741,11 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.name,
                 dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey(item.pluginId, item.path),
             ) { askCategories = false }
-            IconButton(onClick = { scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, !saved) }; askCategories = !saved }, modifier = Modifier.testTag("novel_save")) {
-                Icon(if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, if (saved) tr(R.string.remove_from_saved, "Remove from saved") else tr(R.string.save, "Save"), tint = if (saved) SpotifyGreen else TextPrimary)
-            }
             dev.asfakul.yumeiro.fork.MangaTitleMenu(
                 onRefresh = { attempt++ },
                 onCategories = { if (!saved) scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, true) }; askCategories = true },
                 onMigrate = null,
-                onShare = { dev.asfakul.yumeiro.fork.shareTitle(context, item.name, null) },
+                onShare = { dev.asfakul.yumeiro.fork.shareTitle(context, item.name, webUrl) },
                 onMarkAll = d?.chapters?.takeIf { it.isNotEmpty() }?.let { all -> { on: Boolean -> scope.launch(Dispatchers.IO) { NovelLibrary.markRead(context, item, all.map { it.path }, on) }; Unit } },
             )
         }
@@ -816,7 +814,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                     onToggleSaved = { val on = entry?.saved != true; askSave = on; scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, on) } },
                     nextText = "Sin datos",
                     onNext = { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Las fuentes de novelas no dan fechas para calcularlo") },
-                    onWeb = null,
+                    onWeb = webUrl?.let { w -> { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(w)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } } },
                 ) { dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.novelKey(pluginId, path), item.name, manga = true, novel = true) }
                 d.summary?.takeIf { it.isNotBlank() }?.let { text ->
                     var open by rememberSaveable { mutableStateOf(false) }
@@ -901,7 +899,11 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             androidx.compose.material3.ExtendedFloatingActionButton(
                 onClick = { openChapter(item, start) }, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("novel_read"),
-            ) { Text(if (resume != null) "Continuar" else tr(R.string.start_reading, "Start reading"), maxLines = 1) }
+            ) {
+                Icon(Icons.Default.PlayArrow, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (resume != null) "Continuar" else tr(R.string.start_reading, "Start reading"), maxLines = 1)
+            }
         }
         }
     }
