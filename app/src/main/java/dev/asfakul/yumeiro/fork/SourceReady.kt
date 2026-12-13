@@ -42,13 +42,15 @@ object SourceReady {
         runCatching { ExtensionManager.ensureLoaded(app) }.onFailure { Log.w(TAG, "ensureLoaded", it) }
         if (!OnboardingGate.isHeld) runCatching { Bridges.start(app) }.onFailure { Log.w(TAG, "bridges", it) }
 
+        // With the app on screen this loads the WebView plugins that were held back; in background it does nothing.
+        runCatching { ExtensionManager.loadWaiting(app) }
         val begin = SystemClock.elapsedRealtime()
-        var lastGeneration = SourceHub.state.value.generation
+        var lastGeneration = SourceHub.state.value.generation + ExtensionManager.state.value.generation
         var lastChange = begin
         while (true) {
             if (!missing()) return true
             val now = SystemClock.elapsedRealtime()
-            val generation = SourceHub.state.value.generation
+            val generation = SourceHub.state.value.generation + ExtensionManager.state.value.generation
             if (generation != lastGeneration) { lastGeneration = generation; lastChange = now }
             if (now - begin >= MAX_WAIT_MS) return false
             if (settled() && now - lastChange >= QUIET_MS) return false

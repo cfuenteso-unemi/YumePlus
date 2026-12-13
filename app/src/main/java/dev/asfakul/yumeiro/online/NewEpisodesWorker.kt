@@ -48,6 +48,20 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
          * Home is open: check followed series now if the last check is older than 30 minutes. This
          * also works when background checks are turned off, because the app is in use.
          */
+        /** forkbycarl: once the held-back plugins load, check the series that had to be skipped. */
+        fun checkDeferred(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("deferred", false)) return
+            prefs.edit().putBoolean("deferred", false).apply()
+            val network = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
+            runCatching {
+                androidx.work.WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    "new_episodes_deferred", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    androidx.work.OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(network).build(),
+                )
+            }
+        }
+
         fun checkSoon(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
@@ -110,6 +124,12 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                         progress.checking(b.name)
                         try {
                             val api = ExtensionManager.provider(b.api)
+                            // forkbycarl: WebView plugins (StreamPlay…) are held back with no screen open. Not an error.
+                            if (api == null && BackgroundLoad.waiting.isNotEmpty()) {
+                                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("deferred", true).apply()
+                                dev.asfakul.yumeiro.fork.UpdateFailures.clear(ctx, "anime", b.key)
+                                return@withPermit null
+                            }
                             if (api == null) {
                                 val stillLoading = !dev.asfakul.yumeiro.fork.SourceReady.settled()
                                 if (stillLoading && runAttemptCount < 2) pending.set(true)

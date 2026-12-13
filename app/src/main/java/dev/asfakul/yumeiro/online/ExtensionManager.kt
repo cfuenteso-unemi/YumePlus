@@ -240,6 +240,7 @@ object ExtensionManager {
                     _state.update { it.copy(runtime = it.runtime + added, generation = it.generation + 1) }
                     OnlineRepository.refreshAfterExtensionChange()
                 }
+                NewEpisodesWorker.checkDeferred(context) // forkbycarl
             }
         }
     }
