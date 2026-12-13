@@ -750,3 +750,16 @@ object BrowserCheckPolicy {
         return (0..labels.size - 2).flatMap { i -> val d = labels.drop(i).joinToString("."); listOf(d, ".$d") }
     }
 }
+
+/**
+ * forkbycarl CF-UI: a site's Cloudflare check could not be passed silently. Thrown by the extension interceptor
+ * instead of handing back the bare 403, so screens can say "Cloudflare" and offer the WebView (as Mihon / Chimahon).
+ */
+class CloudflareBlockedException(val url: String) :
+    java.io.IOException("Cloudflare pide verificar ${runCatching { java.net.URI(url).host }.getOrNull() ?: url}. Ábrelo en WebView") {
+    companion object {
+        /** The blocked address when [e] (or one of its causes) is a Cloudflare block. */
+        fun urlOf(e: Throwable?): String? =
+            generateSequence(e) { it.cause }.take(8).filterIsInstance<CloudflareBlockedException>().firstOrNull()?.url
+    }
+}

@@ -762,7 +762,14 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             item("actions") {
                 dev.asfakul.yumeiro.fork.MangaActionRow(
                     saved = entry?.saved == true,
-                    onToggleSaved = { val adding = entry?.saved != true; MangaLibrary.toggleSaved(context, item); askCategories = adding },
+                    onToggleSaved = {
+                        val adding = entry?.saved != true; MangaLibrary.toggleSaved(context, item); askCategories = adding
+                        // forkbycarl: the chapters on screen are the starting point of the next update (Mihon / Chimahon).
+                        val known = chapters.orEmpty()
+                        if (adding && known.isNotEmpty()) kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                            dev.asfakul.yumeiro.fork.UpdateBaseline.remember(context, dev.asfakul.yumeiro.fork.UpdateBaseline.MANGA, item.providerId + "|" + item.url, dev.asfakul.yumeiro.fork.UpdateBaseline.mangaRecord(known))
+                        }
+                    },
                     nextText = dev.asfakul.yumeiro.fork.nextChapterText(chapters),
                     onNext = {
                         val today = dev.asfakul.yumeiro.fork.ChapterCalendar.localDay(System.currentTimeMillis())

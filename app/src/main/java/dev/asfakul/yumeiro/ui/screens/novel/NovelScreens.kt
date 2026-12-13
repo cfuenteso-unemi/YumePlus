@@ -811,7 +811,14 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 ) { askSave = false }
                 dev.asfakul.yumeiro.fork.MangaActionRow(
                     saved = entry?.saved == true,
-                    onToggleSaved = { val on = entry?.saved != true; askSave = on; scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, on) } },
+                    onToggleSaved = { val on = entry?.saved != true; askSave = on; scope.launch(Dispatchers.IO) {
+                        NovelLibrary.setSaved(context, item, on)
+                        // forkbycarl: the chapters on screen are the starting point of the next update (Mihon / Chimahon).
+                        if (on && d.chapters.isNotEmpty()) dev.asfakul.yumeiro.fork.UpdateBaseline.remember(
+                            context, dev.asfakul.yumeiro.fork.UpdateBaseline.NOVEL, NovelLibrary.key(item.pluginId, item.path),
+                            dev.asfakul.yumeiro.fork.UpdateBaseline.record(d.chapters.map { it.path }, listName = "paths"),
+                        )
+                    } },
                     nextText = "Sin datos",
                     onNext = { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Las fuentes de novelas no dan fechas para calcularlo") },
                     onWeb = webUrl?.let { w -> { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(w)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } } },
