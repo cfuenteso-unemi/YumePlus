@@ -80,7 +80,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         fun runNow(context: Context) {
             val k = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
             androidx.work.WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "new_episodes_now", androidx.work.ExistingWorkPolicy.KEEP,
+                "new_episodes_now", dev.asfakul.yumeiro.fork.UpdateWork.nowPolicy(),
                 androidx.work.OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k)
                     .setInputData(androidx.work.Data.Builder().putBoolean("manual", true).build()).build(),
             )

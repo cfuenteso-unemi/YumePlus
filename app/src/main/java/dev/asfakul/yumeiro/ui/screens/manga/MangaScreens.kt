@@ -179,7 +179,10 @@ private enum class Feed { POPULAR, LATEST, SEARCH }
 
 private object MangaDetailMemory {
     data class Page(val details: MangaDetails?, val chapters: List<MangaChapter>?)
-    private val pages = java.util.concurrent.ConcurrentHashMap<String, Page>()
+    // forkbycarl PERF-1: at most 40 title pages in memory (it grew without limit with a big library).
+    private val pages = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Page>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Page>?) = size > 40
+    })
     private fun key(providerId: String, url: String) = "$providerId|$url"
     fun get(providerId: String, url: String): Page? = pages[key(providerId, url)]
     fun put(providerId: String, url: String, details: MangaDetails?, chapters: List<MangaChapter>?) {

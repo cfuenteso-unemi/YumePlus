@@ -48,6 +48,9 @@ object UpdateProgress {
     private val lock = Any()
     private var runs = 0
     private var sessionActive = false
+
+    /** forkbycarl UPD-1: an update is running in this process right now (a new "update now" joins it instead of waiting). */
+    val active: Boolean get() = synchronized(lock) { sessionActive }
     private var finishGeneration = 0
     private var total = 0
     private var done = 0
@@ -167,7 +170,7 @@ object UpdateProgress {
 
     @SuppressLint("MissingPermission")
     private fun postSummary(app: Context, errorCount: Int) {
-        val message = completionMessage(errorCount)
+        val message = completionMessage(errorCount, total)
         if (!allowed(app)) {
             mainHandler().post { Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
             return
@@ -199,6 +202,11 @@ object UpdateProgress {
         1 -> "Se encontró 1 error"
         else -> "Se encontraron $errorCount errores"
     }
+
+    /** forkbycarl UPD-1: says how many titles were checked, and when none were, why (exclusions / Skip options). */
+    internal fun completionMessage(errorCount: Int, checked: Int): String =
+        if (checked <= 0) "No había títulos que revisar: revisa las categorías excluidas y las opciones «Omitir» en Ajustes"
+        else (if (checked == 1) "Se revisó 1 título · " else "Se revisaron $checked títulos · ") + completionMessage(errorCount).replaceFirstChar { it.lowercase() }
 
     private fun mainHandler() = Handler(Looper.getMainLooper())
 

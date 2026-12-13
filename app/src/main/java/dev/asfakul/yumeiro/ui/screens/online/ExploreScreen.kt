@@ -289,7 +289,9 @@ fun ExploreScreen(
         icon = source.iconUrl.takeIf { it.startsWith("http") } ?: ExtensionLogos.pick(null, source.site),
         browse = onBrowseNovel?.let { open -> { open(source.id) } },
     )
-    val sourceCatalog = if (kind == ExploreKind.ALL) {
+    // forkbycarl PERF-1: built only on the Sources tab and only when its inputs change (it ran on every recomposition,
+    // also while search results streamed in, which made the search lag).
+    val sourceCatalog = remember(section, kind, sourceQuery, videoProviders, mangaProviders, novelPlugins, mangaIcons) { if (section != ExploreSection.SOURCES) emptyList<ExploreSourceDescriptor>() else (if (kind == ExploreKind.ALL) {
         buildList {
             videoProviders.forEach { add(videoSource(it)) }
             mangaProviders.forEach { add(mangaSource(it)) }
@@ -300,11 +302,11 @@ fun ExploreScreen(
         ExploreKind.MANGA -> mangaProviders.map(::mangaSource)
         ExploreKind.NOVELS -> novelPlugins.map(::novelSource)
         ExploreKind.ALL -> emptyList()
-    }.filter {
+    }).filter {
         ExploreSourceFilter.matches(sourceQuery, it.name, it.language, it.ecosystem) ||
             dev.asfakul.yumeiro.fork.ExploreSourceSections.languageName(dev.asfakul.yumeiro.fork.ExploreSourceSections.languageKey(it.language))
                 .contains(sourceQuery.trim(), ignoreCase = true)
-    }
+    } }
     val manageSources = when (kind) {
         ExploreKind.ALL -> tr(R.string.as_sources, "Sources") to onOpenMangaSources
         ExploreKind.VIDEO -> tr(R.string.extensions, "Extensions") to onOpenExtensions

@@ -89,7 +89,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         fun runNow(context: Context) {
             val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "${WORK}_now", ExistingWorkPolicy.KEEP,
+                "${WORK}_now", UpdateWork.nowPolicy(),
                 OneTimeWorkRequestBuilder<MangaUpdateWorker>().setConstraints(network)
                     .setInputData(androidx.work.Data.Builder().putBoolean("manual", true).build()).build(),
             )
@@ -144,7 +144,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, pending) } }
                 }.awaitAll()
             }
-            retryPending = pending.get() && !isStopped && runAttemptCount < 2
+            // UPD-1: a manual run never ends in retry (it blocked the next "update now"); its missing sources are listed.
+            retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
         } finally {
             progress.end(showSummary = !retryPending && !isStopped)
         }
@@ -168,7 +169,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (provider == null) {
                     val why = SourceReady.why(entry.providerId)
                     // Sources still loading are not the title's fault: no error, and the run is tried again.
-                    if (why.pending && runAttemptCount < 2) pending.set(true)
+                    if (why.pending && runAttemptCount < 2 && !inputData.getBoolean("manual", false)) pending.set(true)
                     else fail(ctx, entry, why.source, if (why.pending) "La fuente no terminó de cargar tras los reintentos" else why.message)
                     continue
                 }

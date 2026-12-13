@@ -63,7 +63,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         fun runNow(context: Context) {
             val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "${WORK}_now", ExistingWorkPolicy.KEEP,
+                "${WORK}_now", UpdateWork.nowPolicy(),
                 OneTimeWorkRequestBuilder<NovelUpdateWorker>().setConstraints(network)
                     .setInputData(androidx.work.Data.Builder().putBoolean("manual", true).build()).build(),
             )
