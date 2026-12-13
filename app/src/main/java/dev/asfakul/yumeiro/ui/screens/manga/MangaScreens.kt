@@ -583,6 +583,13 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             details = MangaOfflineBook.merge(d, kept?.details)
             chapters = if (ch.isEmpty() && kept != null) kept.chapters else ch
             MangaDetailMemory.put(providerId, url, details, chapters)
+            // forkbycarl NEWS-NOW: a saved title refreshed here sends its new chapters to Novedades right away (Chimahon).
+            MangaLibrary.get(providerId, url)?.takeIf { it.saved && ch.isNotEmpty() }?.let { saved ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val fresh = dev.asfakul.yumeiro.fork.UpdateBaseline.mangaSeen(context, saved, ch)
+                    if (fresh.isNotEmpty()) dev.asfakul.yumeiro.fork.NewsHistory.addChapters(context, saved, fresh)
+                }
+            }
         }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
@@ -604,9 +611,11 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     }
     val entry = library.firstOrNull { it.providerId == providerId && it.url == url }
     // r39 item 38: a title with saved chapters keeps its whole page for offline (refreshed on every online load).
-    LaunchedEffect(details, chapters, savedUrls.isNotEmpty()) {
+    // forkbycarl CACHE-LIB: a title in the library keeps its page too, so opening it from the library shows the last
+    // copy at once with no reload (Refresh, or an update that finds new chapters, renews it).
+    LaunchedEffect(details, chapters, savedUrls.isNotEmpty(), entry?.saved == true) {
         val d = details; val ch = chapters
-        if (d != null && !ch.isNullOrEmpty() && savedUrls.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.save(context, d, ch) }
+        if (d != null && !ch.isNullOrEmpty() && (savedUrls.isNotEmpty() || entry?.saved == true)) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.save(context, d, ch) }
     }
     // r39 item 39: with no connection a saved chapter opens; another one says to connect (the list stays whole).
     val openChapter: (MangaItem, MangaChapter) -> Unit = { it, ch ->

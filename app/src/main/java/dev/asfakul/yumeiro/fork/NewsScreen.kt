@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveDone
@@ -195,6 +197,7 @@ fun NewsPage(
     }
     val days = shown.sortedByDescending { it.at }.groupBy { day(context, it.at) }
 
+    val expandedGroups = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateListOf<String>() }
     Column(Modifier.fillMaxSize().testTag("fork_news")) {
         SegmentedTabs(
             labels = listOf("Manga", "Anime", "Novelas"),
@@ -264,15 +267,10 @@ fun NewsPage(
         } else if (shown.isEmpty()) {
             StateMessage(icon = Icons.Default.Notifications, title = "Sin resultados", message = "Ninguna novedad coincide con los filtros.")
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
-                days.forEach { (label, list) ->
-                    item(key = "day_$label") {
-                        Text(
-                            label, color = palette.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-                        )
-                    }
-                    items(list, key = { it.id }) { e ->
+            // forkbycarl NEWS-GROUP: like Aniyomi / Chimahon, one row per title and day; several new chapters fold under
+            // it and the arrow shows them all, each with its own read / mark / download.
+            @Composable
+            fun EntryRow(e: NewsHistory.Entry) {
                         val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
                         val unread = e.id in unreadIds
                         NewsRow(
@@ -325,6 +323,46 @@ fun NewsPage(
                                     done = saved,
                                     busy = MangaOffline.folderName(e.sourceId, e.chapterUrl) in saving,
                                 ) { downloadChapter(context, e) }
+                            }
+                        }
+            }
+            LazyColumn(Modifier.fillMaxSize()) {
+                days.forEach { (label, list) ->
+                    item(key = "day_$label") {
+                        Text(
+                            label, color = palette.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                    NewsGroups.group(list).forEach { g ->
+                        if (g.size == 1) item(key = g[0].id) { EntryRow(g[0]) }
+                        else {
+                            val gk = "g_${label}_" + g[0].sourceId + "|" + g[0].url
+                            item(key = gk) {
+                                val open = gk in expandedGroups
+                                val e = g[0]
+                                val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
+                                NewsRow(
+                                    title = e.title, label = NewsGroups.label(g), unread = g.any { it.id in unreadIds },
+                                    mark = {},
+                                    cover = {
+                                        val size = Modifier.width(48.dp).height(68.dp).clip(yuRound(8))
+                                        if (e.anime) PosterImage(e.cover, bookmark?.posterHeaders.orEmpty(), size, Icons.Default.Movie)
+                                        else if (e.novel) PosterImage(e.cover, NovelImageHeaders.of(e.sourceId), size, Icons.AutoMirrored.Filled.MenuBook)
+                                        else MangaCoverImage(e.sourceId, e.cover, size)
+                                    },
+                                    onClick = { if (open) expandedGroups.remove(gk) else expandedGroups.add(gk) },
+                                ) {
+                                    IconButton(onClick = { if (open) expandedGroups.remove(gk) else expandedGroups.add(gk) }, modifier = Modifier.testTag("fork_news_expand")) {
+                                        Icon(
+                                            if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                            if (open) "Ocultar capítulos" else "Ver capítulos", tint = palette.textPrimary,
+                                        )
+                                    }
+                                }
+                            }
+                            if (gk in expandedGroups) items(g, key = { gk + "|" + it.id }) { e ->
+                                Box(Modifier.padding(start = 24.dp)) { EntryRow(e) }
                             }
                         }
                     }
@@ -510,4 +548,24 @@ private fun CoroutineScope.test(c: Context, tab: Int) = launch {
         c, if (sent) "Enviada. Si no aparece, revisa el permiso de notificaciones." else "Los avisos de episodios están apagados en Ajustes.",
         Toast.LENGTH_LONG,
     ).show()
+}
+
+/** forkbycarl NEWS-GROUP: pure rules for the grouped Novedades list (unit tested). */
+internal object NewsGroups {
+    /** The entries of one day, one group per title, newest group first; inside a group, oldest chapter first. */
+    fun group(day: List<NewsHistory.Entry>): List<List<NewsHistory.Entry>> =
+        day.groupBy { it.sourceId + "\u0001" + it.url + "\u0001" + it.anime + it.novel }.values
+            .sortedByDescending { g -> g.maxOf { it.at } }
+            .map { g -> g.sortedWith(compareBy<NewsHistory.Entry> { number(it.label) ?: Double.MAX_VALUE }.thenBy { it.at }) }
+
+    /** The chapter / episode number in a label ("Capítulo 11.5" → 11.5), to list a group in reading order. */
+    fun number(label: String): Double? = Regex("""(\d+(?:[.,]\d+)?)""").findAll(label).lastOrNull()?.value?.replace(',', '.')?.toDoubleOrNull()
+
+    /** "Capítulo 11 y Capítulo 12" for two, "3 nuevos · Capítulo 10, Capítulo 11…" for more. */
+    fun label(g: List<NewsHistory.Entry>): String = when (g.size) {
+        0 -> ""
+        1 -> g[0].label
+        2 -> g[0].label + " y " + g[1].label
+        else -> "${g.size} nuevos · " + g.joinToString(", ") { it.label }
+    }
 }

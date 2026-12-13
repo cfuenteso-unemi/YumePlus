@@ -194,6 +194,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
                     if (fresh.isNotEmpty()) {
                         NewsHistory.addChapters(ctx, entry, fresh)
+                        // forkbycarl CACHE-LIB: the kept title page gets the new chapters, so the library opens up to date.
+                        runCatching { dev.asfakul.yumeiro.sources.manga.MangaOfflineBook.get(ctx, entry.providerId, entry.url)?.let { b -> dev.asfakul.yumeiro.sources.manga.MangaOfflineBook.save(ctx, b.details, all) } }
                         notify(ctx, entry, fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
                     }

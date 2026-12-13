@@ -287,6 +287,19 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     // Round 13: thumbnails for episodes the extension sends without one.
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(d.api, d.url) { dev.asfakul.yumeiro.online.EpisodeStills.ensure(ctx, d) }
+    // forkbycarl NEWS-NOW: like Chimahon, a listed title whose page brings more episodes sends them to Novedades now
+    // (the update's count moves on, so the next update doesn't list them again).
+    LaunchedEffect(d) {
+        val b = dev.asfakul.yumeiro.online.OnlineBookmarks.items.value.firstOrNull { it.api == d.api && it.url == d.url && it.listed } ?: return@LaunchedEffect
+        val count = dev.asfakul.yumeiro.online.NewEpisodesWorker.episodeCount(d)
+        if (count <= 0) return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val added = dev.asfakul.yumeiro.online.OnlineBookmarks.checked(ctx, d.api, d.url, count)
+                if (added > 0) dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, d, added)
+            }
+        }
+    }
     val stillsMap by dev.asfakul.yumeiro.online.EpisodeStills.stills.collectAsState()
     val stills = stillsMap[dev.asfakul.yumeiro.online.EpisodeStills.keyOf(d)]
     // Q3 (r52): a movie watched to the end stays in History but plays from the start here, as before.
