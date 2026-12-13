@@ -873,6 +873,7 @@ fun MTPlayerApp(
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.SOURCES -> navigateSub(Screen.SourcesHub.route())
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.YOUTUBE -> openVideos(dev.asfakul.yumeiro.ui.screens.online.VideoSource.YOUTUBE)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.SEARCH -> navigateSub(Screen.OnlineSearch.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.EXPLORE -> navigateSub(Screen.Explore.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.WEBSITES -> navigateSub(Screen.WebSites.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.TELEGRAM -> navigateSub(Screen.Telegram.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.REDDIT -> navigateSub(Screen.Reddit.route)
@@ -1399,6 +1400,19 @@ fun MTPlayerApp(
                             onOpenTitle = openOnline,
                             onOpenExtensions = { navigateSub(Screen.Extensions.route) },
                         )
+                        }
+                    }
+                    page(subPad, Screen.Explore.route) {
+                        OpaquePage {
+                            dev.asfakul.yumeiro.ui.screens.online.ExploreScreen(
+                                onBack = popSub,
+                                onOpenVideo = openOnline,
+                                onOpenManga = { item -> navigateSub(Screen.MangaTitle.route(item.providerId, item.url, item.title, item.cover)) },
+                                onOpenNovel = { item -> navigateSub(Screen.NovelTitle.route(item.pluginId, item.path, item.name, item.cover)) },
+                                onOpenExtensions = { navigateSub(Screen.Extensions.route) },
+                                onOpenMangaSources = { navigateSub(Screen.SourcesHub.route(1)) },
+                                onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
+                            )
                         }
                     }
                     page(

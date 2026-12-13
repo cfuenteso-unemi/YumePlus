@@ -47,6 +47,7 @@ object NavActive {
             NavPrefs.Shortcut.EXTENSIONS -> r == Screen.Extensions.route
             NavPrefs.Shortcut.SOURCES -> under("sources") && !r.startsWith(Screen.SourceHealth.route)
             NavPrefs.Shortcut.SEARCH -> r == Screen.OnlineSearch.route
+            NavPrefs.Shortcut.EXPLORE -> r == Screen.Explore.route
             NavPrefs.Shortcut.WEBSITES -> r == Screen.WebSites.route
             NavPrefs.Shortcut.TELEGRAM -> r == Screen.Telegram.route
             NavPrefs.Shortcut.REDDIT -> r == Screen.Reddit.route

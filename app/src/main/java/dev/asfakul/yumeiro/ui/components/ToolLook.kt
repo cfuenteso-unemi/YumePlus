@@ -84,6 +84,7 @@ object ToolLooks {
         "health" -> ToolLook(WAKATAKE, "健")
         "downloads" -> ToolLook(SEIJI, "保")
         "search" -> ToolLook(AI, "探")
+        "explore" -> ToolLook(WAKATAKE, "見")
         "websites" -> ToolLook(SORA, "網")
         "mix" -> ToolLook(FUJI, "混")
         "audio" -> ToolLook(FUJI, "音")

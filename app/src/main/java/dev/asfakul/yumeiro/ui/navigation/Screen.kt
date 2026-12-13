@@ -37,6 +37,8 @@ sealed class Screen(val route: String) {
     data object Market : Screen("stream/market")
     /** Videos → Online. */
     data object OnlineSearch : Screen("videos/online/search")
+    /** Global search across manga, video and novel sources. */
+    data object Explore : Screen("explore")
     data object OnlineTitle : Screen("videos/online/title?api={api}&url={url}") {
         const val ARG_API = "api"
         const val ARG_URL = "url"
