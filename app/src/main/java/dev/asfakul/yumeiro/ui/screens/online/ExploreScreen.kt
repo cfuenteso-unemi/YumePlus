@@ -30,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,7 +109,13 @@ private data class ExploreSourceDescriptor(
     val language: String,
     val ecosystem: String,
     val kind: ExploreKind,
-)
+    // forkbycarl: Chimahon-style rows (icon, +18 mark) and the source's own catalog on tap.
+    val icon: String? = null,
+    val adult: Boolean = false,
+    val browse: (() -> Unit)? = null,
+) {
+    val prefId: String get() = kind.name + "|" + key
+}
 
 private sealed interface ExploreResult<out T> {
     data object Loading : ExploreResult<Nothing>
@@ -162,6 +170,10 @@ fun ExploreScreen(
     onOpenExtensions: () -> Unit,
     onOpenMangaSources: () -> Unit,
     onOpenNovelSources: () -> Unit,
+    // forkbycarl: a tapped source opens its own catalog (popular / latest / filters), as in Mihon and Chimahon.
+    onBrowseManga: ((providerId: String) -> Unit)? = null,
+    onBrowseNovel: ((pluginId: String) -> Unit)? = null,
+    onBrowseVideo: ((api: String, pageName: String, pageData: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -256,31 +268,43 @@ fun ExploreScreen(
                 selectedSourceActive, kind.name, selectedSourceKind, selectedSourceId, ExploreKind.NOVELS.name, it.id,
             )
     }
+    val tachiyomi by dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.state.collectAsState()
+    val mangaIcons = remember(tachiyomi.installed) {
+        tachiyomi.installed.flatMap { ext -> ext.sourceIds.map { id -> "mihon:$id" to ext.iconUrl } }.toMap()
+    }
+    fun videoSource(source: com.lagradost.cloudstream3.MainAPI) = ExploreSourceDescriptor(
+        source.name, source.name, source.lang, SourceHub.ecosystemOf(source).label, ExploreKind.VIDEO,
+        icon = null, adult = dev.asfakul.yumeiro.online.AdultContent.isAdultApi(source.name),
+        browse = onBrowseVideo?.let { open ->
+            runCatching { source.mainPage.firstOrNull() }.getOrNull()?.let { page -> { open(source.name, page.name, page.data) } }
+        },
+    )
+    fun mangaSource(source: dev.asfakul.yumeiro.sources.manga.MangaProvider) = ExploreSourceDescriptor(
+        source.id, ExploreSourceFilter.displayName(source.name, source.id), source.lang, source.ecosystem, ExploreKind.MANGA,
+        icon = mangaIcons[source.id]?.replace("%size%", "64") ?: ExtensionLogos.pick(null, source.baseUrl),
+        adult = source.nsfw, browse = onBrowseManga?.let { open -> { open(source.id) } },
+    )
+    fun novelSource(source: dev.asfakul.yumeiro.sources.novel.NovelPlugin) = ExploreSourceDescriptor(
+        source.id, ExploreSourceFilter.displayName(source.name, source.id), source.languageCode ?: source.language, source.formatLabel, ExploreKind.NOVELS,
+        icon = source.iconUrl.takeIf { it.startsWith("http") } ?: ExtensionLogos.pick(null, source.site),
+        browse = onBrowseNovel?.let { open -> { open(source.id) } },
+    )
     val sourceCatalog = if (kind == ExploreKind.ALL) {
         buildList {
-            videoProviders.forEach { source ->
-                add(ExploreSourceDescriptor(source.name, source.name, source.lang, SourceHub.ecosystemOf(source).label, ExploreKind.VIDEO))
-            }
-            mangaProviders.forEach { source ->
-                add(ExploreSourceDescriptor(source.id, ExploreSourceFilter.displayName(source.name, source.id), source.lang, source.ecosystem, ExploreKind.MANGA))
-            }
-            novelPlugins.forEach { source ->
-                add(ExploreSourceDescriptor(source.id, ExploreSourceFilter.displayName(source.name, source.id), source.language, source.formatLabel, ExploreKind.NOVELS))
-            }
+            videoProviders.forEach { add(videoSource(it)) }
+            mangaProviders.forEach { add(mangaSource(it)) }
+            novelPlugins.forEach { add(novelSource(it)) }
         }
     } else when (kind) {
-        ExploreKind.VIDEO -> videoProviders.map { source ->
-            ExploreSourceDescriptor(source.name, source.name, source.lang, SourceHub.ecosystemOf(source).label, ExploreKind.VIDEO)
-        }
-        ExploreKind.MANGA -> mangaProviders.map { source ->
-            ExploreSourceDescriptor(source.id, ExploreSourceFilter.displayName(source.name, source.id), source.lang, source.ecosystem, ExploreKind.MANGA)
-        }
-        ExploreKind.NOVELS -> novelPlugins.map { source ->
-            ExploreSourceDescriptor(source.id, ExploreSourceFilter.displayName(source.name, source.id), source.language, source.formatLabel, ExploreKind.NOVELS)
-        }
+        ExploreKind.VIDEO -> videoProviders.map(::videoSource)
+        ExploreKind.MANGA -> mangaProviders.map(::mangaSource)
+        ExploreKind.NOVELS -> novelPlugins.map(::novelSource)
         ExploreKind.ALL -> emptyList()
-    }.sortedWith(compareBy({ it.ecosystem.lowercase() }, { it.language.lowercase() }, { it.name.lowercase() }))
-        .filter { ExploreSourceFilter.matches(sourceQuery, it.name, it.language, it.ecosystem) }
+    }.filter {
+        ExploreSourceFilter.matches(sourceQuery, it.name, it.language, it.ecosystem) ||
+            dev.asfakul.yumeiro.fork.ExploreSourceSections.languageName(dev.asfakul.yumeiro.fork.ExploreSourceSections.languageKey(it.language))
+                .contains(sourceQuery.trim(), ignoreCase = true)
+    }
     val manageSources = when (kind) {
         ExploreKind.ALL -> tr(R.string.as_sources, "Sources") to onOpenMangaSources
         ExploreKind.VIDEO -> tr(R.string.extensions, "Extensions") to onOpenExtensions
@@ -516,7 +540,11 @@ fun ExploreScreen(
             ExploreSourceCatalog(
                 sources = sourceCatalog,
                 emptyAction = manageSources,
-                onSelect = { source -> selectSource(source.kind, source.key, source.name) },
+                showKind = kind == ExploreKind.ALL,
+                onSearchHere = { source ->
+                    dev.asfakul.yumeiro.fork.ExploreSourcePrefs.used(context, source.prefId)
+                    selectSource(source.kind, source.key, source.name)
+                },
             )
         } else {
             LazyRow(
@@ -843,8 +871,13 @@ private fun <T> ExploreMixedSection(
 private fun ExploreSourceCatalog(
     sources: List<ExploreSourceDescriptor>,
     emptyAction: Pair<String, () -> Unit>,
-    onSelect: (ExploreSourceDescriptor) -> Unit,
+    showKind: Boolean,
+    onSearchHere: (ExploreSourceDescriptor) -> Unit,
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.fork.ExploreSourcePrefs.ensureLoaded(context) }
+    val pinned by dev.asfakul.yumeiro.fork.ExploreSourcePrefs.pinned.collectAsState()
+    val recent by dev.asfakul.yumeiro.fork.ExploreSourcePrefs.recent.collectAsState()
     if (sources.isEmpty()) {
         StateMessage(
             Icons.AutoMirrored.Filled.MenuBook,
@@ -855,36 +888,84 @@ private fun ExploreSourceCatalog(
         )
         return
     }
+    // forkbycarl: Mihon / Chimahon layout: recently used, pinned, then every source by language.
+    val sections = remember(sources, pinned, recent) {
+        dev.asfakul.yumeiro.fork.ExploreSourceSections.arrange(
+            sources, id = { it.prefId }, language = { it.language }, name = { it.name }, pinned = pinned, recent = recent,
+        )
+    }
     LazyColumn(
         Modifier.fillMaxSize().testTag("explore_sources"),
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
-        item("count") {
-            Text(
-                "${sources.size} fuentes activas · toca una para buscar ahí",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            )
-        }
-        items(sources, key = { "${it.kind.name}|${it.key}" }) { source ->
-            val details = listOf(source.kind.label, source.language, source.ecosystem).filter { it.isNotBlank() }.joinToString(" · ")
-            val tag = source.key.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-            Row(
-                Modifier.fillMaxWidth()
-                    .clickable { onSelect(source) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag("explore_source_$tag"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(source.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (details.isNotBlank()) {
-                        Text(details, color = TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Icon(Icons.Default.Search, "Buscar en ${source.name}", tint = SpotifyGreen, modifier = Modifier.size(20.dp))
+        sections.forEach { section ->
+            item("h_" + section.key) {
+                Text(
+                    section.title,
+                    color = TextSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                )
             }
+            items(section.items, key = { section.key + "|" + it.prefId }) { source ->
+                val open: () -> Unit = {
+                    dev.asfakul.yumeiro.fork.ExploreSourcePrefs.used(context, source.prefId)
+                    source.browse?.invoke() ?: onSearchHere(source)
+                }
+                ExploreSourceRow(source, showKind, source.prefId in pinned, open, { onSearchHere(source) }) {
+                    dev.asfakul.yumeiro.fork.ExploreSourcePrefs.togglePin(context, source.prefId)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreSourceRow(
+    source: ExploreSourceDescriptor,
+    showKind: Boolean,
+    pinned: Boolean,
+    onOpen: () -> Unit,
+    onSearchHere: () -> Unit,
+    onPin: () -> Unit,
+) {
+    val langKey = dev.asfakul.yumeiro.fork.ExploreSourceSections.languageKey(source.language)
+    val flag = dev.asfakul.yumeiro.fork.ExploreSourceSections.flag(langKey)
+    val details = listOfNotNull(
+        (flag + " " + dev.asfakul.yumeiro.fork.ExploreSourceSections.languageName(langKey)).trim(),
+        source.kind.label.takeIf { showKind },
+        source.ecosystem.takeIf { it.isNotBlank() },
+        "+18".takeIf { source.adult },
+    ).joinToString(" · ")
+    val tag = source.key.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("explore_source_$tag"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(44.dp).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
+            Text(source.name.take(1).uppercase(), color = SpotifyGreen, fontWeight = FontWeight.Black, fontSize = 18.sp)
+            if (!source.icon.isNullOrBlank()) PosterImage(source.icon, emptyMap(), Modifier.fillMaxSize().clip(yuRound(12)), Icons.AutoMirrored.Filled.MenuBook)
+            else if (source.kind == ExploreKind.VIDEO) ExtensionLogo(source.key, 44.dp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(source.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(details, color = TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = onSearchHere, modifier = Modifier.testTag("explore_source_search_$tag")) {
+            Icon(Icons.Default.Search, "Buscar en ${source.name}", tint = TextSecondary, modifier = Modifier.size(20.dp))
+        }
+        IconButton(onClick = onPin, modifier = Modifier.testTag("explore_source_pin_$tag")) {
+            Icon(
+                if (pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                if (pinned) "Desanclar" else "Anclar",
+                tint = if (pinned) SpotifyGreen else TextTertiary,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

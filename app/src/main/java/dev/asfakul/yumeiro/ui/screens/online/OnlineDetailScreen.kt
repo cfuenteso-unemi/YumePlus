@@ -369,7 +369,6 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     val listState = androidx.compose.runtime.saveable.rememberSaveable(d.api, d.url, saver = androidx.compose.foundation.lazy.LazyListState.Saver, key = "online_detail_list|${d.api}|${d.url}") {
         androidx.compose.foundation.lazy.LazyListState()
     }
-    var floatingPlay by remember(d.api, d.url) { mutableStateOf<(() -> Unit)?>(null) }
     val artKey = dev.asfakul.yumeiro.library.TitleArt.videoKey(d.api, d.url)
     val myPoster = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = false, fallback = d.posterUrl)
     val myBanner = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = true, fallback = d.backgroundUrl)
@@ -379,13 +378,39 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     ArtworkPreviewDialog(posterPreview, onDismiss = { posterPreview = false }) { modifier ->
         PosterImage(myPoster, d.posterHeaders, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
+    // forkbycarl: what Play starts, worked out once for the floating button (the manga page's "Empezar a leer").
+    // r50 item 46: a picked season that history is not in plays its own first episode.
+    val target = dev.asfakul.yumeiro.online.DetailProgress.playTarget(resumeIndex, ordered.size, pickedSeason != NO_SEASON && seasons.size > 1, episodes.map { it.index })
+    val targetEp = target?.let { ordered.getOrNull(it) }
+    val canPlay = (d.playData != null || targetEp != null) && d.unsupportedReason == null
+    // R28-12: sources for the Play button's episode are found while the page is read, so Play is instant.
+    if (canPlay && targetEp != null) LaunchedEffect(d.api, d.url, version, targetEp.data) {
+        dev.asfakul.yumeiro.online.anticipation.Anticipator.warmForDetail(ctx, d, version, targetEp)
+    }
+    val canDownload = d.unsupportedReason == null && (d.playData != null || ordered.isNotEmpty()) && d.kind != OnlineKind.LIVE
+    val playNow: () -> Unit = {
+        // r50 item 46/47: continued from the other version or another source: same episode, same spot.
+        val at = dev.asfakul.yumeiro.online.DetailProgress.crossResumeMs(newestHistory, targetEp, target == resumeIndex)
+        if (targetEp != null && at != null && dev.asfakul.yumeiro.network.Connectivity.isOnline(ctx)) OnlineSession.play(ctx, d, version, target!!, resumeMs = at)
+        else if (targetEp != null) onPlay(version, target!!) else onPlay(version, -1)
+    }
+    val epLabel = targetEp?.let { e -> listOfNotNull(e.season?.let { "S$it" }, e.episode?.let { "E$it" }).joinToString("").ifBlank { "episodio ${target + 1}" } }
+    val playLabel = when {
+        d.playData != null && d.kind == OnlineKind.LIVE -> tr(R.string.watch_live, "Watch live")
+        newestHistory != null && targetEp != null && resumeIndex != null && target == resumeIndex -> "Continuar $epLabel"
+        resume != null && targetEp == null && resume.positionMs > 15_000 -> "Continuar"
+        targetEp != null -> "Reproducir $epLabel"
+        else -> "Reproducir"
+    }
     Column(Modifier.fillMaxSize()) {
+        // forkbycarl: the manga page's top bar: artwork · download · menu (tracking and My List moved to the row below).
         SubPageHeader(title = d.name, onBack = onBack, subtitle = d.api) {
-            dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(
-                dev.asfakul.yumeiro.tracking.mal.MalTrack.videoKey(d.api, d.url), d.name, manga = false, year = d.year,
-            )
             dev.asfakul.yumeiro.ui.components.TitleArtButton { artSheet = true }
-            MyListCorner(d)
+            if (canDownload) TitleDownloadButton(d, version, ordered, episodes, season?.title?.takeIf { seasons.size > 1 }, current = target, onVersion = { version = it }, toolbar = true)
+            dev.asfakul.yumeiro.fork.VideoTitleMenu(
+                d,
+                onMarkAll = ordered.takeIf { it.isNotEmpty() }?.let { all -> { on: Boolean -> OnlineHistory.markWatched(ctx, d.api, all.map { it.data }, on) } },
+            )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxSize().testTag("online_detail_list")
@@ -402,24 +427,22 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
             }
         }
         item("hero") {
+            // forkbycarl: the manga page's header: "Status • Source" under the name, then the same small chips.
             DetailHero(
                 name = d.name, api = d.api, poster = myPoster, headers = d.posterHeaders,
-                logo = d.logoUrl, onPosterClick = { posterPreview = true },
-                pills = {
-                    Pill(d.type)
-                    year?.let { Pill("$it", TextSecondary) }
-                    runtime?.let { Pill(if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m", TextSecondary) }
-                    (d.contentRating ?: facts.certification)?.let { Pill(it, TextSecondary) }
-                    dev.asfakul.yumeiro.online.meta.DetailFacts.statusLabel(d)?.let { st ->
-                        Box(Modifier.testTag("online_detail_status")) { Pill(st, if (d.status.equals("Completed", true)) TextSecondary else SpotifyGreen) }
-                    }
-                },
+                logo = null, onPosterClick = { posterPreview = true },
+                status = dev.asfakul.yumeiro.online.meta.DetailFacts.statusLabel(d),
+                pills = {},
             ) {
-                if (d.altTitles.isNotEmpty()) Text(
-                    d.altTitles.take(3).joinToString(" · "), color = TextTertiary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp).testTag("online_detail_alt_titles"),
+                val episodeCount = ordered.size.takeIf { it > 1 }?.let { "$it episodios" }
+                dev.asfakul.yumeiro.fork.TitleMetadataChips(
+                    listOfNotNull(
+                        dev.asfakul.yumeiro.online.OnlineRepository.typeLabel(d.type),
+                        year?.toString(),
+                        runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
+                        d.contentRating ?: facts.certification,
+                    ) + sourceMetadata + listOfNotNull(episodeCount),
                 )
-                dev.asfakul.yumeiro.fork.TitleMetadataChips(sourceMetadata)
                 // F8 (Group O): every real score, each named by who gives it.
                 val ownSource = if (dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url) != null) "TMDB" else d.api
                 val ratings = remember(d.score, ownSource, facts) { dev.asfakul.yumeiro.online.meta.TitleFacts.ratingChips(d.score, ownSource, facts) }
@@ -434,56 +457,17 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
             }
         }
 
-        item("chima_actions") { dev.asfakul.yumeiro.fork.VideoActionRow(d) } // forkbycarl
+        item("chima_actions") { // forkbycarl: same row as the manga page
+            dev.asfakul.yumeiro.fork.VideoActionRow(d) {
+                dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(
+                    dev.asfakul.yumeiro.tracking.mal.MalTrack.videoKey(d.api, d.url), d.name, manga = false, year = d.year,
+                )
+            }
+        }
         item("actions") {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 d.unsupportedReason?.let {
                     StateMessage(Icons.Default.ErrorOutline, tr(R.string.cant_play_this_title, "Can't play this title"), it, tint = WarnColor, testTag = "online_detail_unsupported")
-                }
-                // r50 item 46: a picked season that history is not in plays its own first episode.
-                val target = dev.asfakul.yumeiro.online.DetailProgress.playTarget(resumeIndex, ordered.size, pickedSeason != NO_SEASON && seasons.size > 1, episodes.map { it.index })
-                val targetEp = target?.let { ordered.getOrNull(it) }
-                val canPlay = (d.playData != null || targetEp != null) && d.unsupportedReason == null
-                // R28-12: sources for the Play button's episode are found while the page is read, so Play is instant.
-                if (canPlay && targetEp != null) LaunchedEffect(d.api, d.url, version, targetEp.data) {
-                    dev.asfakul.yumeiro.online.anticipation.Anticipator.warmForDetail(ctx, d, version, targetEp)
-                }
-                val canDownload = d.unsupportedReason == null && (d.playData != null || ordered.isNotEmpty()) && d.kind != OnlineKind.LIVE
-                // r31 §9: Play, Download and Favourite in one row under the banner.
-                Row(Modifier.fillMaxWidth().testTag("online_detail_actions"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (canPlay) {
-                        val resumeText = resume?.takeIf { it.positionMs > 15_000 }?.let { r -> " · " + formatClock(r.positionMs) + " left of " + formatClock(r.durationMs) }
-                        val playNow: () -> Unit = {
-                                // r50 item 46/47: continued from the other version or another source: same episode, same spot.
-                                val at = dev.asfakul.yumeiro.online.DetailProgress.crossResumeMs(newestHistory, targetEp, target == resumeIndex)
-                                if (targetEp != null && at != null && dev.asfakul.yumeiro.network.Connectivity.isOnline(ctx)) OnlineSession.play(ctx, d, version, target!!, resumeMs = at)
-                                else if (targetEp != null) onPlay(version, target!!) else onPlay(version, -1)
-                        }
-                        androidx.compose.runtime.SideEffect { floatingPlay = playNow }
-                        Button(
-                            onClick = playNow,
-                            shape = yuRound(24), colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            modifier = Modifier.weight(1f).height(50.dp).testTag("online_detail_play"),
-                        ) {
-                            Icon(Icons.Default.PlayArrow, null)
-                            Spacer(Modifier.width(6.dp))
-                            val epLabel = targetEp?.let { e -> listOfNotNull(e.season?.let { "S$it" }, e.episode?.let { "E$it" }).joinToString("").ifBlank { "episode ${target + 1}" } }
-                            Text(
-                                when {
-                                    d.playData != null && d.kind == OnlineKind.LIVE -> tr(R.string.watch_live, "Watch live")
-                                    newestHistory != null && targetEp != null && resumeIndex != null && target == resumeIndex -> tr(R.string.label_continue_2, "Continue %1\$s", epLabel)
-                                    resume != null && targetEp == null && resume.positionMs > 15_000 -> tr(R.string.widget_resume, "Resume")
-                                    targetEp != null -> tr(R.string.play_3, "Play %1\$s", epLabel)
-                                    else -> tr(R.string.play, "Play")
-                                },
-                                fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (targetEp == null && resumeText != null) Text(resumeText.replace(" left of ", " / "), fontSize = 12.sp, maxLines = 1)
-                        }
-                    } else Spacer(Modifier.weight(1f))
-                    if (canDownload) TitleDownloadButton(d, version, ordered, episodes, season?.title?.takeIf { seasons.size > 1 }, Modifier.height(50.dp), current = target, onVersion = { version = it }, compact = true)
-                    FavoriteButton(d)
                 }
                 // r48 item 40: the last activity on this title, from this source or any other one (another extension
                 // or an old address), with a way to carry on from there on this page's source.
@@ -593,15 +577,14 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
             }
         }
     }
-    val scrolledPast by remember(listState) { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 2 } }
-    val play = floatingPlay
-    if (scrolledPast && play != null) androidx.compose.material3.ExtendedFloatingActionButton(
-        onClick = play, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("online_detail_fab"),
+    // forkbycarl: always on screen, like the manga page's "Empezar a leer" / "Continuar".
+    if (canPlay) androidx.compose.material3.ExtendedFloatingActionButton(
+        onClick = playNow, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
+        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("online_detail_play"),
     ) {
         Icon(Icons.Default.PlayArrow, null)
         Spacer(Modifier.width(8.dp))
-        Text("Reproducir", maxLines = 1)
+        Text(playLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     }
     }
@@ -677,14 +660,14 @@ internal fun DetailSkeleton(preview: OnlineItem?, onBack: () -> Unit) {
 @Composable
 private fun DetailHero(
     name: String, api: String, poster: String?, headers: Map<String, String>, logo: String?,
-    pills: @Composable () -> Unit, onPosterClick: (() -> Unit)? = null, extra: @Composable () -> Unit,
+    pills: @Composable () -> Unit, onPosterClick: (() -> Unit)? = null, status: String? = null, extra: @Composable () -> Unit,
 ) {
     dev.asfakul.yumeiro.fork.TitleHeader(
         headers = headers,
         cover = poster,
         title = name,
         author = null,
-        status = null,
+        status = status,
         source = api,
         modifier = Modifier.testTag("online_detail_hero"),
         onCoverClick = onPosterClick,
@@ -702,7 +685,6 @@ private fun DetailHero(
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { pills() }
             extra()
-            if (api.isNotEmpty()) Text(api, color = TextTertiary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         },
     )
 }

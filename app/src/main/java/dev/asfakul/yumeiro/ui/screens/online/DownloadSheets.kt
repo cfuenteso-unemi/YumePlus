@@ -141,13 +141,19 @@ internal fun PlayerDownloadSheetHost(state: dev.asfakul.yumeiro.online.OnlineSes
 
 /** "Download" button on a title page: opens the episode download sheet. */
 @Composable
-internal fun TitleDownloadButton(d: OnlineDetail, version: String, ordered: List<OnlineEpisode>, season: List<IndexedValue<OnlineEpisode>>, seasonTitle: String?, modifier: Modifier = Modifier, current: Int? = null, onVersion: ((String) -> Unit)? = null, compact: Boolean = false) {
+internal fun TitleDownloadButton(d: OnlineDetail, version: String, ordered: List<OnlineEpisode>, season: List<IndexedValue<OnlineEpisode>>, seasonTitle: String?, modifier: Modifier = Modifier, current: Int? = null, onVersion: ((String) -> Unit)? = null, compact: Boolean = false, toolbar: Boolean = false) {
     val all by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
     var open by remember { mutableStateOf(false) }
     val folder = remember(d, version) { DownloadNaming.seriesFolder(d.name, d.api, version) }
     val saved = all.count { it.folder == folder && it.status == OnlineDownloads.Status.DONE }
     val active = all.count { it.folder == folder && it.active }
     val label = when { active > 0 -> tr(R.string.downloading, "Downloading %1\$s", active); saved > 0 -> "$saved saved"; else -> tr(R.string.download, "Download") }
+    // forkbycarl: [toolbar] is a plain icon in the page's top bar, like the manga page's download button.
+    if (toolbar) {
+        androidx.compose.material3.IconButton(onClick = { open = true }, modifier = modifier.testTag("online_detail_download").semantics { contentDescription = label }) {
+            Icon(if (saved > 0 && active == 0) Icons.Default.DownloadDone else Icons.Default.Download, null, tint = if (saved > 0) SpotifyGreen else TextPrimary)
+        }
+    } else
     // r31 §9: [compact] is the icon (and a count) in the row under a title's banner; TalkBack reads the full label.
     OutlinedButton(
         onClick = { open = true }, shape = yuRound(24), contentPadding = if (compact) PaddingValues(horizontal = 14.dp) else ButtonDefaults.ContentPadding,

@@ -45,7 +45,7 @@ class CloudflareKiller : Interceptor {
         BrowserCheck.noteChallenge(request.url.host, url = request.url.toString())
         BrowserCheck.forget(request.url.host)
         val url = request.url.toString()
-        val clearance = BrowserCheck.solveBlocking(url, page = BrowserCheck.challengePage(url, request.method, request.header("Accept"))) ?: return response
+        val clearance = BrowserCheck.solveBlocking(url, page = BrowserCheck.challengePage(url, request.method, request.header("Accept")), rejected = BrowserCheck.refusedClearance(url)) ?: return response
         response.close()
         return chain.proceed(BrowserCheck.withClearance(chain.request(), clearance))
     }

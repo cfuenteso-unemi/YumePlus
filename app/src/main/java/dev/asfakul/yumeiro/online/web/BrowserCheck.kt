@@ -340,18 +340,22 @@ object BrowserCheck {
      * Gets a clearance for [url]: first silently, then (when [interactive] and the app is open) by
      * showing the page to the user. Returns null when the check could not be passed.
      */
-    suspend fun solve(url: String, interactive: Boolean = true, page: String = challengePage(url)): Clearance? {
+    suspend fun solve(url: String, interactive: Boolean = true, page: String = challengePage(url), rejected: String? = null): Clearance? {
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
         val lock = locks.getOrPut(host) { Mutex() }
         val before = cleared[host]
         return lock.withLock {
-            // Another request solved it while we waited.
-            cleared[host]?.takeIf { it !== before }?.let { return@withLock it }
+            // Another request solved it while we waited (with a cookie the site hasn't just refused).
+            cleared[host]?.takeIf { it !== before && BrowserCheckPolicy.isFresh(it.cookies, rejected) }?.let { return@withLock it }
+            // forkbycarl CF-403: the site answered with a challenge although the phone still holds a pass, so that
+            // pass is stale (expired, other IP or user agent). It used to be taken as "solved" at once, here and in
+            // [headless], and every search kept failing with HTTP 403. Like Mihon / Chimahon, drop it and ask anew.
+            if (rejected != null) { cleared.remove(host); dropClearance(url, host) }
             // ADR-059: a site whose firewall refuses this network fails at once (also after a restart):
             // no WebView is opened for a check that cannot be passed.
             // r50 item 1: a site marked blocked is no longer skipped for good: the firewall page apps get is often one a
             // browser passes. [declined] (FAILED_RETRY_MS) still keeps a failing site from opening a WebView per request.
-            webCookies(url).takeIf { hasClearance(it) && before == null }?.let { c ->
+            webCookies(url).takeIf { hasClearance(it) && before == null && BrowserCheckPolicy.isFresh(it, rejected) }?.let { c ->
                 return@withLock Clearance(c, userAgent()).also { cleared[host] = it }
             }
             // G10 A5 (R17): a failed check was recorded in [declined] but never read, so every
@@ -364,7 +368,7 @@ object BrowserCheck {
                 return@withLock null
             }
             Log.i(TAG, "Checking $host in a WebView")
-            headless(page)?.let { return@withLock it.also { cleared[host] = it; VerificationCenter.report(host, VerificationCenter.Outcome.PASSED) } }
+            headless(page, rejected)?.let { return@withLock it.also { cleared[host] = it; VerificationCenter.report(host, VerificationCenter.Outcome.PASSED) } }
             // Round 13: the interactive captcha page is gone. It only ever showed a blank screen
             // (Turnstile / hCaptcha refuse to render inside an app WebView), so a check that the
             // silent pass can't clear now just fails this source and playback moves to the next.
@@ -402,13 +406,31 @@ object BrowserCheck {
      * Blocking form for OkHttp interceptors. Never runs on the main thread: the check itself needs
      * the main thread (WebView), so waiting for it there froze the app until Android killed it.
      */
-    fun solveBlocking(url: String, interactive: Boolean = true, page: String = challengePage(url)): Clearance? {
+    fun solveBlocking(url: String, interactive: Boolean = true, page: String = challengePage(url), rejected: String? = null): Clearance? {
         if (onMainThread()) { Log.w(TAG, "browser check requested on the main thread — skipped"); return null }
-        return runBlocking { solve(url, interactive, page) }
+        return runBlocking { solve(url, interactive, page, rejected) }
+    }
+
+    /**
+     * forkbycarl CF-403: the clearance cookie the phone holds for [url] right now. Read by the interceptors when a
+     * request met a challenge anyway: that value is the one the site refused, so [solve] must not accept it again.
+     */
+    fun refusedClearance(url: String): String? = BrowserCheckPolicy.clearanceValue(webCookies(url))
+
+    /** Expires the refused cf_clearance for [host] and its parent domains, so the WebView meets the check afresh. */
+    private fun dropClearance(url: String, host: String) {
+        runCatching {
+            val cm = CookieManager.getInstance()
+            BrowserCheckPolicy.cookieDomains(host).forEach { domain ->
+                cm.setCookie(url, "cf_clearance=; Max-Age=0; Path=/; Domain=$domain")
+            }
+            cm.setCookie(url, "cf_clearance=; Max-Age=0; Path=/")
+            cm.flush()
+        }.onFailure { Log.w(TAG, "couldn't drop the refused pass for $host", it) }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun headless(url: String): Clearance? {
+    private suspend fun headless(url: String, rejected: String? = null): Clearance? {
         val ctx = appContext ?: return null
         val home = url
         var web: WebView? = null
@@ -454,7 +476,7 @@ object BrowserCheck {
                 while (found == null) {
                     delay(500); waited += 500
                     val c = webCookies(url)
-                    if (hasClearance(c)) { found = Clearance(c, userAgent()); break }
+                    if (hasClearance(c) && BrowserCheckPolicy.isFresh(c, rejected)) { found = Clearance(c, userAgent()); break }
                     if (web == null) break // renderer gone
                     // A Turnstile checkbox needs a human: stop waiting and show the page right away.
                     if (waited >= 2_500 && waited % 1_500 == 0L && needsHuman(web)) break
@@ -713,4 +735,18 @@ object BrowserCheckPolicy {
     const val WARM_COOLDOWN_MS = 90_000L
 
     fun mayWarm(lastAt: Long?, now: Long): Boolean = lastAt == null || now - lastAt !in 0 until WARM_COOLDOWN_MS
+
+    /** forkbycarl CF-403: the Cloudflare pass among [cookies], if any. */
+    fun clearanceValue(cookies: Map<String, String>): String? = cookies["cf_clearance"]?.takeIf { it.isNotBlank() }
+
+    /** forkbycarl CF-403: [cookies] hold a pass other than the one the site just [rejected] (null = nothing refused). */
+    fun isFresh(cookies: Map<String, String>, rejected: String?): Boolean =
+        rejected == null || clearanceValue(cookies) != rejected
+
+    /** forkbycarl CF-403: [host] and each parent domain a cookie can be set on (never a bare top-level domain). */
+    fun cookieDomains(host: String): List<String> {
+        val labels = host.trim().trimEnd('.').lowercase().split('.').filter { it.isNotEmpty() }
+        if (labels.size < 2) return emptyList()
+        return (0..labels.size - 2).flatMap { i -> val d = labels.drop(i).joinToString("."); listOf(d, ".$d") }
+    }
 }

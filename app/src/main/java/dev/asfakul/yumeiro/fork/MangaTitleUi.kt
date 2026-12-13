@@ -206,7 +206,7 @@ fun nextChapterText(chapters: List<MangaChapter>?, now: Long = System.currentTim
 }
 
 @Composable
-private fun RowScope.TitleAction(label: String, tag: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+internal fun RowScope.TitleAction(label: String, tag: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(
         Modifier.weight(1f).clip(yuRound(12)).clickable(onClick = onClick).padding(vertical = 4.dp).testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
