@@ -95,6 +95,16 @@ class GroupR28StreamDetailsTest {
         assertNull("a detail saved before R28-47 loads again", OnlineCodec.detail(old))
     }
 
+    /** forkbycarl CACHE-ALL: the kept page keeps the episodes of every version (Sub and Dub), in order. */
+    @Test fun theCacheKeepsEveryVersionsEpisodes() {
+        fun ep(n: Int, v: String) = dev.asfakul.yumeiro.online.OnlineEpisode("$v-$n", "Episodio $n", 1, n, null, null, null)
+        val d = rich().copy(episodes = linkedMapOf("Sub" to (1..12).map { ep(it, "sub") }, "Dub" to (1..8).map { ep(it, "dub") }))
+        val back = OnlineCodec.detail(OnlineCodec.detail(d))!!
+        assertEquals(setOf("Sub", "Dub"), back.episodes.keys)
+        assertEquals(d.episodes.getValue("Sub"), back.episodes.getValue("Sub"))
+        assertEquals(d.episodes.getValue("Dub"), back.episodes.getValue("Dub"))
+    }
+
     @Test fun aboutRowsShowTheSourcesOwnFacts() {
         val d = rich()
         val rows = DetailFacts.rows(d, nowMs = 1_899_000_000_000L).toMap()
