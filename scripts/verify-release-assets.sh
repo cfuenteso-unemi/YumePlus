@@ -68,9 +68,13 @@ for apk in $ASSETS; do
   if ! OUT=$("$APKSIGNER" verify --verbose --print-certs "$apk" 2>&1); then
     err "$apk fails apksigner verify"; echo "$OUT" | tail -5; continue
   fi
-  CERTS=$(echo "$OUT" | grep -E '^Signer #[0-9]+ certificate SHA-256 digest' | awk '{print $NF}' | sort -u || true)
+  # Not anchored to "Signer #N": release 49067407985 (v2.6.4) read no certificate with the runner's latest
+  # build-tools while build-tools 35 printed "Signer #1 certificate SHA-256 digest:" for the same files. The build
+  # step's unanchored match found the certificate on that runner. "public key SHA-256 digest" lines don't match.
+  CERTS=$(echo "$OUT" | grep -E 'certificate SHA-256 digest:' | awk '{print $NF}' | sort -u || true)
   if [ "$CERTS" != "$EXPECTED_CERT" ]; then
     err "$apk signer certificate(s) [$(echo $CERTS)] != pinned release certificate $EXPECTED_CERT"
+    echo "$OUT" | grep -iE 'signer|scheme|digest' | head -20
   fi
   BADGING=$("$AAPT2" dump badging "$apk")
   PKG_LINE=$(echo "$BADGING" | grep -m1 '^package:')

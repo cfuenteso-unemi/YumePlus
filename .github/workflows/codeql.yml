@@ -179,6 +179,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Without pipefail, "| tee" hid the script's exit code: run 49004669121 logged certificate errors for
+          # v2.6.3 and still passed.
+          set -o pipefail
           STABLE=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
           BETA=$(gh release list -R "$GITHUB_REPOSITORY" --limit 30 --json tagName,isPrerelease -q '[.[] | select(.isPrerelease and (.tagName | startswith("beta-v")))][0].tagName // empty')
           [ -n "$STABLE" ] || { echo "::error::no Stable release found"; exit 1; }
