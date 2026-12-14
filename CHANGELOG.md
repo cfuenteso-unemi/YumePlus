@@ -5,6 +5,16 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.1 (forkbycarl): actualizador fiable y con registro
+
+### Nuevo
+- Registro de cada actualización de manga, anime y novelas (`files/update_logs/<tipo>.log`): por qué empezó (manual o automática), cuántas obras hay, cuántas quedaron tras las categorías excluidas y las opciones «Omitir», y el resultado de cada obra (OK, ERROR u OMITIDO con el motivo). Se ve en Novedades › Ver registro y se puede compartir o borrar.
+
+### Arreglado
+- El resumen ya no da por revisadas las obras cuya fuente no había cargado ("293 títulos, sin errores" en un segundo). Ahora dice "Se revisaron X de Y" y cuántas quedaron sin revisar.
+- El actualizador ya no se lanza solo: se quitaron las revisiones de anime al abrir la app, al abrir Inicio y con la alarma o los avisos push, y la primera revisión automática espera las horas elegidas en Ajustes en vez de lanzarse al instalar.
+- Una actualización manual de anime ya no se reintenta sola.
+
 ## v2.7.0 (forkbycarl): primera versión estable
 
 ### Nuevo

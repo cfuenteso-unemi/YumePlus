@@ -216,11 +216,19 @@ fun NewsPage(
                 Toast.makeText(context, "Buscando novedades…", Toast.LENGTH_SHORT).show()
             }) { Icon(Icons.Default.Refresh, "Actualizar", tint = palette.textPrimary) }
         }
-        if (tabFailures.isNotEmpty()) {
-            TextButton(onClick = { if (onOpenErrors != null) onOpenErrors() else showFailures = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_failures")) {
-                Text("Fuentes con error (${tabFailures.size})", color = palette.danger)
+        var logOpen by androidx.compose.runtime.remember { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (tabFailures.isNotEmpty()) {
+                TextButton(onClick = { if (onOpenErrors != null) onOpenErrors() else showFailures = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_failures")) {
+                    Text("Fuentes con error (${tabFailures.size})", color = palette.danger)
+                }
+            }
+            // forkbycarl UPD-LOG: what the last updates of this tab really did.
+            TextButton(onClick = { logOpen = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("fork_news_log")) {
+                Text("Ver registro", color = palette.textPrimary)
             }
         }
+        if (logOpen) UpdateLogDialog(if (anime) UpdateLog.ANIME else if (novel) UpdateLog.NOVEL else UpdateLog.MANGA) { logOpen = false }
         if (showFailures) {
             FailuresDialog(
                 tabFailures, onClose = { showFailures = false },
@@ -515,4 +523,44 @@ internal object NewsGroups {
         2 -> g[0].label + " y " + g[1].label
         else -> "${g.size} nuevos · " + g.joinToString(", ") { it.label }
     }
+}
+
+
+/** forkbycarl UPD-LOG: the update log of one kind (newest lines first), to read, share or clear. */
+@Composable
+private fun UpdateLogDialog(kind: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var text by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(kind) { text = withContext(Dispatchers.IO) { UpdateLog.read(context, kind) } }
+    val lines = androidx.compose.runtime.remember(text) { text.orEmpty().lines().filter { it.isNotBlank() }.asReversed().take(1500) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Registro de actualizaciones · " + when (kind) { UpdateLog.ANIME -> "anime"; UpdateLog.NOVEL -> "novelas"; else -> "manga" }) },
+        text = {
+            if (text == null) CircularProgressIndicator()
+            else if (lines.isEmpty()) Text("Todavía no hay registro. Pulsa Actualizar y vuelve aquí.")
+            else LazyColumn(Modifier.heightIn(max = 420.dp).testTag("fork_news_log_list")) {
+                items(lines.size) { i -> Text(lines[i], style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val f = UpdateLog.file(context, kind)
+                runCatching {
+                    context.startActivity(android.content.Intent.createChooser(
+                        android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_SUBJECT, "Yumeiro · registro de actualizaciones ($kind)")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, (text ?: "").takeLast(90_000).ifBlank { f.name }),
+                        "Compartir registro",
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }) { Text("Compartir") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { UpdateLog.clear(context, kind); text = "" }) { Text("Borrar") }
+                TextButton(onClick = onClose) { Text("Cerrar") }
+            }
+        },
+    )
 }

@@ -59,6 +59,8 @@ object UpdateProgress {
     private var summaryOnSuccess = false
     private var summarySuppressed = false
     private val failures = UpdateErrorCounter()
+    private var checkedOk = 0
+    private var skipped = 0
     private var receiver: BroadcastReceiver? = null
 
     /** True after the person tapped Cancelar, until every running update has ended. */
@@ -71,6 +73,10 @@ object UpdateProgress {
         private var ended = false
         fun checking(title: String) = UpdateProgress.checking(app, title)
         fun done() = UpdateProgress.advance(app)
+        /** forkbycarl UPD-LOG: the title really was asked to its source (it answered, with or without news). */
+        fun ok() = synchronized(lock) { checkedOk++ }
+        /** forkbycarl UPD-LOG: the title was not checked (its source isn't loaded); said in the summary, not hidden. */
+        fun skip() = synchronized(lock) { skipped++ }
         suspend fun end(showSummary: Boolean = true) {
             if (ended) return
             ended = true
@@ -109,6 +115,8 @@ object UpdateProgress {
                 summaryOnSuccess = false
                 summarySuppressed = false
                 failures.clear()
+                checkedOk = 0
+                skipped = 0
                 sessionActive = true
             }
             runs++
@@ -170,7 +178,7 @@ object UpdateProgress {
 
     @SuppressLint("MissingPermission")
     private fun postSummary(app: Context, errorCount: Int) {
-        val message = completionMessage(errorCount, total)
+        val message = completionMessage(errorCount, total, checkedOk, skipped)
         if (!allowed(app)) {
             mainHandler().post { Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
             return
@@ -207,6 +215,18 @@ object UpdateProgress {
     internal fun completionMessage(errorCount: Int, checked: Int): String =
         if (checked <= 0) "No había títulos que revisar: revisa las categorías excluidas y las opciones «Omitir» en Ajustes"
         else (if (checked == 1) "Se revisó 1 título · " else "Se revisaron $checked títulos · ") + completionMessage(errorCount).replaceFirstChar { it.lowercase() }
+
+    /**
+     * forkbycarl UPD-LOG: the summary counts only titles really asked to their source. "293 revisados, sin errores"
+     * after one second came from titles whose source wasn't loaded: they were skipped in silence and counted.
+     */
+    internal fun completionMessage(errorCount: Int, planned: Int, ok: Int, skipped: Int): String {
+        if (planned <= 0) return completionMessage(errorCount, 0)
+        val parts = mutableListOf(if (ok == planned) "Se revisaron $ok títulos" else "Se revisaron $ok de $planned títulos")
+        parts += completionMessage(errorCount).replaceFirstChar { it.lowercase() }
+        if (skipped > 0) parts += "$skipped sin revisar (la fuente no cargó)"
+        return parts.joinToString(" · ") + " · detalles en Novedades › Ver registro"
+    }
 
     private fun mainHandler() = Handler(Looper.getMainLooper())
 

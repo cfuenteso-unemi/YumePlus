@@ -73,7 +73,7 @@ object BackgroundWork {
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             if (hours == 0) wm.cancelUniqueWork(NewEpisodesWorker.WORK) else
             wm.enqueueUniquePeriodicWork(NewEpisodesWorker.WORK, ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<NewEpisodesWorker>(hours.toLong(), TimeUnit.HOURS).setConstraints(dev.asfakul.yumeiro.fork.UpdateOptions.restrict(c, k))
+                PeriodicWorkRequestBuilder<NewEpisodesWorker>(hours.toLong(), TimeUnit.HOURS).setInitialDelay(hours.toLong(), TimeUnit.HOURS).setConstraints(dev.asfakul.yumeiro.fork.UpdateOptions.restrict(c, k))
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build())
             // forkbycarl: manga and novels are checked by the fork's own workers (above), so the original chapter
             // check (Q5) is off: with both on, every new chapter was notified twice.
@@ -104,7 +104,7 @@ object BackgroundWork {
         // back the new-episode check, which only talks to the user's own extensions.
         runCatching {
             wm.enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<DiscoveryWorker>().setConstraints(k).build())
-            wm.enqueueUniqueWork(CATCH_UP_EPISODES, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).build())
+            // forkbycarl UPD-2: no anime check each time the app opens; only Actualizar or the chosen interval.
         }
     }
 
@@ -127,7 +127,7 @@ object BackgroundWork {
         val fast = androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST
         runCatching {
             wm.enqueueUniqueWork(PUSH_CATCH_UP, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<DiscoveryWorker>().setConstraints(k).setExpedited(fast).build())
-            wm.enqueueUniqueWork(PUSH_CATCH_UP_EPISODES, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).setExpedited(fast).build())
+            // forkbycarl UPD-2: a wake-up (alarm / push) no longer starts an anime check; only the chosen interval does.
         }
     }
 

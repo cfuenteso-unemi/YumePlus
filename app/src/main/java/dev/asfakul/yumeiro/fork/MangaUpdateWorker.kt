@@ -51,6 +51,12 @@ object UpdateInterval {
 }
 
 class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    // forkbycarl UPD-LOG: what this run really did (written to update_logs/manga.log).
+    private val okCount = java.util.concurrent.atomic.AtomicInteger()
+    private val errCount = java.util.concurrent.atomic.AtomicInteger()
+    private val skipCount = java.util.concurrent.atomic.AtomicInteger()
+    private val freshCount = java.util.concurrent.atomic.AtomicInteger()
+    private fun log(text: String) = UpdateLog.line(applicationContext, UpdateLog.MANGA, text)
 
     companion object {
         private const val WORK = "fork_manga_update"
@@ -71,6 +77,9 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             wm.enqueueUniquePeriodicWork(
                 WORK, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<MangaUpdateWorker>(hours.toLong(), TimeUnit.HOURS)
+                    // forkbycarl UPD-2: the first automatic check comes after the chosen hours, not right after
+                    // installing or opening the app (a new periodic job used to run at once).
+                    .setInitialDelay(hours.toLong(), TimeUnit.HOURS)
                     .setConstraints(UpdateOptions.restrict(context, constraints)).build(),
             )
         }
@@ -109,7 +118,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             ctx.getSharedPreferences("fork_only", Context.MODE_PRIVATE).getStringSet("keys", emptySet()).orEmpty()
         } else null
         val saved = if (only != null) all.filter { it.key in only } else UpdateFilter.manga(ctx, all)
+        val manual = inputData.getBoolean("manual", false)
+        val started = System.currentTimeMillis()
         if (saved.isEmpty()) {
+            log(UpdateLog.startLine(UpdateLog.trigger(manual, only != null), all.size, saved.size, 0))
+            log("=== FIN · nada que revisar (todas las obras están en categorías excluidas)")
             NewsHistory.checked(ctx, anime = false)
             if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
             return@withLock Result.success()
@@ -122,7 +135,9 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
         val order = UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) }
             .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+        log(UpdateLog.startLine(UpdateLog.trigger(manual, only != null), all.size, saved.size, order.size))
         if (order.isEmpty()) {
+            log("=== FIN · nada que revisar (las opciones «Omitir» dejaron fuera todas las obras)")
             if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
             if (!isStopped) NewsHistory.checked(ctx, anime = false)
             return@withLock Result.success()
@@ -147,6 +162,9 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             // UPD-1: a manual run never ends in retry (it blocked the next "update now"); its missing sources are listed.
             retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
         } finally {
+            log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), skipCount.get(), freshCount.get()) +
+                (if (isStopped) " · detenida por Android" else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else "") +
+                (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
             progress.end(showSummary = !retryPending && !isStopped)
         }
         if (retryPending) return@withLock Result.retry()
@@ -169,7 +187,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (provider == null) {
                     val why = SourceReady.why(entry.providerId)
                     // Sources still loading are not the title's fault: no error, and the run is tried again.
-                    if (why.pending && runAttemptCount < 2 && !inputData.getBoolean("manual", false)) pending.set(true)
+                    if (why.pending && runAttemptCount < 2 && !inputData.getBoolean("manual", false)) {
+                        pending.set(true); progress.skip(); skipCount.incrementAndGet()
+                        log("OMITIDO · ${entry.title} [${why.source}] · la fuente aún está cargando (se reintenta)")
+                    }
                     else fail(ctx, entry, why.source, if (why.pending) "La fuente no terminó de cargar tras los reintentos" else why.message)
                     continue
                 }
@@ -179,6 +200,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
                 streak = 0
                 UpdateFailures.clear(ctx, KIND, entry.key)
+                progress.ok(); okCount.incrementAndGet()
                 val meta = if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry) else null
                 val old = synchronized(seenLock) { seen.optJSONObject(entry.key) }
                     ?: UpdateBaseline.read(ctx, UpdateBaseline.MANGA, entry.key)
@@ -186,13 +208,16 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val oldNumbers = strings(old?.optJSONArray("numbers"))
                 // First check, or the source changed all its addresses: remember silently.
                 val baseline = old == null || all.none { it.url in oldUrls }
+                var freshFound = 0
                 if (!baseline) {
                     val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
                     val fresh = visible.filter {
                         it.url !in oldUrls && it.url !in entry.readChapters &&
                             (it.number < 0 || it.number.toString() !in oldNumbers)
                     }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
+                    freshFound = fresh.size
                     if (fresh.isNotEmpty()) {
+                        freshCount.incrementAndGet()
                         NewsHistory.addChapters(ctx, entry, fresh)
                         notify(ctx, entry, fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
@@ -234,6 +259,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     seen.put(entry.key, now)
                     save(file, seen)
                 }
+                log("OK · ${entry.title} [${provider.name}] · ${all.size} capítulos" +
+                    (if (baseline) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -247,8 +274,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
     }
 
-    private fun fail(ctx: Context, entry: MangaLibrary.Entry, source: String, message: String) =
+    private fun fail(ctx: Context, entry: MangaLibrary.Entry, source: String, message: String) {
+        errCount.incrementAndGet()
+        log("ERROR · ${entry.title} [$source] · $message")
         UpdateFailures.add(ctx, KIND, entry.key, entry.title, source, message)
+    }
 
     /** Queues the new chapters (oldest first) in the app's usual offline downloads. */
     private fun download(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {

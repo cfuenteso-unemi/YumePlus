@@ -39,6 +39,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    // forkbycarl UPD-LOG: what this run really did (written to update_logs/novel.log).
+    private val okCount = java.util.concurrent.atomic.AtomicInteger()
+    private val errCount = java.util.concurrent.atomic.AtomicInteger()
+    private val freshCount = java.util.concurrent.atomic.AtomicInteger()
+    private fun log(text: String) = UpdateLog.line(applicationContext, UpdateLog.NOVEL, text)
 
     companion object {
         private const val WORK = "fork_novel_update"
@@ -56,6 +61,8 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             wm.enqueueUniquePeriodicWork(
                 WORK, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<NovelUpdateWorker>(hours.toLong(), TimeUnit.HOURS)
+                    // forkbycarl UPD-2: the first automatic check comes after the chosen hours, not at once.
+                    .setInitialDelay(hours.toLong(), TimeUnit.HOURS)
                     .setConstraints(UpdateOptions.restrict(context, constraints)).build(),
             )
         }
@@ -85,8 +92,13 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         running.withLock {
             val ctx = applicationContext
             NovelLibrary.ensureLoaded(ctx)
-            val saved = UpdateFilter.novels(ctx, NovelLibrary.saved())
+            val library = NovelLibrary.saved()
+            val saved = UpdateFilter.novels(ctx, library)
+            val manual = inputData.getBoolean("manual", false)
+            val started = System.currentTimeMillis()
             if (saved.isEmpty()) {
+                log(UpdateLog.startLine(UpdateLog.trigger(manual), library.size, 0, 0))
+                log("=== FIN · nada que revisar (todas las novelas están en categorías excluidas)")
                 NewsHistory.checkedNovels(ctx)
                 if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
                 return@withLock Result.success()
@@ -102,7 +114,9 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 return (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) }
             }
             val order = UpdateOptions.skipNovels(ctx, saved, ::known).sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+            log(UpdateLog.startLine(UpdateLog.trigger(manual), library.size, saved.size, order.size))
             if (order.isEmpty()) {
+                log("=== FIN · nada que revisar (las opciones «Omitir» dejaron fuera todas las novelas)")
                 if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
                 NewsHistory.checkedNovels(ctx)
                 return@withLock Result.success()
@@ -121,6 +135,8 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }.awaitAll()
                 }
             } finally {
+                log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), 0, freshCount.get()) +
+                    (if (isStopped) " · detenida por Android" else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
                 progress.end(showSummary = !isStopped)
             }
             if (complete.get() && !isStopped && !UpdateProgress.cancelRequested) NewsHistory.checkedNovels(ctx)
@@ -145,6 +161,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); continue }
                 streak = 0
                 UpdateFailures.clear(ctx, KIND, entry.key)
+                progress.ok(); okCount.incrementAndGet()
                 // forkbycarl CACHE-ALL: the update renews the kept novel page (latestChapters just loaded it), so it
                 // opens up to date with no reload. Novels whose list is split in pages keep theirs (only the ends load here).
                 NovelSources.cachedDetails(entry.pluginId, entry.path)?.takeIf { it.totalPages <= 1 }?.let { d ->
@@ -159,9 +176,13 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     ?: UpdateBaseline.read(ctx, UpdateBaseline.NOVEL, entry.key)?.optJSONArray("paths")
                 val oldPaths = if (old == null) emptySet() else (0 until old.length()).mapTo(LinkedHashSet()) { old.getString(it) }
                 // First check, or the source changed all its addresses: remember silently.
-                if (all.any { it.path in oldPaths }) {
+                val first = !all.any { it.path in oldPaths }
+                var freshFound = 0
+                if (!first) {
                     val fresh = all.filter { it.path !in oldPaths && it.path !in entry.readChapters }
+                    freshFound = fresh.size
                     if (fresh.isNotEmpty()) {
+                        freshCount.incrementAndGet()
                         NewsHistory.addNovelChapters(ctx, entry, fresh)
                         notify(ctx, entry, fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
@@ -173,6 +194,8 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     seen.put(entry.key, now)
                     SafeJsonFile.write(file, seen.toString())
                 }
+                log("OK · ${entry.name} [${NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId}] · ${all.size} capítulos" +
+                    (if (first) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -186,8 +209,11 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
     }
 
-    private fun fail(ctx: Context, entry: NovelLibrary.Entry, message: String) =
+    private fun fail(ctx: Context, entry: NovelLibrary.Entry, message: String) {
+        errCount.incrementAndGet()
+        log("ERROR · ${entry.name} [${NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId}] · $message")
         UpdateFailures.add(ctx, KIND, entry.key, entry.name, NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId, message)
+    }
 
     /** Queues the new chapters (the title page was just loaded, so it is in the cache). */
     private fun download(ctx: Context, entry: NovelLibrary.Entry, fresh: List<NovelChapter>) {

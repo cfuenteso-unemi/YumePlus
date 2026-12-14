@@ -62,19 +62,12 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
         }
 
-        fun checkSoon(context: Context) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            val last = prefs.getLong(KEY_LAST, 0L)
-            if (now - last in 0 until FOREGROUND_GAP_MS) return
-            prefs.edit().putLong(KEY_LAST, now).apply()
-            val wm = runCatching { androidx.work.WorkManager.getInstance(context.applicationContext) }.getOrNull() ?: return
-            val k = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
-            runCatching {
-                wm.enqueueUniqueWork("new_episodes_foreground", androidx.work.ExistingWorkPolicy.KEEP,
-                    androidx.work.OneTimeWorkRequestBuilder<NewEpisodesWorker>().setConstraints(k).build())
-            }
-        }
+        /**
+         * forkbycarl UPD-2: opening Home no longer starts an anime check by itself (it ran every 30 minutes, besides
+         * the interval). Checks run when the person asks (Actualizar) or at the interval chosen in Ajustes.
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun checkSoon(context: Context) = Unit
 
         /** forkbycarl: "check now" from Settings, without the 30-minute wait of [checkSoon]. */
         fun runNow(context: Context) {
@@ -97,9 +90,24 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         val ctx = applicationContext
         dev.asfakul.yumeiro.fork.UpdateProgress.goForeground(this@NewEpisodesWorker)
         OnlineBookmarks.ensureLoaded(ctx)
+        // forkbycarl UPD-LOG: what this run really did (update_logs/anime.log).
+        fun log(text: String) = dev.asfakul.yumeiro.fork.UpdateLog.line(ctx, dev.asfakul.yumeiro.fork.UpdateLog.ANIME, text)
+        val manual = inputData.getBoolean("manual", false)
+        val started = System.currentTimeMillis()
+        val ok = java.util.concurrent.atomic.AtomicInteger(); val errors = java.util.concurrent.atomic.AtomicInteger()
+        val skipped = java.util.concurrent.atomic.AtomicInteger(); val withNews = java.util.concurrent.atomic.AtomicInteger()
+        fun fail(b: OnlineBookmarks.Bookmark, message: String) {
+            errors.incrementAndGet(); log("ERROR · ${b.name} [${b.api}] · $message")
+            dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, message)
+        }
+        val followed = due(OnlineBookmarks.items.value)
+        val allowed = dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, followed)
         // Every followed series is checked so Home can badge it; only titles with the bell on notify.
-        val watch = dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, due(OnlineBookmarks.items.value)))
+        val watch = dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, allowed)
+        log(dev.asfakul.yumeiro.fork.UpdateLog.startLine(dev.asfakul.yumeiro.fork.UpdateLog.trigger(manual), followed.size, allowed.size, watch.size) +
+            " · (en Mi lista sin Completados, Abandonados ni películas: ${followed.size} de ${OnlineBookmarks.items.value.size})")
         if (watch.isEmpty()) {
+            log("=== FIN · nada que revisar")
             dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
             if (inputData.getBoolean("manual", false)) dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, 0, manual = true).end()
             return@withContext Result.success()
@@ -126,28 +134,32 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                             val api = ExtensionManager.provider(b.api)
                             // forkbycarl: WebView plugins (StreamPlay…) are held back with no screen open. Not an error.
                             if (api == null && BackgroundLoad.waiting.isNotEmpty()) {
+                                // forkbycarl UPD-LOG: it was skipped in silence and counted as checked ("293 títulos, sin
+                                // errores" in one second). Now it is counted apart and said in the summary and the log.
                                 ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("deferred", true).apply()
                                 dev.asfakul.yumeiro.fork.UpdateFailures.clear(ctx, "anime", b.key)
+                                progress.skip(); skipped.incrementAndGet()
+                                log("OMITIDO · ${b.name} [${b.api}] · la extensión aún no cargó (se revisa cuando cargue)")
                                 return@withPermit null
                             }
                             if (api == null) {
                                 val stillLoading = !dev.asfakul.yumeiro.fork.SourceReady.settled()
-                                if (stillLoading && runAttemptCount < 2) pending.set(true)
-                                else dev.asfakul.yumeiro.fork.UpdateFailures.add(
-                                    ctx, "anime", b.key, b.name, b.api,
-                                    if (stillLoading) "La fuente no terminó de cargar tras los reintentos" else "La fuente no está instalada o no se pudo cargar",
-                                )
+                                if (stillLoading && runAttemptCount < 2 && !manual) {
+                                    pending.set(true); progress.skip(); skipped.incrementAndGet()
+                                    log("OMITIDO · ${b.name} [${b.api}] · la fuente aún está cargando (se reintenta)")
+                                }
+                                else fail(b, if (stillLoading) "La fuente no terminó de cargar tras los reintentos" else "La fuente no está instalada o no se pudo cargar")
                                 return@withPermit null
                             }
                             val streak = streaks.getOrPut(b.api) { java.util.concurrent.atomic.AtomicInteger() }
                             if (streak.get() >= 3) {
-                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no respondió o falló")
+                                fail(b, "La fuente falló 3 veces seguidas; se omite el resto de esta fuente")
                                 return@withPermit null
                             }
                             val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
                             if (detail == null) {
                                 streak.incrementAndGet()
-                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no respondió o falló")
+                                fail(b, "La fuente no respondió o falló")
                                 return@withPermit null
                             }
                             streak.set(0)
@@ -155,14 +167,19 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                             dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.fromSource(detail.name, detail.kind == OnlineKind.ANIME, detail.posterUrl, detail.nextAiring, java.time.ZoneId.systemDefault())
                                 ?.let { r -> runCatching { dev.asfakul.yumeiro.online.upcoming.ReleaseReminders.noteSource(ctx, r) } }
                             if (dev.asfakul.yumeiro.fork.UpdateOptions.refreshMeta(ctx)) OnlineBookmarks.refreshPoster(ctx, b.api, b.url, detail.posterUrl, detail.posterHeaders)
-                            if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) return@withPermit null
+                            if (detail.kind != OnlineKind.SERIES && detail.episodes.isEmpty()) {
+                                ok.incrementAndGet(); progress.ok(); log("OK · ${b.name} [${b.api}] · sin lista de episodios (película o especial)")
+                                return@withPermit null
+                            }
                             // R16 (G5): an answer with no episodes says nothing about new ones.
                             if (episodeCount(detail) == 0) {
-                                dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, "La fuente no devolvió episodios")
+                                fail(b, "La fuente no devolvió episodios")
                                 return@withPermit null
                             }
                             dev.asfakul.yumeiro.fork.UpdateFailures.clear(ctx, "anime", b.key)
                             val added = OnlineBookmarks.checked(ctx, b.api, b.url, episodeCount(detail))
+                            ok.incrementAndGet(); progress.ok(); if (added > 0) withNews.incrementAndGet()
+                            log("OK · ${b.name} [${b.api}] · ${episodeCount(detail)} episodios · $added nuevos")
                             // forkbycarl: history for the Novedades page, with or without the bell.
                             if (added > 0) {
                                 dev.asfakul.yumeiro.fork.NewsHistory.addEpisodes(ctx, b, detail, added)
@@ -180,9 +197,14 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                 }
             }.awaitAll().filterNotNull()
             }
-            retryPending = pending.get() && runAttemptCount < 2 && !isStopped
+            retryPending = pending.get() && runAttemptCount < 2 && !isStopped && !manual
             results
-        } finally { progress.end(showSummary = !retryPending && !isStopped) }
+        } finally {
+            log(dev.asfakul.yumeiro.fork.UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, watch.size, ok.get(), errors.get(), skipped.get(), withNews.get()) +
+                (if (isStopped) " · detenida por Android" else "") + (if (dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) " · cancelada" else "") +
+                (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
+            progress.end(showSummary = !retryPending && !isStopped)
+        }
         val toNotify = found.filter { it.first.notify }
         if (toNotify.isNotEmpty()) notify(ctx, toNotify)
         if (retryPending) return@withContext Result.retry()
