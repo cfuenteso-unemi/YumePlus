@@ -475,6 +475,30 @@ object OnlineSession {
         acceptOffer(context)
     }
 
+    /**
+     * forkbycarl PLAY-2: the title's own extension, asked once more when its first answer has no video. Opening the
+     * same episode again ran into the title page's background preparation: its extension call keeps running after
+     * Play cancels it, and the extension (MhdFlix) answered the second, simultaneous call with nothing ("Sin fuentes").
+     * The retry waits a moment and asks again; only one Done is sent.
+     */
+    private fun ownLinks(provider: com.lagradost.cloudstream3.MainAPI, data: String): kotlinx.coroutines.flow.Flow<LinkEvent> = kotlinx.coroutines.flow.flow {
+        val begun = System.currentTimeMillis()
+        var got = false
+        var firstDone: LinkEvent.Done? = null
+        OnlineRepository.links(provider, data).collect { ev ->
+            if (ev is LinkEvent.Link && !ev.link.audioOnly) got = true
+            if (ev is LinkEvent.Done) firstDone = ev else emit(ev)
+        }
+        if (got || System.currentTimeMillis() - begun > OWN_RETRY_WITHIN_MS) { firstDone?.let { emit(it) }; return@flow }
+        Log.i(TAG, "${provider.name}: no video on the first answer; asking once more")
+        delay(OWN_RETRY_DELAY_MS)
+        var done = false
+        OnlineRepository.links(provider, data).collect { ev -> if (ev is LinkEvent.Done) done = true; emit(ev) }
+        if (!done) firstDone?.let { emit(it) }
+    }
+    private const val OWN_RETRY_WITHIN_MS = 20_000L
+    private const val OWN_RETRY_DELAY_MS = 1_500L
+
     private fun resolve(context: Context, resumeMs: Long?) {
         job?.cancel()
         val start = _state.value ?: return
@@ -586,7 +610,7 @@ object OnlineSession {
                 }
             }
             // F-05-N (ADR-057): stream-only add-ons (Nuvio scrapers) join with their own links when on.
-            val ownFlow = if (provider == null) kotlinx.coroutines.flow.emptyFlow() else StreamAddons.withAddons(context, start.detail, start.episode, OnlineRepository.links(provider, data))
+            val ownFlow = if (provider == null) kotlinx.coroutines.flow.emptyFlow() else StreamAddons.withAddons(context, start.detail, start.episode, ownLinks(provider, data))
                 .map { OtherSources.Hit.Event("", it) as OtherSources.Hit }
             val sweep = OtherSources.sweep(start.detail, start.version, start.episode, others, need)
             // R28 item 3: still no picture after MarketProbe.AFTER_MS → extensions that aren't installed are asked too.
