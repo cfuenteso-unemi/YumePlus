@@ -11,6 +11,7 @@ are now in [`licenses/`](licenses/).
 - Registro de cada actualización de manga, anime y novelas (`files/update_logs/<tipo>.log`): por qué empezó (manual o automática), cuántas obras hay, cuántas quedaron tras las categorías excluidas y las opciones «Omitir», y el resultado de cada obra (OK, ERROR u OMITIDO con el motivo). Se ve en Novedades › Ver registro y se puede compartir o borrar.
 
 ### Arreglado
+- Reproducción de anime: al volver a abrir un episodio, la extensión del título (p. ej. MhdFlix) se consulta siempre y se espera su respuesta completa; antes podía salir «Sin fuentes» junto a enlaces de otras extensiones (una preparación en segundo plano sin sus enlaces, o la búsqueda se cortaba al tener bastantes enlaces de otras).
 - Compatibilidad con extensiones de Mihon y Aniyomi: el lector JSON que se les da es ahora exactamente el de Mihon/Chimahon. Las opciones extra que tenía hacían que algunas leyeran mal su propia API (NHentai armaba las portadas como "null/galleries/…" y daban 404). Las portadas rotas de ese tipo se descartan y se mantiene la guardada.
 - Portadas de extensiones: las de Mihon se descargan con el cliente de la propia extensión (sus cabeceras, cookies y Cloudflare), como en Chimahon; las de Aniyomi y los plugins de LNReader llevan las cookies del sitio de la WebView. Arregla portadas en blanco como las de NHentai.
 - El resumen ya no da por revisadas las obras cuya fuente no había cargado ("293 títulos, sin errores" en un segundo). Ahora dice "Se revisaron X de Y" y cuántas quedaron sin revisar.

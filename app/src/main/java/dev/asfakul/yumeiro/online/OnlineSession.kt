@@ -429,6 +429,13 @@ object OnlineSession {
         val e = s.episode ?: return false
         val p = runCatching { dev.asfakul.yumeiro.online.anticipation.Anticipator.take(s.api, s.detail.url, s.version, e.data) }.getOrNull() ?: return false
         if (p.links.none { !it.audioOnly }) return false
+        // forkbycarl PLAY-1: a background preparation with no link from the title's own extension (a WebView plugin is
+        // held back while the app is closed, or it was slow then) no longer replaces asking it now: the second play of
+        // an episode listed "MhdFlix · Sin fuentes" next to other extensions' links. The normal search asks it first.
+        if (p.links.none { it.via == null && !it.audioOnly } && runCatching { ExtensionManager.provider(s.api) }.getOrNull() != null) {
+            Log.i(TAG, "prepared ${s.title}: no link from ${s.api}; asking it again")
+            return false
+        }
         job?.cancel() // the previous episode's gathering, if still running
         dev.asfakul.yumeiro.player.StartTimeline.mark("prepared", "${p.links.size} links")
         // r48 item 39: the chosen audio first among the prepared links too.
@@ -591,7 +598,8 @@ object OnlineSession {
                     emit(ev)
                     // Round 2 (heat): once a video plays and enough backups are in, stop asking the
                     // extensions for more mirrors (each one is more network, parsing and battery).
-                    !GatherCap.enough(started, links.values.count { !it.audioOnly }, subs.size, System.currentTimeMillis() - firstAt)
+                    // forkbycarl PLAY-1: the title's own extension is always heard to the end; only the extra mirrors stop.
+                    !ownDone || !GatherCap.enough(started, links.values.count { !it.audioOnly }, subs.size, System.currentTimeMillis() - firstAt)
                 }.collect { hit ->
                     val via = hit.api.ifEmpty { null }
                     if (hit is OtherSources.Hit.Matched) { matched += hit.api; return@collect }
