@@ -35,7 +35,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -215,7 +214,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 fail(ctx, entry, lastMessages[entry.pluginId] ?: "La fuente falló repetidamente")
                 return
             }
-            val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
+            val all = UpdateGuard.limit(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
             if (all == null) {
                 streak.incrementAndGet()
                 val msg = "La fuente no respondió a tiempo"

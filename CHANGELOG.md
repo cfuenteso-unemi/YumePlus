@@ -5,6 +5,14 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## 2.7.7
+
+- Migrar de fuente: pantalla completa como Aniyomi / Chimahon; cada fuente carga por separado, con progreso, filtro «Con resultados» y marca «En biblioteca».
+- Migrar de fuente: confirmación antes de migrar y, si la obra ya estaba en la fuente nueva, conserva sus categorías y lo leído.
+- Migración masiva: ya no se quedan filas en «Buscando…».
+- Actualizador: el límite de tiempo también corta las extensiones bloqueadas.
+- Explorar: un error de una extensión o un resultado repetido ya no cierra la app; una fuente colgada no frena las demás.
+
 ## v2.7.3 (forkbycarl): avisos de capítulos y bibliotecas separadas
 
 ### Nuevo

@@ -85,7 +85,8 @@ import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -359,11 +360,17 @@ fun ExploreScreen(
 
     suspend fun searchMangaOne(q: String, provider: MangaProvider, gate: Semaphore) {
         mangaResults[provider.id] = ExploreResult.Loading
-        val result = try {
-            ExploreResult.Ready(gate.withPermit { provider.search(q, 1).items })
-        } catch (e: CancellationException) {
+        // Throwable, not only Exception: an incompatible extension throws an Error (a missing class or method), and one
+        // of them among hundreds of sources closed the app. The hard limit frees the turn of a source that hangs.
+        val result: ExploreResult<MangaItem> = try {
+            val items = gate.withPermit { dev.asfakul.yumeiro.fork.UpdateGuard.limit(30_000) { provider.search(q, 1).items } }
+            if (items == null) ExploreResult.Failed("La fuente no respondió a tiempo") else ExploreResult.Ready(items)
+        } catch (e: OutOfMemoryError) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (!currentCoroutineContext().isActive) throw e
+            android.util.Log.w("Explore", "search failed: ${provider.name}", e)
+            dev.asfakul.yumeiro.diagnostics.CrashLog.nonFatal("Extension search: ${provider.name}", e)
             ExploreResult.Failed(OnlineErrors.friendly(e), dev.asfakul.yumeiro.online.web.CloudflareBlockedException.urlOf(e))
         }
         mangaResults[provider.id] = result
@@ -803,7 +810,7 @@ private fun <T> ExploreMixedSection(
     onRetry: () -> Unit = {},
     itemContent: @Composable (T) -> Unit,
 ) {
-    val visibleEntries = if (onlyWithResults) {
+    val visibleEntries = if (onlyWithResults || entries.size > 40) {
         entries.filter { it.state is ExploreResult.Ready && it.state.items.isNotEmpty() }
     } else entries
     if (visibleEntries.isEmpty()) return
@@ -857,7 +864,7 @@ private fun <T> ExploreMixedSection(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(result.items, key = itemKey) { item -> itemContent(item) }
+                            items(result.items.distinctBy(itemKey), key = itemKey) { item -> itemContent(item) }
                         }
                     }
                 }
@@ -1058,7 +1065,7 @@ private fun <T> ExploreResults(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(result.items, key = itemKey) { item -> itemContent(item) }
+                            items(result.items.distinctBy(itemKey), key = itemKey) { item -> itemContent(item) }
                         }
                     }
                 }

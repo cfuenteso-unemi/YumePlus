@@ -17,7 +17,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Checks saved series (My List) a few times a day, and when Home opens, for new episodes. Every
@@ -158,7 +157,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                                 fail(b, "La fuente falló 3 veces seguidas; se omite el resto de esta fuente")
                                 return@withPermit null
                             }
-                            val detail = withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
+                            val detail = dev.asfakul.yumeiro.fork.UpdateGuard.limit(30_000) { runCatching { OnlineRepository.load(api, b.url, force = true) }.getOrNull() }
                             if (detail == null) {
                                 streak.incrementAndGet()
                                 fail(b, "La fuente no respondió o falló")

@@ -36,7 +36,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -287,7 +286,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 return
             }
             kotlinx.coroutines.delay(150)
-            val all = withTimeoutOrNull(TIMEOUT_MS) {
+            val all = UpdateGuard.limit(TIMEOUT_MS) {
                 try {
                     provider.chapters(entry.url)
                 } catch (e: Throwable) {
@@ -422,7 +421,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     /** A new cover of the title, if the source has one (the title page is asked once per update). */
     private suspend fun refreshMeta(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry): dev.asfakul.yumeiro.sources.manga.MangaDetails? {
-        val details = withTimeoutOrNull(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return null
+        val details = UpdateGuard.limit(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return null
         MangaLibrary.refreshMeta(ctx, entry.providerId, entry.url, null, details.cover)
         return details
     }
