@@ -639,16 +639,17 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var pulling by remember { mutableStateOf(false) }
-    LaunchedEffect(pulling) { if (pulling) { kotlinx.coroutines.delay(20_000); pulling = false } }
+    LaunchedEffect(pulling) { if (pulling) { kotlinx.coroutines.delay(75_000); pulling = false } }
     var morePage by remember { mutableIntStateOf(1) }
     var loadingMore by remember { mutableStateOf(false) }
     var newestFirst by rememberSaveable { mutableStateOf(false) }
     var markFor by remember { mutableStateOf<NovelChapter?>(null) }
     var onlySaved by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(details, error) { pulling = false }
     val library by NovelLibrary.entries.collectAsState()
     val entry = library[NovelLibrary.key(pluginId, path)]
     LaunchedEffect(pluginId, path, attempt) {
+        // forkbycarl REFRESH-2: the pull-to-refresh circle always stops when this load ends.
+        try {
         withContext(Dispatchers.IO) { NovelSources.ensureLoaded(context); NovelLibrary.ensureLoaded(context) }
         if (details != null && attempt == 0) return@LaunchedEffect
         // forkbycarl CACHE-ALL: the page kept from the last open shows at once, with no reload (pull down / Refresh).
@@ -661,9 +662,12 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             withContext(Dispatchers.IO) { NovelOffline.details(context, pluginId, path) }?.let { details = it; return@LaunchedEffect }
         }
         try {
-            val online = NovelSources.details(context, pluginId, path)
+            // forkbycarl REFRESH-2: a plugin that hangs no longer keeps the page waiting for ever.
+            val online = kotlinx.coroutines.withTimeoutOrNull(60_000) { NovelSources.details(context, pluginId, path) }
+                ?: throw java.io.IOException("La fuente no respondió en 60 segundos")
             details = withContext(Dispatchers.IO) { NovelOffline.merge(online, NovelOffline.details(context, pluginId, path)) }; morePage = 1
             details?.let { dd -> withContext(Dispatchers.IO) { NovelOffline.keepPage(context, dd) } }
+            if (attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Actualizado · ${online.chapters.size} capítulos")
             // forkbycarl NEWS-NOW: a saved novel refreshed here sends its new chapters to Novedades now (Chimahon-like).
             NovelLibrary.get(pluginId, path)?.takeIf { it.saved }?.let { saved ->
                 withContext(Dispatchers.IO) {
@@ -680,7 +684,9 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             val saved = withContext(Dispatchers.IO) { NovelOffline.details(context, pluginId, path) }
             if (saved != null && details == null) details = saved
             else error = e.message ?: tr(R.string.couldnt_load_this_novel, "Couldn't load this novel")
+            if (attempt > 0 && details != null) dev.asfakul.yumeiro.ui.components.AppMessages.error(context, "No se pudo actualizar: " + (e.message ?: e.javaClass.simpleName))
         }
+        } finally { pulling = false }
     }
     val d = details
     val offlineGen by NovelOffline.changes.collectAsState()

@@ -552,6 +552,9 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     val library by MangaLibrary.entries.collectAsState()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaLibrary.load(context) } }
     LaunchedEffect(providerId, url, attempt) {
+        // forkbycarl REFRESH-2: the pull-to-refresh circle always stops when this load ends (with the same chapters
+        // as before the state did not change, so it spun until its 20 s limit and the refresh looked stuck).
+        try {
         // CACH-1: show the kept page immediately and only ask the source when it is absent or the person pressed
         // Refresh. This avoids a network reload and skeleton every time the reader returns to the title.
         val memory = if (attempt == 0) MangaDetailMemory.get(providerId, url) else null
@@ -581,7 +584,10 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         // page), which then put "Couldn't load" over the new one. Cancellation is rethrown now.
         // G7-MB1: the chapter list is keyed by URL; a chapter listed twice is shown once.
         try {
-            val d = provider.details(url); val ch = provider.chapters(url).distinctBy { it.url }
+            // forkbycarl REFRESH-2: never waits for ever on a source that hangs (the page said nothing for minutes).
+            val got = kotlinx.coroutines.withTimeoutOrNull(60_000) { provider.details(url) to provider.chapters(url).distinctBy { it.url } }
+                ?: throw java.io.IOException("La fuente no respondió en 60 segundos")
+            val d = got.first; val ch = got.second
             // Issue #79: an empty answer (an extension that hides its network error) keeps the kept page.
             details = MangaOfflineBook.merge(d, kept?.details)
             chapters = if (ch.isEmpty() && kept != null) kept.chapters else ch
@@ -609,6 +615,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             // forkbycarl REFRESH-1: a failed refresh used to keep the saved page in silence (it looked like it did nothing).
             if (book != null && attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.error(context, "No se pudo actualizar: " + OnlineErrors.friendly(e))
         }
+        } finally { pulling = false }
     }
     val offlineGen by MangaOffline.changes.collectAsState()
     val offlineOn = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.OFFLINE_MANGA) }
@@ -628,7 +635,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         if (d != null && !ch.isNullOrEmpty() && error == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.save(context, d, ch) }
         pulling = false
     }
-    LaunchedEffect(pulling) { if (pulling) { kotlinx.coroutines.delay(20_000); pulling = false } }
+    LaunchedEffect(pulling) { if (pulling) { kotlinx.coroutines.delay(75_000); pulling = false } }
     LaunchedEffect(error) { if (error != null) pulling = false }
     // r39 item 39: with no connection a saved chapter opens; another one says to connect (the list stays whole).
     val openChapter: (MangaItem, MangaChapter) -> Unit = { it, ch ->
