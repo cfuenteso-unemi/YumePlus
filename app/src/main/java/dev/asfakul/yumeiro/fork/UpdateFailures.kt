@@ -25,6 +25,11 @@ object UpdateFailures {
 
     data class Failure(val kind: String, val id: String, val title: String, val source: String, val message: String, val at: Long)
 
+    internal fun byKind(failures: List<Failure>): List<Pair<String, List<Failure>>> =
+        listOf("manga", "anime", "novel").mapNotNull { kind ->
+            failures.filter { it.kind == kind }.takeIf { it.isNotEmpty() }?.let { kind to it }
+        }
+
     private val _changes = MutableStateFlow(0)
     /** Goes up after every write, so the page reads again. */
     val changes: StateFlow<Int> = _changes.asStateFlow()

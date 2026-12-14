@@ -120,7 +120,18 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val only = if (inputData.getBoolean("only", false)) {
             ctx.getSharedPreferences("fork_only", Context.MODE_PRIVATE).getStringSet("keys", emptySet()).orEmpty()
         } else null
-        val saved = if (only != null) all.filter { it.key in only } else UpdateFilter.manga(ctx, all)
+        val repair = inputData.getBoolean("repair", false)
+        val repairIds = if (repair) UpdateRepair.ids(ctx, KIND) else emptySet()
+        val selected = when {
+            repair -> all.filter { it.key in repairIds }
+            only != null -> all.filter { it.key in only }
+            else -> all
+        }
+        val saved = when {
+            repair -> selected
+            only != null -> selected
+            else -> UpdateFilter.manga(ctx, selected)
+        }
         val manual = inputData.getBoolean("manual", false)
         val started = System.currentTimeMillis()
         if (only == null && saved.size != all.size) log("CATEGORÍAS · " + runCatching { UpdateFilter.mangaReport(ctx, all) }.getOrElse { it.javaClass.simpleName })
@@ -128,7 +139,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             log(UpdateLog.startLine(UpdateLog.trigger(manual, only != null), all.size, saved.size, 0))
             log("=== FIN · nada que revisar (todas las obras están en categorías excluidas)")
             NewsHistory.checked(ctx, anime = false)
-            if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
+            if (manual) UpdateProgress.start(ctx, 0, manual = true, category = KIND).end()
             return@withLock Result.success()
         }
         SourceReady.clearLegacy(ctx, KIND)
@@ -137,18 +148,18 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         file.parentFile?.mkdirs()
         val seen = runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
         // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
-        val order = UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) }
+        val order = (if (repair) saved else UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) })
             .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
         log(UpdateLog.startLine(UpdateLog.trigger(manual, only != null), all.size, saved.size, order.size))
         if (order.isEmpty()) {
             log("=== FIN · nada que revisar (las opciones «Omitir» dejaron fuera todas las obras)")
-            if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
+            if (manual) UpdateProgress.start(ctx, 0, manual = true, category = KIND).end()
             if (!isStopped) NewsHistory.checked(ctx, anime = false)
             return@withLock Result.success()
         }
 
         val progress = UpdateProgress.start(
-            ctx, order.size, manual = inputData.getBoolean("manual", false), initialTitle = "Preparando fuentes…",
+            ctx, order.size, manual = manual, initialTitle = "Preparando fuentes…", category = KIND,
         )
         val pending = AtomicBoolean(false)
         val seenLock = Any()
@@ -175,6 +186,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 if (okCount.get() + errCount.get() + skipCount.get() == 0 && !isStopped && !UpdateProgress.cancelRequested) {
                     log("AVISO · terminó sin revisar ninguna obra de las ${order.size} previstas: mira las líneas FALLO de arriba")
                 }
+                // The whole library, not only the titles checked: excluded categories also get their broken covers back.
+                healCovers(ctx, all)
             }
             // UPD-1: a manual run never ends in retry (it blocked the next "update now"); its missing sources are listed.
             retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
@@ -298,9 +311,47 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 lastMessage = e.message ?: e.javaClass.simpleName
                 fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, lastMessage)
             } finally {
-                progress.done()
+                try {
+                    synchronized(seenLock) {
+                        val attempted = seen.optJSONObject(entry.key) ?: JSONObject()
+                        seen.put(entry.key, attempted.put("at", System.currentTimeMillis()))
+                        save(file, seen)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not save update checkpoint for ${entry.title}", e)
+                } finally {
+                    progress.done()
+                }
             }
         }
+    }
+
+    /** A cover built by the extension with a missing server ("null/galleries/…") can never load. */
+    private fun isBadCover(c: String?) = c != null && (c.startsWith("null/") || c.startsWith("undefined/"))
+
+    /**
+     * forkbycarl COVER-HEAL: titles added before the Json fix kept a stored cover like "null/galleries/ID/thumb.jpg"
+     * (HTTP 404 forever). The title page is asked again for a good one; if the source still gives none and it is
+     * NHentai, the cover is rebuilt on its public thumbnail server. Only the broken ones, at most 60 per run.
+     */
+    private suspend fun healCovers(ctx: Context, library: List<MangaLibrary.Entry>) {
+        val bad = library.filter { isBadCover(it.cover) }
+        if (bad.isEmpty()) return
+        log("PORTADAS · reparando ${bad.size} con dirección rota («null/…»)")
+        var fixed = 0
+        for (entry in bad.take(60)) {
+            if (isStopped || UpdateProgress.cancelRequested) break
+            val provider = SourceHub.manga(entry.providerId) ?: continue
+            val details = withTimeoutOrNull(20_000) { runCatching { provider.details(entry.url) }.getOrNull() }
+            val rescue = entry.cover?.takeIf { it.startsWith("null/galleries/") && provider.name.contains("nhentai", ignoreCase = true) }
+                ?.let { "https://t.nhentai.net/" + it.removePrefix("null/") }
+            val cover = details?.cover?.takeIf { it.isNotBlank() && !isBadCover(it) } ?: rescue
+            if (cover == null) { log("PORTADA · sin arreglo · ${entry.title} [${provider.name}] · la fuente no da una portada válida"); continue }
+            MangaLibrary.refreshMeta(ctx, entry.providerId, entry.url, null, cover)
+            fixed++
+            log("PORTADA · reparada · ${entry.title} [${provider.name}] → $cover")
+        }
+        if (fixed > 0) dev.asfakul.yumeiro.ui.image.CoverRetry.bump()
     }
 
     private fun fail(ctx: Context, entry: MangaLibrary.Entry, source: String, message: String) {

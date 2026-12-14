@@ -292,6 +292,9 @@ fun NewsPage(
                                 else if (e.novel) PosterImage(e.cover, NovelImageHeaders.of(e.sourceId), size, Icons.AutoMirrored.Filled.MenuBook)
                                 else MangaCoverImage(e.sourceId, e.cover, size)
                             },
+                            onCoverClick = if (!e.anime && !e.novel && e.url.isNotBlank()) {
+                                { onOpenManga(e.sourceId, e.url, e.title, e.cover) }
+                            } else null,
                             onClick = {
                                 when {
                                     e.url.isBlank() -> Toast.makeText(context, "Es una entrada de prueba.", Toast.LENGTH_SHORT).show()
@@ -352,6 +355,9 @@ fun NewsPage(
                                         else if (e.novel) PosterImage(e.cover, NovelImageHeaders.of(e.sourceId), size, Icons.AutoMirrored.Filled.MenuBook)
                                         else MangaCoverImage(e.sourceId, e.cover, size)
                                     },
+                                    onCoverClick = if (!e.anime && !e.novel && e.url.isNotBlank()) {
+                                        { onOpenManga(e.sourceId, e.url, e.title, e.cover) }
+                                    } else null,
                                     onClick = { if (open) expandedGroups.remove(gk) else expandedGroups.add(gk) },
                                 ) {
                                     IconButton(onClick = { if (open) expandedGroups.remove(gk) else expandedGroups.add(gk) }, modifier = Modifier.testTag("fork_news_expand")) {
@@ -376,14 +382,19 @@ fun NewsPage(
 @Composable
 private fun NewsRow(
     title: String, label: String, unread: Boolean,
-    cover: @Composable () -> Unit, onClick: () -> Unit, mark: @Composable () -> Unit, action: @Composable () -> Unit,
+    cover: @Composable () -> Unit, onClick: () -> Unit, mark: @Composable () -> Unit,
+    onCoverClick: (() -> Unit)? = null, action: @Composable () -> Unit,
 ) {
     val palette = LocalMtPalette.current
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        cover()
+        Box(
+            Modifier.then(
+                onCoverClick?.let { Modifier.clickable(onClick = it).testTag("fork_news_cover_open_title") } ?: Modifier,
+            ),
+        ) { cover() }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = palette.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

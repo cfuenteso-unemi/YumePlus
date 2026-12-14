@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.asfakul.yumeiro.online.NewEpisodesWorker
 import dev.asfakul.yumeiro.online.OnlineBookmarks
 import dev.asfakul.yumeiro.online.OnlineItem
 import dev.asfakul.yumeiro.profiles.Profiles
@@ -86,9 +85,7 @@ fun UpdateErrorsPage(
     val manga by MangaLibrary.entries.collectAsState()
     val bookmarks by OnlineBookmarks.items.collectAsState()
     val novels by NovelLibrary.entries.collectAsState()
-    val groups = remember(failures) {
-        failures.groupBy { it.message }.map { it.key to it.value }.sortedByDescending { it.second.size }
-    }
+    val kindGroups = remember(failures) { UpdateFailures.byKind(failures) }
 
     Column(Modifier.fillMaxSize().testTag("fork_update_errors")) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -96,13 +93,11 @@ fun UpdateErrorsPage(
                 if (failures.isEmpty()) "Sin errores" else "${failures.size} títulos con error",
                 color = palette.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = {
-                MangaUpdateWorker.runNow(context)
-                NovelUpdateWorker.runNow(context)
-                NewEpisodesWorker.runNow(context)
-                Toast.makeText(context, "Buscando novedades…", Toast.LENGTH_SHORT).show()
-            }) { Text("Reintentar") }
             if (failures.isNotEmpty()) {
+                TextButton(onClick = {
+                    kindGroups.forEach { (kind, list) -> UpdateRepair.run(context, kind, list.mapTo(LinkedHashSet()) { it.id }) }
+                    Toast.makeText(context, "Reparando fallos…", Toast.LENGTH_SHORT).show()
+                }, modifier = Modifier.testTag("fork_update_errors_repair_all")) { Text("Reparar fallos") }
                 TextButton(onClick = {
                     scope.launch(Dispatchers.IO) { listOf("manga", "anime", "novel").forEach { UpdateFailures.clearAll(context, it) } }
                 }) { Text("Borrar todo", color = palette.danger) }
@@ -114,16 +109,51 @@ fun UpdateErrorsPage(
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
-                groups.forEach { (message, list) ->
-                    item(key = "h|$message") { ErrorHeader(message, list.size) }
-                    items(list, key = { it.kind + "|" + it.id }) { f ->
-                        ErrorRow(
-                            f, manga, bookmarks, novels, scope, onOpenTitle, onOpenManga, onOpenNovel,
-                            onDelete = { scope.launch(Dispatchers.IO) { UpdateFailures.clear(context, f.kind, f.id) } },
+                kindGroups.forEach { (kind, kindList) ->
+                    item(key = "kind|$kind") {
+                        FailureKindHeader(
+                            kind, kindList.size,
+                            onRepair = {
+                                UpdateRepair.run(context, kind, kindList.mapTo(LinkedHashSet()) { it.id })
+                                Toast.makeText(context, "Reparando ${kindLabel(kind).lowercase()}…", Toast.LENGTH_SHORT).show()
+                            },
                         )
                     }
-                }
+                    kindList.groupBy { it.message }.map { it.key to it.value }
+                        .sortedByDescending { it.second.size }
+                        .forEach { (message, list) ->
+                            item(key = "h|$kind|$message") { ErrorHeader(message, list.size) }
+                            items(list, key = { it.kind + "|" + it.id }) { f ->
+                                ErrorRow(
+                                    f, manga, bookmarks, novels, scope, onOpenTitle, onOpenManga, onOpenNovel,
+                                    onDelete = { scope.launch(Dispatchers.IO) { UpdateFailures.clear(context, f.kind, f.id) } },
+                                )
+                            }
+                        }
+                    }
             }
+        }
+    }
+}
+
+private fun kindLabel(kind: String): String = when (kind) {
+    "anime" -> "Anime"
+    "novel" -> "Novelas"
+    else -> "Manga"
+}
+
+@Composable
+private fun FailureKindHeader(kind: String, count: Int, onRepair: () -> Unit) {
+    val palette = LocalMtPalette.current
+    Row(
+        Modifier.fillMaxWidth().background(palette.surfaceContainer)
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("fork_update_errors_kind_$kind"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("${kindLabel(kind)} · $count", color = palette.textPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRepair, modifier = Modifier.testTag("fork_update_errors_repair_$kind")) {
+            Text("Reintentar")
         }
     }
 }

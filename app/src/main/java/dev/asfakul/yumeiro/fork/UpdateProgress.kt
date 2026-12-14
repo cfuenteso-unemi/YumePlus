@@ -55,6 +55,7 @@ object UpdateProgress {
     private var total = 0
     private var done = 0
     private var current = ""
+    private val categories = linkedMapOf<String, Int>()
     private var lastPostAt = 0L
     private var summaryOnSuccess = false
     private var summarySuppressed = false
@@ -69,7 +70,7 @@ object UpdateProgress {
         private set
 
     /** One worker's part of the update. Call [checking] before each title, [done] after it, and [end] once at the end. */
-    class Run internal constructor(private val app: Context) {
+    class Run internal constructor(private val app: Context, private val category: String?) {
         private var ended = false
         fun checking(title: String) = UpdateProgress.checking(app, title)
         fun done() = UpdateProgress.advance(app)
@@ -80,7 +81,7 @@ object UpdateProgress {
         suspend fun end(showSummary: Boolean = true) {
             if (ended) return
             ended = true
-            UpdateProgress.end(app, showSummary && !cancelRequested)
+            UpdateProgress.end(app, category, showSummary && !cancelRequested)
         }
     }
 
@@ -104,7 +105,7 @@ object UpdateProgress {
     }
 
     /** Starts a worker's part: [count] titles will be checked. */
-    fun start(c: Context, count: Int, manual: Boolean = false, initialTitle: String = ""): Run {
+    fun start(c: Context, count: Int, manual: Boolean = false, initialTitle: String = "", category: String? = null): Run {
         val app = c.applicationContext
         synchronized(lock) {
             if (!sessionActive) {
@@ -112,6 +113,7 @@ object UpdateProgress {
                 total = 0
                 done = 0
                 current = ""
+                categories.clear()
                 summaryOnSuccess = false
                 summarySuppressed = false
                 failures.clear()
@@ -124,12 +126,13 @@ object UpdateProgress {
             runs++
             finishGeneration++
             total += count
+            category?.let { categories[it] = (categories[it] ?: 0) + 1 }
             summaryOnSuccess = summaryOnSuccess || manual
             if (initialTitle.isNotBlank()) current = initialTitle
             register(app)
             post(app, force = true)
         }
-        return Run(app)
+        return Run(app, category)
     }
 
     /** Counts each failed title once for this update session. */
@@ -148,9 +151,13 @@ object UpdateProgress {
     }
 
     // Keep the worker alive briefly so parallel requests can join one session before reporting completion.
-    private suspend fun end(app: Context, showSummary: Boolean) {
+    private suspend fun end(app: Context, category: String?, showSummary: Boolean) {
         val generation = synchronized(lock) {
             if (!showSummary) summarySuppressed = true
+            category?.let {
+                val count = (categories[it] ?: 0) - 1
+                if (count <= 0) categories.remove(it) else categories[it] = count
+            }
             runs = (runs - 1).coerceAtLeast(0)
             if (runs == 0) ++finishGeneration else {
                 post(app, force = true)
@@ -172,6 +179,7 @@ object UpdateProgress {
                     total = 0
                     done = 0
                     current = ""
+                    categories.clear()
                     failures.clear()
                 }
             }
@@ -230,6 +238,23 @@ object UpdateProgress {
         return parts.joinToString(" · ") + " · detalles en Novedades › Ver registro"
     }
 
+    internal fun categoryTitle(categories: Set<String>): String {
+        val labels = listOf("manga", "anime", "novel").filter { it in categories }.mapNotNull {
+            when (it) {
+                "manga" -> "manga"
+                "anime" -> "anime"
+                "novel" -> "novelas"
+                else -> null
+            }
+        }.distinct()
+        return when (labels.size) {
+            0 -> "Actualizando biblioteca…"
+            1 -> "Actualizando categoría de ${labels.single()}"
+            2 -> "Actualizando categorías: ${labels[0]} y ${labels[1]}"
+            else -> "Actualizando categorías: ${labels[0]}, ${labels[1]} y ${labels[2]}"
+        }
+    }
+
     private fun mainHandler() = Handler(Looper.getMainLooper())
 
     private fun register(app: Context) {
@@ -284,13 +309,14 @@ object UpdateProgress {
         runCatching {
             ensureChannel(app)
             val percent = if (total <= 0) 0 else (done * 100 / total).coerceIn(0, 100)
+            val categoryTitle = categoryTitle(categories.keys)
             val cancel = PendingIntent.getBroadcast(
                 app, 0, Intent(ACTION_CANCEL).setPackage(app.packageName),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val b = NotificationCompat.Builder(app, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_yumeiro)
-                .setContentTitle("Actualizando biblioteca… ($percent%)")
+                .setContentTitle("$categoryTitle ($percent%)")
                 .setContentText(current)
                 .setProgress(100, percent, total <= 0)
                 .setOngoing(true)

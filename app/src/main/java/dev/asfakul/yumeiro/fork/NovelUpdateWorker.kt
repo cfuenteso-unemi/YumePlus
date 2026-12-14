@@ -94,14 +94,17 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val ctx = applicationContext
             NovelLibrary.ensureLoaded(ctx)
             val library = NovelLibrary.saved()
-            val saved = UpdateFilter.novels(ctx, library)
+            val repair = inputData.getBoolean("repair", false)
+            val repairIds = if (repair) UpdateRepair.ids(ctx, KIND) else emptySet()
+            val selected = if (repair) library.filter { it.key in repairIds } else library
+            val saved = if (repair) selected else UpdateFilter.novels(ctx, selected)
             val manual = inputData.getBoolean("manual", false)
             val started = System.currentTimeMillis()
             if (saved.isEmpty()) {
                 log(UpdateLog.startLine(UpdateLog.trigger(manual), library.size, 0, 0))
                 log("=== FIN · nada que revisar (todas las novelas están en categorías excluidas)")
                 NewsHistory.checkedNovels(ctx)
-                if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
+                if (manual) UpdateProgress.start(ctx, 0, manual = true, category = KIND).end()
                 return@withLock Result.success()
             }
             runCatching { NovelSources.ensureLoaded(ctx) }
@@ -114,16 +117,17 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val a = seen.optJSONObject(e.key)?.optJSONArray("paths") ?: return emptySet()
                 return (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) }
             }
-            val order = UpdateOptions.skipNovels(ctx, saved, ::known).sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+            val order = (if (repair) saved else UpdateOptions.skipNovels(ctx, saved, ::known))
+                .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
             log(UpdateLog.startLine(UpdateLog.trigger(manual), library.size, saved.size, order.size))
             if (order.isEmpty()) {
                 log("=== FIN · nada que revisar (las opciones «Omitir» dejaron fuera todas las novelas)")
-                if (inputData.getBoolean("manual", false)) UpdateProgress.start(ctx, 0, manual = true).end()
+                if (manual) UpdateProgress.start(ctx, 0, manual = true, category = KIND).end()
                 NewsHistory.checkedNovels(ctx)
                 return@withLock Result.success()
             }
             val progress = UpdateProgress.start(
-                ctx, order.size, manual = inputData.getBoolean("manual", false), initialTitle = "Preparando fuentes…",
+                ctx, order.size, manual = manual, initialTitle = "Preparando fuentes…", category = KIND,
             )
             val complete = AtomicBoolean(true)
             val seenLock = Any()
@@ -207,7 +211,17 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 lastMessage = e.message ?: e.javaClass.simpleName
                 fail(ctx, entry, lastMessage)
             } finally {
-                progress.done()
+                try {
+                    synchronized(seenLock) {
+                        val attempted = seen.optJSONObject(entry.key) ?: JSONObject()
+                        seen.put(entry.key, attempted.put("at", System.currentTimeMillis()))
+                        SafeJsonFile.write(file, seen.toString())
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not save update checkpoint for ${entry.name}", e)
+                } finally {
+                    progress.done()
+                }
             }
         }
     }

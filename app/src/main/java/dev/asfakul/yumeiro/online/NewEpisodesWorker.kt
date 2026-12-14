@@ -100,16 +100,18 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             errors.incrementAndGet(); log("ERROR · ${b.name} [${b.api}] · $message")
             dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, message)
         }
-        val followed = due(OnlineBookmarks.items.value)
-        val allowed = dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, followed)
+        val repair = inputData.getBoolean("repair", false)
+        val repairIds = if (repair) dev.asfakul.yumeiro.fork.UpdateRepair.ids(ctx, "anime") else emptySet()
+        val followed = if (repair) OnlineBookmarks.items.value.filter { it.key in repairIds } else due(OnlineBookmarks.items.value)
+        val allowed = if (repair) followed else dev.asfakul.yumeiro.fork.UpdateFilter.anime(ctx, followed)
         // Every followed series is checked so Home can badge it; only titles with the bell on notify.
-        val watch = dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, allowed)
+        val watch = if (repair) allowed else dev.asfakul.yumeiro.fork.UpdateOptions.skipAnime(ctx, allowed)
         log(dev.asfakul.yumeiro.fork.UpdateLog.startLine(dev.asfakul.yumeiro.fork.UpdateLog.trigger(manual), followed.size, allowed.size, watch.size) +
             " · (en Mi lista sin Completados, Abandonados ni películas: ${followed.size} de ${OnlineBookmarks.items.value.size})")
         if (watch.isEmpty()) {
             log("=== FIN · nada que revisar")
             dev.asfakul.yumeiro.fork.NewsHistory.checked(ctx, anime = true)
-            if (inputData.getBoolean("manual", false)) dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, 0, manual = true).end()
+            if (manual) dev.asfakul.yumeiro.fork.UpdateProgress.start(ctx, 0, manual = true, category = "anime").end()
             return@withContext Result.success()
         }
         dev.asfakul.yumeiro.fork.SourceReady.clearLegacy(ctx, "anime")
@@ -118,7 +120,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         // forkbycarl: a source that failed 3 times in a row is skipped for the rest of this run.
         val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
         val progress = dev.asfakul.yumeiro.fork.UpdateProgress.start(
-            ctx, watch.size, manual = inputData.getBoolean("manual", false), initialTitle = "Preparando fuentes…",
+            ctx, watch.size, manual = manual, initialTitle = "Preparando fuentes…", category = "anime",
         )
         var retryPending = false
         val found = try {
