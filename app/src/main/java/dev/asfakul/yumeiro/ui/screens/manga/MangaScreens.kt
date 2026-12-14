@@ -586,6 +586,9 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             details = MangaOfflineBook.merge(d, kept?.details)
             chapters = if (ch.isEmpty() && kept != null) kept.chapters else ch
             MangaDetailMemory.put(providerId, url, details, chapters)
+            // forkbycarl REFRESH-1: a refresh says it worked (the page stays on screen while it runs, no skeleton).
+            if (attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.success(context,
+                if (ch.isEmpty()) "La fuente no devolvió capítulos; se mantiene la lista guardada" else "Actualizado · ${ch.size} capítulos")
             // forkbycarl NEWS-NOW: a saved title refreshed here sends its new chapters to Novedades right away (Chimahon).
             MangaLibrary.get(providerId, url)?.takeIf { it.saved && ch.isNotEmpty() }?.let { saved ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -603,6 +606,8 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             val book = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.get(context, providerId, url) }
             if (book != null) { details = book.details; chapters = book.chapters }
             error = if (book != null) null else OnlineErrors.friendly(e)
+            // forkbycarl REFRESH-1: a failed refresh used to keep the saved page in silence (it looked like it did nothing).
+            if (book != null && attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.error(context, "No se pudo actualizar: " + OnlineErrors.friendly(e))
         }
     }
     val offlineGen by MangaOffline.changes.collectAsState()
