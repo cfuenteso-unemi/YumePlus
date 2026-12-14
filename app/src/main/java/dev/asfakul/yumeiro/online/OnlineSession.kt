@@ -100,6 +100,8 @@ object OnlineSession {
         val ownDone: Boolean = false,
         /** r37 item 24: the own extension found nothing playable, other extensions did: the player says so and goes on. */
         val fallback: Boolean = false,
+        /** forkbycarl PLAY-2: "Search again" is asking the title's own extension by hand, with more patience. */
+        val ownSearching: Boolean = false,
     ) {
         /** r37 item 24: "Show similar sources" is offered once the own extension finished and others found links. */
         val canShowSimilar: Boolean get() = focused && ownDone && !fallback && held.any { !it.audioOnly }
@@ -794,6 +796,50 @@ object OnlineSession {
         _state.value = s.copy(subtitles = (s.subtitles.filter { it.url != subtitle.url }) + subtitle)
         _subtitlePicks.tryEmit(id to subtitle)
     }
+
+    private var searchJob: Job? = null
+
+    /**
+     * forkbycarl PLAY-2: manual "Search again" for the title's own extension when it showed no sources. It asks the
+     * extension once more (up to [MANUAL_SEARCH_MS]), adds what it finds to the list and, if nothing is playing, plays
+     * the first one. The automatic search and the sources already found are left as they are.
+     */
+    fun searchOwnAgain(context: Context, positionMs: Long) {
+        val s = _state.value ?: return
+        if (s.ownSearching) return
+        val data = s.data ?: return
+        val provider = ExtensionManager.provider(s.api) ?: return
+        val app = context.applicationContext
+        _state.value = s.copy(ownSearching = true)
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            var found = 0
+            try {
+                withTimeoutOrNull(MANUAL_SEARCH_MS) {
+                    OnlineRepository.links(provider, data).collect { ev ->
+                        val cur = _state.value?.takeIf { it.data == data } ?: return@collect
+                        when (ev) {
+                            is LinkEvent.Link -> if (cur.links.none { it.url == ev.link.url }) {
+                                found++
+                                val wasEmpty = cur.links.none { !it.audioOnly }
+                                _state.value = cur.copy(links = listOf(ev.link) + cur.links, linkIndex = if (cur.links.isEmpty()) 0 else cur.linkIndex + 1,
+                                    linksDone = true, ownDone = true, visible = cur.visible + 1)
+                                if (wasEmpty && !ev.link.audioOnly && cur.phase != Phase.PLAYING) playCurrent(app, 0, positionMs)
+                            }
+                            is LinkEvent.Subtitle -> if (cur.subtitles.none { it.url == ev.subtitle.url }) _state.value = cur.copy(subtitles = cur.subtitles + ev.subtitle)
+                            else -> Unit
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Throwable) { Log.w(TAG, "search again: ${e.javaClass.simpleName}") }
+            finally {
+                _state.update { it?.copy(ownSearching = false) }
+                if (found == 0) dev.asfakul.yumeiro.ui.components.AppMessages.show(app, tr(R.string.no_sources_found_for_this_episode, "No sources found for this episode"))
+            }
+        }
+    }
+    private const val MANUAL_SEARCH_MS = 90_000L
 
     fun switchSource(context: Context, linkIndex: Int, positionMs: Long) {
         val s = _state.value ?: return

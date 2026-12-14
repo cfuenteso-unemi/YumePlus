@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Mic
@@ -167,6 +168,9 @@ data class WatchServerRow(
      * dropdown per extension, this one always first (even with no source of its own), the others after it.
      */
     val origin: String? = null,
+    /** forkbycarl PLAY-2: manual "Search again" for the own extension when it has no source; [originSearching] while it waits. */
+    val onSearchOrigin: (() -> Unit)? = null,
+    val originSearching: Boolean = false,
 )
 
 /** r44 N6: one extension's sources inside a group; [index] is the first source's place in the group. */
@@ -505,7 +509,7 @@ private fun ServerGroup(row: WatchServerRow, single: Boolean, brush: Brush, init
                 val exts = remember(row.servers, row.origin) { extensionSources(row.servers, row.origin) }
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val openExt = exts.indexOfFirst { e -> e.servers.any { it.selected } }.takeIf { it >= 0 } ?: 0
-                    exts.forEachIndexed { i, e -> ExtensionSourceGroup(row.label, e, brush, initiallyOpen = i == openExt) }
+                    exts.forEachIndexed { i, e -> ExtensionSourceGroup(row.label, e, brush, initiallyOpen = i == openExt, onSearch = row.onSearchOrigin.takeIf { e.isOrigin && e.servers.isEmpty() }, searching = row.originSearching) }
                 }
             } else {
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -544,7 +548,7 @@ private fun ServerTiles(servers: List<WatchServer>, key: String, brush: Brush) {
  * "Playing" state) and open; the title's own extension is marked and always listed first, even with no source.
  */
 @Composable
-private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush: Brush, initiallyOpen: Boolean) {
+private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush: Brush, initiallyOpen: Boolean, onSearch: (() -> Unit)? = null, searching: Boolean = false) {
     val p = LocalMtPalette.current
     val ink = dev.asfakul.yumeiro.ui.theme.PageInk
     val playing = e.servers.any { it.selected }
@@ -582,6 +586,23 @@ private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush:
                 )
             }
             if (expandable) Icon(Icons.Default.ExpandMore, null, tint = ink.copy(alpha = 0.6f), modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = turn })
+            else if (onSearch != null) {
+                if (searching) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = p.accent, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(tr(R.string.fk_searching, "Searching…"), color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Row(
+                        Modifier.clip(yuRound(12)).border(1.dp, p.accent.copy(alpha = 0.5f), yuRound(12)).clickable(onClick = onSearch)
+                            .padding(horizontal = 10.dp, vertical = 6.dp).testTag("watch_ext_search_again"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Refresh, null, tint = p.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(R.string.fk_search_again, "Search again"), color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
         AnimatedVisibility(
             visible = open && expandable,

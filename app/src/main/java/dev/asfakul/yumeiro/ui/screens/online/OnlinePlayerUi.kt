@@ -781,12 +781,14 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             val audioPref by dev.asfakul.yumeiro.online.AudioLanguages.preferred.collectAsState()
             val visibleLinks = remember(state.links, state.shownLinks) { state.links.subList(0, state.shownLinks) }
             val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
-            val rows = remember(visibleLinks, state.linkIndex, state.version, state.episode, state.linksDone, versions, audioPref) { versions.flatMap { v ->
+            val rows = remember(visibleLinks, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
                 val isCurrent = v == state.version || versions.size == 1
                 if (isCurrent) {
                     if (state.links.isEmpty()) return@flatMap listOf(dev.asfakul.yumeiro.ui.screens.watch.WatchServerRow(
                         split.label(v, split.explicit(v)), iconFor(v),
-                        listOf(dev.asfakul.yumeiro.ui.screens.watch.WatchServer(if (state.linksDone) tr(R.string.no_sources, "No sources") else tr(R.string.finding_sources, "Finding sources…"), false, "online_server_wait") {}),
+                        listOf(dev.asfakul.yumeiro.ui.screens.watch.WatchServer(
+                            when { state.ownSearching -> tr(R.string.fk_searching, "Searching…"); state.linksDone -> tr(R.string.no_sources, "No sources") + " · " + tr(R.string.fk_search_again, "Search again"); else -> tr(R.string.finding_sources, "Finding sources…") },
+                            false, "online_server_wait") { if (state.linksDone) OnlineSession.searchOwnAgain(context, pos()) }),
                         startExpanded = true,
                     ))
                     // Round 9: grouped per audio language ("Sub · original audio", "Dub · English",
@@ -806,6 +808,8 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                             filterKey = if (groups.size > 1) g.key else null,
                             // r44 N6: inside the group, one dropdown per extension, the title's own (d.api) first.
                             origin = d.api.ifBlank { null },
+                            onSearchOrigin = { OnlineSession.searchOwnAgain(context, pos()) },
+                            originSearching = state.ownSearching,
                         )
                     }
                 } else {

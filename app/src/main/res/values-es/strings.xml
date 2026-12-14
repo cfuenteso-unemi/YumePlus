@@ -5559,4 +5559,6 @@
     <string name="skip_part_failed">%1$d fallaron en su extensión</string>
     <string name="skip_part_timeout">%1$d tardaron demasiado en responder</string>
     <string name="the_site_sent_an_empty_answer">El sitio envió una respuesta vacía. Puede estar caído o bloqueando tu red. Inténtalo más tarde o prueba otra fuente</string>
+    <string name="fk_search_again">Buscar de nuevo</string>
+    <string name="fk_searching">Buscando…</string>
 </resources>
