@@ -23,6 +23,13 @@ object CoverRetry {
     private val _gen = kotlinx.coroutines.flow.MutableStateFlow(0)
     val gen: kotlinx.coroutines.flow.StateFlow<Int> = _gen
     fun bump() { _gen.value = _gen.value + 1 }
+
+    private val seen: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+    fun report(context: android.content.Context, url: String, e: Throwable) {
+        if (!seen.add(url)) return
+        dev.asfakul.yumeiro.fork.UpdateLog.line(context, dev.asfakul.yumeiro.fork.UpdateLog.MANGA,
+            "PORTADA (no se mostró) · $url · ${e.javaClass.simpleName}: ${e.message ?: ""}")
+    }
 }
 
 /** forkbycarl COVER-1: a manga cover to load through its source's own client ([dev.asfakul.yumeiro.sources.manga.MangaProvider.coverBytes]). */
