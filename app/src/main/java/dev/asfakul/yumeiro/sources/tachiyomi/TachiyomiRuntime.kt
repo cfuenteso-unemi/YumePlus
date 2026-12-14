@@ -21,11 +21,14 @@ import uy.kohesive.injekt.api.addSingletonFactory
 object TachiyomiRuntime {
     @Volatile private var ready = false
 
+    /**
+     * forkbycarl EXT-1: exactly Mihon / Chimahon's Json (AppModule): extensions are written and tested against it.
+     * The extra isLenient + coerceInputValues made some extensions read their own API wrongly (NHentai's image
+     * servers came out as "null", so every cover was "null/galleries/…/thumb.jpg" → HTTP 404).
+     */
     val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
-        isLenient = true
-        coerceInputValues = true
     }
 
     fun init(context: Context) {

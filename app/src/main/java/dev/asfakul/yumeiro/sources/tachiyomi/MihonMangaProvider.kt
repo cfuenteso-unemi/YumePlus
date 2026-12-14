@@ -83,7 +83,7 @@ class MihonMangaProvider(
         val update = update(url, details = true, chapters = true)
         val m = update.manga
         chapterCache[url] = Cached(System.currentTimeMillis(), update.chapters)
-        MangaDetails(id, url, m.title, m.thumbnail_url, m.author ?: m.artist, m.description,
+        MangaDetails(id, url, m.title, cleanCover(m.thumbnail_url), m.author ?: m.artist, m.description,
             m.genre?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(), statusLabel(m.status))
     }
 
@@ -158,8 +158,11 @@ class MihonMangaProvider(
 
     private fun MangasPage.toPage(): MangaListPage {
         memos.putAll(mangas.map { MemoStore.mangaKey(it.url) to it.memo })
-        return MangaListPage(mangas.map { MangaItem(id, it.url, it.title, it.thumbnail_url) }, hasNextPage)
+        return MangaListPage(mangas.map { MangaItem(id, it.url, it.title, cleanCover(it.thumbnail_url)) }, hasNextPage)
     }
+
+    /** forkbycarl EXT-1: a cover built with a missing server ("null/…", "undefined/…") is no cover: the kept one stays. */
+    private fun cleanCover(url: String?): String? = url?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("null/") && !it.startsWith("undefined/") && it != "null" }
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
