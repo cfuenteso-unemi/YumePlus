@@ -482,5 +482,15 @@ fun ForkUpdatesCard(onOpenPage: (String) -> Unit = {}) {
             }, "fork_opt_${o.key}")
             if (o != dev.asfakul.yumeiro.fork.UpdateOptions.Opt.entries.last()) SettingsDivider()
         }
+        SettingsDivider()
+        val repairScope = rememberCoroutineScope()
+        SettingsActionRow("Reparar biblioteca y portadas", "Corrige portadas rotas (NHentai, caché offline) y limpia filtros huérfanos", "fork_repair_all", onClick = {
+            repairScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val summary = dev.asfakul.yumeiro.fork.LibraryHealer.repairAll(context)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(context, summary, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        })
     }
 }

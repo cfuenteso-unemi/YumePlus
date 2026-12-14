@@ -401,32 +401,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
     }
 
-    /** A cover built by the extension with a missing server ("null/galleries/…") can never load. */
-    private fun isBadCover(c: String?) = c != null && (c.startsWith("null/") || c.startsWith("undefined/"))
-
-    /**
-     * forkbycarl COVER-HEAL: titles added before the Json fix kept a stored cover like "null/galleries/ID/thumb.jpg"
-     * (HTTP 404 forever). The title page is asked again for a good one; if the source still gives none and it is
-     * NHentai, the cover is rebuilt on its public thumbnail server. Only the broken ones, at most 60 per run.
-     */
+    /** Delegates to [LibraryHealer] so both [MangaLibrary] and [MangaOfflineBook] get repaired. */
     private suspend fun healCovers(ctx: Context, library: List<MangaLibrary.Entry>) {
-        val bad = library.filter { isBadCover(it.cover) }
-        if (bad.isEmpty()) return
-        log("PORTADAS · reparando ${bad.size} con dirección rota («null/…»)")
-        var fixed = 0
-        for (entry in bad.take(60)) {
-            if (isStopped || UpdateProgress.cancelRequested) break
-            val provider = SourceHub.manga(entry.providerId) ?: continue
-            val details = withTimeoutOrNull(20_000) { runCatching { provider.details(entry.url) }.getOrNull() }
-            val rescue = entry.cover?.takeIf { it.startsWith("null/galleries/") && provider.name.contains("nhentai", ignoreCase = true) }
-                ?.let { "https://t.nhentai.net/" + it.removePrefix("null/") }
-            val cover = details?.cover?.takeIf { it.isNotBlank() && !isBadCover(it) } ?: rescue
-            if (cover == null) { log("PORTADA · sin arreglo · ${entry.title} [${provider.name}] · la fuente no da una portada válida"); continue }
-            MangaLibrary.refreshMeta(ctx, entry.providerId, entry.url, null, cover)
-            fixed++
-            log("PORTADA · reparada · ${entry.title} [${provider.name}] → $cover")
-        }
-        if (fixed > 0) dev.asfakul.yumeiro.ui.image.CoverRetry.bump()
+        LibraryHealer.healMangaCovers(ctx, library, log = ::log, shouldStop = { isStopped || UpdateProgress.cancelRequested })
+        LibraryHealer.pruneOrphanedFilterCategories(ctx)
+        LibraryHealer.pruneStaleFailures(ctx)
     }
 
     private fun fail(ctx: Context, entry: MangaLibrary.Entry, source: String, message: String) {

@@ -215,11 +215,31 @@ fun NewsPage(
             selected = tab, onSelect = { tab = it }, tagFor = { "fork_news_tab_$it" },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
+        val intervalHours = UpdateInterval.get(context)
+        val nextCheckAt = if (checked > 0L && intervalHours > 0) checked + intervalHours * 3600_000L else 0L
+        val diff = nextCheckAt - System.currentTimeMillis()
+        val nextUpdateText = when {
+            intervalHours == 0 -> "Automático: desactivado"
+            checked == 0L -> "Siguiente: pendiente"
+            diff <= 0 -> "Siguiente: próximo"
+            else -> {
+                val totalMins = diff / 60_000L
+                val h = totalMins / 60
+                val m = totalMins % 60
+                if (h > 0) "Siguiente en $h h $m min" else "Siguiente en $m min"
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (checked == 0L) "Todavía no se ha revisado" else "Última actualización: ${dateTime(context, checked)}",
-                color = palette.textPrimary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (checked == 0L) "Todavía no se ha revisado" else "Última actualización: ${dateTime(context, checked)}",
+                    color = palette.textPrimary, style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    nextUpdateText,
+                    color = palette.textSecondary, style = MaterialTheme.typography.labelSmall,
+                )
+            }
             IconButton(onClick = {
                 when {
                     anime -> NewEpisodesWorker.runNow(context)
