@@ -5,6 +5,16 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.2 (forkbycarl): actualizador y novedades
+
+### Nuevo
+- Los errores de actualización se separan por manga, anime y novelas, con reparación por categoría o de todos los títulos fallidos.
+- La notificación del actualizador muestra qué categoría está revisando.
+- En Novedades, tocar la portada de manga abre su ficha; tocar el resto de la fila conserva su acción anterior.
+
+### Arreglado
+- Los intentos fallidos registran cuándo se probaron, para que una obra con errores no quede siempre primera si una actualización se interrumpe.
+
 ## v2.7.1 (forkbycarl): actualizador fiable y con registro
 
 ### Nuevo
