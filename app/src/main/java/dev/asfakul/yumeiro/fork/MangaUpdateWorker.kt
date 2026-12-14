@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -122,6 +123,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val saved = if (only != null) all.filter { it.key in only } else UpdateFilter.manga(ctx, all)
         val manual = inputData.getBoolean("manual", false)
         val started = System.currentTimeMillis()
+        if (only == null && saved.size != all.size) log("CATEGORÍAS · " + runCatching { UpdateFilter.mangaReport(ctx, all) }.getOrElse { it.javaClass.simpleName })
         if (saved.isEmpty()) {
             log(UpdateLog.startLine(UpdateLog.trigger(manual, only != null), all.size, saved.size, 0))
             log("=== FIN · nada que revisar (todas las obras están en categorías excluidas)")
@@ -163,6 +165,9 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
             // UPD-1: a manual run never ends in retry (it blocked the next "update now"); its missing sources are listed.
             retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
+        } catch (e: Throwable) {
+            log("FALLO · ${e.javaClass.name}: ${e.message.orEmpty().take(200)} @ ${e.stackTrace.take(4).joinToString(" < ")}")
+            if (e is kotlinx.coroutines.CancellationException && isStopped) throw e
         } finally {
             log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), skipCount.get(), freshCount.get()) +
                 (if (isStopped) " · detenida: " + UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else "") +
@@ -186,8 +191,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 log("CORTE · ${if (isStopped) "Android detuvo la tarea" else "cancelada"} antes de «${entry.title}» (${group.size} obras de esta fuente)")
                 break
             }
-            progress.checking(entry.title)
             try {
+                progress.checking(entry.title)
                 val provider = SourceHub.manga(entry.providerId)
                 if (provider == null) {
                     val why = SourceReady.why(entry.providerId)
@@ -267,8 +272,14 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 log("OK · ${entry.title} [${provider.name}] · ${all.size} capítulos" +
                     (if (baseline) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
+                // forkbycarl UPD-FIX: a timeout or cancel from inside the extension is that title's error, not the end
+                // of the whole run (it used to cancel every source at once and the run ended in 0 s with 0 checked).
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+                Log.w(TAG, "check cancelled inside the source: ${entry.title}", e)
+                streak++
+                lastMessage = "La fuente canceló la consulta (${e.javaClass.simpleName})"
+                fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, lastMessage)
+            } catch (e: Throwable) {
                 Log.w(TAG, "check failed: ${entry.title}", e)
                 streak++
                 lastMessage = e.message ?: e.javaClass.simpleName

@@ -63,6 +63,39 @@ object UpdateFilter {
         return list.filter { allows(inc, exc, cats(data, it)) }
     }
 
+    /**
+     * forkbycarl UPD-LOG: why titles were left out, for the update log ("excluida «Raw»: 400 · sin categoría incluida: 15").
+     * Names are the person's own; defaults use their id.
+     */
+    fun mangaReport(c: Context, list: List<MangaLibrary.Entry>): String = report(c, Kind.MANGA, list) { d, e -> d.of("m:" + e.key) }
+
+    private fun <T> report(c: Context, kind: Kind, list: List<T>, cats: (LibraryCategories.Data, T) -> Set<String>): String {
+        val inc = included(c, kind)
+        val exc = excluded(c, kind)
+        if (inc.isEmpty() && exc.isEmpty()) return "sin filtro de categorías"
+        LibraryCategories.Store.ensureLoaded(c, kind.domain)
+        val data = LibraryCategories.Store.state(kind.domain).value
+        val name = { id: String -> data.categories.firstOrNull { it.id == id }?.name ?: id }
+        val byExc = HashMap<String, Int>()
+        var notIncluded = 0
+        var noCategory = 0
+        list.forEach { item ->
+            val cs = cats(data, item)
+            val hit = cs.firstOrNull { it in exc }
+            when {
+                hit != null -> byExc[hit] = (byExc[hit] ?: 0) + 1
+                inc.isNotEmpty() && cs.none { it in inc } -> if (cs.isEmpty()) noCategory++ else notIncluded++
+            }
+        }
+        return listOfNotNull(
+            "incluidas: " + (if (inc.isEmpty()) "todas" else inc.joinToString { "«${name(it)}»" }),
+            "excluidas: " + (if (exc.isEmpty()) "ninguna" else exc.joinToString { "«${name(it)}»" }),
+            byExc.entries.joinToString { "fuera por «${name(it.key)}»: ${it.value}" }.ifBlank { null },
+            if (notIncluded > 0) "fuera por no estar en una categoría incluida: $notIncluded" else null,
+            if (noCategory > 0) "fuera por no tener categoría: $noCategory" else null,
+        ).joinToString(" · ")
+    }
+
     fun manga(c: Context, list: List<MangaLibrary.Entry>): List<MangaLibrary.Entry> =
         pick(c, Kind.MANGA, list) { d, e -> d.of("m:" + e.key) }
 

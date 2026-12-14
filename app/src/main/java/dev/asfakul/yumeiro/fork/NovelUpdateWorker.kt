@@ -5,6 +5,7 @@
  */
 package dev.asfakul.yumeiro.fork
 
+import kotlinx.coroutines.isActive
 import android.content.Context
 import android.util.Log
 import androidx.work.Constraints
@@ -197,8 +198,10 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 log("OK · ${entry.name} [${NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId}] · ${all.size} capítulos" +
                     (if (first) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
+                // forkbycarl UPD-FIX: a cancel from inside the source only fails that title, not the whole run.
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+                Log.w(TAG, "check cancelled inside the source", e)
+            } catch (e: Throwable) {
                 Log.w(TAG, "check failed: ${entry.name}", e)
                 streak++
                 lastMessage = e.message ?: e.javaClass.simpleName
