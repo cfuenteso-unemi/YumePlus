@@ -15,6 +15,16 @@ import coil.fetch.SourceResult
 import coil.request.Options
 import okio.Buffer
 
+/**
+ * forkbycarl COVER-3: a cover that failed is asked again after a title refresh or after the WebView closes (new
+ * cookies): its request didn't change (same address), so it was never tried again before.
+ */
+object CoverRetry {
+    private val _gen = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val gen: kotlinx.coroutines.flow.StateFlow<Int> = _gen
+    fun bump() { _gen.value = _gen.value + 1 }
+}
+
 /** forkbycarl COVER-1: a manga cover to load through its source's own client ([dev.asfakul.yumeiro.sources.manga.MangaProvider.coverBytes]). */
 data class SourceCover(val providerId: String, val url: String)
 

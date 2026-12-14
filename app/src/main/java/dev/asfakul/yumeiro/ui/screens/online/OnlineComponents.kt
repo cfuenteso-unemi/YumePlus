@@ -102,7 +102,8 @@ internal fun PosterImage(
     // Issue #79: with no connection a web picture comes from the image cache or fails at once (its fallback), it
     // never waits on the network with the loading shimmer. Back online the request is made again.
     val online by dev.asfakul.yumeiro.network.Connectivity.online.collectAsState()
-    val request = remember(url, headers, online, sourceId) {
+    val retry by dev.asfakul.yumeiro.ui.image.CoverRetry.gen.collectAsState()
+    val request = remember(url, headers, online, sourceId, retry) {
         val via = if (sourceId != null && !url.isNullOrBlank()) dev.asfakul.yumeiro.ui.image.SourceCover(sourceId, url) else null
         ImageRequest.Builder(context).data(via ?: url?.takeIf { it.isNotBlank() }).apply {
             if (via != null) {

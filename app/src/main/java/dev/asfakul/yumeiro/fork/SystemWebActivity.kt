@@ -176,7 +176,11 @@ class SystemWebActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { CookieManager.getInstance().flush() }
-        if (isFinishing) { onClosed?.invoke(); onClosed = null }
+        if (isFinishing) {
+            onClosed?.invoke(); onClosed = null
+            // New cookies (a Cloudflare pass, a login): covers that failed are asked again.
+            dev.asfakul.yumeiro.ui.image.CoverRetry.bump()
+        }
         web?.let { w -> runCatching { w.stopLoading(); w.destroy() } }
         web = null
         super.onDestroy()

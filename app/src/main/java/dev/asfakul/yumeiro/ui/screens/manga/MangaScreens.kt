@@ -615,7 +615,11 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             // forkbycarl REFRESH-1: a failed refresh used to keep the saved page in silence (it looked like it did nothing).
             if (book != null && attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.error(context, "No se pudo actualizar: " + OnlineErrors.friendly(e))
         }
-        } finally { pulling = false }
+        } finally {
+            pulling = false
+            // forkbycarl COVER-3: a refresh also asks again for a cover that failed before.
+            if (attempt > 0) dev.asfakul.yumeiro.ui.image.CoverRetry.bump()
+        }
     }
     val offlineGen by MangaOffline.changes.collectAsState()
     val offlineOn = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.OFFLINE_MANGA) }
