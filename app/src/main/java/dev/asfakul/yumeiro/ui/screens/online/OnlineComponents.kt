@@ -108,10 +108,10 @@ internal fun PosterImage(
         ImageRequest.Builder(context).data(via ?: url?.takeIf { it.isNotBlank() }).apply {
             if (via != null) {
                 fetcherFactory(dev.asfakul.yumeiro.ui.image.SourceCoverFetcher.Factory)
-                memoryCacheKey(url); diskCacheKey(url)
+                memoryCacheKey(via.url); diskCacheKey(via.url)
                 // forkbycarl COVER-4: any failure (download or reading the picture, e.g. a format the phone can't
                 // decode) goes to the manga log once per address, so it can be told apart.
-                listener(onError = { _, r -> dev.asfakul.yumeiro.ui.image.CoverRetry.report(context, url, r.throwable) })
+                listener(onError = { _, r -> dev.asfakul.yumeiro.ui.image.CoverRetry.report(context, via.url, r.throwable) })
             } else headers.forEach { (k, v) -> runCatching { addHeader(k, v) } }
             if (!online && url?.startsWith("http") == true) networkCachePolicy(coil.request.CachePolicy.DISABLED)
         }.crossfade(true).build()
