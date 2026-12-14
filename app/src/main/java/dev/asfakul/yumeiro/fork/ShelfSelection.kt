@@ -144,8 +144,12 @@ fun ShelfSelectionBar(
             sel.clear()
         }
     }
-    if (migrating) chosen.firstOrNull()?.let { e ->
-        SourceMigrationSheet(e, onDismiss = { migrating = false }, onDone = { sel.clear() })
+    if (migrating && chosen.isNotEmpty()) {
+        if (chosen.size == 1) {
+            SourceMigrationSheet(chosen.first(), onDismiss = { migrating = false }, onDone = { sel.clear() })
+        } else {
+            MassMigrationSheet(chosen, onDismiss = { migrating = false }, onDone = { sel.clear() })
+        }
     }
 
     Column(Modifier.fillMaxWidth().testTag("fork_selection_bar")) {
@@ -189,7 +193,7 @@ fun ShelfSelectionBar(
                 }
             }, icon = Icons.Filled.Download)
             FilterPill("Categoría", false, { if (chosen.isNotEmpty()) pickCategories = true }, icon = Icons.Filled.Folder)
-            if (chosen.size == 1) FilterPill("Migrar fuente", false, { migrating = true })
+            if (chosen.isNotEmpty()) FilterPill(if (chosen.size > 1) "Migrar (${chosen.size})" else "Migrar fuente", false, { migrating = true })
         }
     }
 }

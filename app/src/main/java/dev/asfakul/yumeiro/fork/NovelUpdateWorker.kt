@@ -52,6 +52,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val KIND = "novel"
         private val running = Mutex()
         private const val PARALLEL_SOURCES = 5
+        private const val PER_SOURCE_PARALLEL = 2
         private const val GIVE_UP_AFTER = 3
 
         /** Same interval and switches as manga. */
@@ -117,8 +118,16 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val a = seen.optJSONObject(e.key)?.optJSONArray("paths") ?: return emptySet()
                 return (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) }
             }
-            val order = (if (repair) saved else UpdateOptions.skipNovels(ctx, saved, ::known))
-                .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+            val filtered = if (repair) saved else UpdateOptions.skipNovels(ctx, saved, ::known)
+            val prioritizeRecent = UpdateOptions.Opt.PRIORITIZE_RECENT.get(ctx)
+            val order = if (prioritizeRecent) {
+                filtered.sortedWith(
+                    compareByDescending<NovelLibrary.Entry> { it.readAt }
+                        .thenBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+                )
+            } else {
+                filtered.sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+            }
             log(UpdateLog.startLine(UpdateLog.trigger(manual), library.size, saved.size, order.size))
             if (order.isEmpty()) {
                 log("=== FIN · nada que revisar (las opciones «Omitir» dejaron fuera todas las novelas)")
@@ -131,40 +140,91 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             )
             val complete = AtomicBoolean(true)
             val seenLock = Any()
+            val pendingNotifications = java.util.concurrent.CopyOnWriteArrayList<Pair<NovelLibrary.Entry, List<NovelChapter>>>()
             try {
-                // Like manga: up to 5 plugins at the same time, the titles of one plugin one after another.
+                SourceReady.await(ctx) { false }
                 val gate = Semaphore(PARALLEL_SOURCES)
-                coroutineScope {
-                    order.groupBy { it.pluginId }.values.map { group ->
-                        async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, complete) } }
-                    }.awaitAll()
+                val sourceGates = java.util.concurrent.ConcurrentHashMap<String, Semaphore>()
+                val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+                val lastMessages = java.util.concurrent.ConcurrentHashMap<String, String>()
+                val batches = byCategory(ctx, order)
+                for ((catLabel, group) in batches) {
+                    if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); break }
+                    if (batches.size > 1) log("CATEGORÍA · «$catLabel» (${group.size} obras)")
+                    coroutineScope {
+                        group.map { entry ->
+                            async {
+                                val srcGate = sourceGates.getOrPut(entry.pluginId) { Semaphore(PER_SOURCE_PARALLEL) }
+                                gate.withPermit {
+                                    srcGate.withPermit {
+                                        checkEntry(ctx, entry, seen, seenLock, file, progress, complete, pendingNotifications, streaks, lastMessages)
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
                 }
             } finally {
                 log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), 0, freshCount.get()) +
                     (if (isStopped) " · detenida: " + UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
                 progress.end(showSummary = !isStopped)
             }
+            if (!isStopped && !UpdateProgress.cancelRequested) {
+                pendingNotifications.forEach { (entry, fresh) -> notify(ctx, entry, fresh) }
+            }
             if (complete.get() && !isStopped && !UpdateProgress.cancelRequested) NewsHistory.checkedNovels(ctx)
             Result.success()
         }
     }
 
-    /** The titles of one plugin. After [GIVE_UP_AFTER] failures in a row the rest of that plugin is skipped. */
-    private suspend fun checkSource(
-        ctx: Context, group: List<NovelLibrary.Entry>, seen: JSONObject, seenLock: Any, file: java.io.File,
+    /** Groups [order] by the user's novel categories (skipping excluded ones), each title checked at most once. */
+    private fun byCategory(ctx: Context, order: List<NovelLibrary.Entry>): List<Pair<String, List<NovelLibrary.Entry>>> {
+        dev.asfakul.yumeiro.library.LibraryCategories.Store.ensureLoaded(ctx, dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL)
+        val data = dev.asfakul.yumeiro.library.LibraryCategories.Store.state(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL).value
+        val excluded = UpdateFilter.excluded(ctx, UpdateFilter.Kind.NOVEL)
+        val included = UpdateFilter.included(ctx, UpdateFilter.Kind.NOVEL)
+        val picked = HashSet<String>()
+        val batches = ArrayList<Pair<String, List<NovelLibrary.Entry>>>()
+        for (cat in data.categories) {
+            if (cat.id in excluded) continue
+            if (included.isNotEmpty() && cat.id !in included) continue
+            val items = order.filter { it.key !in picked && cat.id in data.of("n:" + it.key) }
+            if (items.isNotEmpty()) {
+                items.forEach { picked.add(it.key) }
+                batches += (cat.name ?: cat.id) to items
+            }
+        }
+        val rest = order.filter { it.key !in picked }
+        if (rest.isNotEmpty()) batches += "Sin categoría" to rest
+        return batches
+    }
+
+    /** Checks one novel. After [GIVE_UP_AFTER] failures in a row on its plugin, remaining titles of that plugin are skipped. */
+    private suspend fun checkEntry(
+        ctx: Context, entry: NovelLibrary.Entry, seen: JSONObject, seenLock: Any, file: java.io.File,
         progress: UpdateProgress.Run, complete: AtomicBoolean,
+        pendingNotifications: MutableList<Pair<NovelLibrary.Entry, List<NovelChapter>>>,
+        streaks: java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>,
+        lastMessages: java.util.concurrent.ConcurrentHashMap<String, String>,
     ) {
-        var streak = 0
-        var lastMessage = ""
-        for (entry in group) {
-            if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); break }
-            progress.checking(entry.name)
-            try {
-                if (streak >= GIVE_UP_AFTER) { fail(ctx, entry, lastMessage); continue }
-                val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
-                if (all == null) { streak++; lastMessage = "La fuente no respondió a tiempo"; fail(ctx, entry, lastMessage); continue }
-                if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); continue }
-                streak = 0
+        if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); return }
+        val streak = streaks.getOrPut(entry.pluginId) { java.util.concurrent.atomic.AtomicInteger() }
+        progress.checking(entry.name)
+        try {
+            if (streak.get() >= GIVE_UP_AFTER) {
+                fail(ctx, entry, lastMessages[entry.pluginId] ?: "La fuente falló repetidamente")
+                return
+            }
+            val all = withTimeoutOrNull(60_000) { latestChapters(ctx, entry.pluginId, entry.path) }
+            if (all == null) {
+                streak.incrementAndGet()
+                val msg = "La fuente no respondió a tiempo"
+                lastMessages[entry.pluginId] = msg
+                fail(ctx, entry, msg)
+                return
+            }
+            if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); return }
+            streak.set(0)
                 UpdateFailures.clear(ctx, KIND, entry.key)
                 progress.ok(); okCount.incrementAndGet()
                 // forkbycarl CACHE-ALL: the update renews the kept novel page (latestChapters just loaded it), so it
@@ -189,7 +249,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     if (fresh.isNotEmpty()) {
                         freshCount.incrementAndGet()
                         NewsHistory.addNovelChapters(ctx, entry, fresh)
-                        notify(ctx, entry, fresh)
+                        pendingNotifications.add(entry to fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
                     }
                 }
@@ -207,9 +267,10 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 Log.w(TAG, "check cancelled inside the source", e)
             } catch (e: Throwable) {
                 Log.w(TAG, "check failed: ${entry.name}", e)
-                streak++
-                lastMessage = e.message ?: e.javaClass.simpleName
-                fail(ctx, entry, lastMessage)
+                streak.incrementAndGet()
+                val msg = e.message ?: e.javaClass.simpleName
+                lastMessages[entry.pluginId] = msg
+                fail(ctx, entry, msg)
             } finally {
                 try {
                     synchronized(seenLock) {
@@ -223,7 +284,6 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     progress.done()
                 }
             }
-        }
     }
 
     private fun fail(ctx: Context, entry: NovelLibrary.Entry, message: String) {

@@ -38,9 +38,12 @@ object SourceReady {
      */
     suspend fun await(ctx: Context, missing: () -> Boolean): Boolean {
         val app = ctx.applicationContext
+        runCatching { dev.asfakul.yumeiro.profiles.Profiles.init(app) }.onFailure { Log.w(TAG, "profiles", it) }
+        runCatching { dev.asfakul.yumeiro.online.OnlineSettings.init(app) }.onFailure { Log.w(TAG, "settings", it) }
         runCatching { ExtensionManager.start(app) }.onFailure { Log.w(TAG, "start", it) }
         runCatching { ExtensionManager.ensureLoaded(app) }.onFailure { Log.w(TAG, "ensureLoaded", it) }
         if (!OnboardingGate.isHeld) runCatching { Bridges.start(app) }.onFailure { Log.w(TAG, "bridges", it) }
+        runCatching { dev.asfakul.yumeiro.sources.novel.NovelSources.ensureLoaded(app) }.onFailure { Log.w(TAG, "novels", it) }
 
         // With the app on screen this loads the WebView plugins that were held back; in background it does nothing.
         runCatching { ExtensionManager.loadWaiting(app) }

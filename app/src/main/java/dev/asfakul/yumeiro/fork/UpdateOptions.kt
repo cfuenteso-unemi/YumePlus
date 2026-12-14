@@ -34,6 +34,8 @@ object UpdateOptions {
         SKIP_COMPLETED("skip_completed", "Omitir completados", "Manga y novelas en la categoría Completados no se revisan (el anime completado ya se omite siempre)"),
         SKIP_NOT_STARTED("skip_not_started", "Omitir sin empezar", "No revisa los títulos de los que no has leído ni visto nada"),
         SKIP_PENDING("skip_pending", "Omitir con pendientes", "No revisa los títulos que todavía tienen capítulos o episodios sin leer"),
+        SKIP_OUTSIDE_RELEASE("skip_outside_release", "Intervalo inteligente de publicación", "Omite obras de manga que aún están fuera de su ventana estimada de lanzamiento"),
+        PRIORITIZE_RECENT("prioritize_recent", "Priorizar lecturas recientes", "Dentro de cada categoría, revisa primero las obras que leíste recientemente"),
         AUTO_DOWNLOAD("auto_download", "Descargar novedades automáticamente", "Baja capítulos nuevos de manga y novelas (hasta $MAX_AUTO por título); el anime tiene su propio ajuste"),
         AUTO_DOWNLOAD_ANIME("auto_download_anime", "Descargar episodios automáticamente", "Descarga hasta $MAX_AUTO episodios nuevos de títulos en Viendo, con el audio y la calidad preferidos"),
         ONLY_CHARGING("only_charging", "Actualizar solo cargando", "Las revisiones automáticas esperan a que el teléfono esté conectado a la corriente");
@@ -52,16 +54,30 @@ object UpdateOptions {
         return LibraryCategories.Builtin.COMPLETED.id in LibraryCategories.Store.state(domain).value.of(itemKey)
     }
 
+    /** True when the title's predicted next chapter day (from [dates]) is still in the future. */
+    fun outsideReleaseWindow(dates: List<Long>, today: Long = ChapterCalendar.localDay(System.currentTimeMillis())): Boolean {
+        val pred = ChapterCalendar.predict(dates, today) ?: return false
+        return !pred.late && pred.day > today
+    }
+
     /** [known]: the chapter addresses the last checks saw for that title (to tell whether any is still unread). */
-    fun skipManga(c: Context, list: List<MangaLibrary.Entry>, known: (MangaLibrary.Entry) -> Set<String>): List<MangaLibrary.Entry> {
+    fun skipManga(
+        c: Context,
+        list: List<MangaLibrary.Entry>,
+        known: (MangaLibrary.Entry) -> Set<String>,
+        datesOf: (MangaLibrary.Entry) -> List<Long> = { emptyList() },
+    ): List<MangaLibrary.Entry> {
         val completed = Opt.SKIP_COMPLETED.get(c)
         val notStarted = Opt.SKIP_NOT_STARTED.get(c)
         val pending = Opt.SKIP_PENDING.get(c)
-        if (!completed && !notStarted && !pending) return list
+        val smartInterval = Opt.SKIP_OUTSIDE_RELEASE.get(c)
+        if (!completed && !notStarted && !pending && !smartInterval) return list
+        val today = ChapterCalendar.localDay(System.currentTimeMillis())
         return list.filter { e ->
             !(completed && readingCompleted(c, LibraryCategories.Domain.MANGA, "m:" + e.key)) &&
                 !(notStarted && e.lastChapterUrl == null && e.readChapters.isEmpty()) &&
-                !(pending && known(e).any { it !in e.readChapters })
+                !(pending && known(e).any { it !in e.readChapters }) &&
+                !(smartInterval && outsideReleaseWindow(datesOf(e), today))
         }
     }
 

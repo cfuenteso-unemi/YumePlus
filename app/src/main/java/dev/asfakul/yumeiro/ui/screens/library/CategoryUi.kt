@@ -230,7 +230,7 @@ internal fun CategoryEditSheet(domain: Domain, onDismiss: () -> Unit) {
 @Composable
 internal fun CategoryPickSheet(domain: Domain, title: String, initial: Set<String>, onDismiss: () -> Unit, onRemove: (() -> Unit)?, onSave: (List<String>) -> Unit) {
     val data by LibraryCategories.Store.state(domain).collectAsState()
-    val picked = remember { mutableStateListOf<String>().apply { addAll(data.categories.map { it.id }.filter { it in initial }) } }
+    val picked = remember(data.categories, initial) { mutableStateListOf<String>().apply { addAll(data.categories.map { it.id }.filter { it in initial }) } }
     fun toggle(id: String) {
         if (id in picked) { picked.remove(id); return }
         // Video: one status (Watching, Completed, ...) at a time; Favorites and own categories add up.

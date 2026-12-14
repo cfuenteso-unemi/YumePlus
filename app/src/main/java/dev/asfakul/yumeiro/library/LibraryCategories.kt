@@ -209,7 +209,7 @@ object LibraryCategories {
         .put("hidden", JSONArray(d.hidden.toList()))
         .toString()
 
-    fun decode(t: String): Data = runCatching {
+    private fun decodeStrict(t: String): Data {
         val o = JSONObject(t)
         val cats = o.optJSONArray("cats")?.let { a ->
             (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { c -> c.optString("id").takeIf { it.isNotBlank() }?.let { Category(it, c.optString("name").takeIf { n -> c.has("name") && n.isNotBlank() }) } } }
@@ -218,10 +218,12 @@ object LibraryCategories {
         val members = HashMap<String, Set<String>>()
         m?.keys()?.forEach { k -> m.optJSONArray(k)?.let { a -> members[k] = (0 until a.length()).map { a.optString(it) }.filterTo(LinkedHashSet()) { it.isNotBlank() } } }
         val hidden = o.optJSONArray("hidden")?.let { a -> (0 until a.length()).map { a.optString(it) }.filterTo(LinkedHashSet()) { it.isNotBlank() } }.orEmpty()
-        Data(cats, members, o.optInt("next", 1).coerceAtLeast(1), hidden).repaired()
-    }.getOrDefault(Data())
+        return Data(cats, members, o.optInt("next", 1).coerceAtLeast(1), hidden).repaired()
+    }
 
-    /** The open profile's categories per domain (read once per profile), written whole (temp file, then rename). */
+    fun decode(t: String): Data = runCatching { decodeStrict(t) }.getOrDefault(Data())
+
+    /** The open profile's categories per domain (read once per profile), written atomically with SafeJsonFile. */
     object Store {
         private val flows = Domain.entries.associateWith { MutableStateFlow(Data()) }
         private val loadedFor = HashMap<Domain, String>()
@@ -229,13 +231,15 @@ object LibraryCategories {
         fun state(domain: Domain): StateFlow<Data> = flows.getValue(domain).asStateFlow()
 
         private fun file(c: Context, domain: Domain): File = dev.asfakul.yumeiro.profiles.Profiles.file(c, domain.file)
+        private fun bakFile(file: File): File = File(file.parentFile, file.name + ".bak")
 
         private fun persist(file: File, data: Data) {
             runCatching {
-                file.parentFile?.mkdirs()
-                val tmp = File(file.parentFile, file.name + ".tmp")
-                tmp.writeText(encode(data))
-                if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+                val encoded = encode(data)
+                dev.asfakul.yumeiro.data.SafeJsonFile.write(file, encoded)
+                if (data.categories.any { it.builtin == null } || data.members.isNotEmpty()) {
+                    dev.asfakul.yumeiro.data.SafeJsonFile.write(bakFile(file), encoded)
+                }
             }.onFailure { android.util.Log.w("LibraryCategories", "save ${file.name}", it) }
         }
 
@@ -245,8 +249,12 @@ object LibraryCategories {
             val id = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
             if (loadedFor[domain] == id) return
             val f = file(c, domain)
-            flows.getValue(domain).value = if (f.isFile) {
-                decode(runCatching { f.readText() }.getOrDefault(""))
+            val main = dev.asfakul.yumeiro.data.SafeJsonFile.read(f, ::decodeStrict)
+            val fromBak = if (main.value == null) dev.asfakul.yumeiro.data.SafeJsonFile.read(bakFile(f), ::decodeStrict).value else null
+            val resolved = main.value ?: fromBak
+            flows.getValue(domain).value = if (resolved != null) {
+                if (main.recoveredFrom != null || fromBak != null) persist(f, resolved)
+                resolved
             } else if (domain == Domain.MANGA || domain == Domain.NOVEL) {
                 val legacy = dev.asfakul.yumeiro.profiles.Profiles.file(c, LEGACY_READING_FILE)
                 val migrated = if (legacy.isFile) runCatching {

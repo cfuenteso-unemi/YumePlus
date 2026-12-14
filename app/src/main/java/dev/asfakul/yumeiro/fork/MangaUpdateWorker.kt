@@ -65,6 +65,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val KIND = "manga"
         private val running = Mutex()
         private const val PARALLEL_SOURCES = 5
+        private const val PER_SOURCE_PARALLEL = 2
         private const val GIVE_UP_AFTER = 3
         private const val TIMEOUT_MS = 30_000L
         private const val RECENT_MS = 7L * 24 * 60 * 60 * 1000
@@ -147,9 +148,21 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val file = dev.asfakul.yumeiro.profiles.Profiles.file(ctx, "manga/fork_seen.json")
         file.parentFile?.mkdirs()
         val seen = runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
-        // The titles checked longest ago go first, so a run Android cuts short doesn't starve the rest.
-        val order = (if (repair) saved else UpdateOptions.skipManga(ctx, saved) { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) })
-            .sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+        val filtered = if (repair) saved else UpdateOptions.skipManga(
+            ctx,
+            saved,
+            known = { strings(seen.optJSONObject(it.key)?.optJSONArray("urls")) },
+            datesOf = { ChapterCalendar.datesOf(seen.optJSONObject(it.key)) },
+        )
+        val prioritizeRecent = UpdateOptions.Opt.PRIORITIZE_RECENT.get(ctx)
+        val order = if (prioritizeRecent) {
+            filtered.sortedWith(
+                compareByDescending<MangaLibrary.Entry> { it.updatedAt }
+                    .thenBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+            )
+        } else {
+            filtered.sortedBy { seen.optJSONObject(it.key)?.optLong("at") ?: 0L }
+        }
         log(UpdateLog.startLine(UpdateLog.trigger(manual, only != null), all.size, saved.size, order.size))
         if (order.isEmpty()) {
             log("=== FIN · nada que revisar (las opciones «Omitir» dejaron fuera todas las obras)")
@@ -163,32 +176,48 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         )
         val pending = AtomicBoolean(false)
         val seenLock = Any()
+        val pendingNotifications = java.util.concurrent.CopyOnWriteArrayList<Pair<MangaLibrary.Entry, List<MangaChapter>>>()
         var retryPending = false
         try {
             // Starts the source bridges (Mihon, Aniyomi, JS...) and waits for them: up to 2 minutes, less when they are all there.
             SourceReady.await(ctx) { order.any { SourceHub.manga(it.providerId) == null } }
-            // Like Mihon / Chimahon: up to 5 sources at the same time, the titles of one source one after another.
+            // Category by category (in the user's category order, never excluded ones), running up to PARALLEL_SOURCES
+            // titles at once and up to PER_SOURCE_PARALLEL per source so large extensions don't bottleneck the run.
             val gate = Semaphore(PARALLEL_SOURCES)
-            coroutineScope {
-                order.groupBy { it.providerId }.values.map { group ->
-                    async {
-                        // One source that blows up must never cancel the others: it is logged and the rest go on.
-                        try {
-                            gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, pending) }
-                        } catch (e: Throwable) {
-                            val alive = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive ?: true
-                            if (e is kotlinx.coroutines.CancellationException && !alive) throw e
-                            log("FALLO FUENTE · ${group.first().providerId} (${group.size} obras) · ${e.javaClass.name}: ${e.message.orEmpty().take(200)}" +
-                                " @ ${e.stackTrace.take(4).joinToString(" < ")}")
-                        }
-                    }
-                }.awaitAll()
-                if (okCount.get() + errCount.get() + skipCount.get() == 0 && !isStopped && !UpdateProgress.cancelRequested) {
-                    log("AVISO · terminó sin revisar ninguna obra de las ${order.size} previstas: mira las líneas FALLO de arriba")
+            val sourceGates = java.util.concurrent.ConcurrentHashMap<String, Semaphore>()
+            val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+            val lastMessages = java.util.concurrent.ConcurrentHashMap<String, String>()
+            val batches = byCategory(ctx, order)
+            for ((catLabel, group) in batches) {
+                if (isStopped || UpdateProgress.cancelRequested) {
+                    log("CORTE · ${if (isStopped) "Android detuvo la tarea" else "cancelada"} antes de categoría «$catLabel»")
+                    break
                 }
-                // The whole library, not only the titles checked: excluded categories also get their broken covers back.
-                healCovers(ctx, all)
+                if (batches.size > 1) log("CATEGORÍA · «$catLabel» (${group.size} obras)")
+                coroutineScope {
+                    group.map { entry ->
+                        async {
+                            val srcGate = sourceGates.getOrPut(entry.providerId) { Semaphore(PER_SOURCE_PARALLEL) }
+                            try {
+                                gate.withPermit {
+                                    srcGate.withPermit {
+                                        checkEntry(ctx, entry, seen, seenLock, file, progress, pending, pendingNotifications, streaks, lastMessages)
+                                    }
+                                }
+                            } catch (e: Throwable) {
+                                val alive = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive ?: true
+                                if (e is kotlinx.coroutines.CancellationException && !alive) throw e
+                                log("FALLO · ${entry.title} [${entry.providerId}] · ${e.javaClass.name}: ${e.message.orEmpty().take(200)}")
+                            }
+                        }
+                    }.awaitAll()
+                }
             }
+            if (okCount.get() + errCount.get() + skipCount.get() == 0 && !isStopped && !UpdateProgress.cancelRequested) {
+                log("AVISO · terminó sin revisar ninguna obra de las ${order.size} previstas: mira las líneas FALLO de arriba")
+            }
+            // The whole library, not only the titles checked: excluded categories also get their broken covers back.
+            healCovers(ctx, all)
             // UPD-1: a manual run never ends in retry (it blocked the next "update now"); its missing sources are listed.
             retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
         } catch (e: Throwable) {
@@ -200,41 +229,83 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
             progress.end(showSummary = !retryPending && !isStopped)
         }
+        if (!isStopped && !UpdateProgress.cancelRequested) {
+            pendingNotifications.forEach { (entry, fresh) -> notify(ctx, entry, fresh) }
+        }
         if (retryPending) return@withLock Result.retry()
         if (!isStopped && !UpdateProgress.cancelRequested) NewsHistory.checked(ctx, anime = false)
         Result.success()
     }
 
-    /** The titles of one source. After [GIVE_UP_AFTER] failures in a row the rest of that source is skipped (no more waiting). */
-    private suspend fun checkSource(
-        ctx: Context, group: List<MangaLibrary.Entry>, seen: JSONObject, seenLock: Any, file: File,
-        progress: UpdateProgress.Run, pending: AtomicBoolean,
-    ) {
-        var streak = 0
-        var lastMessage = ""
-        for (entry in group) {
-            if (isStopped || UpdateProgress.cancelRequested) {
-                log("CORTE · ${if (isStopped) "Android detuvo la tarea" else "cancelada"} antes de «${entry.title}» (${group.size} obras de esta fuente)")
-                break
+    /** Groups [order] by the user's manga categories (skipping excluded ones), each title checked at most once. */
+    private fun byCategory(ctx: Context, order: List<MangaLibrary.Entry>): List<Pair<String, List<MangaLibrary.Entry>>> {
+        dev.asfakul.yumeiro.library.LibraryCategories.Store.ensureLoaded(ctx, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
+        val data = dev.asfakul.yumeiro.library.LibraryCategories.Store.state(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA).value
+        val excluded = UpdateFilter.excluded(ctx, UpdateFilter.Kind.MANGA)
+        val included = UpdateFilter.included(ctx, UpdateFilter.Kind.MANGA)
+        val picked = HashSet<String>()
+        val batches = ArrayList<Pair<String, List<MangaLibrary.Entry>>>()
+        for (cat in data.categories) {
+            if (cat.id in excluded) continue
+            if (included.isNotEmpty() && cat.id !in included) continue
+            val items = order.filter { it.key !in picked && cat.id in data.of("m:" + it.key) }
+            if (items.isNotEmpty()) {
+                items.forEach { picked.add(it.key) }
+                batches += (cat.name ?: cat.id) to items
             }
-            try {
-                progress.checking(entry.title)
-                val provider = SourceHub.manga(entry.providerId)
-                if (provider == null) {
-                    val why = SourceReady.why(entry.providerId)
-                    // Sources still loading are not the title's fault: no error, and the run is tried again.
-                    if (why.pending && runAttemptCount < 2 && !inputData.getBoolean("manual", false)) {
-                        pending.set(true); progress.skip(); skipCount.incrementAndGet()
-                        log("OMITIDO · ${entry.title} [${why.source}] · la fuente aún está cargando (se reintenta)")
-                    }
-                    else fail(ctx, entry, why.source, if (why.pending) "La fuente no terminó de cargar tras los reintentos" else why.message)
-                    continue
+        }
+        val rest = order.filter { it.key !in picked }
+        if (rest.isNotEmpty()) batches += "Sin categoría" to rest
+        return batches
+    }
+
+    /** Checks one title. After [GIVE_UP_AFTER] non-404 failures in a row on its source, remaining titles of that source are skipped. */
+    private suspend fun checkEntry(
+        ctx: Context, entry: MangaLibrary.Entry, seen: JSONObject, seenLock: Any, file: File,
+        progress: UpdateProgress.Run, pending: AtomicBoolean,
+        pendingNotifications: MutableList<Pair<MangaLibrary.Entry, List<MangaChapter>>>,
+        streaks: java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>,
+        lastMessages: java.util.concurrent.ConcurrentHashMap<String, String>,
+    ) {
+        if (isStopped || UpdateProgress.cancelRequested) return
+        val streak = streaks.getOrPut(entry.providerId) { java.util.concurrent.atomic.AtomicInteger() }
+        try {
+            progress.checking(entry.title)
+            val provider = SourceHub.manga(entry.providerId)
+            if (provider == null) {
+                val why = SourceReady.why(entry.providerId)
+                // Sources still loading are not the title's fault: no error, and the run is tried again.
+                if (why.pending && runAttemptCount < 2 && !inputData.getBoolean("manual", false)) {
+                    pending.set(true); progress.skip(); skipCount.incrementAndGet()
+                    log("OMITIDO · ${entry.title} [${why.source}] · la fuente aún está cargando (se reintenta)")
                 }
-                if (streak >= GIVE_UP_AFTER) { fail(ctx, entry, provider.name, lastMessage); continue }
-                val all = withTimeoutOrNull(TIMEOUT_MS) { provider.chapters(entry.url) }
-                if (all == null) { streak++; lastMessage = "La fuente no respondió a tiempo"; fail(ctx, entry, provider.name, lastMessage); continue }
-                if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); continue }
-                streak = 0
+                else fail(ctx, entry, why.source, if (why.pending) "La fuente no terminó de cargar tras los reintentos" else why.message)
+                return
+            }
+            if (streak.get() >= GIVE_UP_AFTER) {
+                fail(ctx, entry, provider.name, lastMessages[entry.providerId] ?: "La fuente falló repetidamente")
+                return
+            }
+            kotlinx.coroutines.delay(150)
+            val all = withTimeoutOrNull(TIMEOUT_MS) {
+                try {
+                    provider.chapters(entry.url)
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    // Fallback like MangaScreens: refresh details/session first and retry chapters once.
+                    runCatching { provider.details(entry.url) }
+                    provider.chapters(entry.url)
+                }
+            }
+            if (all == null) {
+                streak.incrementAndGet()
+                val msg = "La fuente no respondió a tiempo"
+                lastMessages[entry.providerId] = msg
+                fail(ctx, entry, provider.name, msg)
+                return
+            }
+            if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); return }
+            streak.set(0)
                 UpdateFailures.clear(ctx, KIND, entry.key)
                 progress.ok(); okCount.incrementAndGet()
                 val meta = if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry) else null
@@ -255,7 +326,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     if (fresh.isNotEmpty()) {
                         freshCount.incrementAndGet()
                         NewsHistory.addChapters(ctx, entry, fresh)
-                        notify(ctx, entry, fresh)
+                        pendingNotifications.add(entry to fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
                     }
                 }
@@ -302,14 +373,19 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 // of the whole run (it used to cancel every source at once and the run ended in 0 s with 0 checked).
                 if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
                 Log.w(TAG, "check cancelled inside the source: ${entry.title}", e)
-                streak++
-                lastMessage = "La fuente canceló la consulta (${e.javaClass.simpleName})"
-                fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, lastMessage)
+                streak.incrementAndGet()
+                val msg = "La fuente canceló la consulta (${e.javaClass.simpleName})"
+                lastMessages[entry.providerId] = msg
+                fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, msg)
             } catch (e: Throwable) {
                 Log.w(TAG, "check failed: ${entry.title}", e)
-                streak++
-                lastMessage = e.message ?: e.javaClass.simpleName
-                fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, lastMessage)
+                val msg = e.message ?: e.javaClass.simpleName
+                // A 404 on a single title should not abort the remaining titles of the same source.
+                if (!msg.contains("404")) {
+                    streak.incrementAndGet()
+                    lastMessages[entry.providerId] = msg
+                }
+                fail(ctx, entry, SourceHub.manga(entry.providerId)?.name ?: entry.providerId, msg)
             } finally {
                 try {
                     synchronized(seenLock) {
@@ -323,7 +399,6 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     progress.done()
                 }
             }
-        }
     }
 
     /** A cover built by the extension with a missing server ("null/galleries/…") can never load. */
