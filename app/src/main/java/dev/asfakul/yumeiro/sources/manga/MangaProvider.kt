@@ -59,6 +59,11 @@ interface MangaProvider {
     suspend fun image(page: MangaPageRef): MangaImage
     /** Headers cover images need (many sources check Referer / User-Agent). */
     fun coverHeaders(): Map<String, String> = emptyMap()
+    /**
+     * forkbycarl COVER-1: downloads a cover through the source's own HTTP client (its headers, cookie jar, Cloudflare
+     * and other interceptors), like Mihon / Chimahon's cover fetcher. Null: the source has no client of its own.
+     */
+    suspend fun coverBytes(url: String): MangaImage? = null
     /** r44 (owner): the title's page on the source's own website, for "Open in browser"; null when there is none. */
     fun webUrl(url: String): String? = MangaWeb.join(baseUrl, url)
     /** r48 item 26: a chapter's own page on the source's website (its comments live there); null when none. */

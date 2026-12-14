@@ -95,14 +95,20 @@ internal fun PosterImage(
     modifier: Modifier = Modifier,
     fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Movie,
     contentScale: ContentScale = ContentScale.Crop,
+    /** forkbycarl COVER-1: load through this manga source's own client (Mihon-like) instead of the app's. */
+    sourceId: String? = null,
 ) {
     val context = LocalContext.current
     // Issue #79: with no connection a web picture comes from the image cache or fails at once (its fallback), it
     // never waits on the network with the loading shimmer. Back online the request is made again.
     val online by dev.asfakul.yumeiro.network.Connectivity.online.collectAsState()
-    val request = remember(url, headers, online) {
-        ImageRequest.Builder(context).data(url?.takeIf { it.isNotBlank() }).apply {
-            headers.forEach { (k, v) -> runCatching { addHeader(k, v) } }
+    val request = remember(url, headers, online, sourceId) {
+        val via = if (sourceId != null && !url.isNullOrBlank()) dev.asfakul.yumeiro.ui.image.SourceCover(sourceId, url) else null
+        ImageRequest.Builder(context).data(via ?: url?.takeIf { it.isNotBlank() }).apply {
+            if (via != null) {
+                fetcherFactory(dev.asfakul.yumeiro.ui.image.SourceCoverFetcher.Factory)
+                memoryCacheKey(url); diskCacheKey(url)
+            } else headers.forEach { (k, v) -> runCatching { addHeader(k, v) } }
             if (!online && url?.startsWith("http") == true) networkCachePolicy(coil.request.CachePolicy.DISABLED)
         }.crossfade(true).build()
     }

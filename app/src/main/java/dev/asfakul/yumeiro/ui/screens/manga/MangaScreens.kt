@@ -958,10 +958,13 @@ fun MangaCoverImage(
 ) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
+    // forkbycarl COVER-1: Mihon extensions load covers with their own client (cookies, Cloudflare), as in Chimahon.
+    val viaSource = remember(providerId, hub.generation) { SourceHub.manga(providerId) is dev.asfakul.yumeiro.sources.tachiyomi.MihonMangaProvider }
     dev.asfakul.yumeiro.ui.screens.online.PosterImage(
         cover, headers, modifier,
         fallbackIcon = Icons.AutoMirrored.Filled.MenuBookMirrored,
         contentScale = contentScale,
+        sourceId = if (viaSource && cover != null && !cover.startsWith("file:") && !cover.startsWith("content:") && !cover.startsWith("/")) providerId else null,
     )
 }
 

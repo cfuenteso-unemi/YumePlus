@@ -107,6 +107,17 @@ class MihonMangaProvider(
         }
     }
 
+    override suspend fun coverBytes(url: String): MangaImage? = io {
+        val src = http ?: return@io null
+        // A relative cover address is resolved on the source's site, as Mihon does.
+        val full = if (url.startsWith("http", true)) url else src.baseUrl.trimEnd('/') + "/" + url.trimStart('/')
+        val req = okhttp3.Request.Builder().url(full).headers(src.headers).build()
+        src.client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("Cover failed (HTTP ${r.code})")
+            MangaImage(r.body.bytes(), r.body.contentType()?.toString())
+        }
+    }
+
     override fun coverHeaders(): Map<String, String> =
         runCatching { http?.headers?.let { h -> h.names().associateWith { n -> h[n].orEmpty() } } }.getOrNull().orEmpty()
 

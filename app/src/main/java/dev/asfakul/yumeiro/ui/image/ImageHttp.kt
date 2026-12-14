@@ -28,9 +28,21 @@ object ImageHttp {
         chain.proceed(if (req.header("User-Agent").isNullOrBlank()) req.newBuilder().header("User-Agent", userAgent()).build() else req)
     }
 
+    /**
+     * forkbycarl COVER-1: like Mihon's cookie jar (the system WebView's cookies), a picture request with no Cookie of its
+     * own carries the cookies the site set in the WebView: a Cloudflare pass (cf_clearance) or a login made there.
+     * Covers of Aniyomi extensions and LNReader plugins behind Cloudflare load then, as in Chimahon.
+     */
+    val webCookies = Interceptor { chain ->
+        val req = chain.request()
+        if (!req.header("Cookie").isNullOrBlank()) return@Interceptor chain.proceed(req)
+        val c = runCatching { android.webkit.CookieManager.getInstance().getCookie(req.url.toString()) }.getOrNull()
+        chain.proceed(if (c.isNullOrBlank()) req else req.newBuilder().header("Cookie", c).build())
+    }
+
     @Volatile private var client: OkHttpClient? = null
 
     fun client(context: Context): OkHttpClient = client ?: synchronized(this) {
-        client ?: NetworkClient.get(context).newBuilder().addInterceptor(namedAgent).build().also { client = it }
+        client ?: NetworkClient.get(context).newBuilder().addInterceptor(namedAgent).addInterceptor(webCookies).build().also { client = it }
     }
 }
