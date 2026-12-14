@@ -160,8 +160,21 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val gate = Semaphore(PARALLEL_SOURCES)
             coroutineScope {
                 order.groupBy { it.providerId }.values.map { group ->
-                    async { gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, pending) } }
+                    async {
+                        // One source that blows up must never cancel the others: it is logged and the rest go on.
+                        try {
+                            gate.withPermit { checkSource(ctx, group, seen, seenLock, file, progress, pending) }
+                        } catch (e: Throwable) {
+                            val alive = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive ?: true
+                            if (e is kotlinx.coroutines.CancellationException && !alive) throw e
+                            log("FALLO FUENTE · ${group.first().providerId} (${group.size} obras) · ${e.javaClass.name}: ${e.message.orEmpty().take(200)}" +
+                                " @ ${e.stackTrace.take(4).joinToString(" < ")}")
+                        }
+                    }
                 }.awaitAll()
+                if (okCount.get() + errCount.get() + skipCount.get() == 0 && !isStopped && !UpdateProgress.cancelRequested) {
+                    log("AVISO · terminó sin revisar ninguna obra de las ${order.size} previstas: mira las líneas FALLO de arriba")
+                }
             }
             // UPD-1: a manual run never ends in retry (it blocked the next "update now"); its missing sources are listed.
             retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
