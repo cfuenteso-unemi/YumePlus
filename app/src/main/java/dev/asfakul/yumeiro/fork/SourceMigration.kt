@@ -102,7 +102,7 @@ object SourceMigration {
             MangaLibrary.importAll(ctx, listOf(entry))
             val oldCat = mangaCategoryKey(old)
             val newCat = mangaCategoryKey(entry)
-            LibraryCategories.Store.update(ctx, LibraryCategories.Domain.READING) { d -> d.assign(newCat, d.of(oldCat)).assign(oldCat, emptySet()) }
+            LibraryCategories.Store.update(ctx, LibraryCategories.Domain.MANGA) { d -> d.assign(newCat, d.of(oldCat)).assign(oldCat, emptySet()) }
             MangaLibrary.remove(ctx, old.key)
         }
         return Result(readUrls.distinct().size, approximate)

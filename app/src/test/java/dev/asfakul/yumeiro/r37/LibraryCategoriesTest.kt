@@ -27,9 +27,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * r37 item 7: Library and Reading categories. Defaults Favorites, Watching, Completed, On Hold, Planning to Watch,
- * Dropped; own categories can be created, renamed, reordered and deleted; titles added, removed and moved; Library
- * and Reading keep separate sets, and each profile its own.
+ * r37 item 7: Video, manga and novel categories. Defaults can be renamed, reordered and removed; custom categories
+ * can be created and deleted; titles can be assigned and moved; each library and profile keeps its own set.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -42,6 +41,7 @@ class LibraryCategoriesTest {
     @Before fun reset() {
         Privacy.setIncognito(ctx, false); Profiles.resetForTests(ctx)
         Domain.entries.forEach { java.io.File(ctx.filesDir, it.file).delete() }
+        java.io.File(ctx.filesDir, "library_categories_reading.json").delete()
         LibraryCategories.Store.resetForTests()
         OnlineBookmarks.unloadForTests(); java.io.File(ctx.filesDir, "online_bookmarks.json").delete()
     }
@@ -113,19 +113,51 @@ class LibraryCategoriesTest {
         assertEquals(OnlineBookmarks.Status.DROPPED, LibraryCategories.videoPick(listOf("dropped", "watching")).status)
     }
 
-    @Test fun libraryAndReadingAreSeparateAndEachProfileHasItsOwn() {
+    @Test fun videoMangaAndNovelCategoriesAreIndependentAndEachProfileHasItsOwn() {
         LibraryCategories.Store.update(ctx, Domain.VIDEO) { it.create("Video only", label).first }
-        LibraryCategories.Store.ensureLoaded(ctx, Domain.READING)
-        assertEquals(6, LibraryCategories.Store.state(Domain.READING).value.categories.size)
-        LibraryCategories.Store.update(ctx, Domain.READING) { it.create("Reading only", label).first }
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.MANGA)
+        assertEquals(6, LibraryCategories.Store.state(Domain.MANGA).value.categories.size)
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.NOVEL)
+        assertEquals(6, LibraryCategories.Store.state(Domain.NOVEL).value.categories.size)
+        LibraryCategories.Store.update(ctx, Domain.MANGA) { it.create("Manga only", label).first }
+        LibraryCategories.Store.update(ctx, Domain.NOVEL) { it.create("Novel only", label).first }
         assertTrue(java.io.File(ctx.filesDir, Domain.VIDEO.file).readText().contains("Video only"))
-        assertFalse(java.io.File(ctx.filesDir, Domain.VIDEO.file).readText().contains("Reading only"))
+        assertFalse(java.io.File(ctx.filesDir, Domain.VIDEO.file).readText().contains("Manga only"))
+        assertFalse(java.io.File(ctx.filesDir, Domain.MANGA.file).readText().contains("Novel only"))
         val p = Profiles.add(ctx, "Second", AccentTone.entries.first())
         Profiles.select(ctx, p.id)
         LibraryCategories.Store.ensureLoaded(ctx, Domain.VIDEO)
-        assertEquals("a new profile starts with the defaults", 6, LibraryCategories.Store.state(Domain.VIDEO).value.categories.size)
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.MANGA)
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.NOVEL)
+        assertEquals("a new profile starts with the defaults", 6, LibraryCategories.Store.state(Domain.MANGA).value.categories.size)
         Profiles.select(ctx, Profiles.DEFAULT)
-        LibraryCategories.Store.ensureLoaded(ctx, Domain.VIDEO)
-        assertEquals("Video only", LibraryCategories.Store.state(Domain.VIDEO).value.categories.last().name)
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.MANGA)
+        assertEquals("Manga only", LibraryCategories.Store.state(Domain.MANGA).value.categories.last().name)
+    }
+
+    @Test fun legacyReadingCategoriesSplitWithoutLosingMemberships() {
+        val legacyFile = java.io.File(ctx.filesDir, "library_categories_reading.json")
+        val (withCategory, category) = LibraryCategories.Data().create("Imported", label)
+        val mangaKey = "m:provider|manga"
+        val novelKey = "n:plugin|novel"
+        legacyFile.writeText(LibraryCategories.encode(withCategory.assign(mangaKey, setOf(category!!.id)).assign(novelKey, setOf(category.id))))
+
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.MANGA)
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.NOVEL)
+        assertTrue(java.io.File(ctx.filesDir, Domain.MANGA.file).isFile)
+        assertTrue(java.io.File(ctx.filesDir, Domain.NOVEL.file).isFile)
+        val manga = LibraryCategories.Store.state(Domain.MANGA).value
+        val novel = LibraryCategories.Store.state(Domain.NOVEL).value
+        assertEquals("Imported", manga.categories.last().name)
+        assertEquals("Imported", novel.categories.last().name)
+        assertEquals(setOf(mangaKey), manga.members.keys)
+        assertEquals(setOf(novelKey), novel.members.keys)
+        assertEquals(setOf(category.id), manga.of(mangaKey))
+        assertEquals(setOf(category.id), novel.of(novelKey))
+
+        LibraryCategories.Store.update(ctx, Domain.MANGA) { it.delete(category.id) }
+        assertFalse(LibraryCategories.Store.state(Domain.MANGA).value.categories.any { it.id == category.id })
+        assertEquals(setOf(category.id), LibraryCategories.Store.state(Domain.NOVEL).value.of(novelKey))
+        assertTrue("the source file remains available for rollback", legacyFile.isFile)
     }
 }

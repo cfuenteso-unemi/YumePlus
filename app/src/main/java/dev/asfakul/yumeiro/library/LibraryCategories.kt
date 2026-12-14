@@ -15,16 +15,21 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * r37 item 7: Library (video) and Reading categories, kept apart and per profile. Six default categories
- * (Favorites, Watching, Completed, On Hold, Planning, Dropped) that can be renamed and reordered, plus the person's
- * own ones (create, rename, reorder, delete). A title can sit in several categories.
+ * Video, manga and novel categories, kept apart and per profile. Six default categories (Favorites, Watching,
+ * Completed, On Hold, Planning, Dropped) that can be renamed and reordered, plus the person's own ones. Legacy
+ * shared Reading categories are split by title-key prefix the first time each new library is opened.
  *
- * Video: the defaults are the title's saved status and its Favorite mark (one truth: the title page's status picker
- * and these tabs always agree); custom categories keep their members here. Reading has no status of its own, so
- * every membership is kept here. Pure rules in [Data]; files in [Store].
+ * Video defaults are the title's saved status and Favorite mark; manga and novel memberships are stored separately.
+ * Pure rules in [Data]; per-profile files and legacy migration in [Store].
  */
 object LibraryCategories {
-    enum class Domain(val file: String) { VIDEO("library_categories_video.json"), READING("library_categories_reading.json") }
+    enum class Domain(val file: String) {
+        VIDEO("library_categories_video.json"),
+        MANGA("library_categories_manga.json"),
+        NOVEL("library_categories_novel.json"),
+    }
+
+    private const val LEGACY_READING_FILE = "library_categories_reading.json"
 
     /** The six defaults, in their first order. [status]: the saved video status they stand for (Favorites: none). */
     enum class Builtin(val id: String, val status: OnlineBookmarks.Status?) {
@@ -56,7 +61,7 @@ object LibraryCategories {
 
     data class Data(
         val categories: List<Category> = Builtin.entries.map { Category(it.id, null) },
-        /** Item key → the categories it was put in here (custom ones; on Reading the defaults too). */
+        /** Item key → categories it was assigned here (custom ones; all defaults on reading libraries). */
         val members: Map<String, Set<String>> = emptyMap(),
         val nextId: Int = 1,
         /** r44 #85: the defaults (and [ALL]) the person removed from the tabs; their titles stay in the library. */
@@ -225,13 +230,33 @@ object LibraryCategories {
 
         private fun file(c: Context, domain: Domain): File = dev.asfakul.yumeiro.profiles.Profiles.file(c, domain.file)
 
+        private fun persist(file: File, data: Data) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeText(encode(data))
+                if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            }.onFailure { android.util.Log.w("LibraryCategories", "save ${file.name}", it) }
+        }
+
         /** Reads the open profile's file (disk: call off the main thread; cheap when already read). */
         @Synchronized
         fun ensureLoaded(c: Context, domain: Domain) {
             val id = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
             if (loadedFor[domain] == id) return
             val f = file(c, domain)
-            flows.getValue(domain).value = if (f.isFile) decode(runCatching { f.readText() }.getOrDefault("")) else Data()
+            flows.getValue(domain).value = if (f.isFile) {
+                decode(runCatching { f.readText() }.getOrDefault(""))
+            } else if (domain == Domain.MANGA || domain == Domain.NOVEL) {
+                val legacy = dev.asfakul.yumeiro.profiles.Profiles.file(c, LEGACY_READING_FILE)
+                val migrated = if (legacy.isFile) runCatching {
+                    val text = legacy.readText()
+                    JSONObject(text)
+                    val prefix = if (domain == Domain.MANGA) "m:" else "n:"
+                    decode(text).let { data -> data.copy(members = data.members.filterKeys { it.startsWith(prefix) }) }
+                }.getOrNull() else null
+                if (migrated != null) { persist(f, migrated); migrated } else Data()
+            } else Data()
             loadedFor[domain] = id
         }
 
@@ -242,12 +267,7 @@ object LibraryCategories {
             val after = change(before)
             if (after == before) return
             flows.getValue(domain).value = after
-            runCatching {
-                val f = file(c, domain); f.parentFile?.mkdirs()
-                val tmp = File(f.parentFile, f.name + ".tmp")
-                tmp.writeText(encode(after))
-                if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-            }
+            persist(file(c, domain), after)
         }
 
         /** Applies a Video pick to [b]: its status, Favorite mark and custom lists. */

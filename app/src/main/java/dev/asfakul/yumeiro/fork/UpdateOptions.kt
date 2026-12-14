@@ -47,9 +47,9 @@ object UpdateOptions {
         if (!Opt.ONLY_CHARGING.get(c)) base
         else Constraints.Builder().setRequiredNetworkType(base.requiredNetworkType).setRequiresCharging(true).build()
 
-    private fun readingCompleted(c: Context, itemKey: String): Boolean {
-        LibraryCategories.Store.ensureLoaded(c, LibraryCategories.Domain.READING)
-        return LibraryCategories.Builtin.COMPLETED.id in LibraryCategories.Store.state(LibraryCategories.Domain.READING).value.of(itemKey)
+    private fun readingCompleted(c: Context, domain: LibraryCategories.Domain, itemKey: String): Boolean {
+        LibraryCategories.Store.ensureLoaded(c, domain)
+        return LibraryCategories.Builtin.COMPLETED.id in LibraryCategories.Store.state(domain).value.of(itemKey)
     }
 
     /** [known]: the chapter addresses the last checks saw for that title (to tell whether any is still unread). */
@@ -59,7 +59,7 @@ object UpdateOptions {
         val pending = Opt.SKIP_PENDING.get(c)
         if (!completed && !notStarted && !pending) return list
         return list.filter { e ->
-            !(completed && readingCompleted(c, "m:" + e.key)) &&
+            !(completed && readingCompleted(c, LibraryCategories.Domain.MANGA, "m:" + e.key)) &&
                 !(notStarted && e.lastChapterUrl == null && e.readChapters.isEmpty()) &&
                 !(pending && known(e).any { it !in e.readChapters })
         }
@@ -71,7 +71,7 @@ object UpdateOptions {
         val pending = Opt.SKIP_PENDING.get(c)
         if (!completed && !notStarted && !pending) return list
         return list.filter { e ->
-            !(completed && readingCompleted(c, "n:" + e.key)) &&
+            !(completed && readingCompleted(c, LibraryCategories.Domain.NOVEL, "n:" + e.key)) &&
                 !(notStarted && e.chapterPath == null && e.readChapters.isEmpty()) &&
                 !(pending && known(e).any { it !in e.readChapters })
         }

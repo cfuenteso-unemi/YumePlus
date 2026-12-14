@@ -241,17 +241,24 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     private fun notify(ctx: Context, found: List<Pair<OnlineBookmarks.Bookmark, Int>>) {
         val now = System.currentTimeMillis()
+        val newsEntries = dev.asfakul.yumeiro.fork.NewsHistory.read(ctx).entries
         found.forEach { (b, n) ->
+            val newEpisodes = newsEntries.filter { it.anime && it.sourceId == b.api && it.url == b.url }.take(n)
             runCatching {
                 dev.asfakul.yumeiro.notify.AppNotifier.post(
                     ctx,
                     dev.asfakul.yumeiro.notify.Inbox.Item(
                         id = "ep-${b.key}-${now / 3_600_000}", kind = dev.asfakul.yumeiro.notify.Inbox.Kind.EPISODE,
                         title = "${b.name} has a new episode".let { if (n > 1) "${b.name}: $n new episodes" else it },
-                        body = if (n == 1) tr(R.string.a_new_episode_is_out_tap, "A new episode is out. Tap to watch.") else tr(R.string.new_episodes_are_out_tap_to, "%1\$s new episodes are out. Tap to watch.", n),
+                        body = newEpisodes.take(4).joinToString(", ") { it.label }.ifBlank {
+                            if (n == 1) tr(R.string.a_new_episode_is_out_tap, "A new episode is out. Tap to watch.") else tr(R.string.new_episodes_are_out_tap_to, "%1\$s new episodes are out. Tap to watch.", n)
+                        },
                         at = now,
+                        link = newEpisodes.firstOrNull()?.let { dev.asfakul.yumeiro.fork.NewsHistory.actionForEntry(it.id) },
+                        imageUrl = OnlineBookmarks.get(b.api, b.url)?.posterUrl ?: b.posterUrl,
                     ),
                     notificationId = 0x6000 + (b.key.hashCode() and 0xfff),
+                    imageHeaders = OnlineBookmarks.get(b.api, b.url)?.posterHeaders ?: b.posterHeaders,
                 )
             }.onFailure { Log.w(TAG, "notify", it) }
         }

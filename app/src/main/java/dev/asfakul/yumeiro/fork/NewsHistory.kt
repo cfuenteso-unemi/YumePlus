@@ -50,8 +50,32 @@ object NewsHistory {
     private val _changes = MutableStateFlow(0)
     /** Goes up after every write, so the page reads again. */
     val changes: StateFlow<Int> = _changes.asStateFlow()
+    private val _pendingOpenEntry = MutableStateFlow<String?>(null)
+    val pendingOpenEntry: StateFlow<String?> = _pendingOpenEntry.asStateFlow()
 
-    private fun file(c: Context): File = Profiles.file(c, "fork/news.json").also { it.parentFile?.mkdirs() }
+    private const val OPEN_ENTRY_PREFIX = "news-entry:"
+
+    fun actionForEntry(id: String): String = OPEN_ENTRY_PREFIX + android.util.Base64.encodeToString(
+        id.toByteArray(Charsets.UTF_8), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+    )
+
+    fun requestOpenEntry(action: String): Boolean {
+        if (!action.startsWith(OPEN_ENTRY_PREFIX)) return false
+        val encoded = action.removePrefix(OPEN_ENTRY_PREFIX)
+        if (!encoded.matches(Regex("[A-Za-z0-9_-]{1,2048}"))) return false
+        val id = runCatching {
+            android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+                .toString(Charsets.UTF_8)
+        }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 2048 } ?: return false
+        _pendingOpenEntry.value = id
+        return true
+    }
+
+    fun consumePendingOpenEntry(id: String) {
+        if (_pendingOpenEntry.value == id) _pendingOpenEntry.value = null
+    }
+
+    private fun file(c: Context) = Profiles.file(c, "fork/news.json").also { it.parentFile?.mkdirs() }
 
     @Synchronized
     fun read(c: Context): State = SafeJsonFile.read(file(c)) { text ->

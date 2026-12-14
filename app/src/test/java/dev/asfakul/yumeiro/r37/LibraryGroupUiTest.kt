@@ -61,6 +61,7 @@ class LibraryGroupUiTest {
         Privacy.setIncognito(ctx, false); Profiles.resetForTests(ctx)
         ctx.getSharedPreferences("shelf_layout", Context.MODE_PRIVATE).edit().clear().commit(); ShelfLayout.resetForTests()
         LibraryCategories.Domain.entries.forEach { java.io.File(ctx.filesDir, it.file).delete() }
+        java.io.File(ctx.filesDir, "library_categories_reading.json").delete()
         LibraryCategories.Store.resetForTests()
         OnlineBookmarks.unloadForTests(); java.io.File(ctx.filesDir, "online_bookmarks.json").delete()
         OnlineBookmarks.save(ctx, show, OnlineBookmarks.Status.PLAN)
@@ -139,13 +140,13 @@ class LibraryGroupUiTest {
     @Test fun item7_readingHasItsOwnCategories() {
         rule.setContent { MTPlayerTheme { ReadingPage(onOpenManga = {}, onOpenMangaSources = {}, onResumeManga = null, onOpenNovel = {}, onOpenNovelSources = {}, onResumeNovel = null) } }
         rule.waitForIdle()
-        if (!has("lib_cat_reading")) dev.asfakul.yumeiro.testutil.TreeDump.print(rule, "item7 reading")
-        assertTrue(has("lib_cat_reading") && has("lib_cat_reading_planning"))
+        if (!has("lib_cat_manga")) dev.asfakul.yumeiro.testutil.TreeDump.print(rule, "item7 reading")
+        assertTrue(has("lib_cat_manga") && has("lib_cat_manga_planning"))
         assertTrue("Reading labels", hasText("Plan to Read · 0"))
         longPress("reading_manga_cover"); click("lib_cat_pick_watching"); click("lib_cat_pick_save")
-        assertEquals(setOf("watching"), LibraryCategories.Store.state(LibraryCategories.Domain.READING).value.of("m:yu_m|yum://cat"))
-        click("lib_cat_reading_watching"); assertTrue(hasText("Cat Manga"))
-        click("lib_cat_reading_dropped"); assertTrue(has("lib_cat_empty"))
+        assertEquals(setOf("watching"), LibraryCategories.Store.state(LibraryCategories.Domain.MANGA).value.of("m:yu_m|yum://cat"))
+        click("lib_cat_manga_watching"); assertTrue(hasText("Cat Manga"))
+        click("lib_cat_manga_dropped"); assertTrue(has("lib_cat_empty"))
         assertTrue("Library's set is untouched", LibraryCategories.Store.state(LibraryCategories.Domain.VIDEO).value.members.isEmpty())
     }
 }

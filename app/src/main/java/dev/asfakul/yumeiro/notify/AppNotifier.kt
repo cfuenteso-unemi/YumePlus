@@ -22,6 +22,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.asfakul.yumeiro.MainActivity
 import dev.asfakul.yumeiro.R
+import kotlinx.coroutines.launch
 
 /**
  * One place that posts Yumeiro notifications: every one goes to the in-app inbox and, when the
@@ -29,6 +30,10 @@ import dev.asfakul.yumeiro.R
  */
 object AppNotifier {
     private const val TAG = "AppNotifier"
+    private const val EPISODE_GROUP = "yumeiro_new_chapters"
+    private const val EPISODE_SUMMARY_ID = 0x7ffffffe
+    private val artworkScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private val artworkLoading = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     const val ACTION_OPEN_INBOX = "dev.asfakul.yumeiro.action.OPEN_INBOX"
     const val EXTRA_ITEM = "inbox_item"
     /** Optional deep link of the tapped notice: an https URL or an in-app action (see FcmPlan.ACTIONS). */
@@ -137,7 +142,7 @@ object AppNotifier {
      * Before, a push that came within 12 min of any other notice waited for an inexact alarm (hours in Doze, or never on
      * phones that stop alarms of closed apps), so "push doesn't arrive when the app is closed".
      */
-    fun post(c: Context, item: Inbox.Item, notificationId: Int = item.id.hashCode(), inboxOnly: Boolean = false, immediate: Boolean = false): Boolean {
+    fun post(c: Context, item: Inbox.Item, notificationId: Int = item.id.hashCode(), inboxOnly: Boolean = false, immediate: Boolean = false, imageHeaders: Map<String, String> = emptyMap()): Boolean {
         NotifySettings.init(c)
         settingFor(item.kind)?.let { if (!NotifySettings.get(c, it)) return false }
         if (!Inbox.add(c, item)) return false
@@ -145,6 +150,11 @@ object AppNotifier {
         ensureChannels(c)
         val why = block(c, item.kind)
         if (why != Block.NONE) { Log.i(TAG, "inbox only (${why.name}): ${item.id}"); return true }
+        if (item.kind == Inbox.Kind.EPISODE) {
+            showEpisodeSummary(c)
+            show(c, item, episodeNotificationId(item), imageHeaders = imageHeaders)
+            return true
+        }
         // Round 13: paced, so a catch-up run never drops a pile of notifications at once.
         if (immediate && dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.PUSH_NOW)) { show(c, item, notificationId); return true }
         NotifyPacer.offer(c, item, notificationId) { i, n -> show(c, i, n) }
@@ -157,7 +167,8 @@ object AppNotifier {
         settingFor(item.kind)?.let { if (!NotifySettings.get(c, it)) return }
         ensureChannels(c)
         if (block(c, item.kind) != Block.NONE) return
-        show(c, item, notificationId)
+        if (item.kind == Inbox.Kind.EPISODE) showEpisodeSummary(c)
+        show(c, item, if (item.kind == Inbox.Kind.EPISODE) episodeNotificationId(item) else notificationId)
     }
 
     /**
@@ -183,7 +194,36 @@ object AppNotifier {
             tr(R.string.open_your_yumeiro_inbox_to_see, "Open your Yumeiro inbox to see everything that's new."), now), 0x7198) { i, n -> show(c, i, n) }
     }
 
-    private fun show(c: Context, item: Inbox.Item, notificationId: Int) {
+    private fun episodeNotificationId(item: Inbox.Item): Int = 0x60000000 or (item.id.hashCode() and 0x0fffffff)
+
+    private fun showEpisodeSummary(c: Context) {
+        val count = Inbox.items.value.count { it.kind == Inbox.Kind.EPISODE && !it.read }
+        val manager = NotificationManagerCompat.from(c)
+        if (count == 0) { manager.cancel(EPISODE_SUMMARY_ID); return }
+        val open = Intent(c, MainActivity::class.java).setAction(ACTION_OPEN_INBOX)
+            .putExtra(EXTRA_LINK, "inbox")
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(c, EPISODE_SUMMARY_ID, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val summaryBuilder = NotificationCompat.Builder(c, Channel.EPISODES.id)
+            .setSmallIcon(R.drawable.ic_stat_yumeiro)
+            .setContentTitle(if (count == 1) "Un nuevo capítulo" else "$count obras con capítulos nuevos")
+            .setContentText("Toca para ver las novedades en Yumeiro")
+            .setNumber(count)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setGroup(EPISODE_GROUP)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setColor(0xFF8B5CF6.toInt())
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+        if (NotifySettings.get(c, NotifySettings.Key.SOUND)) summaryBuilder.setSound(soundUri(c)) else summaryBuilder.setSilent(true)
+        val summary = summaryBuilder.build()
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        try { manager.notify(EPISODE_SUMMARY_ID, summary) } catch (e: Exception) { Log.w(TAG, "episode summary", e) }
+    }
+
+    private fun show(c: Context, item: Inbox.Item, notificationId: Int, largeIcon: android.graphics.Bitmap? = null, imageHeaders: Map<String, String> = emptyMap()) {
         val open = Intent(c, MainActivity::class.java).setAction(ACTION_OPEN_INBOX).putExtra(EXTRA_ITEM, item.id)
             .apply { item.link?.let { putExtra(EXTRA_LINK, it) } }
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -192,10 +232,12 @@ object AppNotifier {
             .setSmallIcon(R.drawable.ic_stat_yumeiro)
             .setContentTitle(item.title)
             .setContentText(item.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(item.body))
+            .setStyle(if (largeIcon == null) NotificationCompat.BigTextStyle().bigText(item.body) else NotificationCompat.BigPictureStyle().bigPicture(largeIcon).bigLargeIcon(largeIcon))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .setColor(0xFF8B5CF6.toInt())
+        if (largeIcon != null) b.setLargeIcon(largeIcon)
+        if (item.kind == Inbox.Kind.EPISODE) b.setGroup(EPISODE_GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
         if (NotifySettings.get(c, NotifySettings.Key.SOUND)) b.setSound(soundUri(c)) else b.setSilent(true)
         b.setPriority(when (item.kind) {
             Inbox.Kind.NUDGE -> NotificationCompat.PRIORITY_LOW
@@ -214,5 +256,17 @@ object AppNotifier {
             android.content.pm.PackageManager.PERMISSION_GRANTED) return
         try { NotificationManagerCompat.from(c).notify(notificationId, b.build()) }
         catch (e: Exception) { Log.w(TAG, "notify", e) }
+        if (largeIcon == null && item.kind == Inbox.Kind.EPISODE && !item.imageUrl.isNullOrBlank() && artworkLoading.add(item.id)) {
+            artworkScope.launch {
+                val bitmap = runCatching {
+                    val request = coil.request.ImageRequest.Builder(c).data(item.imageUrl).allowHardware(false).size(192, 288)
+                        .apply { imageHeaders.forEach { (name, value) -> addHeader(name, value) } }.build()
+                    val result = coil.Coil.imageLoader(c).execute(request)
+                    (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                }.onFailure { Log.w(TAG, "notification artwork: ${item.id}", it) }.getOrNull()
+                artworkLoading.remove(item.id)
+                if (bitmap != null) show(c, item, notificationId, bitmap)
+            }
+        }
     }
 }

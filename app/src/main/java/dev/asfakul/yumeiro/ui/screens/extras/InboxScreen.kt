@@ -12,6 +12,7 @@ import dev.asfakul.yumeiro.ui.components.TsukiDialog
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +74,7 @@ import dev.asfakul.yumeiro.notify.AppFeed
 import dev.asfakul.yumeiro.notify.AppNotifier
 import dev.asfakul.yumeiro.notify.Inbox
 import dev.asfakul.yumeiro.ui.components.AppMessages
+import dev.asfakul.yumeiro.ui.components.FilterPill
 import dev.asfakul.yumeiro.ui.components.StateMessage
 import dev.asfakul.yumeiro.ui.components.SubPageHeader
 import dev.asfakul.yumeiro.ui.theme.GlassFill
@@ -83,6 +87,8 @@ import kotlinx.coroutines.launch
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
 /** The bell page: everything Yumeiro told the user, newest first. */
+private enum class InboxFilter { ALL, EPISODES, GENERAL }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(onBack: () -> Unit, onAction: (String) -> Unit) {
@@ -94,6 +100,12 @@ fun InboxScreen(onBack: () -> Unit, onAction: (String) -> Unit) {
     LifecycleResumeEffect(Unit) { block = AppNotifier.block(context); onPauseOrDispose { } }
     var refreshing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(InboxFilter.ALL) }
+    val displayItems = when (filter) {
+        InboxFilter.ALL -> items
+        InboxFilter.EPISODES -> items.filter { it.kind == Inbox.Kind.EPISODE }
+        InboxFilter.GENERAL -> items.filter { it.kind != Inbox.Kind.EPISODE }
+    }
 
     // Leaving the page marks everything as seen.
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Inbox.markAllRead(context) } }
@@ -121,6 +133,14 @@ fun InboxScreen(onBack: () -> Unit, onAction: (String) -> Unit) {
                 if (items.isNotEmpty()) IconButton(onClick = { confirmClear = true }, modifier = Modifier.testTag("inbox_clear")) {
                     Icon(Icons.Default.DeleteSweep, stringResource(R.string.clear_all), tint = TextPrimary)
                 }
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterPill("Todos · ${items.size}", filter == InboxFilter.ALL, { filter = InboxFilter.ALL }, testTag = "inbox_filter_all")
+                FilterPill("Capítulos · ${items.count { it.kind == Inbox.Kind.EPISODE }}", filter == InboxFilter.EPISODES, { filter = InboxFilter.EPISODES }, testTag = "inbox_filter_episodes")
+                FilterPill("General · ${items.count { it.kind != Inbox.Kind.EPISODE }}", filter == InboxFilter.GENERAL, { filter = InboxFilter.GENERAL }, testTag = "inbox_filter_general")
             }
             PullToRefreshBox(
                 isRefreshing = refreshing,
@@ -150,14 +170,15 @@ fun InboxScreen(onBack: () -> Unit, onAction: (String) -> Unit) {
                             block = AppNotifier.block(context)
                         }
                     }
-                    if (items.isEmpty()) item("empty") {
+                    if (displayItems.isEmpty()) item("empty") {
                         StateMessage(
-                            Icons.Default.NotificationsNone, tr(R.string.youre_all_caught_up_2, "You're all caught up"),
-                            tr(R.string.new_episodes_extensions_streams_and_yumeiro, "New episodes, extensions, streams and Yumeiro news show up here. Pull down to check now."),
+                            Icons.Default.NotificationsNone,
+                            if (items.isEmpty()) tr(R.string.youre_all_caught_up_2, "You're all caught up") else "Sin notificaciones en esta categoría",
+                            if (items.isEmpty()) tr(R.string.new_episodes_extensions_streams_and_yumeiro, "New episodes, extensions, streams and Yumeiro news show up here. Pull down to check now.") else "Prueba otra categoría para ver tus notificaciones.",
                             tint = TextSecondary, testTag = "inbox_empty",
                         )
                     }
-                    items(items, key = { it.id }) { item ->
+                    items(displayItems, key = { it.id }) { item ->
                         InboxRow(
                             item,
                             onClick = {
@@ -207,7 +228,9 @@ private fun InboxRow(item: Inbox.Item, onClick: () -> Unit, onRemove: () -> Unit
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("inbox_item"),
     ) {
         Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.size(40.dp).background(SpotifyGreen.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+            if (!item.imageUrl.isNullOrBlank()) {
+                coil.compose.AsyncImage(item.imageUrl, item.title, modifier = Modifier.size(40.dp).clip(yuRound(8)), contentScale = ContentScale.Crop)
+            } else Box(Modifier.size(40.dp).background(SpotifyGreen.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
                 Icon(iconFor(item.kind), null, tint = SpotifyGreen, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(12.dp))

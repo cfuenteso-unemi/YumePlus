@@ -69,14 +69,14 @@ class Q4SaveCategoryDeviceTest {
     @After fun tearDown() {
         runCatching { SourceHub.remove("yu_test_q4_bridge") }
         runCatching { MangaLibrary.remove(ctx, "$pid|$url") }
-        runCatching { LibraryCategories.Store.update(ctx, Domain.READING) { d -> d.copy(categories = d.categories.filterNot { it.name == "YuQ4 Shelf" }) } }
+        runCatching { LibraryCategories.Store.update(ctx, Domain.MANGA) { d -> d.copy(categories = d.categories.filterNot { it.name == "YuQ4 Shelf" }) } }
     }
 
     @Test fun savingAMangaAsksForItsCategories() {
         runCatching { MangaLibrary.remove(ctx, "$pid|$url") }
-        LibraryCategories.Store.ensureLoaded(ctx, Domain.READING)
+        LibraryCategories.Store.ensureLoaded(ctx, Domain.MANGA)
         var shelf: LibraryCategories.Category? = null
-        LibraryCategories.Store.update(ctx, Domain.READING) { d -> d.create("YuQ4 Shelf") { it.name.orEmpty() }.also { shelf = it.second }.first }
+        LibraryCategories.Store.update(ctx, Domain.MANGA) { d -> d.create("YuQ4 Shelf") { it.name.orEmpty() }.also { shelf = it.second }.first }
         val id = shelf?.id
         log("Q4 shelf=$id")
         SourceHub.publishManga("yu_test_q4_bridge", listOf(fake))
@@ -93,7 +93,7 @@ class Q4SaveCategoryDeviceTest {
         compose.onNodeWithTag("lib_cat_pick_$id", useUnmergedTree = true).performClick()
         compose.onNodeWithTag("lib_cat_pick_save", useUnmergedTree = true).performClick()
         compose.waitForIdle()
-        val members = LibraryCategories.Store.state(Domain.READING).value.of(key)
+        val members = LibraryCategories.Store.state(Domain.MANGA).value.of(key)
         log("Q4 b_ members=$members closed=${!has("lib_cat_pick_sheet")}")
         assertTrue("b_ the picked category holds the title", id != null && id in members)
         assertTrue("b_ the sheet closes", !has("lib_cat_pick_sheet"))

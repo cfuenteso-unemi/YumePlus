@@ -351,7 +351,9 @@ object FcmPlan {
     /** Only https links and known in-app actions; anything else is dropped (the notice still shows). */
     fun safeLink(raw: String?): String? {
         val l = raw?.trim().orEmpty()
-        if (l.isEmpty() || l.length > 500) return null
+        if (l.isEmpty()) return null
+        if (l.startsWith("news-entry:") && l.length <= 2060 && l.removePrefix("news-entry:").matches(Regex("[A-Za-z0-9_-]{1,2048}"))) return l
+        if (l.length > 500) return null
         if (l in ACTIONS) return l
         val u = runCatching { java.net.URI(l) }.getOrNull() ?: return null
         return if (u.scheme.equals("https", true) && !u.host.isNullOrBlank() && u.userInfo == null) l else null

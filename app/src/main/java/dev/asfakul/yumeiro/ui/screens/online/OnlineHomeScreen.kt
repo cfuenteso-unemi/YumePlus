@@ -746,7 +746,7 @@ fun OnlineHomeScreen(
                     val onDeck: (YumixDeck.Card) -> Unit = { card ->
                         when (card) {
                             YumixDeck.Card.COMING_UP -> onOpenUpcoming?.invoke()
-                            YumixDeck.Card.LAST_WATCHED -> continueItems.firstOrNull()?.let { e -> dev.asfakul.yumeiro.online.OnlineSession.resume(context, e) { onOpenTitle(it) } }
+                            YumixDeck.Card.LAST_WATCHED -> continueItems.firstOrNull()?.let { e -> onOpenTitle(e.toItem()) }
                             YumixDeck.Card.RANDOM_FOR_YOU -> deckRec?.let { r -> onOpenRec?.invoke(r) }
                             else -> YumixDeck.page(card)?.let(YumixDeck::open)
                                 ?: YumixDeck.targetKey(card)?.let { key -> Discover.section = Discover.Section.DISCOVER; scope.launch { YumixDeck.scrollToKey(listState, key) } }

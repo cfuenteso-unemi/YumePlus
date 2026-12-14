@@ -135,10 +135,10 @@ fun ShelfSelectionBar(
     if (pickCategories) {
         val shared = chosen.map { categories.of(mangaCategoryKey(it)) }.reduceOrNull { a, b -> a intersect b } ?: emptySet()
         CategoryPickSheet(
-            LibraryCategories.Domain.READING, "${chosen.size} títulos · reemplaza sus categorías", shared,
+            LibraryCategories.Domain.MANGA, "${chosen.size} títulos · reemplaza sus categorías", shared,
             onDismiss = { pickCategories = false }, onRemove = null,
         ) { picked ->
-            LibraryCategories.Store.update(context, LibraryCategories.Domain.READING) { d ->
+            LibraryCategories.Store.update(context, LibraryCategories.Domain.MANGA) { d ->
                 chosen.fold(d) { acc, e -> acc.assign(mangaCategoryKey(e), picked.toSet()) }
             }
             sel.clear()

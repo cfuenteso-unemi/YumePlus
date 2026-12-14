@@ -13,14 +13,13 @@ import dev.asfakul.yumeiro.sources.novel.NovelLibrary
 
 /**
  * Like Mihon's "Categories" update setting: a title is updated when it is in an included category (or when nothing is
- * included) and in no excluded category. Excluded wins over included. Anime uses the Video categories; manga and
- * novels use the Reading ones (each with its own choice).
+ * included) and in no excluded category. Excluded wins over included. Anime, manga and novels use independent category sets.
  */
 object UpdateFilter {
     enum class Kind(val key: String, val label: String, val domain: LibraryCategories.Domain) {
         ANIME("anime", "anime", LibraryCategories.Domain.VIDEO),
-        MANGA("manga", "manga", LibraryCategories.Domain.READING),
-        NOVEL("novel", "novelas", LibraryCategories.Domain.READING),
+        MANGA("manga", "manga", LibraryCategories.Domain.MANGA),
+        NOVEL("novel", "novelas", LibraryCategories.Domain.NOVEL),
     }
 
     private const val PREFS = "fork_updates"

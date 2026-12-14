@@ -40,8 +40,10 @@ object Inbox {
         val body: String,
         val at: Long,
         val read: Boolean = false,
-        /** Optional: https link, or an in-app action like "update", "extensions", "streams". */
+        /** Optional: https link, in-app action, or a Yumeiro chapter-entry action. */
         val link: String? = null,
+        /** Optional poster URL for the system notification and inbox row. */
+        val imageUrl: String? = null,
     )
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
@@ -112,11 +114,11 @@ object Inbox {
     internal fun awaitSavedForTests() { kotlinx.coroutines.runBlocking { writer.launch { }.join() } }
 
     private fun toJson(i: Item) = JSONObject().put("id", i.id).put("kind", i.kind.name).put("title", i.title)
-        .put("body", i.body).put("at", i.at).put("read", i.read).put("link", i.link ?: "")
+        .put("body", i.body).put("at", i.at).put("read", i.read).put("link", i.link ?: "").put("imageUrl", i.imageUrl ?: "")
 
     private fun fromJson(o: JSONObject): Item? {
         val id = o.optString("id").ifBlank { return null }
         return Item(id, Kind.of(o.optString("kind")), o.optString("title"), o.optString("body"), o.optLong("at"),
-            o.optBoolean("read"), o.optString("link").ifBlank { null })
+            o.optBoolean("read"), o.optString("link").ifBlank { null }, o.optString("imageUrl").ifBlank { null })
     }
 }

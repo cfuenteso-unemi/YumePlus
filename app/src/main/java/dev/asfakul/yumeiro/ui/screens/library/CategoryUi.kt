@@ -66,17 +66,16 @@ import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 
 /*
- * r37 item 7: the category tabs over the Library (video) and Reading shelves, the Edit categories sheet and the
- * Set categories sheet (long-press a title). One sheet style (YuSheet), one dialog style (TsukiDialog).
+ * Category tabs for video, manga and novel libraries, plus shared edit and Set categories sheets.
  */
 
 /** The name a person reads for [c] on [domain]: their own name, else the default's. */
 fun categoryLabel(domain: Domain, c: LibraryCategories.Category): String = c.name ?: when (c.builtin) {
     Builtin.FAVORITES -> tr(R.string.favorites, "Favorites")
-    Builtin.WATCHING -> if (domain == Domain.READING) tr(R.string.reading, "Reading") else tr(R.string.watching, "Watching")
+    Builtin.WATCHING -> if (domain != Domain.VIDEO) tr(R.string.reading, "Reading") else tr(R.string.watching, "Watching")
     Builtin.COMPLETED -> tr(R.string.lc_completed, "Completed")
     Builtin.ON_HOLD -> tr(R.string.lc_on_hold, "On Hold")
-    Builtin.PLANNING -> if (domain == Domain.READING) tr(R.string.lc_plan_to_read, "Plan to Read") else tr(R.string.lc_plan_to_watch, "Planning to Watch")
+    Builtin.PLANNING -> if (domain != Domain.VIDEO) tr(R.string.lc_plan_to_read, "Plan to Read") else tr(R.string.lc_plan_to_watch, "Planning to Watch")
     Builtin.DROPPED -> tr(R.string.lc_dropped, "Dropped")
     null -> c.id
 }
@@ -261,7 +260,7 @@ internal fun CategoryPickSheet(domain: Domain, title: String, initial: Set<Strin
                 }
                 Spacer(Modifier.weight(1f))
                 // Video: an empty pick would leave the title nowhere; Remove from library says that plainly.
-                val ok = domain == Domain.READING || picked.isNotEmpty()
+                val ok = domain != Domain.VIDEO || picked.isNotEmpty()
                 TextButton(onClick = { onSave(picked.toList()); onDismiss() }, enabled = ok, modifier = Modifier.testTag("lib_cat_pick_save")) {
                     Text(tr(R.string.save, "Save"), color = if (ok) SpotifyGreen else TextTertiary, fontWeight = FontWeight.Bold)
                 }
@@ -270,27 +269,27 @@ internal fun CategoryPickSheet(domain: Domain, title: String, initial: Set<Strin
     }
 }
 
-/** r37 item 7: Reading's categories (one set for manga and novels), loaded for the current profile. */
+/** Reading categories for one library, loaded for the current profile. */
 @Composable
-internal fun readingCategories(): LibraryCategories.Data {
+internal fun readingCategories(domain: Domain): LibraryCategories.Data {
     val context = LocalContext.current
     val profile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(profile) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { LibraryCategories.Store.ensureLoaded(context, Domain.READING) } }
+    androidx.compose.runtime.LaunchedEffect(profile, domain) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { LibraryCategories.Store.ensureLoaded(context, domain) } }
     }
-    return LibraryCategories.Store.state(Domain.READING).collectAsState().value
+    return LibraryCategories.Store.state(domain).collectAsState().value
 }
 
-/** Reading's category tabs over [saved] (keys from [key]); returns the titles in the picked category. */
+/** Category tabs for one reading library over [saved] (keys from [key]). */
 internal fun <T> androidx.compose.foundation.lazy.LazyListScope.readingCategoryTabs(
-    data: LibraryCategories.Data, saved: List<T>, key: (T) -> String, selected: String?, onSelect: (String?) -> Unit, onEdit: () -> Unit,
+    domain: Domain, data: LibraryCategories.Data, saved: List<T>, key: (T) -> String, selected: String?, onSelect: (String?) -> Unit, onEdit: () -> Unit,
 ) {
     val counts = HashMap<String, Int>()
     saved.forEach { e -> data.of(key(e)).forEach { counts[it] = (counts[it] ?: 0) + 1 } }
-    item(key = "lib_cat_tabs") { CategoryTabsRow(Domain.READING, data, counts, saved.size, selected, onSelect, onEdit) }
+    item(key = "lib_cat_tabs_${domain.name.lowercase()}") { CategoryTabsRow(domain, data, counts, saved.size, selected, onSelect, onEdit) }
 }
 
-/** The picked Reading category when it is still shown, else All (null), else the first shown one (r44 #85). */
+/** The picked category when still shown, else All (null), else the first shown one (r44 #85). */
 internal fun validCategory(data: LibraryCategories.Data, id: String?): String? = data.tabFor(id)
 
 /** r44 #85: takes a default category (or All) off the tabs. */
@@ -301,7 +300,7 @@ private fun RemoveTabButton(enabled: Boolean, id: String, onClick: () -> Unit) {
     }
 }
 
-/** Reading item keys: manga and novels share one category set, so each key says which it is. */
+/** Reading item keys identify which library owns the title. */
 internal fun mangaCategoryKey(e: dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry) = "m:" + e.key
 internal fun novelCategoryKey(e: dev.asfakul.yumeiro.sources.novel.NovelLibrary.Entry) = "n:" + e.key
 

@@ -33,6 +33,7 @@ class FcmDeliveryTest {
         NotifySettings.set(c, NotifySettings.Key.ENABLED, true)
         NotifySettings.set(c, NotifySettings.Key.SERVICE, true)
         NotifySettings.set(c, NotifySettings.Key.NEWS, true)
+        NotifySettings.set(c, NotifySettings.Key.EPISODES, true)
     }
 
     private fun data(kind: String, id: String, link: String? = null) = buildMap {
@@ -52,6 +53,25 @@ class FcmDeliveryTest {
         val intent = shadowOf(n.contentIntent).savedIntent
         assertEquals(AppNotifier.ACTION_OPEN_INBOX, intent.action)
         assertEquals("https://status.yumeiro.click", intent.getStringExtra(AppNotifier.EXTRA_LINK))
+    }
+
+    @Test fun chapterNoticeIsGroupedAndCarriesAValidatedChapterAction() {
+        val entryId = "m|provider|title|chapter"
+        val link = dev.asfakul.yumeiro.fork.NewsHistory.actionForEntry(entryId)
+        assertEquals(link, FcmPlan.safeLink(link))
+        assertTrue(dev.asfakul.yumeiro.fork.NewsHistory.requestOpenEntry(link))
+        assertEquals(entryId, dev.asfakul.yumeiro.fork.NewsHistory.pendingOpenEntry.value)
+        dev.asfakul.yumeiro.fork.NewsHistory.consumePendingOpenEntry(entryId)
+
+        val item = Inbox.Item("episode-direct-test", Inbox.Kind.EPISODE, "Manga: Cap. 2", "Cap. 2", System.currentTimeMillis(), link = link)
+        assertTrue(AppNotifier.post(c, item, 0x5201))
+        assertTrue(Inbox.items.value.any { it.id == item.id && it.link == link })
+        val notification = shadowOf(c.getSystemService(NotificationManager::class.java)).allNotifications
+            .firstOrNull { it.extras.getCharSequence("android.title")?.toString() == item.title }
+        assertNotNull("chapter notification is shown without waiting in the pacer", notification)
+        assertEquals("yumeiro_new_chapters", notification!!.group)
+        assertEquals(link, shadowOf(notification.contentIntent).savedIntent.getStringExtra(AppNotifier.EXTRA_LINK))
+        assertEquals(null, FcmPlan.safeLink("news-entry:../invalid"))
     }
 
     @Test fun sameMessageTwiceIsOneNotice() {

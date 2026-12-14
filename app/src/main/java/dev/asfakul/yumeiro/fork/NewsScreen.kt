@@ -153,6 +153,19 @@ fun NewsPage(
         value = withContext(Dispatchers.IO) { UpdateFailures.read(context) }
     }
 
+    val pendingEntryId by NewsHistory.pendingOpenEntry.collectAsState()
+    LaunchedEffect(pendingEntryId, state.entries, profile) {
+        val id = pendingEntryId ?: return@LaunchedEffect
+        val entry = state.entries.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        NewsHistory.consumePendingOpenEntry(id)
+        when {
+            entry.novel && entry.chapterUrl != null -> onReadNovel(entry.sourceId, entry.url, entry.title, entry.chapterUrl)
+            !entry.anime && entry.chapterUrl != null -> onReadChapter(entry.sourceId, entry.url, entry.title, entry.chapterUrl, entry.label)
+            entry.anime && entry.data != null -> scope.playEpisode(context, entry) { onOpenTitle(OnlineItem(entry.title, entry.url, entry.sourceId, entry.cover)) }
+            else -> onOpenTitle(OnlineItem(entry.title, entry.url, entry.sourceId, entry.cover))
+        }
+    }
+
     val anime = tab == 1
     val novel = tab == 2
     val entries = state.entries.filter { it.anime == anime && it.novel == novel }
@@ -496,6 +509,21 @@ private fun CoroutineScope.downloadEpisode(c: Context, e: NewsHistory.Entry) = l
     val index = list.indexOfFirst { it.data == e.data }
     if (detail == null || index < 0) AppMessages.error(c, "No se encontró el episodio. Abre el título y descárgalo desde ahí.")
     else askEpisodes(c, detail, version, listOf(index to list[index]), list[index].label)
+}
+
+/** Loads an update-notice episode and opens its exact saved entry. */
+private fun CoroutineScope.playEpisode(c: Context, e: NewsHistory.Entry, fallback: () -> Unit) = launch {
+    val detail = withContext(Dispatchers.IO) {
+        runCatching { ExtensionManager.ensureLoaded(c) }
+        val api = ExtensionManager.provider(e.sourceId) ?: return@withContext null
+        withTimeoutOrNull(30_000) { runCatching { OnlineRepository.load(api, e.url) }.getOrNull() }
+    }
+    val version = e.version?.takeIf { it in detail?.versions.orEmpty() }
+        ?: detail?.let { dev.asfakul.yumeiro.online.OnlineSession.defaultVersion(it.versions) }
+    val episodes = if (detail != null && version != null) dev.asfakul.yumeiro.online.OnlineSession.episodesOf(detail, version) else emptyList()
+    val index = episodes.indexOfFirst { it.data == e.data }
+    if (detail == null || version == null || index < 0) fallback()
+    else dev.asfakul.yumeiro.online.OnlineSession.play(c, detail, version, index)
 }
 
 /** The kind of source a title comes from, for the filter chips: Aniyomi, CloudStream, Mihon, LNReader, Sora… */

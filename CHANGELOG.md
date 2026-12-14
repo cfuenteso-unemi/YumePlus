@@ -5,6 +5,17 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.3 (forkbycarl): avisos de capítulos y bibliotecas separadas
+
+### Nuevo
+- La tarjeta «Visto por última vez» de Yumix abre la ficha de la obra en vez de reanudar el capítulo.
+- Los avisos de capítulos se agrupan en Android, muestran la portada y ya no se retrasan por el pacer de notificaciones.
+- Al tocar un aviso de capítulo, Yumeiro abre directamente ese capítulo o episodio cuando la fuente lo permite.
+- La campanita permite ver Todo, solo Capítulos o solo General.
+
+### Arreglado
+- Las categorías de manga y novelas ahora son independientes. Las categorías anteriores se migran a ambas bibliotecas conservando sus membresías, y el archivo original se mantiene como respaldo.
+
 ## v2.7.2 (forkbycarl): actualizador y novedades
 
 ### Nuevo

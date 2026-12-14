@@ -108,7 +108,7 @@ class GroupR39LibraryNavDeviceTest {
         runCatching { Profiles.setLockPrompt(ctx, true) }
         runCatching { Profiles.setAskPicker(ctx, true) }
         runCatching { rule.runOnUiThread { ProfileSession.chosen.value = true } }
-        listOf(LibraryCategories.Domain.VIDEO, LibraryCategories.Domain.READING).forEach { d ->
+        listOf(LibraryCategories.Domain.VIDEO, LibraryCategories.Domain.MANGA, LibraryCategories.Domain.NOVEL).forEach { d ->
             runCatching {
                 LibraryCategories.Store.update(ctx, d) { data ->
                     data.categories.filter { it.name?.startsWith("Yu R39") == true }.fold(data) { acc, c -> acc.delete(c.id) }
@@ -203,14 +203,14 @@ class GroupR39LibraryNavDeviceTest {
         // Reading has its own list: a Reading category is not on Video, and the reverse.
         // The Reading category tabs show once a title is saved there.
         if (MangaLibrary.get(manga.providerId, manga.url)?.saved != true) MangaLibrary.toggleSaved(ctx, manga)
-        LibraryCategories.Store.update(ctx, LibraryCategories.Domain.READING) { it.create("Yu R39 Manhwa") { c -> c.name ?: c.id }.first }
+        LibraryCategories.Store.update(ctx, LibraryCategories.Domain.MANGA) { it.create("Yu R39 Manhwa") { c -> c.name ?: c.id }.first }
         FirstRun.tapVisible(rule, "library_tools_action"); settle()
         FirstRun.tapVisible(rule, "lib_sc_reading"); settle(1_500)
         wait("Reading page") { has("reading_page") }
-        runCatching { rule.onNodeWithTag("reading_page", true).performScrollToNode(hasTestTag("lib_cat_reading")) }; settle(400)
-        val rid = LibraryCategories.Store.state(LibraryCategories.Domain.READING).value.categories.first { it.name == "Yu R39 Manhwa" }.id
-        runCatching { rule.onNodeWithTag("lib_cat_reading_tabs", true).performScrollToNode(hasTestTag("lib_cat_reading_$rid")) }; settle(400)
-        wait("Reading category tab") { has("lib_cat_reading_$rid") }
+        runCatching { rule.onNodeWithTag("reading_page", true).performScrollToNode(hasTestTag("lib_cat_manga")) }; settle(400)
+        val rid = LibraryCategories.Store.state(LibraryCategories.Domain.MANGA).value.categories.first { it.name == "Yu R39 Manhwa" }.id
+        runCatching { rule.onNodeWithTag("lib_cat_manga_tabs", true).performScrollToNode(hasTestTag("lib_cat_manga_$rid")) }; settle(400)
+        wait("Reading category tab") { has("lib_cat_manga_$rid") }
         assertTrue("Reading category leaked to Video", video().none { it.name == "Yu R39 Manhwa" })
         FirstRun.shot("r39_lib_c_reading")
         log("R39LIB_RESULT_C PASS")

@@ -147,8 +147,8 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     }
     val savedAll = remember(library, dl) { LibraryShelves.novelUnified(library.values, dl).sortedBy { it.name.lowercase() } }
     fun item(e: NovelLibrary.Entry) = NovelItem(e.pluginId, e.name, e.path, e.cover)
-    // r37 item 7: the same Reading categories as the Manga tab.
-    val cats = readingCategories()
+    // r37 item 7: novel categories are independent from Manga.
+    val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL)
     var catPick by rememberSaveable { mutableStateOf<String?>(null) }
     val catSel = validCategory(cats, catPick)
     var catEditing by remember { mutableStateOf(false) }
@@ -164,15 +164,15 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
             downloaded = dl.any { it.pluginId == e.pluginId && it.path == e.path },
         )
     }
-    if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
+    if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL) { catEditing = false }
     catFor?.let { e ->
         CategoryPickSheet(
-            dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, e.name, cats.of(novelCategoryKey(e)), onDismiss = { catFor = null },
+            dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, e.name, cats.of(novelCategoryKey(e)), onDismiss = { catFor = null },
             onRemove = {
                 NovelLibrary.setSaved(context, item(e), false)
-                dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(novelCategoryKey(e), emptySet()) }
+                dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL) { it.assign(novelCategoryKey(e), emptySet()) }
             },
-        ) { picked -> dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(novelCategoryKey(e), picked.toSet()) } }
+        ) { picked -> dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL) { it.assign(novelCategoryKey(e), picked.toSet()) } }
     }
     val spec = rememberShelfLayout(ShelfLayout.Page.READING)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
@@ -182,7 +182,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
         contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // r31c item 14: no "Your shelf · Browse" card; the page is the shelf itself.
-        if (savedAll.isNotEmpty()) readingCategoryTabs(cats, savedAll, ::novelCategoryKey, catSel, { catPick = it }, { catEditing = true })
+        if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, cats, savedAll, ::novelCategoryKey, catSel, { catPick = it }, { catEditing = true })
         if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
         else if (saved.isEmpty()) {
             item("sv_empty") {

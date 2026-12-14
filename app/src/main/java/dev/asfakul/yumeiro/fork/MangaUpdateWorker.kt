@@ -383,6 +383,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     private fun notify(ctx: Context, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {
+        val target = fresh.maxByOrNull { it.number } ?: return
         val names = fresh.sortedBy { it.number }.map {
             if (it.number < 0) it.name else "Cap. " + it.number.toString().removeSuffix(".0")
         }
@@ -395,6 +396,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 title = entry.title + if (fresh.size == 1) ": capítulo nuevo" else ": ${fresh.size} capítulos nuevos",
                 body = shown,
                 at = System.currentTimeMillis(),
+                link = NewsHistory.actionForEntry("m|${entry.key}|${target.url}"),
+                imageUrl = entry.cover,
             ),
             notificationId = 0x7000 + (entry.key.hashCode() and 0xfff),
         )

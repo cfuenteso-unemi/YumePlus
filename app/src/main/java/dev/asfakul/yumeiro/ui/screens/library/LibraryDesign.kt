@@ -407,7 +407,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     }
     val savedAll = remember(entries, dl) { LibraryShelves.mangaUnified(entries, dl).sortedBy { it.title.lowercase() } }
     // r37 item 7: Reading categories over the saved manga; a long-press sets a title's categories.
-    val cats = readingCategories()
+    val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
     var catPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val catSel = validCategory(cats, catPick)
     var catEditing by remember { mutableStateOf(false) }
@@ -432,25 +432,25 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
             downloaded = dl.any { it.providerId == e.providerId && it.mangaUrl == e.url },
         )
     }
-    if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
+    if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA) { catEditing = false }
     if (calendar) dev.asfakul.yumeiro.fork.ChapterCalendarSheet(
         savedAll, data.seen, onOpen = { e -> calendar = false; onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) }, onDismiss = { calendar = false },
     )
     catFor?.let { e ->
         CategoryPickSheet(
-            dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, e.title, cats.of(mangaCategoryKey(e)), onDismiss = { catFor = null },
+            dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, e.title, cats.of(mangaCategoryKey(e)), onDismiss = { catFor = null },
             onRemove = {
                 MangaLibrary.toggleSaved(context, MangaItem(e.providerId, e.url, e.title, e.cover))
-                dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(mangaCategoryKey(e), emptySet()) }
+                dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA) { it.assign(mangaCategoryKey(e), emptySet()) }
             },
-        ) { picked -> dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(mangaCategoryKey(e), picked.toSet()) } }
+        ) { picked -> dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA) { it.assign(mangaCategoryKey(e), picked.toSet()) } }
     }
     // r36 B3: Continue reading (with remove / clear) moved to the History list behind the top-right icon.
     val spec = rememberShelfLayout(ShelfLayout.Page.READING)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
     val available = maxWidth - 32.dp
     LazyColumn(Modifier.fillMaxSize().testTag("reading_library"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_library"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (savedAll.isNotEmpty()) readingCategoryTabs(cats, savedAll, ::mangaCategoryKey, catSel, { catPick = it }, { catEditing = true })
+        if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, cats, savedAll, ::mangaCategoryKey, catSel, { catPick = it }, { catEditing = true })
         if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
         else if (saved.isEmpty()) {
             item("sv_empty") {

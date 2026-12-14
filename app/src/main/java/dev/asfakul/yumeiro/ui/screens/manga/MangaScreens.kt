@@ -737,17 +737,17 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
     val web = remember(provider, url) { provider?.let { p -> runCatching { p.webUrl(url) }.getOrNull() } }
     if (categoriesOpen) entry?.takeIf { it.saved }?.let { e ->
-        val cats = dev.asfakul.yumeiro.ui.screens.library.readingCategories()
+        val cats = dev.asfakul.yumeiro.ui.screens.library.readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
         val key = dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(e)
         dev.asfakul.yumeiro.ui.screens.library.CategoryPickSheet(
-            dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.title, cats.of(key),
+            dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, item.title, cats.of(key),
             onDismiss = { categoriesOpen = false }, onRemove = null,
         ) { picked ->
-            dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { it.assign(key, picked.toSet()) }
+            dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA) { it.assign(key, picked.toSet()) }
         }
     }
     if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
-        dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.title,
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, item.title,
         dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(item.providerId, item.url),
     ) { askCategories = false }
     if (migrateOpen) entry?.let { e ->

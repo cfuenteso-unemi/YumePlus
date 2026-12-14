@@ -88,9 +88,9 @@ class LibraryHeadersTest {
     @Test fun readingStartsUnderTheTabs() {
         rule.setContent { MTPlayerTheme { ReadingPage(onOpenManga = {}, onOpenMangaSources = {}, onResumeManga = null, onOpenNovel = {}, onOpenNovelSources = {}, onResumeNovel = null) } }
         rule.waitForIdle()
-        assertTrue(has("lib_cat_reading") && has("reading_manga_cover"))
+        assertTrue(has("lib_cat_manga") && has("reading_manga_cover"))
         noHeaders("Reading grid")
-        val gap = (top("reading_manga_cover") - bottom("lib_cat_reading")) / dp
+        val gap = (top("reading_manga_cover") - bottom("lib_cat_manga")) / dp
         assertTrue("Reading grid: covers right under the tabs (gap ${gap}dp)", gap < 28f)
     }
 }

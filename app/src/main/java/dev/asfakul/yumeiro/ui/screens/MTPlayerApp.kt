@@ -2241,6 +2241,7 @@ fun MTPlayerApp(
         val runInboxAction: (String) -> Unit = { link ->
             when (link) {
                 "update" -> dev.asfakul.yumeiro.update.UpdateManager.get(context).showDialog()
+                link.takeIf { it.startsWith("news-entry:") } -> if (dev.asfakul.yumeiro.fork.NewsHistory.requestOpenEntry(link)) navigateSub(Screen.News.route)
                 "extensions" -> navigateSub(Screen.Extensions.route)
                 "market" -> navigateSub(Screen.ExtensionMarket.route)
                 "streams" -> navigateSub(Screen.Market.route)

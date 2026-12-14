@@ -75,6 +75,7 @@ class GroupR44Issue85UiTest {
         Privacy.setIncognito(ctx, false); Profiles.resetForTests(ctx)
         ctx.getSharedPreferences("shelf_layout", Context.MODE_PRIVATE).edit().clear().commit(); ShelfLayout.resetForTests()
         LibraryCategories.Domain.entries.forEach { java.io.File(ctx.filesDir, it.file).delete() }
+        java.io.File(ctx.filesDir, "library_categories_reading.json").delete()
         LibraryCategories.Store.resetForTests()
         OnlineBookmarks.unloadForTests(); java.io.File(ctx.filesDir, "online_bookmarks.json").delete()
         OnlineBookmarks.save(ctx, OnlineItem("Cat Show", "yu://cat-show", "Api", null), OnlineBookmarks.Status.PLAN)

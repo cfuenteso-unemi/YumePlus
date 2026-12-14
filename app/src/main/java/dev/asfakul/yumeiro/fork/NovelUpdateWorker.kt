@@ -241,6 +241,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     private fun notify(ctx: Context, entry: NovelLibrary.Entry, fresh: List<NovelChapter>) {
+        val target = fresh.lastOrNull() ?: return
         val names = fresh.map { it.name }
         val shown = names.take(4).joinToString(", ") + if (names.size > 4) " y ${names.size - 4} más" else ""
         AppNotifier.post(
@@ -251,6 +252,8 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 title = entry.name + if (fresh.size == 1) ": capítulo nuevo" else ": ${fresh.size} capítulos nuevos",
                 body = shown,
                 at = System.currentTimeMillis(),
+                link = NewsHistory.actionForEntry("n|${entry.key}|${target.path}"),
+                imageUrl = entry.cover,
             ),
             notificationId = 0x8000 + (entry.key.hashCode() and 0xfff),
         )

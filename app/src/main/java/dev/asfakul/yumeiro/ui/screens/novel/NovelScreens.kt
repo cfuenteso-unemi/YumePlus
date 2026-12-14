@@ -762,7 +762,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             // Q4 (r52): saving asks for the title's categories right away.
             var askCategories by remember { mutableStateOf(false) }
             if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
-                dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.name,
+                dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, item.name,
                 dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey(item.pluginId, item.path),
             ) { askCategories = false }
             dev.asfakul.yumeiro.fork.MangaTitleMenu(
@@ -832,7 +832,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 )
                 var askSave by remember { mutableStateOf(false) }
                 if (askSave) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
-                    dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING, item.name,
+                    dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, item.name,
                     dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey(item.pluginId, item.path),
                 ) { askSave = false }
                 dev.asfakul.yumeiro.fork.MangaActionRow(
