@@ -119,6 +119,8 @@ object UpdateProgress {
                 skipped = 0
                 sessionActive = true
             }
+            // forkbycarl UPD-3: a Cancelar left from an earlier session must not cut a new manual update at its first title.
+            if (manual && runs == 0) cancelRequested = false
             runs++
             finishGeneration++
             total += count

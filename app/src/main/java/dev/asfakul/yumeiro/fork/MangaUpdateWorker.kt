@@ -107,6 +107,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     override suspend fun doWork(): Result {
         UpdateProgress.goForeground(this)
+        log("--- tarea iniciada (${if (inputData.getBoolean("manual", false)) "manual" else "automática"}, intento ${runAttemptCount + 1})" +
+            if (running.isLocked) " · espera a que termine otra actualización de manga" else "")
         return check()
     }
 
@@ -163,7 +165,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             retryPending = pending.get() && !isStopped && runAttemptCount < 2 && !inputData.getBoolean("manual", false)
         } finally {
             log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), skipCount.get(), freshCount.get()) +
-                (if (isStopped) " · detenida por Android" else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else "") +
+                (if (isStopped) " · detenida: " + UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else "") +
                 (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
             progress.end(showSummary = !retryPending && !isStopped)
         }
@@ -180,7 +182,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         var streak = 0
         var lastMessage = ""
         for (entry in group) {
-            if (isStopped || UpdateProgress.cancelRequested) break
+            if (isStopped || UpdateProgress.cancelRequested) {
+                log("CORTE · ${if (isStopped) "Android detuvo la tarea" else "cancelada"} antes de «${entry.title}» (${group.size} obras de esta fuente)")
+                break
+            }
             progress.checking(entry.title)
             try {
                 val provider = SourceHub.manga(entry.providerId)

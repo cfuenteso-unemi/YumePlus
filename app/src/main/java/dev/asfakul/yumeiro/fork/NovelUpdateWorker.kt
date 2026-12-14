@@ -136,7 +136,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 }
             } finally {
                 log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), 0, freshCount.get()) +
-                    (if (isStopped) " · detenida por Android" else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
+                    (if (isStopped) " · detenida: " + UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
                 progress.end(showSummary = !isStopped)
             }
             if (complete.get() && !isStopped && !UpdateProgress.cancelRequested) NewsHistory.checkedNovels(ctx)

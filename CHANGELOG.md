@@ -14,6 +14,7 @@ are now in [`licenses/`](licenses/).
 - El resumen ya no da por revisadas las obras cuya fuente no había cargado ("293 títulos, sin errores" en un segundo). Ahora dice "Se revisaron X de Y" y cuántas quedaron sin revisar.
 - El actualizador ya no se lanza solo: se quitaron las revisiones de anime al abrir la app, al abrir Inicio y con la alarma o los avisos push, y la primera revisión automática espera las horas elegidas en Ajustes en vez de lanzarse al instalar.
 - Una actualización manual de anime ya no se reintenta sola.
+- Manga: un «Cancelar» de una actualización anterior ya no corta la siguiente actualización manual en su primera obra. El registro dice cuándo y por qué Android detiene una actualización (motivo del sistema) y si una espera a otra.
 
 ## v2.7.0 (forkbycarl): primera versión estable
 

@@ -52,6 +52,19 @@ object UpdateLog {
     internal fun endLine(seconds: Long, planned: Int, ok: Int, errors: Int, skipped: Int, fresh: Int): String =
         "=== FIN · ${seconds}s · previstos: $planned · revisados: $ok · errores: $errors · omitidos: $skipped · con novedades: $fresh"
 
+    /** Why Android stopped a worker (WorkInfo.STOP_REASON_*), in words. */
+    fun stopReason(code: Int): String = when (code) {
+        1 -> "cancelada o reemplazada por otra actualización"
+        2 -> "Android la apartó (más prioridad para otra tarea)"
+        3 -> "el sistema la detuvo (tiempo agotado)"
+        4 -> "la app pasó a segundo plano sin permiso"
+        5 -> "falta de batería"; 6 -> "no estaba cargando"; 7 -> "se perdió la conexión"; 8 -> "dispositivo inactivo"
+        9 -> "poco almacenamiento"; 10 -> "límite de uso de Android"; 11 -> "restricción de segundo plano de Android"
+        12 -> "Android pidió detenerla"; 13 -> "permiso de la app"; 14 -> "ahorro de batería"
+        15 -> "restricción del sistema"; 16 -> "Android la detuvo"
+        else -> "motivo $code"
+    }
+
     fun trigger(manual: Boolean, only: Boolean = false): String = when {
         only -> "manual, una categoría"
         manual -> "manual"

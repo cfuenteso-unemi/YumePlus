@@ -201,7 +201,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             results
         } finally {
             log(dev.asfakul.yumeiro.fork.UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, watch.size, ok.get(), errors.get(), skipped.get(), withNews.get()) +
-                (if (isStopped) " · detenida por Android" else "") + (if (dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) " · cancelada" else "") +
+                (if (isStopped) " · detenida: " + dev.asfakul.yumeiro.fork.UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) " · cancelada" else "") +
                 (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
             progress.end(showSummary = !retryPending && !isStopped)
         }
