@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
@@ -616,12 +617,12 @@ object OnlineSession {
             }
             // F-05-N (ADR-057): stream-only add-ons (Nuvio scrapers) join with their own links when on.
             val ownFlow = if (provider == null) kotlinx.coroutines.flow.emptyFlow() else StreamAddons.withAddons(context, start.detail, start.episode, ownLinks(provider, data))
-                .map { OtherSources.Hit.Event("", it) as OtherSources.Hit }
-            val sweep = OtherSources.sweep(start.detail, start.version, start.episode, others, need)
+                .map { OtherSources.Hit.Event("", it) as OtherSources.Hit }.catch { e -> Log.w(TAG, "ownFlow error: ${e.message}") }
+            val sweep = OtherSources.sweep(start.detail, start.version, start.episode, others, need).catch { e -> Log.w(TAG, "sweep error: ${e.message}") }
             // R28 item 3: still no picture after MarketProbe.AFTER_MS → extensions that aren't installed are asked too.
             val market = MarketProbe.sweep(context, start.detail, start.version, start.episode, AdultContent.isAdult(start.detail.api, start.detail.type), begun,
                 anyPlayable = { started || links.values.any { !it.audioOnly } },
-                loaded = { p -> p.apis.forEach { a -> probeApis[a.name] = p } })
+                loaded = { p -> p.apis.forEach { a -> probeApis[a.name] = p } }).catch { e -> Log.w(TAG, "market error: ${e.message}") }
             val ok = withTimeoutOrNull(LINKS_DONE_BOUND_MS) {
                 merge(ownFlow, sweep, market).transformWhile { ev ->
                     emit(ev)
