@@ -278,6 +278,7 @@ object OnlineRepository {
     private val detailCache = ConcurrentHashMap<String, Timed<OnlineDetail>>()
     /** Search results the user tapped, so details can show a title + poster instantly. */
     val previews = ConcurrentHashMap<String, OnlineItem>()
+    var globalOpenInfo: ((OnlineItem) -> Unit)? = null
 
     /** B9: searches kept for a quick reopen (memory and the phone's copies) go with the search history. */
     fun clearSearchCache() { searchCache.clear(); searchFails.clear(); runCatching { dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search") } }

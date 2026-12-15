@@ -48,8 +48,16 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 enum class ShelfSort(val label: String) {
-    TITLE("Alfabéticamente"), LAST_READ("Última lectura"), LATEST("Capítulo más reciente"),
-    CHECKED("Última comprobación"), TOTAL("Número de capítulos"), REMAINING("Capítulos restantes"), RANDOM("Al azar")
+    TITLE("Alfabéticamente"),
+    TOTAL("Por número de capítulos publicados"),
+    LAST_READ("Por última fecha de lectura"),
+    CHECKED("Por última comprobación de actualizaciones"),
+    REMAINING("Por capítulos restantes"),
+    LATEST("Por capítulo más reciente"),
+    FETCH_DATE("Por fecha de obtención del capítulo"),
+    DATE_ADDED("Por antigüedad en la biblioteca"),
+    TRACKER_SCORE("Por puntuación en el servicio de seguimiento"),
+    RANDOM("Al azar")
 }
 
 enum class ShelfFilter(val label: String) {
@@ -119,11 +127,14 @@ class ShelfTools internal constructor(private val context: Context, private val 
         // Names go A→Z; dates and counts go biggest first.
         val order: Comparator<Pair<T, ShelfRow>> = when (sort) {
             ShelfSort.TITLE -> compareBy { it.second.title.lowercase() }
-            ShelfSort.LAST_READ -> compareByDescending { it.second.lastRead }
-            ShelfSort.LATEST -> compareByDescending { it.second.latest }
-            ShelfSort.CHECKED -> compareByDescending { it.second.checked }
             ShelfSort.TOTAL -> compareByDescending { it.second.total }
+            ShelfSort.LAST_READ -> compareByDescending { it.second.lastRead }
+            ShelfSort.CHECKED -> compareByDescending { it.second.checked }
             ShelfSort.REMAINING -> compareByDescending { it.second.remaining }
+            ShelfSort.LATEST -> compareByDescending { it.second.latest }
+            ShelfSort.FETCH_DATE -> compareByDescending { it.second.latest }
+            ShelfSort.DATE_ADDED -> compareByDescending { it.second.lastRead }
+            ShelfSort.TRACKER_SCORE -> compareByDescending { 0.0 }
             ShelfSort.RANDOM -> return rows.shuffled(kotlin.random.Random(seed)).map { it.first }
         }
         val sorted = rows.sortedWith(order)

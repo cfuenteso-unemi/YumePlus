@@ -120,6 +120,7 @@ object MangaReaderPrefs {
         val pageNumber: Boolean = true,
         val background: Background = Background.BLACK,
         val webtoonGap: Boolean = false,
+        val webtoonFitWidth: Boolean = true,
         /** r44 (message 17, manga 3): auto scroll speed, 1 (slow) to 10 (fast). */
         val autoSpeed: Int = 3,
         /** r44 (message 17, DeepSync study): page colour: dim 0-80 %, greyscale, inverted (night reading). */
@@ -189,6 +190,7 @@ object MangaReaderPrefs {
             pageNumber = p.getBoolean("page_number", true),
             background = Background.entries.firstOrNull { it.key == p.getString("background", null) } ?: Background.BLACK,
             webtoonGap = p.getBoolean("webtoon_gap", false),
+            webtoonFitWidth = p.getBoolean("webtoon_fit_width", true),
             autoSpeed = p.getInt("auto_speed", 3).coerceIn(1, 10),
             dim = p.getInt("dim", 0).coerceIn(0, 80),
             grayscale = p.getBoolean("grayscale", false),
@@ -198,7 +200,7 @@ object MangaReaderPrefs {
 
     fun save(c: Context, s: Settings) {
         prefs(c).edit().putBoolean("tap_zones", s.tapZones).putBoolean("volume_keys", s.volumeKeys).putBoolean("keep_on", s.keepScreenOn).putBoolean("cutout", s.cutout)
-            .putBoolean("page_number", s.pageNumber).putString("background", s.background.key).putBoolean("webtoon_gap", s.webtoonGap)
+            .putBoolean("page_number", s.pageNumber).putString("background", s.background.key).putBoolean("webtoon_gap", s.webtoonGap).putBoolean("webtoon_fit_width", s.webtoonFitWidth)
             .putInt("auto_speed", s.autoSpeed.coerceIn(1, 10)).putInt("dim", s.dim.coerceIn(0, 80))
             .putBoolean("grayscale", s.grayscale).putBoolean("invert", s.invert).apply()
     }

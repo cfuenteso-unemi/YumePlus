@@ -1332,7 +1332,7 @@ private fun MangaReaderChapter(
                 ZoomBox(strip = true, onTap = { at, box -> tapAt(at, box) }, zoomed = zoomed) {
                     LazyColumn(state = state, modifier = Modifier.fillMaxSize().testTag("reader_strip"),
                         verticalArrangement = Arrangement.spacedBy(if (rs.webtoonGap) 8.dp else 0.dp)) {
-                        itemsIndexed(list, key = { i, _ -> i }) { _, p -> PageImage(provider!!, p, fillWidth = true, tl = tlUse, filter = pageFilter) }
+                        itemsIndexed(list, key = { i, _ -> i }) { _, p -> PageImage(provider!!, p, fillWidth = rs.webtoonFitWidth, tl = tlUse, filter = pageFilter) }
                         if (next != null) item(key = "next_chapter") { NextChapterCard(next) { onGo(next) } }
                         else if (provider?.ecosystem == "offline") item(key = "saved_end") { SavedEndCard() }
                     }
@@ -1721,6 +1721,7 @@ private fun MangaReaderSettingsSheet(
                 Toggle(tr(R.string.rd_cutout, "Use the notch area in full screen"), s.cutout, "reader_opt_cutout") { onChange(s.copy(cutout = it)) }
                 Toggle(tr(R.string.reader_page_number, "Show the page number"), s.pageNumber, "reader_opt_page_number") { onChange(s.copy(pageNumber = it)) }
                 Toggle(tr(R.string.reader_strip_gap, "Space between pages in the strip"), s.webtoonGap, "reader_opt_gap") { onChange(s.copy(webtoonGap = it)) }
+                Toggle("Ajustar al ancho de pantalla", s.webtoonFitWidth, "reader_opt_fit_width") { onChange(s.copy(webtoonFitWidth = it)) }
                 // r44 (message 17, manga 3): auto scroll speed (the play button in the reader's bar starts it).
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1833,6 +1834,7 @@ private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Bo
 internal object MangaSpot {
     /** The page at the top of [state] and the share of it scrolled past. */
     fun read(state: androidx.compose.foundation.lazy.LazyListState, pages: Int): Pair<Int, Float> {
+        if (!state.canScrollForward && pages > 0) return (pages - 1) to 0.999f
         val i = state.firstVisibleItemIndex
         if (i >= pages) return (pages - 1).coerceAtLeast(0) to 0.999f
         val size = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }?.size ?: 0

@@ -425,6 +425,10 @@ fun OnlineHomeScreen(
     val loadingNames = YumixFeed.stillLoading(withHome) { n -> waitingLive.containsKey(n) || homes[n].let { it != null && it !is ProviderHome.Loading } }
     val openItem: (OnlineItem) -> Unit = { OnlineRepository.previews[it.key] = it; onOpenTitle(it) }
     val openInfo: (OnlineItem) -> Unit = { OnlineRepository.previews[it.key] = it; onOpenInfo(it) }
+    androidx.compose.runtime.DisposableEffect(openInfo) {
+        OnlineRepository.globalOpenInfo = openInfo
+        onDispose { OnlineRepository.globalOpenInfo = null }
+    }
 
     // r31 §3 (C2a): the old "拡張 · N sources on" strip is gone. Market and Extensions moved to Settings
     // (Sources & accounts); the filter is the Extensions icon of the floating Yumix header.

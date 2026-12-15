@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.ExperimentalMaterial3Api
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.Text
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.online.OnlineBookmarks
 import dev.asfakul.yumeiro.online.OnlineItem
+import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
@@ -115,9 +117,18 @@ internal fun PosterActionsSheet(item: OnlineItem, onDismiss: () -> Unit) {
             Text(item.api, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.size(12.dp))
             ActionRow(
+                Icons.Default.Info,
+                tr(R.string.view_details, "Ver ficha técnica y capítulos"),
+                SpotifyGreen, "poster_actions_view_details", first,
+            ) {
+                OnlineRepository.previews[item.key] = item
+                OnlineRepository.globalOpenInfo?.invoke(item)
+                onDismiss()
+            }
+            ActionRow(
                 if (mark?.watchLater == true) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                 if (mark?.watchLater == true) tr(R.string.remove_from_watch_later, "Remove from Watch later") else tr(R.string.watch_later, "Watch later"),
-                SpotifyGreen, "poster_actions_watch_later", first,
+                SpotifyGreen, "poster_actions_watch_later", null,
             ) { act(false) }
             ActionRow(
                 if (mark?.favorite == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
