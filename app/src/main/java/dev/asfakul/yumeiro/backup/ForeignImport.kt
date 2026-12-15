@@ -14,8 +14,8 @@ import java.util.zip.GZIPInputStream
 /**
  * r48 item 19: brings a library over from another app's backup.
  *
- * - Mihon / Tachiyomi / Aniyomi (.tachibk / .proto.gz: gzip + protobuf): saved manga with read chapters and the
- *   last read chapter, and (Aniyomi) saved anime. Yumeiro runs the same extensions with the same source ids, so a
+ * - Mihon / Tachiyomi / Aniyomi (.tachibk / .proto.gz: gzip + protobuf): saved manga with read chapters, the
+ *   last read chapter, categories, novels, and saved anime. Yumeiro runs the same extensions with the same source ids, so a
  *   title opens as soon as its extension is installed here ("mihon:<id>" for manga, the source's name for anime).
  * - CloudStream (.json): bookmarks with their status (Watching, Completed, On hold, Dropped, Plan to watch) and
  *   Favorites. CloudStream plugins keep their names here, so a title opens once its plugin is installed.
@@ -26,11 +26,27 @@ import java.util.zip.GZIPInputStream
 object ForeignImport {
     enum class Format(val label: String) { TACHI("Mihon / Aniyomi"), CLOUDSTREAM("CloudStream") }
 
-    data class Manga(val source: Long, val url: String, val title: String, val cover: String?, val saved: Boolean,
-                     val read: List<String>, val lastUrl: String?, val lastName: String?, val lastPage: Int)
+    data class Manga(
+        val source: Long,
+        val url: String,
+        val title: String,
+        val cover: String?,
+        val saved: Boolean,
+        val read: List<String>,
+        val lastUrl: String?,
+        val lastName: String?,
+        val lastPage: Int,
+        val categoryIds: List<Long> = emptyList(),
+    )
     data class Video(val api: String, val url: String, val title: String, val poster: String?, val type: String?,
                      val status: String, val favorite: Boolean, val sourceId: Long? = null)
-    data class Parsed(val format: Format, val manga: List<Manga>, val video: List<Video>, val mangaSources: Map<Long, String>)
+    data class Parsed(
+        val format: Format,
+        val manga: List<Manga>,
+        val video: List<Video>,
+        val mangaSources: Map<Long, String>,
+        val categories: Map<Long, String> = emptyMap(),
+    )
     data class Result(val format: Format, val manga: Int, val video: Int, val missing: List<String>)
 
     private const val MAX_BYTES = 64L * 1024 * 1024
@@ -85,6 +101,11 @@ object ForeignImport {
         val mangaSources = root.msgs(101).mapNotNull { s -> s.long(2)?.let { it to (s.str(1) ?: "") } }.toMap()
         // Aniyomi: anime in 3 (current) or 501 (older), their sources in 103 or 503.
         val animeSources = root.msgs(103, 503).mapNotNull { s -> s.long(2)?.let { it to (s.str(1) ?: "") } }.toMap()
+        val categories = root.msgs(102).mapNotNull { c ->
+            val id = c.long(1) ?: return@mapNotNull null
+            val name = c.str(2) ?: return@mapNotNull null
+            id to name
+        }.toMap()
         val manga = root.msgs(1).mapNotNull { m ->
             val url = m.str(2)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val source = m.long(1) ?: return@mapNotNull null
@@ -93,9 +114,10 @@ object ForeignImport {
             val history = m.msgs(104).mapNotNull { h -> h.str(1)?.let { it to (h.long(2) ?: 0L) } }.maxByOrNull { it.second }
             val last = history?.first?.let { u -> chapters.firstOrNull { it.str(1) == u } }
             val saved = m.bool(100, true)
+            val catIds = m[11].orEmpty().filterIsInstance<Long>()
             if (!saved && read.isEmpty() && history == null) return@mapNotNull null
             Manga(source, url, m.str(3).orEmpty().ifBlank { url }, m.str(9)?.takeIf { it.isNotBlank() }, saved, read.distinct(),
-                history?.first, last?.str(2), (last?.long(6) ?: 0L).toInt().coerceAtLeast(0))
+                history?.first, last?.str(2), (last?.long(6) ?: 0L).toInt().coerceAtLeast(0), catIds)
         }
         val video = root.msgs(3, 501).mapNotNull { a ->
             val url = a.str(2)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -106,7 +128,7 @@ object ForeignImport {
                 if (seen > 0) "WATCHING" else "PLAN", false, source)
         }
         require(manga.isNotEmpty() || video.isNotEmpty() || root.containsKey(1) || root.containsKey(101))
-        return Parsed(Format.TACHI, manga, video, mangaSources)
+        return Parsed(Format.TACHI, manga, video, mangaSources, categories)
     }
 
     // ---- CloudStream ----------------------------------------------------------------------------------------------
@@ -148,7 +170,13 @@ object ForeignImport {
         val videoNames = dev.asfakul.yumeiro.sources.SourceHub.providers().map { it.name }.toSet() +
             runCatching { com.lagradost.cloudstream3.APIHolder.allProviders.toList().map { it.name } }.getOrDefault(emptyList())
         val missing = LinkedHashSet<String>()
-        val manga = p.manga.map { m ->
+
+        val (novelList, mangaList) = p.manga.partition { it.source == 99999L }
+        novelList.forEach { n ->
+            runCatching { dev.asfakul.yumeiro.sources.novel.NovelLibrary.setSaved(context, dev.asfakul.yumeiro.sources.novel.NovelItem("yumeiro_novel", n.title, n.url, n.cover), true) }
+        }
+
+        val manga = mangaList.map { m ->
             val id = "mihon:${m.source}"
             if (id !in installedManga) missing += p.mangaSources[m.source]?.ifBlank { null } ?: id
             dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry(id, m.url, m.title, m.cover, m.saved, m.lastUrl, m.lastName, m.lastPage, 0f, m.read)
@@ -159,6 +187,42 @@ object ForeignImport {
             v.copy(api = api)
         }.filter { it.api.isNotBlank() }
         val m = dev.asfakul.yumeiro.sources.manga.MangaLibrary.importAll(context, manga)
+        if (p.categories.isNotEmpty() && manga.isNotEmpty()) {
+            runCatching {
+                dev.asfakul.yumeiro.library.LibraryCategories.Store.ensureLoaded(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
+                dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA) { d ->
+                    var nextId = d.nextId
+                    val nameToId = d.categories.associate { it.name to it.id }
+                    val newCats = d.categories.toMutableList()
+                    val idMapping = HashMap<Long, String>()
+                    p.categories.forEach { (tachiCatId, catName) ->
+                        val existingId = nameToId[catName] ?: newCats.firstOrNull { it.name.equals(catName, ignoreCase = true) }?.id
+                        if (existingId != null) {
+                            idMapping[tachiCatId] = existingId
+                        } else {
+                            val newId = "c$nextId"
+                            nextId++
+                            newCats.add(dev.asfakul.yumeiro.library.LibraryCategories.Category(newId, catName))
+                            idMapping[tachiCatId] = newId
+                        }
+                    }
+                    val mem = d.members.toMutableMap()
+                    mangaList.forEach { entryItem ->
+                        val entry = dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry(
+                            providerId = "mihon:${entryItem.source}", url = entryItem.url, title = entryItem.title, cover = entryItem.cover, saved = entryItem.saved,
+                            lastChapterUrl = entryItem.lastUrl, lastChapterName = entryItem.lastName, lastPage = entryItem.lastPage,
+                            readChapters = entryItem.read, updatedAt = System.currentTimeMillis()
+                        )
+                        val k = dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(entry)
+                        val assigned = entryItem.categoryIds.mapNotNull { idMapping[it] }.toSet()
+                        if (assigned.isNotEmpty()) {
+                            mem[k] = (mem[k].orEmpty() + assigned)
+                        }
+                    }
+                    dev.asfakul.yumeiro.library.LibraryCategories.Data(categories = newCats, members = mem, nextId = nextId, hidden = d.hidden)
+                }
+            }
+        }
         val o = dev.asfakul.yumeiro.online.OnlineBookmarks.importAll(context, video.map {
             dev.asfakul.yumeiro.online.OnlineBookmarks.Imported(it.api, it.url, it.title, it.poster, it.type, it.status, it.favorite)
         })

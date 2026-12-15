@@ -42,6 +42,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 object OtherSources {
     private const val TAG = "OtherSources"
     const val MAX_SOURCES = 12
+    /** forkbycarl SRC-1: extra places kept for Aniyomi sources, so a long list of streaming sources never pushes them out. */
+    const val ANIYOMI_SLOTS = 6
     const val LOADS = 3
     const val OWN_HOLD_MS = 3_000L
     const val SWEEP_MS = 45_000L
@@ -110,8 +112,19 @@ object OtherSources {
                 }
             }
             .distinctBy { it.name }
-            .take(cap)
             .toList()
+            .let { all ->
+                // Streaming sources come first (at most [cap]); the Aniyomi ones come after them, in their own places.
+                val (bridge, rest) = all.partition { isAniyomi(it) }
+                rest.take(cap) + bridge.take(ANIYOMI_SLOTS)
+            }
+
+    /** An anime source from an installed Aniyomi extension (they join as a lower priority than streaming sources). */
+    fun isAniyomi(api: MainAPI): Boolean {
+        val plugin = api.sourcePlugin.orEmpty()
+        val name = api.name
+        return plugin.contains("aniyomi", ignoreCase = true) || name.contains("aniyomi", ignoreCase = true)
+    }
 
     /** The search result that is the same title as [name] / [year] / [series], or null. Same cleaned name only. */
     fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? {
@@ -186,6 +199,10 @@ object OtherSources {
         val loads = Semaphore(LOADS)
         val byName = apis.associateBy { it.name }
         val q = queryFor(detail.name)
+        // forkbycarl SRC-4: other names of the title (romaji, Japanese, synonyms) for the Aniyomi sources, which often
+        // list it under another name; looked up in the background (the title's own alt names, else AniList).
+        val alts = CompletableDeferred<List<String>>()
+        launch { alts.complete(if (apis.any { isAniyomi(it) }) runCatching { altQueries(detail, q) }.getOrDefault(emptyList()) else emptyList()) }
         Log.i(TAG, "sweep \"$q\" in ${apis.size}: ${apis.joinToString { it.name }}")
         withTimeoutOrNull(SWEEP_MS) {
             OnlineRepository.search(q, apis, lane = lane).collect { u ->
@@ -193,6 +210,15 @@ object OtherSources {
                 val m = pick(detail.name, detail.year, series, u.items)
                 if (m == null) {
                     Log.i(TAG, "${u.api}: no match in ${u.items.size} (${u.error ?: "ok"}): ${u.items.take(6).joinToString(" | ") { it.name.take(40) }}")
+                    if (isAniyomi(api) && u.error == null) launch {
+                        for (alt in alts.await()) {
+                            val other = runCatching { OnlineRepository.searchPage(api, alt, 1) }.getOrDefault(emptyList())
+                            val m3 = pick(alt, detail.year, series, other) ?: continue
+                            Log.i(TAG, "${u.api}: matched by other name \"$alt\"")
+                            follow(api, u.api, m3, detail, version, episode, loads)
+                            return@launch
+                        }
+                    }
                     // R28-3 (device run 46220674418: Internet Archive had the film, but ranked it past its first page):
                     // a full first page with no match asks for the second page once before giving up on that site.
                     if (u.error != null || u.items.size < FULL_PAGE) return@collect
@@ -218,6 +244,34 @@ object OtherSources {
         send(Hit.Matched(apiName, m.name, m.url))
         val shared = audioUnknownFor(version, other.versions)
         OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
+    }
+
+    private const val ALT_QUERIES = 3
+
+    /** Other names to search an Aniyomi source with: the title's own alternative names, then AniList's (at most [ALT_QUERIES]). */
+    internal suspend fun altQueries(detail: OnlineDetail, q: String): List<String> {
+        val names = ArrayList<String>(detail.altTitles)
+        if (names.size < 2) names += withTimeoutOrNull(6_000) { aniListNames(detail) }.orEmpty()
+        return names.map { queryFor(it) }.filter { it.isNotBlank() && !it.equals(q, ignoreCase = true) }
+            .distinctBy { it.lowercase() }.take(ALT_QUERIES)
+    }
+
+    private suspend fun aniListNames(detail: OnlineDetail): List<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val client = dev.asfakul.yumeiro.network.NetworkClient.get()
+        val (arg, vars) = when {
+            detail.aniListId != null -> "id:\$v" to org.json.JSONObject().put("v", detail.aniListId)
+            detail.malId != null -> "idMal:\$v" to org.json.JSONObject().put("v", detail.malId)
+            else -> "search:\$v" to org.json.JSONObject().put("v", queryFor(detail.name))
+        }
+        val type = if (arg.startsWith("search")) "String" else "Int"
+        val query = "query(\$v:$type){Media($arg,type:ANIME){title{romaji english native} synonyms}}"
+        val media = dev.asfakul.yumeiro.online.anime.AniList.graphqlOrThrow(client, query, vars, null)?.optJSONObject("Media")
+            ?: return@withContext emptyList<String>()
+        val out = ArrayList<String>()
+        val t = media.optJSONObject("title")
+        for (k in listOf("romaji", "english", "native")) t?.optString(k)?.takeIf { it.isNotBlank() && it != "null" }?.let { out += it }
+        media.optJSONArray("synonyms")?.let { a -> for (i in 0 until minOf(a.length(), 3)) a.optString(i).takeIf { it.isNotBlank() }?.let { out += it } }
+        out
     }
 
     /** A search page this size or larger may have more on the next page. */

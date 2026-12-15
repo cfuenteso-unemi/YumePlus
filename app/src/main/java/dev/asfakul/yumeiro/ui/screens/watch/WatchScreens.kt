@@ -164,6 +164,8 @@ fun PlayerBrandBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     minimizeLabel: String = tr(R.string.minimize_player, "Minimize player"),
+    /** forkbycarl PLAYER-1: opens the title page (the player goes to its small window); null hides the button. */
+    onOpenTitle: (() -> Unit)? = null,
 ) {
     val p = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
     val brush = remember(p.textPrimary, p.accentBright) { Brush.linearGradient(listOf(p.textPrimary, p.accentBright)) }
@@ -187,6 +189,11 @@ fun PlayerBrandBar(
             modifier = Modifier.testTag("player_brand_name"),
         )
         Spacer(Modifier.weight(1f))
+        if (onOpenTitle != null) {
+            IconButton(onClick = onOpenTitle, modifier = Modifier.testTag("watch_open_title")) {
+                Icon(Icons.Outlined.Info, "Ver ficha", tint = TextPrimary)
+            }
+        }
         IconButton(onClick = onClose, modifier = Modifier.testTag("watch_close")) {
             Icon(Icons.Default.Close, stringResource(R.string.close_player), tint = TextPrimary)
         }

@@ -140,6 +140,16 @@ fun BackupScreen(onBack: () -> Unit) {
         if (uri != null) openPreview { BackupStore.open(context, uri) }
     }
     val storage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+    val tachibkCreate = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) work(tr(R.string.backing_up, "Backing up")) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    dev.asfakul.yumeiro.backup.TachiyomiBackupExport.export(context, out)
+                }
+            }
+            AppMessages.success(context, "Respaldo .tachibk guardado correctamente")
+        }
+    }
     // r48 item 19: a library from Mihon / Aniyomi / CloudStream.
     var foreign by remember { mutableStateOf<dev.asfakul.yumeiro.backup.ForeignImport.Parsed?>(null) }
     var foreignDone by remember { mutableStateOf<dev.asfakul.yumeiro.backup.ForeignImport.Result?>(null) }
@@ -279,6 +289,8 @@ fun BackupScreen(onBack: () -> Unit) {
                         modifier = Modifier.testTag("backup_find")) { Text(stringResource(R.string.find_my_backups)) }
                     OutlinedButton(onClick = { file.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, shape = yuRound(20),
                         modifier = Modifier.testTag("backup_pick_file")) { Text(stringResource(R.string.open_a_file)) }
+                    OutlinedButton(onClick = { runCatching { tachibkCreate.launch("yumeiro_backup.tachibk") } }, shape = yuRound(20),
+                        modifier = Modifier.testTag("backup_export_tachibk")) { Text("Exportar .tachibk") }
                 }
             }
 

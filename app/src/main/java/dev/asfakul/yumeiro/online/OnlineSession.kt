@@ -539,6 +539,8 @@ object OnlineSession {
                 AdultContent.isAdult(start.detail.api, start.detail.type),
                 ExtensionManager.providers(), { it is dev.asfakul.yumeiro.sources.lookup.StreamLookupProvider },
             )
+            // forkbycarl SRC-1: Aniyomi sources are listed after the streaming ones, never ahead of them.
+            val aniNames = others.filter { OtherSources.isAniyomi(it) }.map { it.name }.toHashSet()
             // Extensions can emit dozens of links/subtitles in a burst. They are gathered silently
             // here and handed to the UI in staggered batches, never one recomposition per link.
             var lastPublish = 0L
@@ -557,7 +559,8 @@ object OnlineSession {
                 // B17: the title's own extension stays first (Hikari learned that a same-named video from elsewhere must never jump ahead).
                 val (own, other) = links.values.partition { it.via == null }
                 val ownSorted = OnlineRepository.sortLinks(own, audio, v, h, start.api)
-                val otherSorted = OnlineRepository.sortLinks(other, audio, v, h)
+                val (otherAni, otherStream) = other.partition { l -> l.via?.let { n -> n in aniNames } == true }
+                val otherSorted = OnlineRepository.sortLinks(otherStream, audio, v, h) + OnlineRepository.sortLinks(otherAni, audio, v, h)
                 // r37 item 24: until revealed, a focused title lists only its own extension's sources.
                 val show = revealed
                 val sorted = if (show) ownSorted + otherSorted else ownSorted
@@ -625,7 +628,8 @@ object OnlineSession {
                     // Round 2 (heat): once a video plays and enough backups are in, stop asking the
                     // extensions for more mirrors (each one is more network, parsing and battery).
                     // forkbycarl PLAY-1: the title's own extension is always heard to the end; only the extra mirrors stop.
-                    !ownDone || !GatherCap.enough(started, links.values.count { !it.audioOnly }, subs.size, System.currentTimeMillis() - firstAt)
+                    val enough = GatherCap.enough(started, links.values.count { !it.audioOnly }, subs.size, System.currentTimeMillis() - firstAt)
+                    !ownDone || !enough
                 }.collect { hit ->
                     val via = hit.api.ifEmpty { null }
                     if (hit is OtherSources.Hit.Matched) { matched += hit.api; return@collect }
@@ -715,6 +719,10 @@ object OnlineSession {
         if (!cur.awaiting || cur.data != data) return
         val i = cur.links.indexOfFirst { it.url !in cur.failed }
         if (i < 0 && !done) return
+        if (cur.videoId != null && cur.phase == Phase.PLAYING) {
+            _state.update { it?.copy(awaiting = false) }
+            return
+        }
         _state.update { it?.copy(awaiting = false, phase = Phase.PLAYING) }
         scope.launch {
             if (_state.value?.data != data) return@launch
@@ -816,7 +824,8 @@ object OnlineSession {
             var found = 0
             try {
                 withTimeoutOrNull(MANUAL_SEARCH_MS) {
-                    OnlineRepository.links(provider, data).collect { ev ->
+                    // forkbycarl SRC-3: the same sources as the first search, add-ons included (the button used to ask the extension only).
+                    StreamAddons.withAddons(app, s.detail, s.episode, ownLinks(provider, data)).collect { ev ->
                         val cur = _state.value?.takeIf { it.data == data } ?: return@collect
                         when (ev) {
                             is LinkEvent.Link -> if (cur.links.none { it.url == ev.link.url }) {
@@ -908,6 +917,7 @@ object OnlineSession {
 
     fun failover(context: Context, positionMs: Long, fromVideoId: String? = null): Boolean {
         val s = _state.value ?: return false
+        if (positionMs > 45_000L) return false
         // Single owner: only the player that is playing the current link may fail it over. A late
         // error from a player that was already replaced (or a second error for the same link while
         // a refresh / page capture runs) must not skip a link or tear the new one down.

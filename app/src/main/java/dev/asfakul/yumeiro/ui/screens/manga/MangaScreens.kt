@@ -65,8 +65,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -1329,7 +1331,7 @@ private fun MangaReaderChapter(
                 }
                 dev.asfakul.yumeiro.ui.components.ChapterSwipeBox(swipePrev, swipeNext, onPrev = { prev?.let(onGo) }, onNext = { next?.let(onGo) },
                     modifier = Modifier.fillMaxSize().testTag("reader_swipe"), blocked = { zoomed[0] }) {
-                ZoomBox(strip = true, onTap = { at, box -> tapAt(at, box) }, zoomed = zoomed) {
+                ZoomBox(strip = true, onTap = { at, box -> tapAt(at, box) }, zoomed = zoomed, listState = state) {
                     LazyColumn(state = state, modifier = Modifier.fillMaxSize().testTag("reader_strip"),
                         verticalArrangement = Arrangement.spacedBy(if (rs.webtoonGap) 8.dp else 0.dp)) {
                         itemsIndexed(list, key = { i, _ -> i }) { _, p -> PageImage(provider!!, p, fillWidth = rs.webtoonFitWidth, tl = tlUse, filter = pageFilter) }
@@ -1624,27 +1626,40 @@ private class ReaderNav {
     var jump: (suspend (Int) -> Unit)? = null
 }
 
+/** ZOOM-2: last zoomed-out width of the continuous strip (1 = full width). */
+private var stripShrinkMemory = 1f
+
 /**
- * Pinch to zoom (1–4x), double-tap to zoom in at the tapped spot (again to reset), pan while zoomed.
+ * Pinch to zoom (1–4x; the strip also down to 0.5x), double-tap to zoom in at the tapped spot (again to reset), pan while zoomed.
  * R29 item 3: one finger at 1x is left to the pager / strip underneath, so pages turn and the strip scrolls (the
  * earlier handler took every drag, so paged mode could not be swiped). Zoomed into a page, a drag pans it, and at
  * the page's edge the drag goes on to the next page. Zoomed into the strip, up / down still scrolls and only the
  * sideways part pans. A single tap reports where it landed, for the tap zones.
  */
 @Composable
-private fun ZoomBox(strip: Boolean, onTap: (androidx.compose.ui.geometry.Offset, androidx.compose.ui.unit.IntSize) -> Unit, zoomed: BooleanArray? = null, content: @Composable () -> Unit) {
-    var scale by remember { mutableFloatStateOf(1f) }
+private fun ZoomBox(strip: Boolean, onTap: (androidx.compose.ui.geometry.Offset, androidx.compose.ui.unit.IntSize) -> Unit, zoomed: BooleanArray? = null, listState: androidx.compose.foundation.lazy.LazyListState? = null, content: @Composable () -> Unit) {
+    // ZOOM-2: the zoomed-out width of the strip is kept from one chapter to the next (until the app closes).
+    var scale by remember { mutableFloatStateOf(if (strip) stripShrinkMemory else 1f) }
     // Carried r32 item 22: the chapter swipe stays out of a zoomed page (a drag there pans it).
     if (zoomed != null) androidx.compose.runtime.SideEffect { zoomed[0] = scale > 1.01f }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+    // forkbycarl ZOOM-1: the continuous strip (manhwa) can also be zoomed OUT, down to half size, like Mihon / Chimahon.
+    val minScale = if (strip) 0.5f else 1f
+    val shrink = if (strip && scale < 1f) scale.coerceAtLeast(minScale) else 1f
+    val layerScale = if (strip && scale < 1f) 1f else scale
     Box(
         Modifier.fillMaxSize()
             .pointerInput(strip) {
                 detectTapGestures(
                     onTap = { onTap(it, size) },
                     onDoubleTap = { at ->
-                        if (scale > 1f) { scale = 1f; offsetX = 0f; offsetY = 0f }
+                        if (strip) stripShrinkMemory = 1f
+                        if (scale != 1f) {
+                            // Back to full width: the first visible page keeps the same share scrolled away.
+                            if (strip && scale < 1f) listState?.let { it.requestScrollToItem(it.firstVisibleItemIndex, (it.firstVisibleItemScrollOffset / scale).toInt()) }
+                            scale = 1f; offsetX = 0f; offsetY = 0f
+                        }
                         else {
                             scale = 2f
                             val (x, y) = MangaReaderControls.zoomAt(at.x, at.y, 2f, size.width.toFloat(), size.height.toFloat())
@@ -1656,12 +1671,27 @@ private fun ZoomBox(strip: Boolean, onTap: (androidx.compose.ui.geometry.Offset,
             .pointerInput(strip) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    // ZOOM-3: pages get narrower / wider with the zoom, so their height changes too. The panel you were on
+                    // stays: the first visible page keeps the same share of itself scrolled away (taken once, then scaled
+                    // from that start, so many events before one layout do not pile up).
+                    var base: IntArray? = null
+                    var baseShrink = 1f
+                    fun setScale(new: Float) {
+                        val before = if (strip && scale < 1f) scale else 1f
+                        scale = new
+                        val after = if (strip && scale < 1f) scale else 1f
+                        val ls = listState
+                        if (ls != null && strip && after != before) {
+                            val b = base ?: intArrayOf(ls.firstVisibleItemIndex, ls.firstVisibleItemScrollOffset).also { base = it; baseShrink = before }
+                            ls.requestScrollToItem(b[0], (b[1] * (after / baseShrink)).toInt())
+                        }
+                    }
                     do {
                         val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         val fingers = event.changes.count { it.pressed }
                         val w = size.width.toFloat(); val h = size.height.toFloat()
                         if (fingers >= 2) {
-                            scale = (scale * event.calculateZoom()).coerceIn(1f, 4f)
+                            setScale((scale * event.calculateZoom()).coerceIn(minScale, 4f))
                             val pan = event.calculatePan()
                             if (scale > 1f) {
                                 val (x, y) = MangaReaderControls.clampPan(offsetX + pan.x, if (strip) 0f else offsetY + pan.y, scale, w, h)
@@ -1676,10 +1706,22 @@ private fun ZoomBox(strip: Boolean, onTap: (androidx.compose.ui.geometry.Offset,
                             if (!strip && moved) event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
+                    // Fingers up close to 1x: snap back to the normal size.
+                    if (kotlin.math.abs(scale - 1f) < 0.04f) { setScale(1f); offsetX = 0f; offsetY = 0f }
+                    if (strip) stripShrinkMemory = if (scale < 1f) scale else 1f
                 }
-            }
-            .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
-    ) { content() }
+            },
+    ) {
+        // ZOOM-2: zoomed out, the strip does not shrink a drawn layer (that cut the pages off and showed black). The
+        // pages simply get NARROWER (the strip's own width), centred, and more of them fit on the screen, like
+        // Mihon / Chimahon. Zoomed in (above 1x) it is still the enlarged layer that pans.
+        Box(
+            Modifier.fillMaxSize()
+                .wrapContentWidth(Alignment.CenterHorizontally)
+                .fillMaxWidth(shrink)
+                .graphicsLayer(scaleX = layerScale, scaleY = layerScale, translationX = offsetX, translationY = offsetY),
+        ) { content() }
+    }
 }
 
 /** R29 item 3: the reader's options: reading mode (kept for this title), tap zones, keys, screen and background. */

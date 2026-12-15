@@ -2204,6 +2204,14 @@ private fun VideoPlayerModalContent(
                 onMinimize = leavePlayer,
                 onClose = onClose,
                 minimizeLabel = if (backAction == PlayerSettings.BackAction.CLOSE || onMinimize == null) tr(R.string.close_player, "Close player") else tr(R.string.minimize_player, "Minimize player"),
+                onOpenTitle = dev.asfakul.yumeiro.online.OnlineSession.state.value?.detail?.let { d ->
+                    {
+                        // forkbycarl PLAYER-1: the title page opens and the player goes to its small window.
+                        dev.asfakul.yumeiro.widget.TitleNav.open(dev.asfakul.yumeiro.online.OnlineItem(
+                            name = d.name, url = d.url, api = d.api, posterUrl = d.posterUrl, posterHeaders = d.posterHeaders, type = d.type, year = d.year))
+                        if (onMinimize != null) onMinimize() else leavePlayer()
+                    }
+                },
             )
             }
         }

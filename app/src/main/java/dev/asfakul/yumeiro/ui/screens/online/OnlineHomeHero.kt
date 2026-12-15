@@ -139,9 +139,8 @@ internal fun ContinueRow(entries: List<OnlineHistory.Entry>, onClick: (OnlineIte
                 var sheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val asItem = remember(e) { e.toItem() }
                 if (actions && sheet) PosterActionsSheet(asItem) { sheet = false }
-                val ctxResume = androidx.compose.ui.platform.LocalContext.current
-                // r48 item 38: plays straight away at the saved spot; the title page only when it can't.
-                Column(Modifier.width(200.dp).clip(yuRound(14)).posterPress({ dev.asfakul.yumeiro.online.OnlineSession.resume(ctxResume, e) { onClick(it) } }, if (actions) ({ sheet = true }) else null)
+                // r48 item 38: opens the title page (ficha técnica).
+                Column(Modifier.width(200.dp).clip(yuRound(14)).posterPress({ onClick(asItem) }, if (actions) ({ sheet = true }) else null)
                     .testTag("online_continue_card").padding(bottom = 10.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(yuRound(14))) {
                         PosterImage(e.posterUrl, e.posterHeaders, Modifier.fillMaxSize())
