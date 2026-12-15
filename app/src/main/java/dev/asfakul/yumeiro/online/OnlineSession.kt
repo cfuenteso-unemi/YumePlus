@@ -205,7 +205,7 @@ object OnlineSession {
             // Round 13: remembered so the next tap on this source shows the right skeleton.
             if (detail != null) OpeningKinds.learn(app, item, opensPage = !direct)
             when {
-                direct -> play(app, detail!!)
+                direct -> play(app, detail)
                 else -> onShowTitle(item) // episodes to choose, or the title page explains the problem
             }
         }
@@ -617,7 +617,7 @@ object OnlineSession {
             }
             // F-05-N (ADR-057): stream-only add-ons (Nuvio scrapers) join with their own links when on.
             val ownFlow = if (provider == null) kotlinx.coroutines.flow.emptyFlow() else StreamAddons.withAddons(context, start.detail, start.episode, ownLinks(provider, data))
-                .map { OtherSources.Hit.Event("", it) as OtherSources.Hit }.catch { e -> Log.w(TAG, "ownFlow error: ${e.message}") }
+                .map { OtherSources.Hit.Event("", it) }.catch { e -> Log.w(TAG, "ownFlow error: ${e.message}") }
             val sweep = OtherSources.sweep(start.detail, start.version, start.episode, others, need).catch { e -> Log.w(TAG, "sweep error: ${e.message}") }
             // R28 item 3: still no picture after MarketProbe.AFTER_MS → extensions that aren't installed are asked too.
             val market = MarketProbe.sweep(context, start.detail, start.version, start.episode, AdultContent.isAdult(start.detail.api, start.detail.type), begun,
@@ -639,7 +639,7 @@ object OnlineSession {
                             val now = System.currentTimeMillis()
                             if (links.isEmpty()) { firstAt = now; dev.asfakul.yumeiro.player.StartTimeline.mark("first link", ev.link.name) }
                             if (via == null && firstOwnAt == 0L) firstOwnAt = now
-                            val unknown = ev.link.audioUnknown || (hit as OtherSources.Hit.Event).audioUnknown
+                            val unknown = ev.link.audioUnknown || hit.audioUnknown
                             links.putIfAbsent(ev.link.url, if (via == null && !unknown) ev.link else ev.link.copy(via = via ?: ev.link.via, audioUnknown = unknown))
                             if (via != null && !ev.link.audioOnly) probeApis[via]?.let { p -> offerInstall(data, p, via) }
                             if (started) publish(false) else startIfReady(false)
