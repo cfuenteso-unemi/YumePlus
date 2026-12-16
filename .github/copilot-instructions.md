@@ -14,5 +14,10 @@
 - Red/datos: `app/src/main/java/dev/asfakul/yumeiro/network/`, `app/src/main/java/dev/asfakul/yumeiro/data/`, `app/src/main/java/dev/asfakul/yumeiro/cache/`.
 - Settings: `app/src/main/java/dev/asfakul/yumeiro/ui/screens/settings/` (`SettingsScreen.kt`, `SettingsCatalog.kt`, `BackupCenterScreen.kt`).
 
+## Memorias
+- **Respaldos Yumeiro Plus (v2.8.1):** `FORK_BACKUP` abre la ruta `backup`; UI en `ui/screens/settings/BackupCenterScreen.kt`.
+- Al agregar o cambiar una función, crea o actualiza su memoria con qué hace, rutas, decisiones/limitaciones y versión/fecha confirmada.
+- Guarda contexto estable y conciso; corrige o elimina memorias obsoletas. No inventes datos ni lleves un diario de cambios.
+
 En cada tarea, añade aquí las rutas nuevas que hayas confirmado al buscar archivos y que sean útiles para futuras búsquedas; no agregues rutas especulativas ni irrelevantes.
 No escanees todo el repositorio ni leas carpetas fuera de los archivos que el usuario mencione directamente. Trabaja solo con el contexto puntual solicitado.
