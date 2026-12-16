@@ -116,6 +116,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     private suspend fun check(): Result = running.withLock {
         val ctx = applicationContext
         MangaLibrary.load(ctx)
+        LibraryHealer.pruneOrphanedFilterCategories(ctx)
         val all = MangaLibrary.entries.value.filter { it.saved }
         val only = if (inputData.getBoolean("only", false)) {
             ctx.getSharedPreferences("fork_only", Context.MODE_PRIVATE).getStringSet("keys", emptySet()).orEmpty()
@@ -224,7 +225,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             if (e is kotlinx.coroutines.CancellationException && isStopped) throw e
         } finally {
             log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), skipCount.get(), freshCount.get()) +
-                (if (isStopped) " · detenida: " + UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else "") +
+                (if (isStopped) " · detenida: " + UpdateLog.stopReason(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) runCatching { stopReason }.getOrDefault(-1) else -1) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else "") +
                 (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
             progress.end(showSummary = !retryPending && !isStopped)
         }

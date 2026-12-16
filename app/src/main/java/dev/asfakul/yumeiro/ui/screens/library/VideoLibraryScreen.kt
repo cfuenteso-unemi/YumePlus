@@ -88,6 +88,7 @@ import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
+import kotlinx.coroutines.launch
 
 /**
  * The video half of Library: continue watching (online and on this device), My List with
@@ -260,10 +261,15 @@ private fun DeviceCard(v: VideoItem, onClick: () -> Unit) {
 @Composable
 private fun BookmarkCard(b: OnlineBookmarks.Bookmark, downloaded: Int, onClick: () -> Unit) {
     val context = LocalContext.current
+    val coverRepairScope = androidx.compose.runtime.rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.clip(yuRound(12)).clickable(onClick = onClick).testTag("library_bookmark").padding(bottom = 10.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(yuRound(12)).background(DarkSurfaceContainer)) {
-            PosterImage(b.posterUrl, b.posterHeaders, Modifier.fillMaxSize())
+            PosterImage(b.posterUrl, b.posterHeaders, Modifier.fillMaxSize(), onLoadError = {
+                coverRepairScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    dev.asfakul.yumeiro.fork.LibraryHealer.repairFailedAnimePoster(context, b.api, b.url, b.posterUrl)
+                }
+            })
             if (b.newEpisodes > 0) Text(
                 if (b.newEpisodes == 1) tr(R.string.new_ep, "NEW EP") else "+${b.newEpisodes} EPS", color = dev.asfakul.yumeiro.ui.theme.OnAccent, fontSize = 9.sp, fontWeight = FontWeight.Black,
                 modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(yuRound(6)).background(SpotifyGreen).padding(horizontal = 6.dp, vertical = 2.dp),

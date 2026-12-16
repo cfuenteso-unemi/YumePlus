@@ -99,6 +99,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             errors.incrementAndGet(); log("ERROR · ${b.name} [${b.api}] · $message")
             dev.asfakul.yumeiro.fork.UpdateFailures.add(ctx, "anime", b.key, b.name, b.api, message)
         }
+        dev.asfakul.yumeiro.fork.LibraryHealer.pruneOrphanedFilterCategories(ctx)
         val repair = inputData.getBoolean("repair", false)
         val repairIds = if (repair) dev.asfakul.yumeiro.fork.UpdateRepair.ids(ctx, "anime") else emptySet()
         val followed = if (repair) OnlineBookmarks.items.value.filter { it.key in repairIds } else due(OnlineBookmarks.items.value)

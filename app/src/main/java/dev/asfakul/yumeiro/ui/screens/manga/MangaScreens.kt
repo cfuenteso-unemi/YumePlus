@@ -973,11 +973,16 @@ fun MangaCoverImage(
     cover: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    mangaUrl: String? = null,
 ) {
     val hub by SourceHub.state.collectAsState()
     val provider = remember(providerId, hub.generation) { SourceHub.manga(providerId) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val safeCover = remember(cover, providerId, provider) {
-        dev.asfakul.yumeiro.fork.LibraryHealer.sanitizeCover(cover, providerId, provider?.name) ?: cover
+        dev.asfakul.yumeiro.fork.LibraryHealer.sanitizeCover(cover, providerId, provider?.name, provider?.baseUrl)
+            ?: cover?.let { dev.asfakul.yumeiro.sources.manga.MangaWeb.join(provider?.baseUrl, it) }
+            ?: cover
     }
     val headers = remember(provider) { runCatching { provider?.coverHeaders() }.getOrNull().orEmpty() }
     // forkbycarl COVER-1: Mihon extensions load covers with their own client (cookies, Cloudflare), as in Chimahon.
@@ -987,6 +992,11 @@ fun MangaCoverImage(
         fallbackIcon = Icons.AutoMirrored.Filled.MenuBookMirrored,
         contentScale = contentScale,
         sourceId = if (viaSource && safeCover != null && !safeCover.startsWith("file:") && !safeCover.startsWith("content:") && !safeCover.startsWith("/")) providerId else null,
+        onLoadError = {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                dev.asfakul.yumeiro.fork.LibraryHealer.repairFailedMangaCover(context, providerId, cover, safeCover, mangaUrl)
+            }
+        },
     )
 }
 

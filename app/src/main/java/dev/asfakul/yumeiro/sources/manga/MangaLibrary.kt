@@ -32,6 +32,8 @@ object MangaLibrary {
         val lastOffset: Float = 0f,
         val readChapters: List<String> = emptyList(),
         val updatedAt: Long = 0,
+        val readAt: Long = 0,
+        val addedAt: Long = 0,
     ) { val key get() = "$providerId|$url" }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -88,7 +90,14 @@ object MangaLibrary {
     private fun upsert(context: Context, base: Entry, change: (Entry) -> Entry) {
         load(context)
         val cur = get(base.providerId, base.url) ?: base
-        val next = change(cur).copy(updatedAt = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val changed = change(cur)
+        val addedAt = changed.addedAt.takeIf { it > 0L } ?: when {
+            !changed.saved -> 0L
+            !cur.saved -> now
+            else -> cur.updatedAt.takeIf { it > 0L } ?: now
+        }
+        val next = changed.copy(updatedAt = now, addedAt = addedAt)
         _entries.value = listOf(next) + _entries.value.filterNot { it.key == next.key }
         save(context)
     }
@@ -113,8 +122,12 @@ object MangaLibrary {
         var changed = 0
         incoming.distinctBy { it.key }.forEach { n ->
             val cur = byKey[n.key]
-            val next = if (cur == null) n.copy(readChapters = n.readChapters.takeLast(5000), updatedAt = now) else cur.copy(
+            val next = if (cur == null) n.copy(
+                readChapters = n.readChapters.takeLast(5000), updatedAt = now,
+                addedAt = n.addedAt.takeIf { it > 0L } ?: if (n.saved) now else 0L,
+            ) else cur.copy(
                 saved = cur.saved || n.saved,
+                addedAt = cur.addedAt.takeIf { it > 0L } ?: if (n.saved && !cur.saved) now else cur.updatedAt.takeIf { cur.saved && it > 0L } ?: 0L,
                 cover = cur.cover ?: n.cover,
                 readChapters = (cur.readChapters + n.readChapters.filterNot { it in cur.readChapters }).takeLast(5000),
                 lastChapterUrl = cur.lastChapterUrl ?: n.lastChapterUrl,
@@ -150,6 +163,7 @@ object MangaLibrary {
         upsert(context, Entry(item.providerId, item.url, item.title, item.cover)) {
             it.copy(
                 lastChapterUrl = chapter.url, lastChapterName = chapter.name, lastPage = page, lastOffset = offset.coerceIn(0f, 0.999f),
+                readAt = System.currentTimeMillis(),
                 readChapters = if (finished && chapter.url !in it.readChapters) (it.readChapters + chapter.url).takeLast(5000) else it.readChapters,
             )
         }

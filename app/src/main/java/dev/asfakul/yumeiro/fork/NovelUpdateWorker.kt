@@ -24,6 +24,10 @@ import dev.asfakul.yumeiro.sources.novel.NovelChapter
 import dev.asfakul.yumeiro.sources.novel.NovelLibrary
 import dev.asfakul.yumeiro.sources.novel.NovelOffline
 import dev.asfakul.yumeiro.sources.novel.NovelSources
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +41,47 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+private val NOVEL_RELEASE_RELATIVE = Regex("""^(\d+)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago$""", RegexOption.IGNORE_CASE)
+private val NOVEL_RELEASE_FORMATS = listOf(
+    "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+    "yyyy-MM-dd'T'HH:mm:ssX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd",
+    "MMM d, yyyy", "d MMM yyyy", "MMMM d, yyyy", "d/M/yyyy",
+)
+
+internal fun novelReleaseTimestamp(raw: String?, now: Long = System.currentTimeMillis()): Long? {
+    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    text.toLongOrNull()?.takeIf { it > 0L }?.let { return if (it < 100_000_000_000L) it * 1000 else it }
+    when (text.lowercase()) {
+        "just now", "today" -> return now
+        "yesterday" -> return now - TimeUnit.DAYS.toMillis(1)
+    }
+    val relative = NOVEL_RELEASE_RELATIVE.matchEntire(text)
+    if (relative != null) {
+        val amount = relative.groupValues[1].toLongOrNull()?.coerceAtMost(365_000L) ?: return null
+        val unit = relative.groupValues[2].lowercase()
+        val millis = when {
+            unit.startsWith("second") -> 1_000L
+            unit.startsWith("minute") -> TimeUnit.MINUTES.toMillis(1)
+            unit.startsWith("hour") -> TimeUnit.HOURS.toMillis(1)
+            unit.startsWith("day") -> TimeUnit.DAYS.toMillis(1)
+            unit.startsWith("week") -> TimeUnit.DAYS.toMillis(7)
+            unit.startsWith("month") -> TimeUnit.DAYS.toMillis(30)
+            else -> TimeUnit.DAYS.toMillis(365)
+        }
+        return now - amount * millis
+    }
+    return NOVEL_RELEASE_FORMATS.firstNotNullOfOrNull { pattern ->
+        runCatching {
+            val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val position = ParsePosition(0)
+            parser.parse(text, position)?.time?.takeIf { position.index == text.length }
+        }.getOrNull()
+    }
+}
 
 class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     // forkbycarl UPD-LOG: what this run really did (written to update_logs/novel.log).
@@ -94,6 +139,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val ctx = applicationContext
             NovelLibrary.ensureLoaded(ctx)
             val library = NovelLibrary.saved()
+            LibraryHealer.pruneOrphanedFilterCategories(ctx)
             val repair = inputData.getBoolean("repair", false)
             val repairIds = if (repair) UpdateRepair.ids(ctx, KIND) else emptySet()
             val selected = if (repair) library.filter { it.key in repairIds } else library
@@ -165,7 +211,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 }
             } finally {
                 log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), 0, freshCount.get()) +
-                    (if (isStopped) " · detenida: " + UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
+                    (if (isStopped) " · detenida: " + UpdateLog.stopReason(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) runCatching { stopReason }.getOrDefault(-1) else -1) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
                 progress.end(showSummary = !isStopped)
             }
             if (!isStopped && !UpdateProgress.cancelRequested) {
@@ -252,7 +298,10 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
                     }
                 }
-                val now = JSONObject().put("at", System.currentTimeMillis())
+                val checkedAt = System.currentTimeMillis()
+                val previousLatest = synchronized(seenLock) { seen.optJSONObject(entry.key)?.optLong("latest") ?: 0L }
+                val latestAt = all.mapNotNull { novelReleaseTimestamp(it.released, checkedAt) }.maxOrNull() ?: 0L
+                val now = JSONObject().put("at", checkedAt).put("latest", maxOf(previousLatest, latestAt))
                     .put("paths", JSONArray((oldPaths + all.map { it.path }).toList()))
                 synchronized(seenLock) {
                     seen.put(entry.key, now)
@@ -261,9 +310,14 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 log("OK · ${entry.name} [${NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId}] · ${all.size} capítulos" +
                     (if (first) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // forkbycarl UPD-FIX: a cancel from inside the source only fails that title, not the whole run.
+                // A source cancellation is a failed title, not a successful completed check.
                 if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
                 Log.w(TAG, "check cancelled inside the source", e)
+                streak.incrementAndGet()
+                val msg = "La fuente canceló la consulta (${e.javaClass.simpleName})"
+                lastMessages[entry.pluginId] = msg
+                complete.set(false)
+                fail(ctx, entry, msg)
             } catch (e: Throwable) {
                 Log.w(TAG, "check failed: ${entry.name}", e)
                 streak.incrementAndGet()

@@ -24,13 +24,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 3. Stale [UpdateFailures] entries for titles no longer in any library or bookmarks.
  */
 object LibraryHealer {
+    private const val TAG = "LibraryHealer"
     private const val NHENTAI_THUMB_BASE = "https://t.nhentai.net/"
+    private val failedCoverChecks = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    fun isBadCover(c: String?): Boolean =
-        c != null && ((c.startsWith("null/") || c.startsWith("undefined/")) || c.startsWith("//"))
+    fun isBadCover(c: String?): Boolean {
+        val raw = c?.trim() ?: return false
+        return raw.startsWith("null/") || raw.startsWith("undefined/") || raw.startsWith("//") || (raw.startsWith("/") && !raw.startsWith("//"))
+    }
 
-    /** Rewrites known broken cover patterns (such as NHentai `null/galleries/...`) on the fly. */
-    fun sanitizeCover(cover: String?, providerId: String? = null, sourceName: String? = null): String? {
+    /** Rewrites known malformed, protocol-relative and root-relative cover addresses. */
+    fun sanitizeCover(cover: String?, providerId: String? = null, sourceName: String? = null, baseUrl: String? = null): String? {
         val raw = cover?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (raw.startsWith("//")) return "https:$raw"
         if (raw.startsWith("null/galleries/") &&
@@ -39,7 +43,101 @@ object LibraryHealer {
             return NHENTAI_THUMB_BASE + raw.removePrefix("null/")
         }
         if (raw.startsWith("null/") || raw.startsWith("undefined/")) return null
+        if (raw.startsWith("/")) return dev.asfakul.yumeiro.sources.manga.MangaWeb.join(baseUrl, raw)
         return raw
+    }
+
+    private fun shouldRefreshFailedCover(key: String): Boolean {
+        val now = System.currentTimeMillis()
+        val previous = failedCoverChecks.putIfAbsent(key, now)
+        if (previous != null && now - previous < 10 * 60 * 1000L) return false
+        if (previous != null) failedCoverChecks.replace(key, previous, now)
+        if (failedCoverChecks.size > 512) failedCoverChecks.clear()
+        return true
+    }
+
+    /** Refreshes a saved manga's metadata after Coil confirms its current cover cannot be loaded. */
+    suspend fun repairFailedMangaCover(ctx: Context, providerId: String, originalCover: String?, failedUrl: String?, mangaUrl: String? = null): Int {
+        val failed = failedUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return 0
+        if (!shouldRefreshFailedCover("manga|$providerId|${mangaUrl.orEmpty()}|${originalCover.orEmpty()}|$failed")) return 0
+        MangaLibrary.load(ctx)
+        val provider = SourceHub.manga(providerId) ?: return 0
+        val entry = MangaLibrary.entries.value.firstOrNull { candidate ->
+            candidate.saved && candidate.providerId == providerId && (mangaUrl == null || candidate.url == mangaUrl) &&
+                (candidate.cover == originalCover || sanitizeCover(candidate.cover, providerId, provider.name, provider.baseUrl) == failed)
+        } ?: return 0
+        val details = withTimeoutOrNull(20.seconds) {
+            try {
+                provider.details(entry.url)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "cover refresh ${entry.title}", e)
+                null
+            }
+        } ?: return 0
+        val cover = sanitizeCover(details.cover, providerId, provider.name, provider.baseUrl)
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?.takeIf { it != failed && it != originalCover } ?: return 0
+        MangaLibrary.refreshMeta(ctx, providerId, entry.url, details.title, cover)
+        MangaOfflineBook.get(ctx, providerId, entry.url)?.let { kept ->
+            val fixed = kept.details.copy(cover = cover)
+            MangaOfflineBook.save(ctx, fixed, kept.chapters)
+            MangaDetailMemory.put(providerId, entry.url, fixed, kept.chapters)
+        }
+        CoverRetry.bump()
+        return 1
+    }
+
+    /** Refreshes a saved anime poster after Coil reports a failed request. */
+    suspend fun repairFailedAnimePoster(ctx: Context, api: String, url: String, originalPoster: String?): Int {
+        val failed = originalPoster?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return 0
+        if (!shouldRefreshFailedCover("anime|$api|$url|$failed")) return 0
+        OnlineBookmarks.ensureLoaded(ctx)
+        val bookmark = OnlineBookmarks.get(api, url)?.takeIf {
+            it.posterUrl == originalPoster || sanitizeCover(it.posterUrl, api, api) == failed
+        } ?: return 0
+        val provider = dev.asfakul.yumeiro.online.ExtensionManager.provider(api) ?: return 0
+        val details = withTimeoutOrNull(20.seconds) {
+            try {
+                dev.asfakul.yumeiro.online.OnlineRepository.load(provider, url, force = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "anime poster refresh ${bookmark.name}", e)
+                null
+            }
+        } ?: return 0
+        val cover = sanitizeCover(details.posterUrl, api, api, runCatching { provider.mainUrl }.getOrNull())
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?.takeIf { it != failed && it != originalPoster } ?: return 0
+        OnlineBookmarks.refreshPoster(ctx, api, url, cover, details.posterHeaders)
+        CoverRetry.bump()
+        return 1
+    }
+
+    /** Refreshes a saved novel cover after Coil reports a failed request. */
+    suspend fun repairFailedNovelCover(ctx: Context, pluginId: String, path: String, originalCover: String?): Int {
+        val failed = originalCover?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return 0
+        if (!shouldRefreshFailedCover("novel|$pluginId|$path|$failed")) return 0
+        NovelLibrary.ensureLoaded(ctx)
+        val entry = NovelLibrary.get(pluginId, path)?.takeIf { it.saved && it.cover == originalCover } ?: return 0
+        val details = withTimeoutOrNull(20.seconds) {
+            try {
+                dev.asfakul.yumeiro.sources.novel.NovelSources.details(ctx, pluginId, path)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "novel cover refresh ${entry.name}", e)
+                null
+            }
+        } ?: return 0
+        val cover = sanitizeCover(details.cover, pluginId, pluginId)
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?.takeIf { it != failed && it != originalCover } ?: return 0
+        NovelLibrary.refreshCover(ctx, pluginId, path, cover)
+        CoverRetry.bump()
+        return 1
     }
 
     /** Repairs broken covers in [MangaLibrary], [MangaOfflineBook], and [MangaDetailMemory]. */
@@ -60,8 +158,8 @@ object LibraryHealer {
             val provider = SourceHub.manga(entry.providerId)
             val kept = MangaOfflineBook.get(ctx, entry.providerId, entry.url)
             val brokenUrl = entry.cover?.takeIf(::isBadCover) ?: kept?.details?.cover?.takeIf(::isBadCover)
-            val rescue = sanitizeCover(brokenUrl, entry.providerId, provider?.name ?: "nhentai")
-                ?: sanitizeCover(entry.cover, entry.providerId, provider?.name ?: "nhentai")
+            val rescue = sanitizeCover(brokenUrl, entry.providerId, provider?.name ?: "nhentai", provider?.baseUrl)
+                ?: sanitizeCover(entry.cover, entry.providerId, provider?.name ?: "nhentai", provider?.baseUrl)
             val details = if (rescue == null && provider != null) {
                 withTimeoutOrNull(20.seconds) { runCatching { provider.details(entry.url) }.getOrNull() }
             } else null

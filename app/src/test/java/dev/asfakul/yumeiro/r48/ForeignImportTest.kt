@@ -7,6 +7,10 @@ package dev.asfakul.yumeiro.r48
 
 import androidx.test.core.app.ApplicationProvider
 import dev.asfakul.yumeiro.backup.ForeignImport
+import dev.asfakul.yumeiro.backup.ProtobufWriter
+import dev.asfakul.yumeiro.backup.TachiyomiBackupExport
+import dev.asfakul.yumeiro.library.LibraryCategories
+import dev.asfakul.yumeiro.profiles.Profiles
 import dev.asfakul.yumeiro.sources.manga.MangaLibrary
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -77,6 +81,52 @@ class ForeignImportTest {
         assertEquals(setOf("Watching one", "Done one", "Fav only"), by.keys)
         assertEquals("WATCHING", by["Watching one"]!!.status); assertEquals("COMPLETED", by["Done one"]!!.status)
         assertEquals("NONE", by["Fav only"]!!.status); assertTrue(by["Fav only"]!!.favorite)
+    }
+
+    @Test fun exportedStringsAndMessagesUseLengthDelimitedWireType() {
+        val bytes = ProtobufWriter().apply {
+            writeString(2, "A")
+            writeBytes(3, byteArrayOf(8, 1))
+        }.toByteArray()
+        assertEquals(listOf(0x12, 0x01, 0x41, 0x1a, 0x02, 0x08, 0x01), bytes.map { it.toInt() and 0xff })
+    }
+
+    @Test fun tachiyomiExportPreservesMangaCategoryMembership() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val categoryFile = Profiles.file(context, "library_categories_manga.json")
+        val categoryBackup = java.io.File(categoryFile.parentFile, categoryFile.name + ".bak")
+        val entry = MangaLibrary.Entry("mihon:839", "/export/category-${System.nanoTime()}", "Export category", saved = true)
+        MangaLibrary.unloadForTests()
+        LibraryCategories.Store.resetForTests()
+        categoryFile.delete()
+        categoryBackup.delete()
+        try {
+            MangaLibrary.importAll(context, listOf(entry))
+            LibraryCategories.Store.update(context, LibraryCategories.Domain.MANGA) { data ->
+                val (created, category) = data.create("Export test") { it.name ?: it.id }
+                created.assign("m:${entry.key}", setOf(category!!.id))
+            }
+            val output = ByteArrayOutputStream()
+            TachiyomiBackupExport.export(context, output)
+            val parsed = ForeignImport.parse(output.toByteArray())!!
+            val exportedCategoryId = parsed.categories.entries.single { it.value == "Export test" }.key
+            assertEquals(listOf(exportedCategoryId), parsed.manga.single { it.url == entry.url }.categoryIds)
+        } finally {
+            MangaLibrary.remove(context, entry.key)
+            MangaLibrary.unloadForTests()
+            categoryFile.delete()
+            categoryBackup.delete()
+            LibraryCategories.Store.resetForTests()
+        }
+    }
+
+    @Test fun tachiMangaCategoryIdsAreReadFromFieldEleven() {
+        val parsed = ForeignImport.parse(
+            W().msg(102, W().int(1, 7).str(2, "Readers"))
+                .msg(1, W().int(1, 17).str(2, "/manga/category").str(3, "Title").int(11, 7)).gz(),
+        )!!
+        assertEquals("Readers", parsed.categories[7L])
+        assertEquals(listOf(7L), parsed.manga.single().categoryIds)
     }
 
     @Test fun otherFilesAreNotMistakenForABackup() {

@@ -6,6 +6,7 @@
 package dev.asfakul.yumeiro.fork
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,9 @@ data class ShelfRow(
     val title: String,
     val lastRead: Long = 0,
     val latest: Long = 0,
+    val fetchedAt: Long = 0,
+    val addedAt: Long = 0,
+    val trackerScore: Double? = null,
     val checked: Long = 0,
     val total: Int = 0,
     val remaining: Int = 0,
@@ -77,28 +81,47 @@ data class ShelfRow(
     val downloaded: Boolean = false,
 )
 
-/** What the update workers know about the titles. [seen] is the manga worker's file, [news] the newest entry per title. */
-data class ShelfData(val seen: Map<String, JSONObject> = emptyMap(), val news: Map<String, List<NewsHistory.Entry>> = emptyMap())
+/** Update-worker checkpoints for manga and novels, plus the discovered chapter history. */
+data class ShelfData(
+    val seen: Map<String, JSONObject> = emptyMap(),
+    val news: Map<String, List<NewsHistory.Entry>> = emptyMap(),
+    val novelSeen: Map<String, JSONObject> = emptyMap(),
+    val trackerScores: Map<String, Double> = emptyMap(),
+)
 
 @Composable
 fun rememberShelfData(): ShelfData {
     val context = LocalContext.current
     val changes by NewsHistory.changes.collectAsState()
+    val trackerLinks by dev.asfakul.yumeiro.tracking.mal.MalTrack.links.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { dev.asfakul.yumeiro.tracking.mal.MalTrack.ensureLoaded(context) }
+    }
     val data by produceState(ShelfData(), changes) {
         value = withContext(Dispatchers.IO) {
-            val seen = runCatching {
-                val o = JSONObject(dev.asfakul.yumeiro.profiles.Profiles.file(context, "manga/fork_seen.json").readText())
+            fun readSeen(path: String): Map<String, JSONObject> = runCatching {
+                val o = JSONObject(dev.asfakul.yumeiro.profiles.Profiles.file(context, path).readText())
                 o.keys().asSequence().mapNotNull { k -> o.optJSONObject(k)?.let { k to it } }.toMap()
-            }.getOrDefault(emptyMap<String, JSONObject>())
-            ShelfData(seen, NewsHistory.read(context).entries.filter { !it.anime }.groupBy { it.sourceId + "|" + it.url })
+            }.getOrDefault(emptyMap())
+            ShelfData(
+                seen = readSeen("manga/fork_seen.json"),
+                news = NewsHistory.read(context).entries.filter { !it.anime }.groupBy { it.sourceId + "|" + it.url },
+                novelSeen = readSeen("novel/fork_seen.json"),
+            )
         }
     }
-    return data
+    return remember(data, trackerLinks) {
+        data.copy(trackerScores = trackerLinks.values.filter { it.manga && (it.score > 0) }
+            .associateBy({ it.key.removePrefix("m:") }, { it.score.toDouble() }))
+    }
 }
 
-class ShelfTools internal constructor(private val context: Context, private val id: String) {
+class ShelfTools internal constructor(context: Context, private val id: String) {
     private val prefs = context.getSharedPreferences("fork_shelf", Context.MODE_PRIVATE)
-    var sort by mutableStateOf(ShelfSort.entries.firstOrNull { it.name == prefs.getString("${id}_sort", null) } ?: ShelfSort.TITLE)
+    var sort by mutableStateOf(
+        ShelfSort.entries.firstOrNull { it.name == prefs.getString("${id}_sort", null) }
+            ?.takeUnless { it == ShelfSort.TRACKER_SCORE } ?: ShelfSort.TITLE,
+    )
         private set
     var reversed by mutableStateOf(prefs.getBoolean("${id}_rev", false))
         private set
@@ -110,7 +133,10 @@ class ShelfTools internal constructor(private val context: Context, private val 
     /** Picking the current order again turns it round (or shuffles again). */
     fun pick(s: ShelfSort) {
         if (s == sort) { if (s == ShelfSort.RANDOM) seed++ else reversed = !reversed } else { sort = s; reversed = false }
-        prefs.edit().putString("${id}_sort", sort.name).putBoolean("${id}_rev", reversed).apply()
+        prefs.edit {
+            putString("${id}_sort", sort.name)
+            putBoolean("${id}_rev", reversed)
+        }
     }
 
     fun <T> apply(list: List<T>, row: (T) -> ShelfRow): List<T> {
@@ -132,9 +158,9 @@ class ShelfTools internal constructor(private val context: Context, private val 
             ShelfSort.CHECKED -> compareByDescending { it.second.checked }
             ShelfSort.REMAINING -> compareByDescending { it.second.remaining }
             ShelfSort.LATEST -> compareByDescending { it.second.latest }
-            ShelfSort.FETCH_DATE -> compareByDescending { it.second.latest }
-            ShelfSort.DATE_ADDED -> compareByDescending { it.second.lastRead }
-            ShelfSort.TRACKER_SCORE -> compareByDescending { 0.0 }
+            ShelfSort.FETCH_DATE -> compareByDescending { it.second.fetchedAt }
+            ShelfSort.DATE_ADDED -> compareByDescending { it.second.addedAt }
+            ShelfSort.TRACKER_SCORE -> compareByDescending { it.second.trackerScore ?: Double.NEGATIVE_INFINITY }
             ShelfSort.RANDOM -> return rows.shuffled(kotlin.random.Random(seed)).map { it.first }
         }
         val sorted = rows.sortedWith(order)

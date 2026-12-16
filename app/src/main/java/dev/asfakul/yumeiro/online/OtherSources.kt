@@ -41,10 +41,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 object OtherSources {
     private const val TAG = "OtherSources"
-    const val MAX_SOURCES = 12
+    const val MAX_SOURCES = 20
     /** forkbycarl SRC-1: extra places kept for Aniyomi sources, so a long list of streaming sources never pushes them out. */
     const val ANIYOMI_SLOTS = 6
-    const val LOADS = 3
+    const val LOADS = 4
     const val OWN_HOLD_MS = 3_000L
     const val SWEEP_MS = 45_000L
     private const val LOAD_MS = 20_000L

@@ -29,6 +29,12 @@ class SettingsCatalogTest {
         Category.entries.mapNotNull { it.route }.forEach { assertTrue("unknown route $it", it in known) }
     }
 
+    @Test fun `fork backup opens the existing backup screen`() {
+        assertEquals(SettingsCatalog.Group.FORK, Category.FORK_BACKUP.group)
+        assertEquals("backup", Category.FORK_BACKUP.route)
+        assertTrue(SettingsCatalog.byGroup().first { it.first == SettingsCatalog.Group.FORK }.second.contains(Category.FORK_BACKUP))
+    }
+
     @Test fun `title hits rank above keyword hits`() {
         val r = SettingsCatalog.search("tracking")
         assertEquals(Category.TRACKING, r.first())

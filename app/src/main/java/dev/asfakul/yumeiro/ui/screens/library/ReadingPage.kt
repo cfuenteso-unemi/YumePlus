@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import dev.asfakul.yumeiro.R
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.sources.manga.MangaItem
@@ -138,6 +139,7 @@ fun ReadingPage(
 @Composable
 fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Unit, onResume: ((NovelLibrary.Entry) -> Unit)?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val coverRepairScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NovelLibrary.ensureLoaded(context) } }
     val library by NovelLibrary.entries.collectAsState()
     // r39 item 37: novels with saved chapters stand here too, like any saved novel.
@@ -158,9 +160,14 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     val data = dev.asfakul.yumeiro.fork.rememberShelfData()
     val listed = tools.apply(if (tools.query.isBlank()) saved else savedAll) { e ->
         val news = data.news[e.pluginId + "|" + e.path].orEmpty()
+        val seen = data.novelSeen[e.key]
+        val total = seen?.optJSONArray("paths")?.length() ?: 0
         dev.asfakul.yumeiro.fork.ShelfRow(
-            title = e.name, lastRead = e.readAt, latest = news.maxOfOrNull { it.at } ?: 0L,
-            started = e.chapterPath != null, hasNew = news.isNotEmpty(),
+            title = e.name, lastRead = e.readAt, latest = seen?.optLong("latest") ?: 0L,
+            fetchedAt = news.maxOfOrNull { it.at } ?: 0L, addedAt = e.addedAt,
+            checked = seen?.optLong("at") ?: 0L, total = total,
+            remaining = (total - e.readChapters.size).coerceAtLeast(0),
+            started = e.chapterPath != null, hasNew = news.any { it.chapterUrl !in e.readChapters },
             downloaded = dl.any { it.pluginId == e.pluginId && it.path == e.path },
         )
     }
@@ -199,7 +206,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
             }
         }
         if (savedAll.isNotEmpty()) item("fork_tools") {
-            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, listOf(dev.asfakul.yumeiro.fork.ShelfSort.TITLE, dev.asfakul.yumeiro.fork.ShelfSort.LAST_READ, dev.asfakul.yumeiro.fork.ShelfSort.LATEST, dev.asfakul.yumeiro.fork.ShelfSort.RANDOM)) {
+            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, listOf(dev.asfakul.yumeiro.fork.ShelfSort.TITLE, dev.asfakul.yumeiro.fork.ShelfSort.TOTAL, dev.asfakul.yumeiro.fork.ShelfSort.LAST_READ, dev.asfakul.yumeiro.fork.ShelfSort.CHECKED, dev.asfakul.yumeiro.fork.ShelfSort.REMAINING, dev.asfakul.yumeiro.fork.ShelfSort.LATEST, dev.asfakul.yumeiro.fork.ShelfSort.FETCH_DATE, dev.asfakul.yumeiro.fork.ShelfSort.DATE_ADDED, dev.asfakul.yumeiro.fork.ShelfSort.RANDOM)) {
                 dev.asfakul.yumeiro.fork.NovelUpdateWorker.runNow(context)
                 android.widget.Toast.makeText(context, "Buscando capítulos…", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -208,6 +215,11 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
             ShelfCard(e.name, e.chapterName, spec.card, "reading_novel_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenNovel(item(e)) }) {
                 dev.asfakul.yumeiro.ui.screens.online.PosterImage(
                     e.cover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(e.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,
+                    onLoadError = {
+                        coverRepairScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            dev.asfakul.yumeiro.fork.LibraryHealer.repairFailedNovelCover(context, e.pluginId, e.path, e.cover)
+                        }
+                    },
                 )
             }
         }

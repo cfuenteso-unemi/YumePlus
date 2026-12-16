@@ -423,8 +423,12 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
         val news = data.news[e.key].orEmpty()
         val total = seen?.optJSONArray("urls")?.length() ?: 0
         dev.asfakul.yumeiro.fork.ShelfRow(
-            title = e.title, lastRead = e.updatedAt,
-            latest = seen?.optLong("latest")?.takeIf { it > 0 } ?: news.maxOfOrNull { it.at } ?: 0L,
+            title = e.title,
+            lastRead = e.readAt.takeIf { it > 0L } ?: e.updatedAt.takeIf { e.lastChapterUrl != null } ?: 0L,
+            latest = seen?.optLong("latest")?.takeIf { it > 0 } ?: 0L,
+            fetchedAt = news.maxOfOrNull { it.at } ?: 0L,
+            trackerScore = data.trackerScores[e.key],
+            addedAt = e.addedAt.takeIf { it > 0L } ?: e.updatedAt.takeIf { e.saved } ?: 0L,
             checked = seen?.optLong("at") ?: 0L, total = total,
             remaining = (total - e.readChapters.size).coerceAtLeast(0),
             started = e.lastChapterUrl != null || e.readChapters.isNotEmpty(),
@@ -466,7 +470,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
         if (sel.active) item("fork_selection") { dev.asfakul.yumeiro.fork.ShelfSelectionBar(sel, listed, savedAll, data.seen, cats) }
         if (savedAll.isNotEmpty()) item("fork_tools") {
             dev.asfakul.yumeiro.fork.ShelfToolsBar(
-                tools, listed.size, dev.asfakul.yumeiro.fork.ShelfSort.entries,
+                tools, listed.size, dev.asfakul.yumeiro.fork.ShelfSort.entries.filter { it != dev.asfakul.yumeiro.fork.ShelfSort.TRACKER_SCORE || data.trackerScores.isNotEmpty() },
                 onSelect = { sel.start() }, onCalendar = { calendar = true },
             ) {
                 if (catSel == null) dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
@@ -478,7 +482,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
             ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w,
                 onLongClick = { if (sel.active) { sel.toggle(e.key) } else { catFor = e } },
                 onClick = { if (sel.active) { sel.toggle(e.key) } else { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) } }) {
-                dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize())
+                dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize(), mangaUrl = e.url)
                 if (sel.active) dev.asfakul.yumeiro.fork.SelectionMark(e.key in sel.keys)
                 // forkbycarl: unread chapters, known after the first library update.
                 val urls = data.seen[e.key]?.optJSONArray("urls")

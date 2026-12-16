@@ -26,7 +26,9 @@ object TachiyomiBackupExport {
 
         val mangaEntries = MangaLibrary.entries.value.filter { it.saved && it.providerId.startsWith("mihon:") }
         val bookmarks = OnlineBookmarks.items.value
-        val categories = LibraryCategories.Store.state(LibraryCategories.Domain.MANGA).value.categories
+        val categoryData = LibraryCategories.Store.state(LibraryCategories.Domain.MANGA).value
+        val categories = categoryData.categories
+        val categoryIds = categories.withIndex().associate { (index, category) -> category.id to (index + 1L) }
 
         GZIPOutputStream(out.buffered()).use { gz ->
             val pb = ProtobufWriter()
@@ -50,11 +52,12 @@ object TachiyomiBackupExport {
                     writeString(3, entry.title)
                     if (!entry.cover.isNullOrBlank()) writeString(9, entry.cover)
                     writeVarint(100, 1L) // favorite
+                    categoryData.of("m:${entry.key}").mapNotNull { categoryIds[it] }.forEach { writeVarint(11, it) }
                     entry.readChapters.forEach { chUrl ->
                         val chMsg = ProtobufWriter().apply {
                             writeString(1, chUrl)
                             writeString(2, "Capítulo")
-                            writeBool(4, true) // read
+                            writeBool(field = 4, value = true) // read
                         }.toByteArray()
                         writeBytes(16, chMsg)
                     }
@@ -92,21 +95,20 @@ internal class ProtobufWriter {
     fun writeVarint(field: Int, value: Long) {
         writeTag(field, 0)
         var v = value
-        while (v and 0x7f.inv() != 0L) {
+        while ((v and 0x7f.inv()) != 0L) {
             buffer.write(((v and 0x7f) or 0x80).toInt())
             v = v ushr 7
         }
         buffer.write((v and 0x7f).toInt())
     }
 
-    fun writeString(field: Int, value: String) {
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        writeVarint(field, bytes.size.toLong())
-        buffer.write(bytes)
-    }
+    fun writeString(field: Int, value: String) = writeLengthDelimited(field, value.toByteArray(Charsets.UTF_8))
 
-    fun writeBytes(field: Int, bytes: ByteArray) {
-        writeVarint(field, bytes.size.toLong())
+    fun writeBytes(field: Int, bytes: ByteArray) = writeLengthDelimited(field, bytes)
+
+    private fun writeLengthDelimited(field: Int, bytes: ByteArray) {
+        writeTag(field, 2)
+        writeRawVarint(bytes.size.toLong())
         buffer.write(bytes)
     }
 
@@ -120,7 +122,7 @@ internal class ProtobufWriter {
 
     private fun writeRawVarint(value: Long) {
         var v = value
-        while (v and 0x7f.inv() != 0L) {
+        while ((v and 0x7f.inv()) != 0L) {
             buffer.write(((v and 0x7f) or 0x80).toInt())
             v = v ushr 7
         }

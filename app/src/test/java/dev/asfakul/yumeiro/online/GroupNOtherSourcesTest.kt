@@ -5,6 +5,9 @@
  */
 package dev.asfakul.yumeiro.online
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.asfakul.yumeiro.cache.DataCache
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
@@ -29,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * B17 (Beta Group N): other installed extensions are searched for the playing title, only a real match
@@ -42,11 +46,13 @@ class GroupNOtherSourcesTest {
     private fun item(name: String, type: String? = "TV series", api: String = "x") = OnlineItem(name, "https://e.invalid/$name", api, null, type = type)
     private fun ep(n: Int, season: Int? = 1) = OnlineEpisode("d$n", "Episode $n", season, n, null, null, null)
 
-    private class Show(override var name: String, private val title: String, private val types: Set<TvType> = setOf(TvType.TvSeries)) : MainAPI() {
+    private class Show(override var name: String, private val title: String, private val types: Set<TvType> = setOf(TvType.TvSeries), private val onSearch: () -> Unit = {}) : MainAPI() {
         override var mainUrl = "https://example.invalid"
         override val supportedTypes get() = types
-        override suspend fun search(query: String, page: Int): SearchResponseList =
-            newSearchResponseList(listOf(newTvSeriesSearchResponse(title, "$mainUrl/$name/show", TvType.TvSeries)), false)
+        override suspend fun search(query: String, page: Int): SearchResponseList {
+            onSearch()
+            return newSearchResponseList(listOf(newTvSeriesSearchResponse(title, "$mainUrl/$name/show", TvType.TvSeries)), false)
+        }
         override suspend fun load(url: String): LoadResponse = newTvSeriesLoadResponse(title, url, TvType.TvSeries, listOf(
             newEpisode("$url|e1", { this.name = "One"; episode = 1; season = 1 }, false),
             newEpisode("$url|e2", { this.name = "Two"; episode = 2; season = 1 }, false),
@@ -96,6 +102,30 @@ class GroupNOtherSourcesTest {
         assertTrue(list.none { it === own || it === clone || it === music || it === adult || it === films || it === lookup })
         assertTrue("an 18+ title may ask 18+ sources", OtherSources.candidates(own.name, true, true, listOf(adult), { false }).contains(adult))
         assertTrue("a film asks film sources", OtherSources.candidates(own.name, false, false, listOf(films), { false }).contains(films))
+    }
+
+    @Test fun additionalSearchPagesAreReusedFromDiskAfterReopen() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        DataCache.init(context)
+        val cacheEnabled = DataCache.Settings.enabled
+        DataCache.Settings.set(enabled = true)
+        DataCache.clearAll()
+        try {
+            val calls = AtomicInteger()
+            val api = Show("Cached $tag", "Cached title $tag", onSearch = { calls.incrementAndGet() })
+            val query = "Cached query $tag"
+            val first = OnlineRepository.searchPage(api, query, 2)
+            assertEquals(1, calls.get())
+
+            DataCache.clearMemory()
+            OnlineRepository.refreshAfterExtensionChange()
+            val reopened = OnlineRepository.searchPage(api, query, 2)
+            assertEquals(first, reopened)
+            assertEquals("page 2 should come from the persisted cache", 1, calls.get())
+        } finally {
+            DataCache.clearAll()
+            DataCache.Settings.set(enabled = cacheEnabled)
+        }
     }
 
     @Test fun lowEndPhonesAskOnlyWhenNeeded() {

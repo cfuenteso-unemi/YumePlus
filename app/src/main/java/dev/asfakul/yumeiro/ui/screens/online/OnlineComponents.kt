@@ -97,12 +97,14 @@ internal fun PosterImage(
     contentScale: ContentScale = ContentScale.Crop,
     /** forkbycarl COVER-1: load through this manga source's own client (Mihon-like) instead of the app's. */
     sourceId: String? = null,
+    onLoadError: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // Issue #79: with no connection a web picture comes from the image cache or fails at once (its fallback), it
     // never waits on the network with the loading shimmer. Back online the request is made again.
     val online by dev.asfakul.yumeiro.network.Connectivity.online.collectAsState()
     val retry by dev.asfakul.yumeiro.ui.image.CoverRetry.gen.collectAsState()
+    val latestLoadError by androidx.compose.runtime.rememberUpdatedState(onLoadError)
     val request = remember(url, headers, online, sourceId, retry) {
         val via = if (sourceId != null && !url.isNullOrBlank()) dev.asfakul.yumeiro.ui.image.SourceCover(sourceId, url) else null
         ImageRequest.Builder(context).data(via ?: url?.takeIf { it.isNotBlank() }).apply {
@@ -111,8 +113,11 @@ internal fun PosterImage(
                 memoryCacheKey(via.url); diskCacheKey(via.url)
                 // forkbycarl COVER-4: any failure (download or reading the picture, e.g. a format the phone can't
                 // decode) goes to the manga log once per address, so it can be told apart.
-                listener(onError = { _, r -> dev.asfakul.yumeiro.ui.image.CoverRetry.report(context, via.url, r.throwable) })
             } else headers.forEach { (k, v) -> runCatching { addHeader(k, v) } }
+            listener(onError = { _, r ->
+                if (via != null) dev.asfakul.yumeiro.ui.image.CoverRetry.report(context, via.url, r.throwable)
+                latestLoadError?.invoke()
+            })
             if (!online && url?.startsWith("http") == true) networkCachePolicy(coil.request.CachePolicy.DISABLED)
         }.crossfade(true).build()
     }

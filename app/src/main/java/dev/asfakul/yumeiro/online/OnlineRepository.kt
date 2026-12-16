@@ -281,10 +281,21 @@ object OnlineRepository {
     var globalOpenInfo: ((OnlineItem) -> Unit)? = null
 
     /** B9: searches kept for a quick reopen (memory and the phone's copies) go with the search history. */
-    fun clearSearchCache() { searchCache.clear(); searchFails.clear(); runCatching { dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search") } }
+    fun clearSearchCache() {
+        searchCache.clear()
+        searchPageCache.clear()
+        searchFails.clear()
+        runCatching {
+            dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search")
+            dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search-page")
+        }
+    }
 
     /** Forgets loaded pages (memory and the copy saved on the phone): settings or extensions changed. */
-    fun clearCaches() { homeCache.clear(); detailCache.clear(); searchCache.clear(); runCatching { dev.asfakul.yumeiro.cache.DataCache.invalidateAll() } }
+    fun clearCaches() {
+        homeCache.clear(); detailCache.clear(); searchCache.clear(); searchPageCache.clear()
+        runCatching { dev.asfakul.yumeiro.cache.DataCache.invalidateAll() }
+    }
 
     /**
      * SPD-2 (ADR-038): an extension was installed or updated in the background. Before, this used [clearCaches],
@@ -294,7 +305,7 @@ object OnlineRepository {
      */
     fun refreshAfterExtensionChange() {
         staleBefore = System.currentTimeMillis()
-        homeCache.clear(); detailCache.clear(); searchCache.clear()
+        homeCache.clear(); detailCache.clear(); searchCache.clear(); searchPageCache.clear()
     }
     @Volatile private var staleBefore = 0L
 
@@ -527,6 +538,7 @@ object OnlineRepository {
     }.flowOn(Dispatchers.IO + PriorityGate.Lane(lane)) // FE-2c: the user is waiting for a search (B23: the engine's own searches go BACKGROUND).
 
     private val searchCache = ConcurrentHashMap<String, Timed<List<OnlineItem>>>()
+    private val searchPageCache = ConcurrentHashMap<String, Timed<List<OnlineItem>>>()
     /** FE-S3: memory only, 2 minutes: a site that just failed a query is not asked again until Retry. */
     private val searchFails = ConcurrentHashMap<String, Timed<String>>()
     private const val SEARCH_FAIL_MS = 2 * 60_000L
@@ -597,13 +609,39 @@ object OnlineRepository {
         names.forEach { ExtensionSpeed.forgive(it); ExtensionSpeed.forgive(searchKey(it)) }
     }
 
-    /** R28-3: one more page of [api]'s results for [q] (not cached; empty on any failure, never throws). */
+    /** Additional search pages are cached like page one; extension links themselves are never cached. */
     suspend fun searchPage(api: MainAPI, q: String, page: Int): List<OnlineItem> = withContext(Dispatchers.IO) {
-        runCatching {
-            withContext(ProviderBase(runCatching { api.mainUrl }.getOrDefault(""))) {
-                ExtensionCall.bounded(SEARCH_TIMEOUT) { api.search(q, page)?.items }
-            }.orEmpty().mapNotNull { runCatching { it.toItem(api.name) }.getOrNull() }.distinctBy { it.url }
-        }.getOrElse { if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it; emptyList() }
+        val query = q.trim()
+        if (query.isEmpty() || page < 1) return@withContext emptyList()
+        val queryKey = searchQueryKey(api, query)
+        val key = "${api.name}|$queryKey|$page"
+        searchPageCache[key]?.takeIf { System.currentTimeMillis() - it.at < SEARCH_CACHE_MS }?.let { return@withContext it.value }
+        val diskKey = diskKey(api, "search-page", "$queryKey|$page")
+        val maxAge = minOf(dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs, SEARCH_DISK_MS)
+        dev.asfakul.yumeiro.cache.DataCache.read("search-page", diskKey, maxAgeMs = maxAge)
+            ?.let { raw -> runCatching { dev.asfakul.yumeiro.cache.OnlineCodec.items(raw) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { cached ->
+                searchPageCache[key] = Timed(System.currentTimeMillis(), cached)
+                return@withContext cached
+            }
+
+        val asked = System.currentTimeMillis()
+        val url = runCatching { api.mainUrl }.getOrDefault("")
+        val results = runCatching {
+            withContext(ProviderBase(url)) { ExtensionCall.bounded(SEARCH_TIMEOUT) { api.search(query, page)?.items } }
+        }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it
+            Log.w(TAG, "search page ${api.name}", it)
+            return@withContext emptyList()
+        }
+        val items = results.orEmpty().mapNotNull { runCatching { it.toItem(api.name) }.getOrNull() }.distinctBy { it.url }
+        if (items.isNotEmpty() && !dev.asfakul.yumeiro.online.web.BrowserCheck.challengedSince(url, asked)) {
+            if (searchPageCache.size > 96) searchPageCache.clear()
+            searchPageCache[key] = Timed(System.currentTimeMillis(), items)
+            dev.asfakul.yumeiro.cache.DataCache.write("search-page", diskKey, dev.asfakul.yumeiro.cache.OnlineCodec.items(items))
+        }
+        items
     }
 
     /** Live search of [api]; the caller already checked [cachedSearch] (FE-S1: the second disk read on a miss is gone). */
