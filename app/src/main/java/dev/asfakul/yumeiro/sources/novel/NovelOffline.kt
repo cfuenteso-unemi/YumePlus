@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import dev.asfakul.yumeiro.storage.StorageRoot
 
 /**
  * r39 item 31: novel chapters saved on the phone (app storage; kept until the person removes them — never
@@ -57,7 +58,11 @@ object NovelOffline {
     private fun hash(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
     fun chapterKey(pluginId: String, chapterPath: String) = "n_" + hash("$pluginId|$chapterPath")
     /** r42: per profile, like manga ([Profiles.file]). */
-    private fun root(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
+    private fun legacyRoot(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
+    private fun root(c: Context): File {
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c.applicationContext)
+        return StorageRoot.folderFile(c, "downloads/.profiles/$profile/$DIR") ?: legacyRoot(c)
+    }
     private fun bookDir(c: Context, pluginId: String, path: String) = File(root(c), "b_" + hash("$pluginId|$path"))
     private fun chapterFile(dir: File, chapterPath: String) = File(dir, hash(chapterPath) + ".html")
 

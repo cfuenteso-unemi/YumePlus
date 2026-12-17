@@ -104,7 +104,8 @@ import kotlin.time.Duration.Companion.milliseconds
 private enum class ExploreKind(val label: String, val tag: String) {
     ALL("Todo", "explore_all"),
     MANGA("Manga", "explore_manga"),
-    VIDEO("Anime / vídeo", "explore_video"),
+    VIDEO("Anime", "explore_video"),
+    STREAMING("Streaming", "explore_streaming"),
     NOVELS("Novelas", "explore_novels"),
 }
 
@@ -297,12 +298,14 @@ fun ExploreScreen(
         ExploreKind.ALL -> allFilters
         ExploreKind.MANGA -> mangaFilters
         ExploreKind.VIDEO -> videoFilters
+        ExploreKind.STREAMING -> videoFilters
         ExploreKind.NOVELS -> novelFilters
     }
     val updateFilters: (Set<String>) -> Unit = when (kind) {
         ExploreKind.ALL -> { selected -> allFilters = selected }
         ExploreKind.MANGA -> { selected -> mangaFilters = selected }
         ExploreKind.VIDEO -> { selected -> videoFilters = selected }
+        ExploreKind.STREAMING -> { selected -> videoFilters = selected }
         ExploreKind.NOVELS -> { selected -> novelFilters = selected }
     }
     val sourceLabels: Map<String, String> = if (kind == ExploreKind.ALL) {
@@ -310,6 +313,7 @@ fun ExploreScreen(
     } else when (kind) {
         ExploreKind.MANGA -> mangaLabels
         ExploreKind.VIDEO -> videoLabels
+        ExploreKind.STREAMING -> videoLabels
         ExploreKind.NOVELS -> novelLabels
         ExploreKind.ALL -> emptyMap()
     }
@@ -319,15 +323,23 @@ fun ExploreScreen(
     val selectedSourceActive = (selectedSourceId.isNotBlank()) &&
         ((kind == ExploreKind.ALL) || (selectedSourceKind == kind.name))
     val filteredVideoProviders = videoProviders.filter { provider ->
-        val isPinned = (!onlyPinned) || (section != ExploreSection.SEARCH) || ("VIDEO|${provider.name}" in pinnedSources)
+        val sourceKind = if (dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.videoMedia(provider) == ExtensionShelf.Media.ANIME) {
+            ExploreKind.VIDEO
+        } else {
+            ExploreKind.STREAMING
+        }
+        val isPinned = (!onlyPinned) || (section != ExploreSection.SEARCH) ||
+            ("${sourceKind.name}|${provider.name}" in pinnedSources) ||
+            ("VIDEO|${provider.name}" in pinnedSources)
+        val kindMatches = kind == ExploreKind.ALL || kind == sourceKind
         val matchesFilters = ExploreSourceFilter.includes(
             if (kind == ExploreKind.ALL) allFilters else videoFilters,
             videoLabels[provider.name].orEmpty(),
         )
         val matchesSource = ExploreSourceFilter.includesSource(
-            selectedSourceActive, kind.name, selectedSourceKind, selectedSourceId, ExploreKind.VIDEO.name, provider.name,
+            selectedSourceActive, kind.name, selectedSourceKind, selectedSourceId, sourceKind.name, provider.name,
         )
-        isPinned && matchesFilters && matchesSource
+        isPinned && kindMatches && matchesFilters && matchesSource
     }
     val filteredMangaProviders = mangaProviders.filter { provider ->
         val isPinned = (!onlyPinned) || (section != ExploreSection.SEARCH) || ("MANGA|${provider.id}" in pinnedSources)
@@ -352,8 +364,9 @@ fun ExploreScreen(
         isPinned && matchesFilters && matchesSource
     }
     val feedTargets = buildList {
-        if ((kind == ExploreKind.ALL) || (kind == ExploreKind.VIDEO)) filteredVideoProviders.forEach {
-            add(dev.asfakul.yumeiro.fork.ExploreSavedQuery("VIDEO", it.name, it.name, submitted))
+        if ((kind == ExploreKind.ALL) || (kind == ExploreKind.VIDEO) || (kind == ExploreKind.STREAMING)) filteredVideoProviders.forEach {
+            val sourceKind = if (dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.videoMedia(it) == ExtensionShelf.Media.ANIME) "VIDEO" else "STREAMING"
+            add(dev.asfakul.yumeiro.fork.ExploreSavedQuery(sourceKind, it.name, it.name, submitted))
         }
         if ((kind == ExploreKind.ALL) || (kind == ExploreKind.MANGA)) filteredMangaProviders.forEach {
             add(dev.asfakul.yumeiro.fork.ExploreSavedQuery("MANGA", it.id, ExploreSourceFilter.displayName(it.name, it.id), submitted))
@@ -368,8 +381,9 @@ fun ExploreScreen(
     }
     fun videoSource(source: com.lagradost.cloudstream3.MainAPI): ExploreSourceDescriptor {
         val firstPage = runCatching { source.mainPage.firstOrNull() }.getOrNull()
+        val sourceKind = if (ExtensionShelf.videoMedia(source) == ExtensionShelf.Media.ANIME) ExploreKind.VIDEO else ExploreKind.STREAMING
         return ExploreSourceDescriptor(
-            source.name, source.name, source.lang, SourceHub.ecosystemOf(source).label, ExploreKind.VIDEO,
+            source.name, source.name, source.lang, SourceHub.ecosystemOf(source).label, sourceKind,
             icon = null, adult = dev.asfakul.yumeiro.online.AdultContent.isAdultApi(source.name),
             browse = if (firstPage == null) null else onBrowseVideo?.let { open -> { open(source.name, firstPage.name, firstPage.data) } },
             browseLabel = firstPage?.name,
@@ -385,6 +399,22 @@ fun ExploreScreen(
         icon = source.iconUrl.takeIf { it.startsWith("http") } ?: ExtensionLogos.pick(null, source.site),
         browse = onBrowseNovel?.let { open -> { open(source.id) } }, browseLabel = "Catálogo",
     )
+    val availableFeedSources = remember(videoProviders, mangaProviders, novelPlugins, mangaIcons) {
+        buildList {
+            videoProviders.forEach { source ->
+                val category = if (ExtensionShelf.videoMedia(source) == ExtensionShelf.Media.ANIME) "VIDEO" else "STREAMING"
+                if (runCatching { source.mainPage.isNotEmpty() }.getOrDefault(false)) {
+                    add(dev.asfakul.yumeiro.fork.ExploreFeedSource(category, source.name, source.name, source.lang))
+                }
+            }
+            mangaProviders.filter { it.supportsLatest }.forEach { source ->
+                add(dev.asfakul.yumeiro.fork.ExploreFeedSource("MANGA", source.id, source.name, source.lang, mangaIcons[source.id]))
+            }
+            novelPlugins.forEach { source ->
+                add(dev.asfakul.yumeiro.fork.ExploreFeedSource("NOVELS", source.id, source.name, source.language, source.iconUrl))
+            }
+        }.distinctBy { it.key }
+    }
     // forkbycarl PERF-1: built only on the Sources tab and only when its inputs change (it ran on every recomposition,
     // also while search results streamed in, which made the search lag).
     val sourceCatalog = remember(section, kind, sourceQuery, videoProviders, mangaProviders, novelPlugins, mangaIcons) { if (section != ExploreSection.SOURCES) emptyList() else (if (kind == ExploreKind.ALL) {
@@ -395,10 +425,11 @@ fun ExploreScreen(
         }
     } else when (kind) {
         ExploreKind.VIDEO -> videoProviders.map(::videoSource)
+        ExploreKind.STREAMING -> videoProviders.map(::videoSource)
         ExploreKind.MANGA -> mangaProviders.map(::mangaSource)
         ExploreKind.NOVELS -> novelPlugins.map(::novelSource)
         ExploreKind.ALL -> emptyList()
-    }).filter {
+    }).filter { kind == ExploreKind.ALL || it.kind == kind }.filter {
         ExploreSourceFilter.matches(sourceQuery, it.name, it.language, it.ecosystem) ||
             dev.asfakul.yumeiro.fork.ExploreSourceSections.languageName(dev.asfakul.yumeiro.fork.ExploreSourceSections.languageKey(it.language))
                 .contains(sourceQuery.trim(), ignoreCase = true)
@@ -406,6 +437,7 @@ fun ExploreScreen(
     val manageSources = when (kind) {
         ExploreKind.ALL -> tr(R.string.as_sources, "Sources") to onOpenMangaSources
         ExploreKind.VIDEO -> tr(R.string.extensions, "Extensions") to onOpenExtensions
+        ExploreKind.STREAMING -> tr(R.string.extensions, "Extensions") to onOpenExtensions
         ExploreKind.MANGA -> tr(R.string.as_sources, "Manga sources") to onOpenMangaSources
         ExploreKind.NOVELS -> tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources
     }
@@ -450,6 +482,7 @@ fun ExploreScreen(
         when (sourceKind) {
             ExploreKind.ALL -> allFilters = emptySet()
             ExploreKind.VIDEO -> videoFilters = emptySet()
+            ExploreKind.STREAMING -> videoFilters = emptySet()
             ExploreKind.MANGA -> mangaFilters = emptySet()
             ExploreKind.NOVELS -> novelFilters = emptySet()
         }
@@ -469,7 +502,7 @@ fun ExploreScreen(
 
     // Only the kind on screen is searched (before, all three ran at once and competed for the same connections).
     val scope = rememberCoroutineScope()
-    val searchVideo = section == ExploreSection.SEARCH && kind in setOf(ExploreKind.ALL, ExploreKind.VIDEO)
+    val searchVideo = section == ExploreSection.SEARCH && kind in setOf(ExploreKind.ALL, ExploreKind.VIDEO, ExploreKind.STREAMING)
     val searchManga = section == ExploreSection.SEARCH && kind in setOf(ExploreKind.ALL, ExploreKind.MANGA)
     val searchNovels = section == ExploreSection.SEARCH && kind in setOf(ExploreKind.ALL, ExploreKind.NOVELS)
     val latestVideo = rememberUpdatedState(filteredVideoProviders)
@@ -573,7 +606,7 @@ fun ExploreScreen(
                 }
                 if (novels.isNotEmpty()) scope.launch { searchNovelBatch(q, novels) }
             }
-            ExploreKind.VIDEO -> {
+            ExploreKind.VIDEO, ExploreKind.STREAMING -> {
                 val again = filteredVideoProviders.filter { videoResults[it.name] is ExploreResult.Failed }
                 if (again.isNotEmpty()) scope.launch { searchVideoBatch(q, again, retry = true) { submitted == q } }
             }
@@ -721,6 +754,7 @@ fun ExploreScreen(
                 kind = kind.name,
                 sourceKind = selectedSourceKind.takeIf { selectedSourceActive },
                 sourceId = selectedSourceId.takeIf { selectedSourceActive },
+                availableSources = availableFeedSources,
                 onOpenVideo = onOpenVideo,
                 onOpenManga = onOpenManga,
                 onOpenNovel = onOpenNovel,
@@ -845,13 +879,20 @@ fun ExploreScreen(
                 StateMessage(
                     Icons.Default.Search,
                     "Busca en tus fuentes",
-                    "Escribe al menos dos caracteres y elige Todo, Anime / vídeo, Manga o Novelas.",
+                    "Escribe al menos dos caracteres y elige Todo, Anime, Streaming, Manga o Novelas.",
                     testTag = "explore_prompt",
                 )
             } else {
                 when (kind) {
                     ExploreKind.ALL -> ExploreMixedResults(
-                        videoEntries = filteredVideoProviders.map { source ->
+                        videoEntries = filteredVideoProviders.filter {
+                            ExtensionShelf.videoMedia(it) == ExtensionShelf.Media.ANIME
+                        }.map { source ->
+                            ExploreSourceResult(source.name, source.name, videoResults[source.name] ?: ExploreResult.Loading)
+                        },
+                        streamingEntries = filteredVideoProviders.filter {
+                            ExtensionShelf.videoMedia(it) == ExtensionShelf.Media.STREAMING
+                        }.map { source ->
                             ExploreSourceResult(source.name, source.name, videoResults[source.name] ?: ExploreResult.Loading)
                         },
                         mangaEntries = filteredMangaProviders.map { source ->
@@ -901,7 +942,7 @@ fun ExploreScreen(
                             manga = item, selected = selection.key in selectedItems,
                         ) { toggleSelection(selection) }
                     }
-                    ExploreKind.VIDEO -> if (filteredVideoProviders.isEmpty() && !engine.ready) StateMessage(
+                    ExploreKind.VIDEO, ExploreKind.STREAMING -> if (filteredVideoProviders.isEmpty() && !engine.ready) StateMessage(
                         Icons.Default.Search,
                         "Cargando extensiones…",
                         "Las fuentes de Aniyomi, CloudStream y otras todavía se están cargando. La búsqueda empieza sola cuando estén listas.",
@@ -911,11 +952,11 @@ fun ExploreScreen(
                             ExploreSourceResult(source.name, source.name, videoResults[source.name] ?: ExploreResult.Loading)
                         },
                         query = submitted,
-                        sourceKind = ExploreKind.VIDEO,
+                        sourceKind = kind,
                         onSelectSource = selectSource,
                         onRetry = retryFailed,
-                        emptyTitle = "No hay extensiones de vídeo",
-                        emptyBody = "Instala extensiones para buscar anime, series y películas.",
+                        emptyTitle = if (kind == ExploreKind.VIDEO) "No hay fuentes de anime" else "No hay fuentes de streaming",
+                        emptyBody = if (kind == ExploreKind.VIDEO) "Instala extensiones de anime para buscar." else "Instala fuentes para buscar series y películas.",
                         emptyAction = tr(R.string.extensions, "Extensions") to onOpenExtensions,
                         itemKey = { it.key },
                     ) { item ->
@@ -964,6 +1005,7 @@ fun ExploreScreen(
 @Composable
 private fun ExploreMixedResults(
     videoEntries: List<ExploreSourceResult<OnlineItem>>,
+    streamingEntries: List<ExploreSourceResult<OnlineItem>>,
     mangaEntries: List<ExploreSourceResult<MangaItem>>,
     novelEntries: List<ExploreSourceResult<NovelItem>>,
     onlyWithResults: Boolean,
@@ -977,6 +1019,7 @@ private fun ExploreMixedResults(
 ) {
     val allEntries = buildList<ExploreSourceResult<*>> {
         addAll(videoEntries)
+        addAll(streamingEntries)
         addAll(mangaEntries)
         addAll(novelEntries)
     }
@@ -1030,9 +1073,33 @@ private fun ExploreMixedResults(
         item("video_section") {
             ExploreMixedSection(
                 onRetry = onRetry,
-                title = "Anime / vídeo",
+                title = "Anime",
                 kind = ExploreKind.VIDEO,
                 entries = videoEntries,
+                onlyWithResults = onlyWithResults,
+                onSelectSource = onSelectSource,
+                itemKey = { it.key },
+                itemContent = { item ->
+                    val selection = ExploreSelection.Video(item)
+                    ExploreCover(
+                        item.name, item.posterUrl, item.api, item.posterHeaders,
+                        onClick = {
+                            if (selectedKeys.isNotEmpty()) onToggleSelection(selection) else {
+                                OnlineRepository.previews[item.key] = item
+                                onOpenVideo(item)
+                            }
+                        },
+                        selected = selection.key in selectedKeys,
+                    ) { onToggleSelection(selection) }
+                },
+            )
+        }
+        item("streaming_section") {
+            ExploreMixedSection(
+                onRetry = onRetry,
+                title = "Streaming",
+                kind = ExploreKind.STREAMING,
+                entries = streamingEntries,
                 onlyWithResults = onlyWithResults,
                 onSelectSource = onSelectSource,
                 itemKey = { it.key },
@@ -1233,7 +1300,7 @@ private fun ExploreSourceRow(
         Box(Modifier.size(if (compact) 36.dp else 44.dp).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
             Text(source.name.take(1).uppercase(), color = SpotifyGreen, fontWeight = FontWeight.Black, fontSize = 18.sp)
             if (!source.icon.isNullOrBlank()) PosterImage(source.icon, emptyMap(), Modifier.fillMaxSize().clip(yuRound(12)), Icons.AutoMirrored.Filled.MenuBook)
-            else if (source.kind == ExploreKind.VIDEO) ExtensionLogo(source.key, if (compact) 36.dp else 44.dp)
+            else if (source.kind in setOf(ExploreKind.VIDEO, ExploreKind.STREAMING)) ExtensionLogo(source.key, if (compact) 36.dp else 44.dp)
         }
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(Modifier.weight(1f)) {

@@ -6,6 +6,8 @@
 package dev.asfakul.yumeiro.ui.screens.online
 
 import android.content.Context
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.TvType
 import dev.asfakul.yumeiro.R
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.online.ExtensionManager
@@ -19,12 +21,12 @@ import dev.asfakul.yumeiro.sources.stremio.StremioAddons
 import dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions
 
 /**
- * R31 §7 (group E2): the Extensions page as three shelves (Anime, Manga, Novel). Every installed extension of every
+ * R31 §7 (group E2): the Extensions page as media shelves (Anime, Streaming, Manga, Novel). Every installed extension of every
  * provider becomes one [Row] with its provider tag; [page] picks a shelf, applies the provider filter and search.
  * CloudStream rows keep their full card on the page; the others open their provider's own page.
  */
 object ExtensionShelf {
-    enum class Media(val tag: String) { ANIME("anime"), MANGA("manga"), NOVEL("novel") }
+    enum class Media(val tag: String) { ANIME("anime"), STREAMING("streaming"), MANGA("manga"), NOVEL("novel") }
 
     /** Where a provider's own page lives: a Sources hub tab, the Novel sources page, or this page (CloudStream). */
     sealed interface Opens {
@@ -64,8 +66,16 @@ object ExtensionShelf {
 
     fun mediaLabel(m: Media): String = when (m) {
         Media.ANIME -> tr(R.string.ext_shelf_anime, "Anime")
+        Media.STREAMING -> "Streaming"
         Media.MANGA -> tr(R.string.ext_shelf_manga, "Manga")
         Media.NOVEL -> tr(R.string.ext_shelf_novel, "Novel")
+    }
+
+    fun videoMedia(api: MainAPI): Media = mediaForVideoTypes(runCatching { api.supportedTypes }.getOrDefault(emptySet()))
+
+    internal fun mediaForVideoTypes(types: Set<TvType>): Media {
+        val animeTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
+        return if (types.isNotEmpty() && types.all { it in animeTypes }) Media.ANIME else Media.STREAMING
     }
 
     fun providerOf(e: SourceHub.Ecosystem): Provider? = when (e) {
@@ -98,9 +108,14 @@ object ExtensionShelf {
     /** Everything installed, from each manager's current state (no network). */
     fun rows(): List<Row> {
         val out = ArrayList<Row>()
+        val mediaByVideoName = runCatching {
+            (ExtensionManager.providers() + SourceHub.providers())
+                .distinctBy { it.name }
+                .associate { it.name to videoMedia(it) }
+        }.getOrDefault(emptyMap())
         runCatching {
             ExtensionManager.state.value.installed.forEach { e ->
-                out += Row("cs:" + e.key, e.name, "v" + e.version, Provider.CLOUDSTREAM, Media.ANIME, e.iconUrl, e.language)
+                out += Row("cs:" + e.key, e.name, "v" + e.version, Provider.CLOUDSTREAM, mediaByVideoName[e.name] ?: Media.STREAMING, e.iconUrl, e.language)
             }
         }
         runCatching {
@@ -111,13 +126,18 @@ object ExtensionShelf {
         }
         runCatching {
             JsSources.state.value.installed.forEach { e ->
-                out += Row("js:" + e.id, e.name, e.version, Provider.MANGAYOMI, jsMedia(e.itemType), e.iconUrl, e.lang)
+                val media = if (e.itemType == 1) mediaByVideoName[e.name] ?: Media.ANIME else jsMedia(e.itemType)
+                out += Row("js:" + e.id, e.name, e.version, Provider.MANGAYOMI, media, e.iconUrl, e.lang)
             }
         }
         runCatching {
             EcosystemRegistry.state.value.installed.forEach { p ->
                 val prov = providerOf(p.ecosystem) ?: return@forEach
-                val media = if (p.ecosystem == SourceHub.Ecosystem.SORA) soraMedia(SoraAdapter.kind(p)) else Media.ANIME
+                val media = if (p.ecosystem == SourceHub.Ecosystem.SORA && SoraAdapter.kind(p) != SoraAdapter.Kind.VIDEO) {
+                    soraMedia(SoraAdapter.kind(p))
+                } else {
+                    mediaByVideoName[p.name] ?: Media.STREAMING
+                }
                 out += Row("eco:" + p.key, p.name, p.version, prov, media, null, p.lang)
             }
         }
@@ -127,7 +147,7 @@ object ExtensionShelf {
             }
         }
         runCatching {
-            StremioAddons.addons.value.forEach { a -> out += Row("st:" + a.manifestUrl, a.name, a.version, Provider.STREMIO, Media.ANIME) }
+            StremioAddons.addons.value.forEach { a -> out += Row("st:" + a.manifestUrl, a.name, a.version, Provider.STREMIO, Media.STREAMING) }
         }
         return out
     }

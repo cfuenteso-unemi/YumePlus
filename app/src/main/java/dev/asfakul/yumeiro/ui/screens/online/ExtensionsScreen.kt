@@ -19,6 +19,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -109,7 +110,7 @@ private sealed interface ShelfSourceSettings {
 }
 
 /**
- * Settings → Extensions. R31 §7: Anime / Manga / Novel shelves with every provider's installed extensions (provider
+ * Settings → Extensions. R31 §7: Anime / Streaming / Manga / Novel shelves with every provider's installed extensions (provider
  * tag, filter, logo), built-in ones on top, search/filter/providers/add/help in one tools sheet, and an All repos page.
  */
 @Composable
@@ -152,6 +153,9 @@ fun ExtensionsScreen(
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { dev.asfakul.yumeiro.sources.novel.NovelSources.ensureLoaded(context.applicationContext) } } }
     val tachi by dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.state.collectAsState()
     val sourceHub by dev.asfakul.yumeiro.sources.SourceHub.state.collectAsState()
+    val localSources by dev.asfakul.yumeiro.sources.local.LocalSources.state.collectAsState()
+    val storageRoot by dev.asfakul.yumeiro.storage.StorageRoot.state.collectAsState()
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.storage.StorageRoot.refresh(context) }
     val jsState by dev.asfakul.yumeiro.sources.js.JsSources.state.collectAsState()
     val novelState by dev.asfakul.yumeiro.sources.novel.NovelSources.state.collectAsState()
     val stremio by dev.asfakul.yumeiro.sources.stremio.StremioAddons.addons.collectAsState()
@@ -258,6 +262,19 @@ fun ExtensionsScreen(
         endSelection()
     }
     var checkingKey by remember { mutableStateOf<String?>(null) }
+    var localPickerMedia by remember { mutableStateOf<dev.asfakul.yumeiro.sources.local.LocalSources.Media?>(null) }
+    val localFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        val target = localPickerMedia
+        localPickerMedia = null
+        if (uri != null && target != null) {
+            runCatching { dev.asfakul.yumeiro.sources.local.LocalSources.setFolder(context, target, uri) }
+                .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+        }
+    }
+    fun chooseLocalFolder(target: dev.asfakul.yumeiro.sources.local.LocalSources.Media) {
+        localPickerMedia = target
+        localFolderPicker.launch(null)
+    }
     /** Fresh check against the extension's own repository (or its download link). */
     fun checkOne(ext: InstalledExtension) = dev.asfakul.yumeiro.online.ExtensionJobs.launch {
         checkingKey = ext.key
@@ -355,6 +372,63 @@ fun ExtensionsScreen(
                 ),
         ) {
             LazyColumn(Modifier.fillMaxSize().testTag("extensions_list"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("extensions"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item("custom_storage_root") {
+                    Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_storage_root")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Carpeta de archivos", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (storageRoot.treeUri != null) {
+                                        dev.asfakul.yumeiro.storage.StorageRoot.displayPath(context)
+                                            ?: "Carpeta seleccionada"
+                                    } else {
+                                        "Elige dónde guardar descargas y archivos locales"
+                                    },
+                                    color = TextTertiary,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = { dev.asfakul.yumeiro.storage.StorageRoot.requestConfiguration() },
+                                modifier = Modifier.testTag("extensions_storage_root_choose"),
+                            ) { Text(if (storageRoot.treeUri == null) "Elegir" else "Cambiar", color = SpotifyGreen) }
+                        }
+                    }
+                }
+                if (media == ExtensionShelf.Media.ANIME || media == ExtensionShelf.Media.MANGA) item("local_source_folder") {
+                    val target = if (media == ExtensionShelf.Media.MANGA) {
+                        dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA
+                    } else {
+                        dev.asfakul.yumeiro.sources.local.LocalSources.Media.ANIME
+                    }
+                    val configured = if (target == dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA) {
+                        localSources.mangaTree != null
+                    } else {
+                        localSources.animeTree != null
+                    }
+                    Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_local_source")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (target == dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA) "Manga local" else "Anime local", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text(if (configured) "Carpeta local configurada" else "Elige una carpeta del dispositivo", color = TextTertiary, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { chooseLocalFolder(target) }, modifier = Modifier.testTag("extensions_local_source_choose")) {
+                                Text(if (configured) "Cambiar" else "Elegir", color = SpotifyGreen)
+                            }
+                            if (configured) {
+                                IconButton(onClick = { dev.asfakul.yumeiro.sources.local.LocalSources.clearFolder(context, target) }, modifier = Modifier.testTag("extensions_local_source_remove")) {
+                                    Icon(Icons.Default.Close, "Quitar carpeta local", tint = TextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
                 // R31 §7: the built-in extension sits on top of the Anime shelf.
                 if (media == ExtensionShelf.Media.ANIME) {
                     item("official_header") {
@@ -378,7 +452,13 @@ fun ExtensionsScreen(
                 if (shelfEmpty) item("empty") {
                     if (media != ExtensionShelf.Media.ANIME) StateMessage(Icons.Default.Extension, tr(R.string.ext_shelf_empty, "No %1\$s extensions yet", ExtensionShelf.mediaLabel(media)),
                         tr(R.string.ext_shelf_empty_hint, "Add a repository from a provider you trust, then install what you want."),
-                        primary = stringResource(R.string.more_sources) to { if (media == ExtensionShelf.Media.MANGA) onOpenHubTab(1) else onOpenNovels() },
+                        primary = stringResource(R.string.more_sources) to {
+                            when (media) {
+                                ExtensionShelf.Media.MANGA -> onOpenHubTab(1)
+                                ExtensionShelf.Media.NOVEL -> onOpenNovels()
+                                ExtensionShelf.Media.ANIME, ExtensionShelf.Media.STREAMING -> onOpenSources()
+                            }
+                        },
                         secondary = tr(R.string.add_a_repository, "Add a repository") to { showAnyDialog = true }, testTag = "extensions_empty")
                     else StateMessage(Icons.Default.Extension, tr(R.string.no_extensions_installed, "No extensions installed"), tr(R.string.extensions_add_more_online_sources_home, "Extensions add more online sources: home rows, search, details and streams. Yumeiro's own built-in sources are above."),
                         primary = tr(R.string.browse_market, "Browse market") to onOpenMarket, secondary = tr(R.string.add_a_repository, "Add a repository") to { showRepoDialog = true }, testTag = "extensions_empty")

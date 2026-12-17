@@ -10,12 +10,13 @@ import dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media
 import dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Provider
 import dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Row
 import dev.asfakul.yumeiro.ui.screens.online.ProviderHelps
+import com.lagradost.cloudstream3.TvType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** r31 §7 (group E2): Anime / Manga / Novel shelves, provider tags + filter, tools sheet, help for every provider, built-in on top, All repos. */
+/** r31 §7 (group E2): media shelves, provider tags + filter, tools sheet, help for every provider, built-in on top, All repos. */
 class GroupR31ExtensionsTest {
     private fun src(rel: String) = (java.io.File(rel).takeIf { it.exists() } ?: java.io.File("app/$rel")).readText()
     private val screen get() = src("src/main/java/dev/asfakul/yumeiro/ui/screens/online/ExtensionsScreen.kt")
@@ -27,10 +28,12 @@ class GroupR31ExtensionsTest {
         Row("d", "Komga", "1", Provider.MANGAYOMI, Media.MANGA),
         Row("e", "NovelBin", "1", Provider.LNREADER, Media.NOVEL),
         Row("f", "Beta", "1", Provider.ANIYOMI, Media.ANIME),
+        Row("g", "Movies", "1", Provider.CLOUDSTREAM, Media.STREAMING),
     )
 
     @Test fun a_pagesSplitByMediaAndSortByProvider() {
         assertEquals(listOf("Alpha", "Beta", "Zeta"), ExtensionShelf.page(rows, Media.ANIME).map { it.name })
+        assertEquals(listOf("Movies"), ExtensionShelf.page(rows, Media.STREAMING).map { it.name })
         assertEquals(listOf("MangaDex", "Komga"), ExtensionShelf.page(rows, Media.MANGA).map { it.name })
         assertEquals(listOf("NovelBin"), ExtensionShelf.page(rows, Media.NOVEL).map { it.name })
     }
@@ -48,6 +51,8 @@ class GroupR31ExtensionsTest {
         assertEquals(Media.ANIME, ExtensionShelf.jsMedia(1))
         assertEquals(Media.NOVEL, ExtensionShelf.jsMedia(2))
         assertEquals(Provider.LNREADER, ExtensionShelf.novelProvider("unknown"))
+        assertEquals(Media.ANIME, ExtensionShelf.mediaForVideoTypes(setOf(TvType.Anime, TvType.OVA)))
+        assertEquals(Media.STREAMING, ExtensionShelf.mediaForVideoTypes(setOf(TvType.Movie, TvType.TvSeries)))
     }
 
     @Test fun d_helpCoversEveryProvider() {

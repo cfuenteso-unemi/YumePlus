@@ -529,6 +529,7 @@ fun MTPlayerApp(
         dev.asfakul.yumeiro.backup.BackupMeta.takeNote(context)?.let { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, it) }
         ExtensionManager.start(context)
         if (Build.FINGERPRINT == "robolectric") return@LaunchedEffect
+        dev.asfakul.yumeiro.sources.local.LocalSources.start(context)
         // SPD-4 (ADR-038): while a new user reads the welcome screen, the market list (a small JSON file,
         // nothing is installed or run) is fetched, so the starter extensions begin downloading the moment
         // the guide closes instead of waiting for the list first.
@@ -1425,6 +1426,7 @@ fun MTPlayerApp(
                                         onOpenNovels = { navigateSub(Screen.NovelSources.route) },
                                         mediaFilter = when (category) {
                                             "VIDEO" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
+                                            "STREAMING" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.STREAMING
                                             "MANGA" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.MANGA
                                             "NOVELS" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.NOVEL
                                             else -> null
@@ -2375,6 +2377,11 @@ fun MTPlayerApp(
 
         // In-app updater popup (GitHub Releases). Hidden during splash and fullscreen video.
         dev.asfakul.yumeiro.ui.components.AfterFirstFrame { UpdateHost(enabled = !showSplash && activePlayingVideo == null) }
+        dev.asfakul.yumeiro.ui.components.AfterFirstFrame {
+            dev.asfakul.yumeiro.ui.screens.settings.StorageSetupHost(
+                blocked = popupBlocked || !startupPermissionsDone,
+            )
+        }
 
         AnimatedVisibility(visible = setupOpen && !showSplash, enter = fadeIn(tween(220)), exit = fadeOut(tween(200))) {
             Box(

@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import dev.asfakul.yumeiro.storage.StorageRoot
 
 /**
  * F-13 (ADR-040): manga chapters saved on the phone (app storage, removed with the app). A chapter is written
@@ -59,7 +60,11 @@ object MangaOffline {
         "c_" + MessageDigest.getInstance("SHA-256").digest("$providerId|$chapterUrl".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 
     /** r42 (owner: downloads showed in every profile): the open profile's own folder ([Profiles.file]); removed with it. */
-    private fun root(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
+    private fun legacyRoot(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
+    private fun root(c: Context): File {
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c.applicationContext)
+        return StorageRoot.folderFile(c, "downloads/.profiles/$profile/$DIR") ?: legacyRoot(c)
+    }
     private fun folder(c: Context, providerId: String, chapterUrl: String) = File(root(c), folderName(providerId, chapterUrl))
     private fun pageFile(dir: File, i: Int) = File(dir, String.format(java.util.Locale.ROOT, "%04d.img", i))
 

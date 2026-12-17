@@ -1,0 +1,274 @@
+/*
+ * Yumeiro — Copyright (C) 2026 siamform
+ * Licensed under the GNU General Public License v3.0 or later. See LICENSE and TRADEMARKS.md.
+ * Do not remove or alter this notice.
+ */
+package dev.asfakul.yumeiro.storage
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.util.Log
+import androidx.core.content.edit
+import dev.asfakul.yumeiro.BuildConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+
+object StorageRoot {
+    private const val TAG = "StorageRoot"
+    private const val PREFS = "storage_root"
+    private const val TREE_URI = "tree_uri"
+    private const val PROMPTED_VERSION = "prompted_version"
+    private val layout = listOf(
+        "autobackup",
+        "downloads",
+        "downloads/anime",
+        "downloads/manga",
+        "downloads/novels",
+        "local",
+        "localanime",
+        "localnovel",
+        "logs",
+        "cache",
+    )
+
+    data class State(val treeUri: String? = null, val fileRoot: String? = null)
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+    private val _configurationRequested = MutableStateFlow(false)
+    val configurationRequested: StateFlow<Boolean> = _configurationRequested.asStateFlow()
+
+    fun refresh(context: Context) {
+        val app = context.applicationContext
+        val tree = storedTree(app)
+        _state.value = State(tree?.toString(), tree?.let { fileRoot(app, it)?.absolutePath })
+    }
+
+    fun rootUri(context: Context): Uri? = storedTree(context.applicationContext)
+
+    fun folderUri(context: Context, relativePath: String): Uri? {
+        val app = context.applicationContext
+        val tree = storedTree(app) ?: return null
+        var parent = rootDocumentUri(tree)
+        relativePath.split('/').filter(String::isNotBlank).forEach { segment ->
+            requireSafeSegment(segment)
+            parent = findDirectory(app, tree, parent, segment) ?: return null
+        }
+        return parent
+    }
+
+    fun folderFile(context: Context, relativePath: String): File? {
+        val app = context.applicationContext
+        val tree = storedTree(app) ?: return null
+        val root = fileRoot(app, tree) ?: return null
+        val segments = relativePath.split('/').filter(String::isNotBlank)
+        segments.forEach(::requireSafeSegment)
+        return File(root, segments.joinToString(File.separator)).apply { mkdirs() }
+    }
+
+    fun displayPath(context: Context): String? {
+        val app = context.applicationContext
+        val tree = storedTree(app) ?: return null
+        return fileRoot(app, tree)?.absolutePath ?: displayName(app, tree)
+    }
+
+    fun hasAllFilesAccess(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
+    fun shouldPrompt(context: Context, version: String = BuildConfig.VERSION_NAME): Boolean {
+        val app = context.applicationContext
+        val tree = storedTree(app)
+        if (tree != null && fileRoot(app, tree) != null) return false
+        if (tree != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(PROMPTED_VERSION, null) != version
+    }
+
+    fun requestConfiguration() {
+        _configurationRequested.value = true
+    }
+
+    fun dismissPrompt(context: Context, version: String = BuildConfig.VERSION_NAME) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit { putString(PROMPTED_VERSION, version) }
+        _configurationRequested.value = false
+    }
+
+    fun select(context: Context, uri: Uri) {
+        val app = context.applicationContext
+        require(uri.scheme == "content" && uri.authority == EXTERNAL_STORAGE_AUTHORITY) {
+            "Elige una carpeta del almacenamiento interno o de una tarjeta SD."
+        }
+        val id = DocumentsContract.getTreeDocumentId(uri)
+        require(id.substringAfter(':', "").isNotBlank()) {
+            "Elige una carpeta dentro del almacenamiento, no la raíz completa."
+        }
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        app.contentResolver.takePersistableUriPermission(uri, flags)
+        val previous = storedTree(app)
+        try {
+            layout.forEach { ensureSafDirectory(app, uri, it) }
+            ensureNoMediaFile(app, uri)
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(TREE_URI, uri.toString()) }
+            refresh(app)
+            if (previous != null && previous != uri) releaseGrant(app, previous)
+        } catch (error: Exception) {
+            if (previous != uri) releaseGrant(app, uri)
+            throw error
+        }
+    }
+
+    fun activate(context: Context): File? {
+        val app = context.applicationContext
+        val tree = storedTree(app) ?: return null
+        val root = fileRoot(app, tree) ?: return null
+        layout.forEach {
+            val directory = File(root, it.replace('/', File.separatorChar))
+            check(directory.isDirectory || directory.mkdirs()) { "No se pudo crear ${directory.absolutePath}." }
+        }
+        val noMedia = File(root, "downloads/.nomedia")
+        check(noMedia.exists() || noMedia.createNewFile()) { "No se pudo crear .nomedia en descargas." }
+        refresh(app)
+        return root
+    }
+
+    fun customAccessSettingsIntent(context: Context): Intent =
+        Intent(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
+            } else {
+                android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+            },
+            Uri.parse("package:${context.packageName}"),
+        )
+
+    private fun storedTree(context: Context): Uri? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TREE_URI, null)?.let(Uri::parse)
+
+    private fun fileRoot(context: Context, tree: Uri): File? {
+        if (tree.authority != EXTERNAL_STORAGE_AUTHORITY) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val documentId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return null
+        val split = documentId.indexOf(':')
+        if (split <= 0) return null
+        val volume = documentId.substring(0, split)
+        val relative = documentId.substring(split + 1)
+        if (relative.isBlank()) return null
+        return runCatching {
+            val volumeRoot = if (volume.equals("primary", true)) {
+                Environment.getExternalStorageDirectory()
+            } else {
+                File("/storage", volume)
+            }.canonicalFile
+            val resolved = File(volumeRoot, relative).canonicalFile
+            val prefix = volumeRoot.path.trimEnd(File.separatorChar) + File.separator
+            if (!resolved.path.startsWith(prefix, ignoreCase = true)) return null
+            val segments = resolved.path.split(File.separatorChar)
+            if (segments.zipWithNext().any { (parent, child) ->
+                    parent.equals("Android", ignoreCase = true) &&
+                        (child.equals("data", ignoreCase = true) || child.equals("obb", ignoreCase = true))
+                }
+            ) return null
+            resolved.takeIf { it.isDirectory || it.mkdirs() }
+        }.getOrNull()
+    }
+
+    private fun ensureSafDirectory(context: Context, tree: Uri, relativePath: String): Uri {
+        var parent = rootDocumentUri(tree)
+        relativePath.split('/').forEach { segment ->
+            requireSafeSegment(segment)
+            parent = findDirectory(context, tree, parent, segment)
+                ?: DocumentsContract.createDocument(
+                    context.contentResolver,
+                    parent,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    segment,
+                )?.let { created ->
+                    DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getDocumentId(created))
+                }
+                ?: error("No se pudo crear la carpeta $segment.")
+        }
+        return parent
+    }
+
+    private fun findDirectory(context: Context, tree: Uri, parent: Uri, name: String): Uri? {
+        val parentId = if (parent == tree || parent == rootDocumentUri(tree)) {
+            DocumentsContract.getTreeDocumentId(tree)
+        } else {
+            DocumentsContract.getDocumentId(parent)
+        }
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val typeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameColumn) == name &&
+                    cursor.getString(typeColumn) == DocumentsContract.Document.MIME_TYPE_DIR
+                ) {
+                    return DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idColumn))
+                }
+            }
+        } ?: error("No se pudo leer la carpeta seleccionada.")
+        return null
+    }
+
+    private fun ensureNoMediaFile(context: Context, tree: Uri) {
+        val downloads = ensureSafDirectory(context, tree, "downloads")
+        val parentId = DocumentsContract.getDocumentId(downloads)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+        context.contentResolver.query(
+            children,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) if (cursor.getString(nameColumn) == ".nomedia") return
+        } ?: error("No se pudo leer la carpeta de descargas.")
+        DocumentsContract.createDocument(context.contentResolver, downloads, "application/octet-stream", ".nomedia")
+            ?: error("No se pudo crear .nomedia en descargas.")
+    }
+
+    private fun rootDocumentUri(tree: Uri): Uri =
+        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+    private fun displayName(context: Context, uri: Uri): String? =
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    private fun releaseGrant(context: Context, uri: Uri) {
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.onFailure { Log.w(TAG, "Couldn't release previous storage root grant", it) }
+    }
+
+    private fun requireSafeSegment(segment: String) {
+        require(segment.isNotBlank() && segment != "." && segment != ".." && '/' !in segment && '\\' !in segment) {
+            "La ruta de almacenamiento no es válida."
+        }
+    }
+
+    private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+}

@@ -20,11 +20,34 @@ class ExploreSavedFeedsTest {
     @Test
     fun matchingFiltersMediaAndSelectedSource() {
         val anime = ExploreSavedQuery("VIDEO", "anime", "Anime", "One Piece")
+        val streaming = ExploreSavedQuery("STREAMING", "stream", "Streaming", "One Piece")
         val manga = ExploreSavedQuery("MANGA", "manga", "Manga", "One Piece")
-        val saved = listOf(anime, manga)
+        val saved = listOf(anime, streaming, manga)
 
-        assertEquals(listOf(anime, manga), ExploreSavedFeeds.matching(saved, "ALL", null, null))
+        assertEquals(listOf(anime, streaming, manga), ExploreSavedFeeds.matching(saved, "ALL", null, null))
         assertEquals(listOf(manga), ExploreSavedFeeds.matching(saved, "MANGA", null, null))
+        assertEquals(listOf(streaming), ExploreSavedFeeds.matching(saved, "STREAMING", null, null))
         assertEquals(listOf(anime), ExploreSavedFeeds.matching(saved, "ALL", "VIDEO", "anime"))
+    }
+
+    @Test
+    fun followedSourcesMergeByMediaAndIdAndFilterByCategory() {
+        val anime = ExploreFeedSource("VIDEO", "anime", "Anime")
+        val duplicate = ExploreFeedSource("VIDEO", "anime", "Anime renamed")
+        val streaming = ExploreFeedSource("STREAMING", "anime", "Streaming")
+        val manga = ExploreFeedSource("MANGA", "manga", "Manga")
+
+        assertEquals(
+            listOf(manga, streaming, anime),
+            ExploreSavedFeeds.mergeSources(emptyList(), listOf(anime, duplicate, streaming, manga)),
+        )
+        assertEquals(
+            listOf(streaming),
+            ExploreSavedFeeds.matchingSources(listOf(anime, streaming, manga), "STREAMING", null, null),
+        )
+        assertEquals(
+            listOf(anime),
+            ExploreSavedFeeds.matchingSources(listOf(anime, streaming, manga), "ALL", "VIDEO", "anime"),
+        )
     }
 }

@@ -7,6 +7,7 @@ package dev.asfakul.yumeiro.cache
 
 import android.content.Context
 import android.util.Log
+import dev.asfakul.yumeiro.storage.StorageRoot
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -18,8 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
  * automatically, and the folder never grows past [Settings.maxBytes]. Pull to refresh always
  * loads fresh.
  *
- * Stored under the app's cache folder (Android may also clear it when storage runs low). Plain
- * JSON text the app wrote itself; never code, never sign-in data.
+ * Stored in app-private files by default or in the selected persistent storage root. Plain JSON
+ * text the app wrote itself; never code, never sign-in data.
  */
 object DataCache {
     private const val TAG = "YuCache"
@@ -94,9 +95,45 @@ object DataCache {
     }
 
     fun init(context: Context) {
-        Settings.init(context)
+        val app = context.applicationContext
+        Settings.init(app)
         if (clearedAt == 0L) clearedAt = Settings.clearedAt
-        if (root == null) root = File(context.applicationContext.cacheDir, DIR).apply { mkdirs() }
+        if (root == null) {
+            val target = StorageRoot.folderFile(app, "cache") ?: File(app.filesDir, DIR)
+            val transient = File(app.cacheDir, DIR)
+            if (transient.exists() && transient.canonicalFile != target.canonicalFile) {
+                runCatching { copyMissing(transient, target) }
+                    .onFailure { Log.w(TAG, "Couldn't preserve transient cache files", it) }
+            }
+            root = target.apply { mkdirs() }
+        }
+    }
+
+    /** Moves cache data to storage that Android's system-level "clear cache" action preserves. */
+    fun usePersistentRoot(context: Context) {
+        val app = context.applicationContext
+        val target = StorageRoot.folderFile(app, "cache") ?: return
+        val current = root ?: File(app.filesDir, DIR)
+        if (current.canonicalFile != target.canonicalFile) {
+            copyMissing(current, target)
+            copyMissing(File(app.cacheDir, DIR), target)
+            root = target
+            clearMemory()
+        }
+    }
+
+    private fun copyMissing(source: File, target: File) {
+        if (!source.exists() || source.canonicalFile == target.canonicalFile) return
+        if (source.isDirectory) {
+            check(target.isDirectory || target.mkdirs()) { "No se pudo crear ${target.absolutePath}." }
+            source.listFiles()?.forEach { child -> copyMissing(child, File(target, child.name)) }
+                ?: error("No se pudo leer ${source.absolutePath}.")
+        } else if (!target.exists()) {
+            check(target.parentFile?.isDirectory == true || target.parentFile?.mkdirs() == true) {
+                "No se pudo crear la carpeta de ${target.absolutePath}."
+            }
+            source.copyTo(target, overwrite = false)
+        }
     }
 
     internal fun fileFor(ns: String, key: String): File? {

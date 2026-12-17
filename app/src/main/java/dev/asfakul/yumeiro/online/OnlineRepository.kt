@@ -878,7 +878,8 @@ object OnlineRepository {
         ) else null
         return when {
         link.type == ExtractorLinkType.TORRENT || link.type == ExtractorLinkType.MAGNET -> LinkEvent.Skipped(tr(R.string.torrent_source_skipped, "Torrent source skipped"), link.url, SkipKind.TORRENT)
-        !UrlFix.isPlayable(url) -> LinkEvent.Skipped(tr(R.string.unsupported_link, "Unsupported link") + ": " + UrlFix.schemeOf(url), kind = SkipKind.UNSUPPORTED)
+        !UrlFix.isPlayable(url) && !(link.source == dev.asfakul.yumeiro.sources.local.LocalAnimeProvider.SOURCE && url.startsWith("content://", true)) ->
+            LinkEvent.Skipped(tr(R.string.unsupported_link, "Unsupported link") + ": " + UrlFix.schemeOf(url), kind = SkipKind.UNSUPPORTED)
         else -> LinkEvent.Link(
             OnlineLink(
                 name = link.name.ifBlank { link.source }, source = link.source, url = url,

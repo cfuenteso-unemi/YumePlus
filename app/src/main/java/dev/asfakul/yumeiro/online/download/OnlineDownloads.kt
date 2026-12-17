@@ -16,6 +16,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import dev.asfakul.yumeiro.profiles.Profiles
+import dev.asfakul.yumeiro.storage.StorageRoot
 import androidx.work.workDataOf
 import dev.asfakul.yumeiro.online.OnlineDetail
 import dev.asfakul.yumeiro.online.OnlineEpisode
@@ -132,7 +133,8 @@ object OnlineDownloads {
     private var file: File? = null
 
     fun dir(context: Context): File =
-        File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir, "Downloads").apply { mkdirs() }
+        StorageRoot.folderFile(context, "downloads")
+            ?: File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir, "Downloads").apply { mkdirs() }
 
     fun folderDir(context: Context, folder: String): File = if (folder.isBlank()) dir(context) else File(dir(context), folder)
 
@@ -147,7 +149,10 @@ object OnlineDownloads {
 
     /** Human-readable place on the phone for [folder] (app storage). */
     fun storagePath(context: Context, folder: String): String {
-        val base = dir(context).absolutePath.substringAfter("/emulated/0/", dir(context).absolutePath).let { if (it.startsWith("/")) it else tr(R.string.internal_storage, "Internal storage/%1\$s", it) }
+        val selected = StorageRoot.displayPath(context)?.let { "$it/downloads" }
+        val fullPath = selected ?: dir(context).absolutePath
+        val base = fullPath.substringAfter("/emulated/0/", fullPath)
+            .let { if (it.startsWith("/")) it else tr(R.string.internal_storage, "Internal storage/%1\$s", it) }
         return if (folder.isBlank()) base else "$base/$folder"
     }
 

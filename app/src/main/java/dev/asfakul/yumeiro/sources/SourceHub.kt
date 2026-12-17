@@ -28,6 +28,7 @@ object SourceHub {
     enum class Ecosystem(val label: String) {
         CLOUDSTREAM("CloudStream"), ANIYOMI("Aniyomi"), MIHON("Mihon"), STREMIO("Stremio"),
         JAVASCRIPT("JavaScript"), JELLYFIN("Jellyfin"), EMBY("Emby"), PLEX("Plex"), DLNA("DLNA"),
+        LOCAL("Local"),
         SMB("SMB share"), WEBDAV("WebDAV"), YUMEIRO("Yumeiro"),
         // ADR-047: script ecosystems run through sources/ecosystem (one registry, one adapter each).
         VEGA("Vega"), NUVIO("Nuvio"), SKYSTREAM("SkyStream"),
