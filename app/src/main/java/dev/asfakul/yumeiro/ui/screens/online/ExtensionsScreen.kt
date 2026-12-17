@@ -98,6 +98,16 @@ import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import kotlinx.coroutines.launch
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
+private sealed interface ShelfSourceSettings {
+    val title: String
+    data class Anime(val provider: dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider) : ShelfSourceSettings {
+        override val title: String get() = provider.name
+    }
+    data class Manga(val provider: dev.asfakul.yumeiro.sources.manga.MangaProvider) : ShelfSourceSettings {
+        override val title: String get() = provider.name
+    }
+}
+
 /**
  * Settings → Extensions. R31 §7: Anime / Manga / Novel shelves with every provider's installed extensions (provider
  * tag, filter, logo), built-in ones on top, search/filter/providers/add/help in one tools sheet, and an All repos page.
@@ -122,6 +132,8 @@ fun ExtensionsScreen(
     var showLinkDialog by remember { mutableStateOf(false) }
     var showAnyDialog by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<InstalledExtension?>(null) }
+    var sourceSettingsTarget by remember { mutableStateOf<ShelfSourceSettings?>(null) }
+    var sourceSettingsChoices by remember { mutableStateOf<List<ShelfSourceSettings>>(emptyList()) }
     var working by remember { mutableStateOf(false) }
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var searchOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -139,6 +151,7 @@ fun ExtensionsScreen(
     // The other managers start with the extension engine (ExtensionManager.start → Bridges); novels load on demand.
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { dev.asfakul.yumeiro.sources.novel.NovelSources.ensureLoaded(context.applicationContext) } } }
     val tachi by dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.state.collectAsState()
+    val sourceHub by dev.asfakul.yumeiro.sources.SourceHub.state.collectAsState()
     val jsState by dev.asfakul.yumeiro.sources.js.JsSources.state.collectAsState()
     val novelState by dev.asfakul.yumeiro.sources.novel.NovelSources.state.collectAsState()
     val stremio by dev.asfakul.yumeiro.sources.stremio.StremioAddons.addons.collectAsState()
@@ -152,6 +165,23 @@ fun ExtensionsScreen(
         is ExtensionShelf.Opens.HubTab -> onOpenHubTab(o.tab)
         ExtensionShelf.Opens.Novels -> onOpenNovels()
         ExtensionShelf.Opens.Here -> Unit
+    }
+    val sourceSettingsByExtension = remember(tachi.installed, sourceHub.generation) {
+        val animeSettings = sourceHub.video.values.flatten()
+            .filterIsInstance<dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider>()
+            .filter { it.hasSettings }
+            .associateBy { it.source.id }
+        val mangaSettings = sourceHub.manga.values.flatten().mapNotNull { provider ->
+            val id = provider.id.removePrefix("mihon:").toLongOrNull()
+            if (id != null && provider.settingsKey() != null) id to provider else null
+        }.toMap()
+        tachi.installed.associate { ext ->
+            val targets = when (ext.kind) {
+                dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.ANIME -> ext.sourceIds.mapNotNull(animeSettings::get).map { ShelfSourceSettings.Anime(it) }
+                dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.MANGA -> ext.sourceIds.mapNotNull(mangaSettings::get).map { ShelfSourceSettings.Manga(it) }
+            }
+            "ty:${ext.pkg}" to targets
+        }
     }
     // R16 Group 2: select all / individual selection and bulk actions.
     var selecting by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -279,7 +309,7 @@ fun ExtensionsScreen(
             }
             // Search opens from the tools sheet; while it is open the header carries its close button.
             if (searchOpen || query.isNotEmpty()) dev.asfakul.yumeiro.ui.components.SearchIconButton(true, { searchOpen = false; query = "" }, "extensions_search_toggle")
-            IconButton(onClick = onOpenMarket, modifier = Modifier.testTag("extensions_market")) { Icon(Icons.Default.Storefront, stringResource(R.string.market), tint = TextPrimary) }
+            IconButton(onClick = onOpenMarket, modifier = Modifier.testTag("extensions_market")) { Icon(Icons.Default.Storefront, tr(R.string.browse_market, "Browse extension market"), tint = TextPrimary) }
             IconButton(onClick = { toolsOpen = true }, modifier = Modifier.testTag("extensions_tools")) {
                 Icon(dev.asfakul.yumeiro.ui.icons.HugeIcons.SlidersHorizontal, tr(R.string.ext_tools, "Tools"), tint = if (status != "all" || providers.isNotEmpty()) SpotifyGreen else TextPrimary)
             }
@@ -373,7 +403,19 @@ fun ExtensionsScreen(
                         onLongPress = { if (!selecting) { selecting = true; selected = setOf(ext.key) } },
                     )
                 }
-                items(otherRows, key = { it.key }) { r -> ShelfRowCard(r) { openRow(r) } }
+                items(otherRows, key = { it.key }) { r ->
+                    val settings = sourceSettingsByExtension[r.key].orEmpty()
+                    ShelfRowCard(
+                        row = r,
+                        onOpen = { openRow(r) },
+                        onSettings = settings.takeIf { it.isNotEmpty() }?.let { targets ->
+                            {
+                                if (targets.size == 1) sourceSettingsTarget = targets.single()
+                                else sourceSettingsChoices = targets
+                            }
+                        },
+                    )
+                }
                 item("all_repos") {
                     Surface(shape = yuRound(18), color = GlassFill, onClick = { reposOpen = true }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("extensions_all_repos")) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -443,6 +485,27 @@ fun ExtensionsScreen(
             dev.asfakul.yumeiro.sources.UniversalAdd.add(context, text)
                 .onSuccess { AppMessages.success(context, it.message); done(null); showLinkDialog = false; afterChange() }
                 .onFailure { if (it is dev.asfakul.yumeiro.online.ExtensionReview.Declined) { done(null); showLinkDialog = false } else done(OnlineErrors.friendly(it)) }
+        }
+    }
+    if (sourceSettingsChoices.isNotEmpty()) TsukiDialog(
+        onDismissRequest = { sourceSettingsChoices = emptyList() },
+        title = { Text(tr(R.string.settings, "Source settings")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                sourceSettingsChoices.forEach { target ->
+                    TextButton(onClick = { sourceSettingsChoices = emptyList(); sourceSettingsTarget = target }) {
+                        Text(target.title, color = SpotifyGreen)
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = { sourceSettingsChoices = emptyList() }) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { TextButton(onClick = { sourceSettingsChoices = emptyList() }) { Text(stringResource(R.string.done)) } },
+    )
+    sourceSettingsTarget?.let { target ->
+        when (target) {
+            is ShelfSourceSettings.Anime -> dev.asfakul.yumeiro.ui.screens.manga.AniyomiSourceSettingsSheet(target.provider) { sourceSettingsTarget = null }
+            is ShelfSourceSettings.Manga -> dev.asfakul.yumeiro.ui.screens.manga.SourceSettingsSheet(target.provider) { sourceSettingsTarget = null }
         }
     }
     confirmDelete?.let { ext ->

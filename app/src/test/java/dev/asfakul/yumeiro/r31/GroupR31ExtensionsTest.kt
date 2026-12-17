@@ -73,4 +73,13 @@ class GroupR31ExtensionsTest {
         assertTrue("built-in present", builtIn > 0)
         assertTrue("built-in before updates", updates < 0 || builtIn < updates)
     }
+
+    @Test fun g_apkSettingsAreSeparateFromTheMarket() {
+        val rowUi = src("src/main/java/dev/asfakul/yumeiro/ui/screens/online/ExtensionShelfUi.kt")
+        val s = screen
+        assertTrue("settings action on extension row", rowUi.contains("onSettings: (() -> Unit)? = null"))
+        assertTrue("Aniyomi preferences", s.contains("AniyomiSourceSettingsSheet(target.provider)"))
+        assertTrue("Mihon preferences", s.contains("SourceSettingsSheet(target.provider)"))
+        assertTrue("market stays a separate action", s.contains("onClick = onOpenMarket"))
+    }
 }

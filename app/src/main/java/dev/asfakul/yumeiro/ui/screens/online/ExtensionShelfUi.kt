@@ -37,8 +37,9 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -132,9 +133,9 @@ internal fun ShelfIcon(row: ExtensionShelf.Row, size: androidx.compose.ui.unit.D
     }
 }
 
-/** A non-CloudStream extension: icon, name, version and provider tag; opens the provider's own page. */
+/** A non-CloudStream extension: icon, name, version, settings when supported, and provider tag. */
 @Composable
-internal fun ShelfRowCard(row: ExtensionShelf.Row, onOpen: () -> Unit) {
+internal fun ShelfRowCard(row: ExtensionShelf.Row, onOpen: () -> Unit, onSettings: (() -> Unit)? = null) {
     val p = LocalMtPalette.current
     Surface(shape = yuRound(18), color = p.glass, onClick = onOpen, modifier = Modifier.fillMaxWidth().testTag("ext_row")) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -147,6 +148,9 @@ internal fun ShelfRowCard(row: ExtensionShelf.Row, onOpen: () -> Unit) {
                     val meta = listOfNotNull(row.version.takeIf { it.isNotBlank() }, row.lang?.takeIf { it.isNotBlank() }).joinToString(" · ")
                     if (meta.isNotEmpty()) Text("  $meta", color = p.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            if (onSettings != null) IconButton(onClick = onSettings, modifier = Modifier.testTag("ext_settings_${row.key.replace(':', '_')}")) {
+                Icon(Icons.Default.Settings, tr(R.string.settings, "Settings"), tint = p.textSecondary)
             }
             Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = p.textTertiary, modifier = Modifier.size(18.dp))
         }
