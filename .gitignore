@@ -62,3 +62,6 @@ secrets/
 .lint-tools/
 
 fork.b64
+
+# Local Copilot context may include machine-specific paths
+.github/copilot-instructions.md
