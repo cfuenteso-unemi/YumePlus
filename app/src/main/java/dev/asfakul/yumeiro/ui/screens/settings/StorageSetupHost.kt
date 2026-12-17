@@ -26,6 +26,7 @@ import dev.asfakul.yumeiro.BuildConfig
 import dev.asfakul.yumeiro.cache.DataCache
 import dev.asfakul.yumeiro.online.OnlineErrors
 import dev.asfakul.yumeiro.sources.local.LocalSources
+import dev.asfakul.yumeiro.storage.StorageMigration
 import dev.asfakul.yumeiro.storage.StorageRoot
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import kotlinx.coroutines.CancellationException

@@ -55,10 +55,10 @@ object LocalSources {
         val configured = _state.value
         refreshScope.launch {
             val root = StorageRoot.rootUri(app)
-            val manga = configured.mangaTree?.let { uri -> LocalMangaProvider(app, uri) }
+            val manga = configured.mangaTree?.let { uri -> LocalMangaProvider(app, Uri.parse(uri)) }
                 ?: root?.let { tree -> StorageRoot.folderUri(app, "local")?.let { LocalMangaProvider(app, tree, it) } }
             SourceHub.publishManga(BRIDGE, listOfNotNull(manga))
-            val anime = configured.animeTree?.let { uri -> LocalAnimeProvider(app, uri) }
+            val anime = configured.animeTree?.let { uri -> LocalAnimeProvider(app, Uri.parse(uri)) }
                 ?: root?.let { tree -> StorageRoot.folderUri(app, "localanime")?.let { LocalAnimeProvider(app, tree, it) } }
             SourceHub.publishVideo(BRIDGE, SourceHub.Ecosystem.LOCAL, listOfNotNull(anime))
         }
