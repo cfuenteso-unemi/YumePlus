@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import dev.asfakul.yumeiro.BuildConfig
@@ -111,17 +112,23 @@ object PermissionCenter {
         else -> null
     }
 
-    private fun start(c: Context, i: Intent): Boolean = runCatching {
-        c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    }.getOrDefault(false)
+    private fun start(c: Context, i: Intent): Boolean = try {
+        c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: Exception) {
+        Log.w("YuPerm", "Couldn't open system settings action ${i.action}", e)
+        false
+    }
 
     fun openAppSettings(c: Context) {
         start(c, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", c.packageName, null)))
     }
 
     fun openNotificationSettings(c: Context) {
-        val ok = start(c, dev.asfakul.yumeiro.OsCompat.notificationSettingsIntent(c))
-        if (!ok) openAppSettings(c)
+        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", c.packageName, null))
+        val opened = start(c, dev.asfakul.yumeiro.OsCompat.notificationSettingsIntent(c)) ||
+            start(c, appDetails) || start(c, Intent(Settings.ACTION_SETTINGS))
+        if (!opened) dev.asfakul.yumeiro.ui.components.AppMessages.error(c, "Android couldn't open notification settings")
     }
 
     fun openInstallSettings(c: Context) {

@@ -26,6 +26,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
+import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
@@ -56,6 +57,14 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
 
     private val http get() = source as? AnimeHttpSource
     private val posterHeaders get() = http?.headers?.toMap().orEmpty()
+
+    val hasSettings: Boolean get() = source is ConfigurableAnimeSource
+
+    fun settingsKey(): String? = source.takeIf { it is ConfigurableAnimeSource }?.let { "source_${source.id}" }
+
+    fun setupSettings(screen: androidx.preference.PreferenceScreen) {
+        (source as? ConfigurableAnimeSource)?.setupPreferenceScreen(screen)
+    }
 
     override val mainPage = if (source.supportsLatest) mainPageOf("popular" to "Popular", "latest" to "Latest") else mainPageOf("popular" to "Popular")
 

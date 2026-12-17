@@ -1414,7 +1414,6 @@ fun MTPlayerApp(
                                 onOpenExtensions = { navigateSub(Screen.Extensions.route) },
                                 onOpenMangaSources = { navigateSub(Screen.SourcesHub.route(1)) },
                                 onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
-                                onOpenNews = { navigateSub(Screen.News.route) },
                                 onOpenMigration = { navigateSub(Screen.Manga.route) },
                                 extensionsContent = { category, close ->
                                     ExtensionsScreen(
@@ -1431,25 +1430,6 @@ fun MTPlayerApp(
                                             else -> null
                                         },
                                     )
-                                },
-                                newsContent = { category, sourceId, close ->
-                                    Column(Modifier.fillMaxSize()) {
-                                        dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar("Novedades", onBack = close)
-                                        dev.asfakul.yumeiro.fork.NewsPage(
-                                            onOpenTitle = openOnline,
-                                            onOpenManga = { p, u, t, i -> navigateSub(Screen.MangaTitle.route(p, u, t, i)) },
-                                            onReadChapter = { p, u, t, c, n -> navigateSub(Screen.MangaReader.route(p, u, t, c, n)) },
-                                            onReadNovel = { p, u, t, c -> navigateSub(Screen.NovelReader.route(p, u, t, c)) },
-                                            onOpenErrors = { navigateSub(Screen.UpdateErrors.route) },
-                                            forcedTab = when (category) {
-                                                "MANGA" -> 0
-                                                "VIDEO" -> 1
-                                                "NOVELS" -> 2
-                                                else -> null
-                                            },
-                                            sourceIdFilter = sourceId,
-                                        )
-                                    }
                                 },
                                 migrationContent = { close ->
                                     dev.asfakul.yumeiro.ui.screens.manga.MangaHomeScreen(

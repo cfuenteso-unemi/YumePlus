@@ -221,10 +221,8 @@ fun ExploreScreen(
     onBrowseManga: ((providerId: String) -> Unit)? = null,
     onBrowseNovel: ((pluginId: String) -> Unit)? = null,
     onBrowseVideo: ((api: String, pageName: String, pageData: String) -> Unit)? = null,
-    onOpenNews: () -> Unit = {},
     onOpenMigration: () -> Unit = {},
     extensionsContent: (@Composable (kind: String, onBack: () -> Unit) -> Unit)? = null,
-    newsContent: (@Composable (kind: String, sourceId: String?, onBack: () -> Unit) -> Unit)? = null,
     migrationContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -352,6 +350,17 @@ fun ExploreScreen(
             selectedSourceActive, kind.name, selectedSourceKind, selectedSourceId, ExploreKind.NOVELS.name, id,
         )
         isPinned && matchesFilters && matchesSource
+    }
+    val feedTargets = buildList {
+        if ((kind == ExploreKind.ALL) || (kind == ExploreKind.VIDEO)) filteredVideoProviders.forEach {
+            add(dev.asfakul.yumeiro.fork.ExploreSavedQuery("VIDEO", it.name, it.name, submitted))
+        }
+        if ((kind == ExploreKind.ALL) || (kind == ExploreKind.MANGA)) filteredMangaProviders.forEach {
+            add(dev.asfakul.yumeiro.fork.ExploreSavedQuery("MANGA", it.id, ExploreSourceFilter.displayName(it.name, it.id), submitted))
+        }
+        if ((kind == ExploreKind.ALL) || (kind == ExploreKind.NOVELS)) filteredNovelPlugins.forEach { plugin ->
+            add(dev.asfakul.yumeiro.fork.ExploreSavedQuery("NOVELS", plugin.id, ExploreSourceFilter.displayName(plugin.name, plugin.id), submitted))
+        }
     }
     val tachiyomi by dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.state.collectAsState()
     val mangaIcons = remember(tachiyomi.installed) {
@@ -708,8 +717,14 @@ fun ExploreScreen(
             if (extensionsContent != null) extensionsContent(kind.name) { section = ExploreSection.SEARCH }
             else StateMessage(Icons.AutoMirrored.Filled.MenuBook, "Extensiones", "Abre el administrador de extensiones.", primary = "Abrir" to onOpenExtensions)
         } else if (section == ExploreSection.NEWS) {
-            if (newsContent != null) newsContent(kind.name, selectedSourceId.takeIf { selectedSourceActive }) { section = ExploreSection.SEARCH }
-            else StateMessage(Icons.AutoMirrored.Filled.MenuBook, "Novedades", "Consulta los capítulos y episodios nuevos.", primary = "Abrir" to onOpenNews)
+            ExploreSavedFeedScreen(
+                kind = kind.name,
+                sourceKind = selectedSourceKind.takeIf { selectedSourceActive },
+                sourceId = selectedSourceId.takeIf { selectedSourceActive },
+                onOpenVideo = onOpenVideo,
+                onOpenManga = onOpenManga,
+                onOpenNovel = onOpenNovel,
+            )
         } else if (section == ExploreSection.MIGRATION) {
             if (migrationContent != null) migrationContent { section = ExploreSection.SEARCH }
             else StateMessage(Icons.AutoMirrored.Filled.MenuBook, "Migrar", "Abre tu biblioteca manga para elegir obras y migrar su fuente.", primary = "Abrir" to onOpenMigration)
@@ -808,6 +823,20 @@ fun ExploreScreen(
                             },
                             testTag = "explore_selected_source",
                         )
+                    }
+                }
+            }
+            if (submitted.length >= 2 && feedTargets.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = {
+                        val added = dev.asfakul.yumeiro.fork.ExploreSavedFeeds.add(context, feedTargets)
+                        if (added > 0) dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "$added búsquedas añadidas al feed")
+                        else dev.asfakul.yumeiro.ui.components.AppMessages.info(context, "Esta búsqueda ya está en tu feed")
+                    }, modifier = Modifier.testTag("explore_follow_search")) {
+                        Text("Seguir búsqueda · ${feedTargets.size} fuentes", color = SpotifyGreen)
                     }
                 }
             }
@@ -1329,7 +1358,7 @@ private fun <T> ExploreResults(
 }
 
 @Composable
-private fun ExploreCover(
+internal fun ExploreCover(
     title: String,
     cover: String?,
     sourceId: String,

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -71,8 +72,10 @@ import dev.asfakul.yumeiro.online.OnlineSettings
 import dev.asfakul.yumeiro.sources.js.JsSources
 import dev.asfakul.yumeiro.sources.servers.DlnaTree
 import dev.asfakul.yumeiro.sources.servers.HomeServers
+import dev.asfakul.yumeiro.sources.SourceHub
 import dev.asfakul.yumeiro.sources.servers.PlexClient
 import dev.asfakul.yumeiro.sources.stremio.StremioAddons
+import dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider
 import dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.PillTabRow
@@ -265,6 +268,9 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     var busy by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var trustAsk by remember { mutableStateOf<TachiyomiExtensions.Installed?>(null) }
+    var settingsSource by remember { mutableStateOf<AniyomiProvider?>(null) }
+    var settingsChoices by remember { mutableStateOf<List<AniyomiProvider>>(emptyList()) }
+    val sourceHub by SourceHub.state.collectAsState()
     var installModeDialog by rememberSaveable(kind) { mutableStateOf(false) }
     var addOpen by rememberSaveable(kind) { mutableStateOf(false) }
     var searchOpen by rememberSaveable(kind) { mutableStateOf(false) }
@@ -288,6 +294,9 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     fun addRepoUrl(url: String) { scope.launch { addRepo(url) } }
 
     val installedPkgs = installed.associateBy { it.pkg }
+    val animeProviders = if (kind == TachiyomiExtensions.Kind.ANIME) {
+        sourceHub.video["aniyomi"].orEmpty().filterIsInstance<AniyomiProvider>()
+    } else emptyList()
     val shown = available
         .filter { adult || it.entry.nsfw == 0 }
         .filter { query.isBlank() || it.displayName.contains(query, true) || it.entry.lang.equals(query, true) }
@@ -329,15 +338,25 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                         HubEmpty(tr(R.string.nothing_installed_yet, "Nothing installed yet."), if (repos.isEmpty()) tr(R.string.add_a_repository, "Add a repository") to { nav.open(HubPart.REPOS) } else tr(R.string.browse_extensions, "Browse extensions") to { nav.open(HubPart.BROWSE) })
                     }
                     items(installed, key = { "i" + it.pkg }) { e ->
+                        val lang = (e.languages + available.firstOrNull { it.entry.pkg == e.pkg }?.entry?.lang.orEmpty())
+                            .filter { it.isNotBlank() }.distinct().joinToString(" / ") { extensionLanguageLabel(it) }
+                        val configurable = animeProviders.filter { it.source.id in e.sourceIds && it.hasSettings }
                         HubCard(
                             title = e.name,
-                            subtitle = "v${e.versionName} · ${e.sources} source${if (e.sources == 1) "" else "s"}" +
-                                (if (e.nsfw) " · 18+" else "") +
-                                if (e.installedInAndroid) " · Android APK" else " · Yumeiro",
+                            subtitle = listOfNotNull(
+                                lang.takeIf { it.isNotBlank() },
+                                "v${e.versionName}",
+                                "${e.sources} source${if (e.sources == 1) "" else "s"}",
+                                "18+".takeIf { e.nsfw },
+                                if (e.installedInAndroid) "Android APK" else "Yumeiro",
+                            ).joinToString(" · "),
                             badge = if (e.trusted) tr(R.string.trusted, "Trusted") else null,
                             warning = e.error ?: if (!e.trusted) tr(R.string.not_trusted_yet_its_code_wont, "Not trusted yet. Its code won't run until you trust it.") else null,
                         ) {
-                            if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
+                            if (configurable.isNotEmpty()) IconButton(onClick = {
+                                if (configurable.size == 1) settingsSource = configurable.single() else settingsChoices = configurable
+                            }) { Icon(Icons.Default.Settings, "Source settings", tint = TextSecondary) }
+                            if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }, enabled = busy != e.pkg) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
                             IconButton(onClick = { scope.launch {
                                 try {
                                     TachiyomiExtensions.uninstall(context, e.pkg)
@@ -360,23 +379,32 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                         items(shown.take(400), key = { "a" + it.repo.url + it.entry.pkg }) { a ->
                             val have = installedPkgs[a.entry.pkg]
                             val upd = have != null && have.versionCode < a.entry.code
-                            HubCard(a.displayName, "${a.entry.lang.uppercase()} · v${a.entry.version}" + (if (a.entry.nsfw == 1) " · 18+" else ""), badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null) {
+                            HubCard(a.displayName, "${extensionLanguageLabel(a.entry.lang)} · v${a.entry.version}" + (if (a.entry.nsfw == 1) " · 18+" else ""), badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null) {
                                 if (have == null || upd) Button(
                                     onClick = {
                                         dev.asfakul.yumeiro.online.ExtensionJobs.launch {
                                             busy = a.entry.pkg
-                                            TachiyomiExtensions.install(context, a)
-                                                .onSuccess { AppMessages.success(context, "${a.displayName} installed"); afterChange() }
-                                                .onFailure {
-                                                    if (!dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(it)) {
-                                                        if (it is TachiyomiExtensions.InstallPermissionRequiredException) {
-                                                            AppMessages.error(context, OnlineErrors.friendly(it), "Open settings") {
-                                                                runCatching { context.startActivity(dev.asfakul.yumeiro.update.ApkInstaller.unknownSourcesSettingsIntent(context)) }
-                                                            }
-                                                        } else AppMessages.error(context, OnlineErrors.friendly(it))
+                                            try {
+                                                TachiyomiExtensions.install(context, a)
+                                                    .onSuccess {
+                                                        AppMessages.success(context, if (upd) "${a.displayName} updated" else "${a.displayName} installed")
+                                                        afterChange()
                                                     }
-                                                }
-                                            busy = null
+                                                    .onFailure { error ->
+                                                        if (!dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(error)) {
+                                                            if (error is TachiyomiExtensions.InstallPermissionRequiredException) {
+                                                                AppMessages.error(context, OnlineErrors.friendly(error), "Open settings") {
+                                                                    runCatching { context.startActivity(dev.asfakul.yumeiro.update.ApkInstaller.unknownSourcesSettingsIntent(context)) }
+                                                                }
+                                                            } else AppMessages.error(context, OnlineErrors.friendly(error))
+                                                        }
+                                                    }
+                                            } catch (error: Throwable) {
+                                                if (error is kotlinx.coroutines.CancellationException || error is OutOfMemoryError) throw error
+                                                AppMessages.error(context, OnlineErrors.friendly(error))
+                                            } finally {
+                                                busy = null
+                                            }
                                         }
                                     },
                                     enabled = busy == null,
@@ -448,10 +476,47 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                 }
             },
             confirmButton = { TextButton(onClick = { val sig = e.signature ?: return@TextButton; trustAsk = null
-                scope.launch { TachiyomiExtensions.trust(context, e.pkg, sig); afterChange() } }) { Text(stringResource(R.string.trust)) } },
+                dev.asfakul.yumeiro.online.ExtensionJobs.launch {
+                    busy = e.pkg
+                    try {
+                        TachiyomiExtensions.trust(context, e.pkg, sig)
+                        afterChange()
+                        AppMessages.success(context, "${e.name} trusted")
+                    } catch (error: Throwable) {
+                        if (error is kotlinx.coroutines.CancellationException || error is OutOfMemoryError) throw error
+                        AppMessages.error(context, OnlineErrors.friendly(error))
+                    } finally { busy = null }
+                }
+            }) { Text(stringResource(R.string.trust)) } },
             dismissButton = { TextButton(onClick = { trustAsk = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+    if (settingsChoices.isNotEmpty()) TsukiDialog(
+        onDismissRequest = { settingsChoices = emptyList() },
+        title = { Text("Source settings") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                settingsChoices.forEach { provider ->
+                    TextButton(onClick = { settingsChoices = emptyList(); settingsSource = provider }) {
+                        Text(provider.name, color = SpotifyGreen)
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = { settingsChoices = emptyList() }) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { TextButton(onClick = { settingsChoices = emptyList() }) { Text(stringResource(R.string.done)) } },
+    )
+    settingsSource?.let { provider ->
+        dev.asfakul.yumeiro.ui.screens.manga.AniyomiSourceSettingsSheet(provider) { settingsSource = null }
+    }
+}
+
+private fun extensionLanguageLabel(raw: String): String {
+    val key = dev.asfakul.yumeiro.fork.ExploreSourceSections.languageKey(raw)
+    return listOfNotNull(
+        dev.asfakul.yumeiro.fork.ExploreSourceSections.flag(key).takeIf { it.isNotBlank() },
+        dev.asfakul.yumeiro.fork.ExploreSourceSections.languageName(key),
+    ).joinToString(" ")
 }
 
 // endregion

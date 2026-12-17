@@ -114,6 +114,7 @@ object TachiyomiExtensions {
         /** R28 item 44: ids of the sources this extension made (their settings are `source_<id>`, for Clear data). */
         val sourceIds: List<Long> = emptyList(),
         val installedInAndroid: Boolean = false,
+        val languages: List<String> = emptyList(),
     )
 
     data class State(
@@ -164,9 +165,10 @@ object TachiyomiExtensions {
         return legacy
     }
 
-    private fun saveTrusted(context: Context, set: Set<String>) {
-        val sealed = dev.asfakul.yumeiro.security.SecretBox.seal(set.sorted().joinToString("\n")) ?: return
+    private fun saveTrusted(context: Context, set: Set<String>): Boolean {
+        val sealed = dev.asfakul.yumeiro.security.SecretBox.seal(set.sorted().joinToString("\n")) ?: return false
         prefs(context).edit().putString("trusted_v2", sealed).remove("trusted").apply()
+        return true
     }
 
     fun start(context: Context) {
@@ -578,10 +580,55 @@ object TachiyomiExtensions {
 
     const val BACKUP_CAT = "tachiyomi"
 
-    /** Trusts the signing certificate of [pkg] (the user saw its fingerprint) and loads it. */
+    /** Trusts the signing certificate the user reviewed, then loads only that APK instead of rescanning every extension. */
     suspend fun trust(context: Context, pkg: String, signature: String) = mutex.withLock {
-        saveTrusted(context, trustedSet(context) + "$pkg:$signature")
-        reloadLocked(context)
+        check(saveTrusted(context, trustedSet(context) + "$pkg:$signature")) {
+            "Couldn't securely save the trusted extension signature"
+        }
+        if (!_state.value.ready) reloadLocked(context.applicationContext)
+        val existing = _state.value.installed.firstOrNull { it.pkg == pkg } ?: error("Extension is no longer installed")
+        if (existing.trusted) return@withLock
+        val file = if (existing.installedInAndroid) {
+            val info = context.packageManager.getPackageInfo(pkg, FLAGS)
+            File(info.applicationInfo?.sourceDir ?: error("Android didn't provide the extension APK path"))
+        } else File(extDir(context, existing.kind), "$pkg.ext")
+        require(file.isFile) { "Extension APK is missing" }
+
+        val result = try {
+            withContext(Dispatchers.IO) { load(context, file, existing.kind, existing.installedInAndroid) }
+        } catch (e: Throwable) {
+            if (e is CancellationException || e is OutOfMemoryError) throw e
+            _state.update { state ->
+                state.copy(installed = state.installed.map { item ->
+                    if (item.pkg == pkg) item.copy(trusted = true, error = e.message ?: e.javaClass.simpleName) else item
+                })
+            }
+            throw e
+        }
+        val anime = result.anime.filterIsInstance<AnimeCatalogueSource>()
+        val video = SourceHub.state.value.video["aniyomi"].orEmpty()
+        val takenVideo = video.mapTo(HashSet()) { it.name }
+        SourceHub.publishVideo(
+            "aniyomi", SourceHub.Ecosystem.ANIYOMI,
+            video + anime.map { source -> AniyomiProvider(source, SourceHub.uniqueName(source.name, source.lang, takenVideo).also(takenVideo::add)) },
+        )
+        val manga = result.manga.filterIsInstance<CatalogueSource>()
+        val mangaProviders = SourceHub.state.value.manga["mihon"].orEmpty()
+        val takenManga = mangaProviders.mapTo(HashSet()) { it.name }
+        SourceHub.publishManga(
+            "mihon",
+            mangaProviders + manga.map { source ->
+                val name = SourceHub.uniqueName(source.name, source.lang, takenManga).also(takenManga::add)
+                MihonMangaProvider(source, MemoStore(File(context.filesDir, "tachiyomi/memo/${source.id}.json")), name)
+            },
+        )
+        val languages = (result.anime.map { it.lang } + result.manga.map { it.lang })
+            .filter { it.isNotBlank() }.distinct()
+        val loaded = result.info.copy(
+            iconUrl = prefs(context).getString("icon:$pkg", null),
+            languages = languages,
+        )
+        _state.update { state -> state.copy(installed = state.installed.map { if (it.pkg == pkg) loaded else it }) }
     }
 
     // endregion
@@ -628,7 +675,12 @@ object TachiyomiExtensions {
                     Log.w(TAG, "load ${apk.pkg}", e)
                     LoadResult(Installed(apk.pkg, apk.pkg, kind, "?", 0, null, false, null, false, 0, e.message ?: e.javaClass.simpleName, installedInAndroid = apk.installedInAndroid))
                 }
-                installed += result.info.copy(iconUrl = prefs(context).getString("icon:" + result.info.pkg, null))
+                val languages = (result.anime.map { it.lang } + result.manga.map { it.lang })
+                    .filter { it.isNotBlank() }.distinct()
+                installed += result.info.copy(
+                    iconUrl = prefs(context).getString("icon:" + result.info.pkg, null),
+                    languages = languages,
+                )
                 result.anime.filterIsInstance<AnimeCatalogueSource>().let(anime::addAll)
                 result.manga.filterIsInstance<CatalogueSource>().let(manga::addAll)
             }
