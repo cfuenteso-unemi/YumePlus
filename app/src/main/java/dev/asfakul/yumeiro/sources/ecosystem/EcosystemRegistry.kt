@@ -15,6 +15,8 @@ import dev.asfakul.yumeiro.sources.SourceHub
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -111,6 +113,7 @@ object EcosystemRegistry {
     val problems: StateFlow<Map<String, String>> = _problems.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val publishMutex = Mutex()
     private val lock = Any()
     @Volatile private var loaded = false
     @Volatile private var started = false
@@ -121,8 +124,15 @@ object EcosystemRegistry {
         started = true
         app = context.applicationContext
         scope.launch {
-            runCatching { ensureLoaded(app); publish(app) }.onFailure { Log.e(TAG, "start", it) }
+            runCatching { ensureReady(app) }.onFailure { Log.e(TAG, "start", it) }
             runCatching { downloadMissing(app) }.onFailure { Log.w(TAG, "downloadMissing: ${it.message}") }
+        }
+    }
+
+    suspend fun ensureReady(context: Context) = publishMutex.withLock {
+        withContext(Dispatchers.IO) {
+            ensureLoaded(context.applicationContext)
+            publish(context.applicationContext)
         }
     }
 

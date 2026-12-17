@@ -106,6 +106,7 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 fun ExtensionsScreen(
     onBack: () -> Unit, onOpenMarket: () -> Unit, onOpenSources: () -> Unit = {}, onOpenScriptRepos: () -> Unit = onOpenSources,
     onOpenHubTab: (Int) -> Unit = { onOpenSources() }, onOpenNovels: () -> Unit = onOpenSources,
+    mediaFilter: ExtensionShelf.Media? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -127,7 +128,9 @@ fun ExtensionsScreen(
     var status by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("all") }
     var showFilters by remember { mutableStateOf(false) }
     // R31 §7 (E2): shelf, provider filter, tools sheet and the All repos page.
-    var mediaKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ExtensionShelf.Media.ANIME.name) }
+    var mediaKey by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf((mediaFilter ?: ExtensionShelf.Media.ANIME).name)
+    }
     val media = ExtensionShelf.Media.valueOf(mediaKey)
     var providerKeys by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
     val providers = remember(providerKeys) { providerKeys.mapNotNull { k -> ExtensionShelf.Provider.entries.firstOrNull { it.name == k } }.toSet() }
@@ -156,6 +159,14 @@ fun ExtensionsScreen(
     var confirmBulkRemove by remember { mutableStateOf(false) }
     var bulkBusy by remember { mutableStateOf(false) }
     fun endSelection() { selecting = false; selected = emptySet() }
+    LaunchedEffect(mediaFilter) {
+        val forcedMedia = mediaFilter ?: return@LaunchedEffect
+        if (mediaKey != forcedMedia.name) {
+            mediaKey = forcedMedia.name
+            providerKeys = emptyList()
+            endSelection()
+        }
+    }
     // Back while selecting ends selection. Routed through the header's own BackHandler: a separate
     // handler declared here lost to it (composed later, so it wins) and Back left the screen (device run 43701058752).
     LaunchedEffect(engine.installed) { selected = dev.asfakul.yumeiro.online.ExtensionBulk.prune(selected, engine.installed.map { it.key }) }
@@ -274,7 +285,9 @@ fun ExtensionsScreen(
             }
         }
         dev.asfakul.yumeiro.ui.components.HeaderSearchField(searchOpen || query.isNotEmpty(), query, { query = it }, tr(R.string.search_installed_extensions, "Search installed extensions"), "extensions_search")
-        ShelfTabs(media, { if (it != media) { mediaKey = it.name; providerKeys = emptyList(); if (selecting) endSelection() } })
+        if (mediaFilter == null) {
+            ShelfTabs(media, { if (it != media) { mediaKey = it.name; providerKeys = emptyList(); if (selecting) endSelection() } })
+        }
         if (selecting) SelectionBar(
             count = selected.size,
             allShownSelected = shownKeys.isNotEmpty() && selected.containsAll(shownKeys),
@@ -293,9 +306,24 @@ fun ExtensionsScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { repeat(4) { SkeletonRow(trailing = true) } }
             return@Column
         }
-        PullToRefreshBox(isRefreshing = checking, onRefresh = { scope.launch { check(true) } }, modifier = Modifier.fillMaxSize()
-            // r33 item 28: swipe left / right moves between the Anime / Manga / Novel shelves.
-            .tabSwipe(media.ordinal, ExtensionShelf.Media.entries.size, { i -> val m = ExtensionShelf.Media.entries[i]; if (m != media) { mediaKey = m.name; providerKeys = emptyList(); if (selecting) endSelection() } })) {
+        PullToRefreshBox(
+            isRefreshing = checking,
+            onRefresh = { scope.launch { check(true) } },
+            modifier = Modifier.fillMaxSize()
+                // r33 item 28: swipe left / right moves between the Anime / Manga / Novel shelves.
+                .tabSwipe(
+                    media.ordinal,
+                    ExtensionShelf.Media.entries.size,
+                    { i ->
+                        val m = ExtensionShelf.Media.entries[i]
+                        if (mediaFilter == null && m != media) {
+                            mediaKey = m.name
+                            providerKeys = emptyList()
+                            if (selecting) endSelection()
+                        }
+                    },
+                ),
+        ) {
             LazyColumn(Modifier.fillMaxSize().testTag("extensions_list"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("extensions"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // R31 §7: the built-in extension sits on top of the Anime shelf.
                 if (media == ExtensionShelf.Media.ANIME) {

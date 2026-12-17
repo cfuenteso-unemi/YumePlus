@@ -110,11 +110,16 @@ fun NewsPage(
     onReadNovel: (plugin: String, path: String, name: String, chapter: String) -> Unit,
     /** Opens the full "Errores de actualización" page; without it the errors show in a dialog. */
     onOpenErrors: (() -> Unit)? = null,
+    forcedTab: Int? = null,
+    sourceIdFilter: String? = null,
 ) {
     val context = LocalContext.current
     val palette = LocalMtPalette.current
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(forcedTab ?: 0) }
+    LaunchedEffect(forcedTab) {
+        forcedTab?.let { tab = it.coerceIn(0, 2) }
+    }
     val changes by NewsHistory.changes.collectAsState()
     val profile by Profiles.currentFlow.collectAsState()
     val state by produceState(NewsHistory.State(), changes, profile) {
@@ -168,7 +173,9 @@ fun NewsPage(
 
     val anime = tab == 1
     val novel = tab == 2
-    val entries = state.entries.filter { it.anime == anime && it.novel == novel }
+    val entries = state.entries.filter {
+        it.anime == anime && it.novel == novel && (sourceIdFilter == null || it.sourceId == sourceIdFilter)
+    }
     val badgeContext = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(state) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NewsBadge.markSeen(badgeContext) }
@@ -210,11 +217,13 @@ fun NewsPage(
 
     val expandedGroups = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateListOf<String>() }
     Column(Modifier.fillMaxSize().testTag("fork_news")) {
-        SegmentedTabs(
-            labels = listOf("Manga", "Anime", "Novelas"),
-            selected = tab, onSelect = { tab = it }, tagFor = { "fork_news_tab_$it" },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
+        if (forcedTab == null) {
+            SegmentedTabs(
+                labels = listOf("Manga", "Anime", "Novelas"),
+                selected = tab, onSelect = { tab = it }, tagFor = { "fork_news_tab_$it" },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
         val intervalHours = UpdateInterval.get(context)
         val nextCheckAt = if (checked > 0L && intervalHours > 0) checked + intervalHours * 3600_000L else 0L
         val diff = nextCheckAt - System.currentTimeMillis()

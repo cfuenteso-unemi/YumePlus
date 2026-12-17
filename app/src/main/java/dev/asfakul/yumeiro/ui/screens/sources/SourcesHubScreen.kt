@@ -258,12 +258,14 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     val adult by OnlineSettings.adult.collectAsState()
     val repos = state.repos.filter { it.kind == kind }
     val installed = state.installed.filter { it.kind == kind }
+    var installMode by remember(kind) { mutableStateOf(TachiyomiExtensions.installMode(context)) }
     val cacheKey = kind.name + "/" + repos.size
     var available by remember(kind) { mutableStateOf(HubAvailable.tachi[cacheKey] ?: emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var trustAsk by remember { mutableStateOf<TachiyomiExtensions.Installed?>(null) }
+    var installModeDialog by rememberSaveable(kind) { mutableStateOf(false) }
     var addOpen by rememberSaveable(kind) { mutableStateOf(false) }
     var searchOpen by rememberSaveable(kind) { mutableStateOf(false) }
     val kTag = "hub_tachiyomi_${kind.name.lowercase()}"
@@ -293,8 +295,8 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     // GROUP D: Installed is the page; Browse and Repositories open as their own pages (no inner tab row).
     val part = nav.route.part ?: HubPart.INSTALLED
     val updates = installed.count { e -> available.any { it.entry.pkg == e.pkg && e.versionCode < it.entry.code } }
-    val help = (if (kind == TachiyomiExtensions.Kind.ANIME) tr(R.string.aniyomi_anime_extensions_lib_12_16, "Aniyomi anime extensions (lib 12–16) run inside Yumeiro. Their titles appear in Videos → Online like any other source.")
-        else tr(R.string.mihon_tachiyomi_manga_extensions_lib_1, "Mihon / Tachiyomi manga extensions (lib 1.2–1.5). Their titles appear in the Manga section.")) +
+    val help = (if (kind == TachiyomiExtensions.Kind.ANIME) "Compatible Aniyomi anime extensions can be installed privately or through Android. Their trusted sources appear in Videos → Online."
+        else "Compatible Mihon / Tachiyomi manga extensions can be installed privately or through Android. Their trusted sources appear in Manga.") +
         "\n\nAdd a repository with +: GitHub repo links, raw links or the index.min.json URL. Only add repositories you trust."
     val page = if (kind == TachiyomiExtensions.Kind.ANIME) tr(R.string.aniyomi, "Aniyomi") else tr(R.string.mihon, "Mihon")
 
@@ -312,6 +314,11 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                 HubPart.INSTALLED -> {
                     item("go") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SubPageLink(
+                                "src_install_mode",
+                                "Extension install mode",
+                                "${installMode.label} · updates keep their current mode",
+                            ) { installModeDialog = true }
                             SubPageLink("src_go_browse", tr(R.string.browse_extensions, "Browse extensions"),
                                 if (repos.isEmpty()) tr(R.string.add_a_repository_first, "Add a repository first") else "${available.size} available" + if (updates > 0) " · $updates updates" else "") { nav.open(HubPart.BROWSE) }
                             SubPageLink("src_go_repos", tr(R.string.repositories, "Repositories"), "${repos.size} added · Discover more") { nav.open(HubPart.REPOS) }
@@ -324,12 +331,21 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                     items(installed, key = { "i" + it.pkg }) { e ->
                         HubCard(
                             title = e.name,
-                            subtitle = "v${e.versionName} · ${e.sources} source${if (e.sources == 1) "" else "s"}" + (if (e.nsfw) " · 18+" else ""),
+                            subtitle = "v${e.versionName} · ${e.sources} source${if (e.sources == 1) "" else "s"}" +
+                                (if (e.nsfw) " · 18+" else "") +
+                                if (e.installedInAndroid) " · Android APK" else " · Yumeiro",
                             badge = if (e.trusted) tr(R.string.trusted, "Trusted") else null,
                             warning = e.error ?: if (!e.trusted) tr(R.string.not_trusted_yet_its_code_wont, "Not trusted yet. Its code won't run until you trust it.") else null,
                         ) {
                             if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
-                            IconButton(onClick = { scope.launch { TachiyomiExtensions.uninstall(context, e.pkg); afterChange() } }) { Icon(Icons.Default.Delete, stringResource(R.string.uninstall), tint = TextSecondary) }
+                            IconButton(onClick = { scope.launch {
+                                try {
+                                    TachiyomiExtensions.uninstall(context, e.pkg)
+                                    afterChange()
+                                } catch (error: Exception) {
+                                    if (error !is kotlinx.coroutines.CancellationException) AppMessages.error(context, OnlineErrors.friendly(error))
+                                }
+                            } }) { Icon(Icons.Default.Delete, stringResource(R.string.uninstall), tint = TextSecondary) }
                         }
                     }
                 }
@@ -351,7 +367,15 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                                             busy = a.entry.pkg
                                             TachiyomiExtensions.install(context, a)
                                                 .onSuccess { AppMessages.success(context, "${a.displayName} installed"); afterChange() }
-                                                .onFailure { if (!dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(it)) AppMessages.error(context, OnlineErrors.friendly(it)) }
+                                                .onFailure {
+                                                    if (!dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(it)) {
+                                                        if (it is TachiyomiExtensions.InstallPermissionRequiredException) {
+                                                            AppMessages.error(context, OnlineErrors.friendly(it), "Open settings") {
+                                                                runCatching { context.startActivity(dev.asfakul.yumeiro.update.ApkInstaller.unknownSourcesSettingsIntent(context)) }
+                                                            }
+                                                        } else AppMessages.error(context, OnlineErrors.friendly(it))
+                                                    }
+                                                }
                                             busy = null
                                         }
                                     },
@@ -389,6 +413,26 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     if (addOpen) dev.asfakul.yumeiro.ui.components.AddLinkSheet(
         "Add a ${kind.label} repository", "https://…/index.min.json", "GitHub repo links, raw links or the index.min.json URL. Only add repositories you trust.",
         kTag + "_add", onDismiss = { addOpen = false }, onAdd = { addRepo(it) },
+    )
+    if (installModeDialog) TsukiDialog(
+        onDismissRequest = { installModeDialog = false },
+        title = { Text("Extension install mode") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Choose how new Mihon/Aniyomi APKs are installed. Existing extensions and their updates keep their current mode.")
+                TextButton(onClick = {
+                    installMode = TachiyomiExtensions.InstallMode.PRIVATE
+                    TachiyomiExtensions.setInstallMode(context, installMode)
+                    installModeDialog = false
+                }) { Text("Inside Yumeiro") }
+                TextButton(onClick = {
+                    installMode = TachiyomiExtensions.InstallMode.ANDROID
+                    TachiyomiExtensions.setInstallMode(context, installMode)
+                    installModeDialog = false
+                }) { Text("Install APK with Android") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { installModeDialog = false }) { Text(stringResource(R.string.done)) } },
     )
     trustAsk?.let { e ->
         TsukiDialog(

@@ -30,6 +30,13 @@ class OnlineErrorsChainTest {
         assertEquals("Your network refused the connection. The site may be blocked here — try a VPN", OnlineErrors.friendly(e))
     }
 
+    @Test fun mihonRateLimitErrorIsFriendly() {
+        assertEquals(
+            "Too many requests, wait a minute and retry (HTTP 429)",
+            OnlineErrors.friendly(IllegalStateException("HTTP error 429")),
+        )
+    }
+
     // G7-L1: QuickIPTV (com.phisher98) parsing a web page as a playlist.
     @Test fun notAPlaylistIsFriendly() {
         val e = IllegalStateException("Header doesn't start with #EXTM3U")

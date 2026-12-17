@@ -28,6 +28,7 @@ import dev.asfakul.yumeiro.online.OnlineErrors
 import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.online.ExtensionReview
 import dev.asfakul.yumeiro.sources.UniversalAdd
+import dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.TsukiDialog
 import dev.asfakul.yumeiro.ui.screens.online.InputDialog
@@ -76,7 +77,19 @@ internal suspend fun runUniversalAdd(context: android.content.Context, item: Uni
             if (out.needsSignIn != null) onServer(out) else { AppMessages.success(context, out.message); OnlineRepository.clearCaches() }
             null
         },
-        { e -> if (e is ExtensionReview.Declined) null else OnlineErrors.friendly(e) },
+        { e ->
+            when (e) {
+                is ExtensionReview.Declined -> null
+                is TachiyomiExtensions.InstallPermissionRequiredException -> {
+                    AppMessages.error(context, OnlineErrors.friendly(e), "Open settings") {
+                        runCatching { context.startActivity(dev.asfakul.yumeiro.update.ApkInstaller.unknownSourcesSettingsIntent(context)) }
+                            .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+                    }
+                    null
+                }
+                else -> OnlineErrors.friendly(e)
+            }
+        },
     )
 }
 

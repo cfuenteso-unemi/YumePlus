@@ -9,6 +9,7 @@ import android.app.Application
 import android.content.Context
 import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
+import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.json.Json
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
@@ -16,7 +17,7 @@ import uy.kohesive.injekt.api.addSingletonFactory
 
 /**
  * The dependency graph Aniyomi / Mihon extensions expect: they call `Injekt.get<NetworkHelper>()`,
- * `Injekt.get<Application>()` and `Injekt.get<Json>()` from their own code.
+ * `Injekt.get<Application>()`, `Injekt.get<Json>()` and `Injekt.get<ProtoBuf>()` from their own code.
  */
 object TachiyomiRuntime {
     @Volatile private var ready = false
@@ -31,6 +32,7 @@ object TachiyomiRuntime {
         explicitNulls = false
     }
 
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun init(context: Context) {
         if (ready) return
         synchronized(this) {
@@ -39,6 +41,7 @@ object TachiyomiRuntime {
             Injekt.addSingleton(app)
             Injekt.addSingletonFactory { NetworkHelper(app) }
             Injekt.addSingletonFactory { json }
+            Injekt.addSingletonFactory { ProtoBuf }
             Injekt.addSingletonFactory { JavaScriptEngine(app) }
             ready = true
         }

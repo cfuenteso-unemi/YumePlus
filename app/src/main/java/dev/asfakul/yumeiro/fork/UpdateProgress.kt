@@ -26,7 +26,11 @@ import androidx.core.content.ContextCompat
 import dev.asfakul.yumeiro.R
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Like Chimahon / Mihon: while the library updates, one ongoing notification shows "Actualizando biblioteca… (33%)",
@@ -44,6 +48,18 @@ object UpdateProgress {
     private const val ACTION_CANCEL = "dev.asfakul.yumeiro.fork.CANCEL_UPDATE"
     private const val MIN_GAP_MS = 400L
     private const val FINISH_DELAY_MS = 1_000L
+
+    data class Snapshot(
+        val total: Int,
+        val completed: Int,
+        val currentTitle: String,
+        val categories: Set<String>,
+    ) {
+        val percent: Int get() = if (total <= 0) 0 else ((completed * 100) / total).coerceIn(0, 100)
+    }
+
+    private val _state = MutableStateFlow<Snapshot?>(null)
+    val state: StateFlow<Snapshot?> = _state.asStateFlow()
 
     private val lock = Any()
     private var runs = 0
@@ -64,6 +80,10 @@ object UpdateProgress {
     private var skipped = 0
     private var receiver: BroadcastReceiver? = null
 
+    private fun publishState() {
+        _state.value = if (sessionActive) Snapshot(total, done, current, categories.keys.toSet()) else null
+    }
+
     /** True after the person tapped Cancelar, until every running update has ended. */
     @Volatile
     var cancelRequested = false
@@ -72,8 +92,8 @@ object UpdateProgress {
     /** One worker's part of the update. Call [checking] before each title, [done] after it, and [end] once at the end. */
     class Run internal constructor(private val app: Context, private val category: String?) {
         private var ended = false
-        fun checking(title: String) = UpdateProgress.checking(app, title)
-        fun done() = UpdateProgress.advance(app)
+        fun checking(title: String) = checking(app, title)
+        fun done() = advance(app)
         /** forkbycarl UPD-LOG: the title really was asked to its source (it answered, with or without news). */
         fun ok() = synchronized(lock) { checkedOk++ }
         /** forkbycarl UPD-LOG: the title was not checked (its source isn't loaded); said in the summary, not hidden. */
@@ -81,7 +101,7 @@ object UpdateProgress {
         suspend fun end(showSummary: Boolean = true) {
             if (ended) return
             ended = true
-            UpdateProgress.end(app, category, showSummary && !cancelRequested)
+            end(app, category, showSummary && !cancelRequested)
         }
     }
 
@@ -122,7 +142,7 @@ object UpdateProgress {
                 sessionActive = true
             }
             // forkbycarl UPD-3: a Cancelar left from an earlier session must not cut a new manual update at its first title.
-            if (manual && runs == 0) cancelRequested = false
+            if (manual && (runs == 0)) cancelRequested = false
             runs++
             finishGeneration++
             total += count
@@ -130,6 +150,7 @@ object UpdateProgress {
             summaryOnSuccess = summaryOnSuccess || manual
             if (initialTitle.isNotBlank()) current = initialTitle
             register(app)
+            publishState()
             post(app, force = true)
         }
         return Run(app, category)
@@ -142,11 +163,13 @@ object UpdateProgress {
 
     private fun checking(app: Context, title: String) = synchronized(lock) {
         current = title
+        publishState()
         post(app, force = false)
     }
 
     private fun advance(app: Context) = synchronized(lock) {
         done++
+        publishState()
         post(app, force = false)
     }
 
@@ -159,6 +182,7 @@ object UpdateProgress {
                 if (count <= 0) categories.remove(it) else categories[it] = count
             }
             runs = (runs - 1).coerceAtLeast(0)
+            publishState()
             if (runs == 0) ++finishGeneration else {
                 post(app, force = true)
                 null
@@ -166,11 +190,11 @@ object UpdateProgress {
         } ?: return
 
         withContext(NonCancellable) {
-            delay(FINISH_DELAY_MS)
+            delay(FINISH_DELAY_MS.milliseconds)
             synchronized(lock) {
-                if (runs == 0 && generation == finishGeneration && sessionActive) {
+                if ((runs == 0) && (generation == finishGeneration) && sessionActive) {
                     val errorCount = failures.count()
-                    if (!summarySuppressed && (summaryOnSuccess || errorCount > 0)) postSummary(app, errorCount)
+                    if ((!summarySuppressed) && (summaryOnSuccess || (errorCount > 0))) postSummary(app, errorCount)
                     runCatching { NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID) }
                     cancelRequested = false
                     sessionActive = false
@@ -181,6 +205,7 @@ object UpdateProgress {
                     current = ""
                     categories.clear()
                     failures.clear()
+                    publishState()
                 }
             }
         }
@@ -239,14 +264,11 @@ object UpdateProgress {
     }
 
     internal fun categoryTitle(categories: Set<String>): String {
-        val labels = listOf("manga", "anime", "novel").filter { it in categories }.mapNotNull {
-            when (it) {
-                "manga" -> "manga"
-                "anime" -> "anime"
-                "novel" -> "novelas"
-                else -> null
-            }
-        }.distinct()
+        val labels = buildList {
+            if ("manga" in categories) add("manga")
+            if ("anime" in categories) add("anime")
+            if ("novel" in categories) add("novelas")
+        }
         return when (labels.size) {
             0 -> "Actualizando biblioteca…"
             1 -> "Actualizando categoría de ${labels.single()}"
@@ -264,6 +286,7 @@ object UpdateProgress {
                 synchronized(lock) {
                     cancelRequested = true
                     current = "Cancelando…"
+                    publishState()
                     post(app, force = true)
                 }
             }
@@ -275,18 +298,14 @@ object UpdateProgress {
     }
 
     private fun allowed(app: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        if ((Build.VERSION.SDK_INT >= 33) &&
+            (ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) return false
         if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL)
-            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
-        }
-        return true
+        val channel = app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL)
+        return channel?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     private fun ensureChannel(app: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = app.getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL) != null) return
         runCatching {
@@ -303,12 +322,12 @@ object UpdateProgress {
     @SuppressLint("MissingPermission")
     private fun post(app: Context, force: Boolean) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastPostAt < MIN_GAP_MS) return
+        if ((!force) && ((now - lastPostAt) < MIN_GAP_MS)) return
         lastPostAt = now
         if (!allowed(app)) return
         runCatching {
             ensureChannel(app)
-            val percent = if (total <= 0) 0 else (done * 100 / total).coerceIn(0, 100)
+            val percent = if (total <= 0) 0 else ((done * 100) / total).coerceIn(0, 100)
             val categoryTitle = categoryTitle(categories.keys)
             val cancel = PendingIntent.getBroadcast(
                 app, 0, Intent(ACTION_CANCEL).setPackage(app.packageName),

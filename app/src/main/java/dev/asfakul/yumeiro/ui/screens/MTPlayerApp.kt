@@ -52,6 +52,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1413,6 +1414,53 @@ fun MTPlayerApp(
                                 onOpenExtensions = { navigateSub(Screen.Extensions.route) },
                                 onOpenMangaSources = { navigateSub(Screen.SourcesHub.route(1)) },
                                 onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
+                                onOpenNews = { navigateSub(Screen.News.route) },
+                                onOpenMigration = { navigateSub(Screen.Manga.route) },
+                                extensionsContent = { category, close ->
+                                    ExtensionsScreen(
+                                        onBack = close,
+                                        onOpenMarket = { navigateSub(Screen.ExtensionMarket.route) },
+                                        onOpenSources = { navigateSub(Screen.SourcesHub.route()) },
+                                        onOpenScriptRepos = { navigateSub(Screen.SourcesHub.route(5)) },
+                                        onOpenHubTab = { navigateSub(Screen.SourcesHub.route(it)) },
+                                        onOpenNovels = { navigateSub(Screen.NovelSources.route) },
+                                        mediaFilter = when (category) {
+                                            "VIDEO" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
+                                            "MANGA" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.MANGA
+                                            "NOVELS" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.NOVEL
+                                            else -> null
+                                        },
+                                    )
+                                },
+                                newsContent = { category, sourceId, close ->
+                                    Column(Modifier.fillMaxSize()) {
+                                        dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar("Novedades", onBack = close)
+                                        dev.asfakul.yumeiro.fork.NewsPage(
+                                            onOpenTitle = openOnline,
+                                            onOpenManga = { p, u, t, i -> navigateSub(Screen.MangaTitle.route(p, u, t, i)) },
+                                            onReadChapter = { p, u, t, c, n -> navigateSub(Screen.MangaReader.route(p, u, t, c, n)) },
+                                            onReadNovel = { p, u, t, c -> navigateSub(Screen.NovelReader.route(p, u, t, c)) },
+                                            onOpenErrors = { navigateSub(Screen.UpdateErrors.route) },
+                                            forcedTab = when (category) {
+                                                "MANGA" -> 0
+                                                "VIDEO" -> 1
+                                                "NOVELS" -> 2
+                                                else -> null
+                                            },
+                                            sourceIdFilter = sourceId,
+                                        )
+                                    }
+                                },
+                                migrationContent = { close ->
+                                    dev.asfakul.yumeiro.ui.screens.manga.MangaHomeScreen(
+                                        onBack = close,
+                                        onOpenTitle = { navigateSub(Screen.MangaTitle.route(it.providerId, it.url, it.title, it.cover)) },
+                                        onOpenSources = { navigateSub(Screen.SourcesHub.route(1)) },
+                                        onResume = { entry ->
+                                            navigateSub(Screen.MangaReader.route(entry.providerId, entry.url, entry.title, entry.lastChapterUrl.orEmpty(), entry.lastChapterName.orEmpty()))
+                                        },
+                                    )
+                                },
                                 // forkbycarl: a source tapped in Explore › Sources opens its own catalog.
                                 onBrowseManga = { id ->
                                     context.getSharedPreferences("manga_home", 0).edit().putString("source", id).apply()
@@ -2339,6 +2387,10 @@ fun MTPlayerApp(
                 else -> androidx.compose.ui.unit.Dp(24f)
             },
             fromScreenBottom = dockUnder,
+        )
+
+        dev.asfakul.yumeiro.ui.components.LibraryUpdateProgressBanner(
+            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         )
 
         // In-app updater popup (GitHub Releases). Hidden during splash and fullscreen video.

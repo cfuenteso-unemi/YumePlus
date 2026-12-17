@@ -362,7 +362,7 @@ object UniversalAdd {
         try {
             tmp.writeBytes(bytes)
             val k = TachiyomiExtensions.apkKind(context, tmp) ?: error(tr(R.string.ua_apk_not_extension, "This APK isn't an Aniyomi or Mihon extension"))
-            TachiyomiExtensions.installFile(context, tmp, k)
+            TachiyomiExtensions.installFile(context, tmp, k, mode = TachiyomiExtensions.installMode(context))
             return "${k.label} extension installed"
         } finally { tmp.delete() }
     }

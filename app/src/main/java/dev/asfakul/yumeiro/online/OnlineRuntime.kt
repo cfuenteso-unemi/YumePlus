@@ -128,6 +128,8 @@ object OnlineErrors {
             chain.any { it is java.net.SocketTimeoutException || it is java.io.InterruptedIOException } ||
                 e is kotlinx.coroutines.TimeoutCancellationException -> tr(R.string.the_server_took_too_long_to, "The server took too long to answer")
             chain.any { it is javax.net.ssl.SSLException } -> tr(R.string.secure_connection_failed, "Secure connection failed")
+            chain.any { it.message.orEmpty().contains("HTTP error 429", true) || it.message.orEmpty().contains("HTTP 429", true) } ->
+                tr(R.string.too_many_requests_wait_a_minute, "Too many requests, wait a minute and retry (HTTP 429)")
             m.startsWith("HTTP 404") || m.contains("HTTP 404") -> tr(R.string.not_found_404, "Not found (404)")
             // R17 G10 (ER-1): 4xx answers are not server errors; say what the server said.
             m.startsWith("HTTP") -> when (m.substringAfter("HTTP ").take(3).toIntOrNull()) {

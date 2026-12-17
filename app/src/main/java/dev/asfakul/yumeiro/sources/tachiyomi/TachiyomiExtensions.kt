@@ -7,11 +7,16 @@ package dev.asfakul.yumeiro.sources.tachiyomi
 
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
+import android.app.PendingIntent
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import androidx.core.content.edit
 import dalvik.system.PathClassLoader
 import dev.asfakul.yumeiro.network.NetworkClient
 import dev.asfakul.yumeiro.online.OnlineSettings
@@ -24,6 +29,8 @@ import eu.kanade.tachiyomi.source.Source as MangaSource
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.ChildFirstPathClassLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +45,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.Request
 import java.io.File
-import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 // Precompiled once (never during composition, scrolling or per call): see docs/STABILITY-R15.md.
 private val RX_TACHIYOMIEXTENSIONS_1 = Regex("""[?&]url=([^&]+)""")
@@ -46,10 +54,8 @@ private val RX_TACHIYOMIEXTENSIONS_2 = Regex("""^https?://github\.com/([^/]+)/([
 private val RX_TACHIYOMIEXTENSIONS_3 = Regex("""^https?://github\.com/([^/]+)/([^/]+)(?:/tree/([^/]+))?/?$""")
 
 /**
- * Installs and loads Aniyomi (anime) and Mihon / Tachiyomi (manga) extension APKs without
- * installing them into Android: the APK is kept read-only in app storage and its classes are
- * loaded with a child-first class loader against the vendored extensions-lib API — the same
- * "private extension" path Aniyomi itself uses.
+ * Loads compatible Aniyomi (anime) and Mihon / Tachiyomi (manga) extension APKs from either
+ * Yumeiro's private storage or Android's installed-package directory.
  *
  * Repos are `index.min.json` files or TachiyomiX v2 stores (`repo.json` → `index.pb` /
  * `index.json`, see [TachiyomiIndex]); Yumeiro ships none and adds none by itself. The
@@ -59,6 +65,10 @@ object TachiyomiExtensions {
     private const val TAG = "TachiyomiExt"
 
     enum class Kind(val label: String) { ANIME("Aniyomi"), MANGA("Mihon") }
+    enum class InstallMode(val label: String) {
+        PRIVATE("Inside Yumeiro"),
+        ANDROID("Install APK with Android"),
+    }
 
     @Serializable
     /** [fingerprint]: the signing-certificate SHA-256 the store says its extensions use (v2 / repo.json). */
@@ -103,6 +113,7 @@ object TachiyomiExtensions {
         val iconUrl: String? = null,
         /** R28 item 44: ids of the sources this extension made (their settings are `source_<id>`, for Clear data). */
         val sourceIds: List<Long> = emptyList(),
+        val installedInAndroid: Boolean = false,
     )
 
     data class State(
@@ -116,6 +127,8 @@ object TachiyomiExtensions {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+    private val packageOperations = ConcurrentHashMap<Int, CompletableDeferred<Result<Unit>>>()
+    private val packageOperationIds = AtomicInteger(System.currentTimeMillis().toInt())
     @Volatile private var started = false
 
     internal val SUPPORTED_ANIME_LIB = listOf(12.0, 13.0, 14.0, 15.0, 16.0, 17.0)
@@ -126,6 +139,16 @@ object TachiyomiExtensions {
     private fun extDir(context: Context, kind: Kind) = File(root(context), kind.name.lowercase()).apply { mkdirs() }
     private fun reposFile(context: Context) = File(root(context), "repos.json")
     private fun prefs(context: Context) = context.getSharedPreferences("tachiyomi_bridge", Context.MODE_PRIVATE)
+
+    fun installMode(context: Context): InstallMode =
+        prefs(context).getString("install_mode", null)?.let { runCatching { InstallMode.valueOf(it) }.getOrNull() }
+            ?: InstallMode.ANDROID
+
+    fun setInstallMode(context: Context, mode: InstallMode) {
+        prefs(context).edit { putString("install_mode", mode.name) }
+    }
+
+    class InstallPermissionRequiredException : Exception("Allow Yumeiro to install apps in Android settings, then retry.")
 
     /**
      * Trusted `package:signature` pairs, sealed with the Keystore (security/SecretBox) so another
@@ -254,6 +277,7 @@ object TachiyomiExtensions {
      * "update your app" stubs the v2 files next to it are tried.
      */
     suspend fun fetchRepoIndex(context: Context, repo: Repo): TachiyomiIndex.Parsed = withContext(Dispatchers.IO) {
+        TachiyomiRuntime.init(context)
         val base = repo.base()
         val http = NetworkClient.get(context)
         fun bytes(url: String): ByteArray = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
@@ -321,15 +345,23 @@ object TachiyomiExtensions {
     // region install
 
     suspend fun install(context: Context, item: Available): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val tmp = File(context.cacheDir, "tachiyomi-${item.entry.pkg}.apk")
             NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build()).execute().use { r ->
                 if (!r.isSuccessful) error("Download failed (HTTP ${r.code})")
                 tmp.outputStream().use { out -> r.body.byteStream().copyTo(out) }
             }
             try {
-                installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint)
+                val installed = _state.value.installed.firstOrNull { it.pkg == item.entry.pkg }
+                val mode = installed?.let { if (it.installedInAndroid) InstallMode.ANDROID else InstallMode.PRIVATE }
+                    ?: installMode(context)
+                installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode)
             } finally { tmp.delete() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -341,11 +373,16 @@ object TachiyomiExtensions {
     @SuppressLint("PackageManagerGetSignatures")
     suspend fun installFile(
         context: Context, apk: File, kind: Kind, iconUrl: String? = null, repoFingerprint: String? = null,
+        mode: InstallMode = InstallMode.PRIVATE,
     ) = mutex.withLock {
         val pm = context.packageManager
         val info = pm.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error("Not a valid APK")
         val detected = kindOf(info) ?: error("This APK isn't an Aniyomi or Mihon extension")
         require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
+        if (mode == InstallMode.ANDROID) {
+            installAndroid(context, apk, info, kind, iconUrl, repoFingerprint)
+            return@withLock
+        }
         val target = File(extDir(context, kind), info.packageName + ".ext")
         val old = if (target.isFile) pm.getPackageArchiveInfo(target.absolutePath, FLAGS) else null
         if (old != null) {
@@ -370,9 +407,124 @@ object TachiyomiExtensions {
         reloadLocked(context)
     }
 
+    private suspend fun installAndroid(
+        context: Context,
+        apk: File,
+        archive: PackageInfo,
+        kind: Kind,
+        iconUrl: String?,
+        repoFingerprint: String?,
+    ) {
+        if (!dev.asfakul.yumeiro.update.ApkInstaller.canInstallPackages(context)) throw InstallPermissionRequiredException()
+        val oldInstalled = runCatching { context.packageManager.getPackageInfo(archive.packageName, FLAGS) }.getOrNull()
+        val oldPrivateFile = File(extDir(context, kind), archive.packageName + ".ext").takeIf { it.isFile }
+        val oldPrivate = oldPrivateFile?.let { context.packageManager.getPackageArchiveInfo(it.absolutePath, FLAGS) }
+        val old = oldInstalled ?: oldPrivate
+        if (old != null) {
+            val newSig = signatures(archive)
+            val oldSig = signatures(old)
+            require(newSig.isNotEmpty() && newSig.containsAll(oldSig)) { "Signature doesn't match the installed version" }
+            val oldApk = oldInstalled?.applicationInfo?.sourceDir?.let { File(it) }?.takeIf { it.isFile } ?: oldPrivateFile
+            oldApk?.let {
+                dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, archive.packageName, old.versionName.orEmpty(), kind.name, it)
+            }
+        }
+        val sig = signatures(archive).lastOrNull()
+        if (sig != null && repoFingerprint != null && sig.equals(TachiyomiIndex.cleanFingerprint(repoFingerprint), true)) {
+            saveTrusted(context, trustedSet(context) + "${archive.packageName}:$sig")
+        }
+        iconUrl?.let { prefs(context).edit().putString("icon:" + archive.packageName, it).apply() }
+        installSystemPackage(context, apk, archive.packageName)
+        SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, archive.packageName)
+        reloadLocked(context)
+    }
+
+    private suspend fun installSystemPackage(context: Context, apk: File, pkg: String) = withContext(Dispatchers.IO) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(pkg)
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            }
+        }
+        val sessionId = installer.createSession(params)
+        val requestId = packageOperationIds.incrementAndGet()
+        val result = CompletableDeferred<Result<Unit>>()
+        packageOperations[requestId] = result
+        try {
+            installer.openSession(sessionId).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apk.length()).use { output ->
+                        input.copyTo(output, bufferSize = 1 shl 16)
+                        session.fsync(output)
+                    }
+                }
+                val status = Intent(context, TachiyomiInstallResultReceiver::class.java)
+                    .setAction(ACTION_PACKAGE_OPERATION)
+                    .setPackage(context.packageName)
+                    .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
+                val callback = PendingIntent.getBroadcast(
+                    context,
+                    requestId,
+                    status,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(callback.intentSender)
+            }
+            result.await().getOrThrow()
+        } catch (e: CancellationException) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        } finally {
+            packageOperations.remove(requestId, result)
+        }
+    }
+
+    private suspend fun uninstallSystemPackage(context: Context, pkg: String) = withContext(Dispatchers.IO) {
+        val requestId = packageOperationIds.incrementAndGet()
+        val result = CompletableDeferred<Result<Unit>>()
+        packageOperations[requestId] = result
+        try {
+            val status = Intent(context, TachiyomiInstallResultReceiver::class.java)
+                .setAction(ACTION_PACKAGE_OPERATION)
+                .setPackage(context.packageName)
+                .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
+            val callback = PendingIntent.getBroadcast(
+                context,
+                requestId,
+                status,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+            context.packageManager.packageInstaller.uninstall(pkg, callback.intentSender)
+            result.await().getOrThrow()
+        } finally {
+            packageOperations.remove(requestId, result)
+        }
+    }
+
+    fun completePackageOperation(requestId: Int, result: Result<Unit>) {
+        packageOperations.remove(requestId)?.complete(result)
+    }
+
+    const val ACTION_PACKAGE_OPERATION = "dev.asfakul.yumeiro.tachiyomi.PACKAGE_OPERATION"
+    const val EXTRA_PACKAGE_OPERATION_ID = "package_operation_id"
+
     suspend fun uninstall(context: Context, pkg: String) = mutex.withLock {
-        // F-19-EXT-2: another profile still has it: keep the file; this profile just stops loading it.
-        if (!SCOPE.release(context, SCOPE.TACHI_EXTENSIONS, pkg)) Kind.entries.forEach { k -> File(extDir(context, k), "$pkg.ext").let { it.setWritable(true); it.delete() } }
+        val external = _state.value.installed.firstOrNull { it.pkg == pkg }?.installedInAndroid == true
+        val shared = SCOPE.release(context, SCOPE.TACHI_EXTENSIONS, pkg)
+        if (!shared) {
+            try {
+                if (external) uninstallSystemPackage(context, pkg)
+            } catch (e: Exception) {
+                SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, pkg)
+                throw e
+            }
+            Kind.entries.forEach { k -> File(extDir(context, k), "$pkg.ext").let { it.setWritable(true); it.delete() } }
+        }
         reloadLocked(context)
     }
 
@@ -399,7 +551,10 @@ object TachiyomiExtensions {
             val tmp = File(context.cacheDir, "tachiyomi-rollback-$pkg.apk")
             try {
                 dev.asfakul.yumeiro.addons.AddonBackups.payload(context, BACKUP_CAT, pkg).copyTo(tmp, overwrite = true)
-                installFile(context, tmp, kind)
+                val mode = if (_state.value.installed.firstOrNull { it.pkg == pkg }?.installedInAndroid == true) {
+                    InstallMode.ANDROID
+                } else InstallMode.PRIVATE
+                installFile(context, tmp, kind, mode = mode)
             } finally { tmp.delete() }
         }
     }
@@ -435,6 +590,10 @@ object TachiyomiExtensions {
 
     suspend fun reload(context: Context) = mutex.withLock { reloadLocked(context) }
 
+    suspend fun ensureLoaded(context: Context) = mutex.withLock {
+        if (!_state.value.ready) reloadLocked(context.applicationContext)
+    }
+
     private suspend fun reloadLocked(context: Context) = withContext(Dispatchers.IO) {
         TachiyomiRuntime.init(context)
         val repos = myRepos(context, readRepos(context))
@@ -443,14 +602,31 @@ object TachiyomiExtensions {
         val installed = mutableListOf<Installed>()
         // F-19-EXT-2: only this profile's extensions load (both kinds split at once, so the first-use
         // seed sees all of them); a removed profile's files are deleted.
-        val all = Kind.entries.flatMap { k -> extDir(context, k).listFiles { f -> f.name.endsWith(".ext") }.orEmpty().map { k to it } }
-        val (mineFiles, _, goneFiles) = SCOPE.splitAll(context, SCOPE.TACHI_EXTENSIONS, all) { it.second.nameWithoutExtension }
-        goneFiles.forEach { (_, f) -> f.setWritable(true); f.delete() }
+        val systemApks = try {
+            context.packageManager.getInstalledPackages(FLAGS).mapNotNull { info ->
+                val kind = kindOf(info) ?: return@mapNotNull null
+                val path = info.applicationInfo?.sourceDir ?: return@mapNotNull null
+                ApkFile(info.packageName, kind, File(path), installedInAndroid = true)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "scan installed extension packages", e)
+            emptyList()
+        }
+        val systemByPkg = systemApks.associateBy { it.pkg }
+        val privateApks = Kind.entries.flatMap { kind ->
+            extDir(context, kind).listFiles { f -> f.name.endsWith(".ext") }.orEmpty().mapNotNull { file ->
+                val pkg = file.nameWithoutExtension
+                if (pkg in systemByPkg) null else ApkFile(pkg, kind, file, installedInAndroid = false)
+            }
+        }
+        val all = privateApks + systemApks
+        val (mineFiles, _, goneFiles) = SCOPE.splitAll(context, SCOPE.TACHI_EXTENSIONS, all) { it.pkg }
+        goneFiles.filterNot { it.installedInAndroid }.forEach { it.file.setWritable(true); it.file.delete() }
         for (kind in Kind.entries) {
-            for (file in mineFiles.filter { it.first == kind }.map { it.second }) {
-                val result = runCatching { load(context, file, kind) }.getOrElse { e ->
-                    Log.w(TAG, "load ${file.name}", e)
-                    LoadResult(Installed(file.nameWithoutExtension, file.nameWithoutExtension, kind, "?", 0, null, false, null, false, 0, e.message ?: e.javaClass.simpleName))
+            for (apk in mineFiles.filter { it.kind == kind }) {
+                val result = runCatching { load(context, apk.file, kind, apk.installedInAndroid) }.getOrElse { e ->
+                    Log.w(TAG, "load ${apk.pkg}", e)
+                    LoadResult(Installed(apk.pkg, apk.pkg, kind, "?", 0, null, false, null, false, 0, e.message ?: e.javaClass.simpleName, installedInAndroid = apk.installedInAndroid))
                 }
                 installed += result.info.copy(iconUrl = prefs(context).getString("icon:" + result.info.pkg, null))
                 result.anime.filterIsInstance<AnimeCatalogueSource>().let(anime::addAll)
@@ -470,10 +646,12 @@ object TachiyomiExtensions {
         _state.update { State(repos, installed.sortedBy { it.name.lowercase() }, ready = true) }
     }
 
+    private data class ApkFile(val pkg: String, val kind: Kind, val file: File, val installedInAndroid: Boolean)
+
     private class LoadResult(val info: Installed, val anime: List<AnimeSource> = emptyList(), val manga: List<MangaSource> = emptyList())
 
     @SuppressLint("PackageManagerGetSignatures")
-    private fun load(context: Context, file: File, kind: Kind): LoadResult {
+    private fun load(context: Context, file: File, kind: Kind, installedInAndroid: Boolean = false): LoadResult {
         val pm = context.packageManager
         val pkg = pm.getPackageArchiveInfo(file.absolutePath, FLAGS) ?: error("Unreadable APK")
         val app = pkg.applicationInfo ?: error("Unreadable APK")
@@ -494,7 +672,10 @@ object TachiyomiExtensions {
         else meta.getInt("$prefix.nsfw") == 1 || (warning ?: 0) > 0
         val sig = signatures(pkg).lastOrNull()
         val trusted = sig != null && "${pkg.packageName}:$sig" in trustedSet(context)
-        val base = Installed(pkg.packageName, name, kind, versionName, dev.asfakul.yumeiro.OsCompat.versionCode(pkg), lib, nsfw, sig, trusted, 0)
+        val base = Installed(
+            pkg.packageName, name, kind, versionName, dev.asfakul.yumeiro.OsCompat.versionCode(pkg),
+            lib, nsfw, sig, trusted, 0, installedInAndroid = installedInAndroid,
+        )
 
         val libOk = when (kind) {
             Kind.ANIME -> lib != null && lib in SUPPORTED_ANIME_LIB
@@ -539,6 +720,9 @@ object TachiyomiExtensions {
     /** Aniyomi or Mihon, read from the APK's manifest (features and meta-data), or null for any other APK. */
     fun apkKind(context: Context, apk: File): Kind? =
         context.packageManager.getPackageArchiveInfo(apk.absolutePath, FLAGS)?.let(::kindOf)
+
+    fun isExtensionPackage(context: Context, pkg: String): Boolean =
+        runCatching { context.packageManager.getPackageInfo(pkg, FLAGS) }.getOrNull()?.let { kindOf(it) != null } == true
 
     private fun kindOf(info: PackageInfo): Kind? {
         val features = info.reqFeatures.orEmpty().mapNotNull { it.name }

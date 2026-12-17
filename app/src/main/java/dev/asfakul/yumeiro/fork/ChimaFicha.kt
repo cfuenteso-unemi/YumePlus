@@ -70,6 +70,10 @@ internal fun nextEpisodeShort(next: OnlineNextAiring?, now: Long = System.curren
     }
 }
 
+internal fun videoWebUrl(url: String, baseUrl: String?): String? =
+    dev.asfakul.yumeiro.online.UrlFix.normalize(url, baseUrl)
+        .takeIf { dev.asfakul.yumeiro.online.UrlFix.isHttp(it) }
+
 /**
  * The manga page's action row for anime and series: My List (its status when listed, a tap picks another one) ·
  * next episode · tracking · website. Same pieces as [MangaActionRow], so both pages look alike.
@@ -77,6 +81,10 @@ internal fun nextEpisodeShort(next: OnlineNextAiring?, now: Long = System.curren
 @Composable
 fun VideoActionRow(d: OnlineDetail, tracking: @Composable () -> Unit) {
     val context = LocalContext.current
+    val webUrl = remember(d.api, d.url) {
+        val base = dev.asfakul.yumeiro.online.ExtensionManager.provider(d.api)?.mainUrl
+        videoWebUrl(d.url, base)
+    }
     val items by OnlineBookmarks.items.collectAsState()
     val b = items.firstOrNull { it.api == d.api && it.url == d.url }?.takeIf { it.listed }
     // 2.6.4: saving a title asks which categories it goes in.
@@ -116,7 +124,7 @@ fun VideoActionRow(d: OnlineDetail, tracking: @Composable () -> Unit) {
             Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) { tracking() }
             Text("Seguimiento", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
         }
-        if (d.url.startsWith("http")) TitleAction("Web", "video_open_browser", { WebOpen.open(context, d.url) }) {
+        if (webUrl != null) TitleAction("Web", "video_open_browser", { WebOpen.open(context, webUrl) }) {
             Icon(Icons.Default.Public, null, tint = TextPrimary)
         }
     }

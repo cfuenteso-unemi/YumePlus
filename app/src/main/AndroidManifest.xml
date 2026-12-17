@@ -48,6 +48,9 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Mihon/Aniyomi extension APKs are identified by their manifest metadata, not fixed package names. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <!-- Updates always ask: the PackageInstaller session sets USER_ACTION_REQUIRED. Item 50: the update
          download's progress is Yumeiro's own notification (a tap opens the update window; the system's
          download notification can't open the app), so the system one is hidden with this install-time
@@ -274,6 +277,21 @@
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".sources.tachiyomi.TachiyomiInstallResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".sources.tachiyomi.TachiyomiPackageChangedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REMOVED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
 
         <!-- Round 13: paced notifications and the background clock (alarms work with the app closed);
              re-armed after a reboot or an update. -->

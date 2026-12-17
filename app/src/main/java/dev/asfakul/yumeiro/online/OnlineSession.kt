@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -502,11 +504,39 @@ object OnlineSession {
     private const val OWN_RETRY_WITHIN_MS = 20_000L
     private const val OWN_RETRY_DELAY_MS = 1_500L
 
+    private suspend fun ensureSourceRegistries(context: Context) {
+        dev.asfakul.yumeiro.sources.Bridges.start(context)
+        kotlinx.coroutines.supervisorScope {
+            listOf(
+                async(Dispatchers.IO) { loadRegistry("CloudStream") { ExtensionManager.ensureLoaded(context) } },
+                async(Dispatchers.IO) { loadRegistry("Mihon/Aniyomi") { dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.ensureLoaded(context) } },
+                async(Dispatchers.IO) { loadRegistry("ecosystem") { dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.ensureReady(context) } },
+            ).awaitAll()
+        }
+    }
+
+    private suspend fun loadRegistry(name: String, load: suspend () -> Unit) {
+        try {
+            load()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "$name registry warm-up failed; continuing with other sources", e)
+        }
+    }
+
     private fun resolve(context: Context, resumeMs: Long?) {
         job?.cancel()
         val start = _state.value ?: return
         val data = start.data ?: return
         job = scope.launch(gather) {
+            try {
+                ensureSourceRegistries(context)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "source registry warm-up failed; using providers loaded so far", e)
+            }
             AudioLanguages.init(context)
             OtherSources.init(context)
             ServerMemory.ensureLoaded(context)

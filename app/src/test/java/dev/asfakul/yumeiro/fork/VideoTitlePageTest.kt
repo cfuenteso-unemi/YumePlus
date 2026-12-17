@@ -39,4 +39,12 @@ class VideoTitlePageTest {
         assertNull(novelWebUrl(null, "novel/abc"))
         assertNull(novelWebUrl("site.com", "novel/abc"))
     }
+
+    @Test
+    fun aniyomiRelativeAnimeUrlsOpenOnTheSourceWebsite() {
+        assertEquals("https://anime.example/watch/1", videoWebUrl("/watch/1", "https://anime.example/"))
+        assertEquals("https://anime.example/watch/1", videoWebUrl("watch/1", "https://anime.example/"))
+        assertEquals("https://other.example/title", videoWebUrl("https://other.example/title", "https://anime.example/"))
+        assertNull(videoWebUrl("relative/title", null))
+    }
 }
