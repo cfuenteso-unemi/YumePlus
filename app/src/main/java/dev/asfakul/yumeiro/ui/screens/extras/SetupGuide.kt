@@ -288,7 +288,7 @@ private fun WelcomePage(onExplore: () -> Unit, onSkip: () -> Unit, onChecklist: 
                 ) {
                     androidx.compose.foundation.Image(
                         painter = androidx.compose.ui.res.painterResource(dev.asfakul.yumeiro.R.drawable.ic_app_logo),
-                        contentDescription = tr(R.string.app_name, "Yumeiro"),
+                        contentDescription = tr(R.string.app_name, "YumePlus"),
                         modifier = Modifier.size(96.dp).scale(markScale).clip(yuRound(28)),
                     )
                 }

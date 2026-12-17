@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Ukrainian (uk). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro Fork</string>
+    <string name="app_name">YumePlus</string>
     <string name="widget_name">Продовжити перегляд</string>
     <string name="widget_description">Поверніться до того, що дивилися останнім</string>
     <string name="widget_overline">ПРОДОВЖИТИ ПЕРЕГЛЯД</string>

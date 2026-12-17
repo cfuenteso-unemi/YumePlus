@@ -34,7 +34,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Yumeiro"
+rootProject.name = "YumePlus"
 
 include(":app")
 // G12 X2: cold-start Macrobenchmark + baseline profile generator for the R8 preview build.

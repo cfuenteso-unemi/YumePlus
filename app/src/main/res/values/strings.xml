@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="en">
-    <string name="app_name">Yumeiro Fork</string>
+    <string name="app_name">YumePlus</string>
     <string name="widget_name">Continue watching</string>
     <string name="widget_description">Jump back into the last thing you watched</string>
     <string name="widget_overline">CONTINUE WATCHING</string>

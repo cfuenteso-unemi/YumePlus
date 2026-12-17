@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Indonesian (id). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro Fork</string>
+    <string name="app_name">YumePlus</string>
     <string name="widget_name">Lanjutkan menonton</string>
     <string name="widget_description">Lanjutkan hal terakhir yang Anda tonton</string>
     <string name="widget_overline">LANJUTKAN MENONTON</string>

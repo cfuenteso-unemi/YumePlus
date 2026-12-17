@@ -601,14 +601,14 @@ fun MTPlayerApp(
     val isSubpage = isSettings || isEqualizer || isSubRoute(currentRoute)
 
     val topBarTitle = when (currentRoute) {
-        Screen.Home.route -> tr(R.string.app_name, "Yumeiro")
+        Screen.Home.route -> tr(R.string.app_name, "YumePlus")
         Screen.Music.route -> tr(R.string.music, "Music")
         Screen.Videos.route -> tr(R.string.yumix, "Yumix")
         Screen.Library.route -> tr(R.string.library, "Library")
         Screen.Stream.route -> tr(R.string.stream, "Stream")
         Screen.Settings.route -> tr(R.string.settings, "Settings")
         Screen.Equalizer.route -> tr(R.string.equalizer, "Equalizer")
-        else -> tr(R.string.app_name, "Yumeiro")
+        else -> tr(R.string.app_name, "YumePlus")
     }
 
     // Typeahead for the top-bar search: recent searches plus matching songs, artists, albums and videos.
@@ -706,7 +706,7 @@ fun MTPlayerApp(
                             // r31 §6: one Music page; its device and online views name themselves.
                             Screen.Music.route -> if (musicMode == dev.asfakul.yumeiro.ui.screens.music.MusicMode.ONLINE) tr(R.string.music, "Music") else musicSourceTitle(musicMode)
                             // r31 corrections item 1: the top nav reads "Yumeiro" with the official mark.
-                            Screen.Videos.route -> tr(R.string.app_name, "Yumeiro")
+                            Screen.Videos.route -> tr(R.string.app_name, "YumePlus")
                             else -> topBarTitle
                         },
                         sourceLabel = null,

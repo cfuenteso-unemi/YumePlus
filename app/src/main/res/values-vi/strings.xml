@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Vietnamese (vi). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro Fork</string>
+    <string name="app_name">YumePlus</string>
     <string name="widget_name">Xem tiếp</string>
     <string name="widget_description">Tiếp tục xem nội dung bạn đang xem dở</string>
     <string name="widget_overline">XEM TIẾP</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Simplified Chinese (Mainland China) (zh-Hans). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
-    <string name="app_name">Yumeiro Fork</string>
+    <string name="app_name">YumePlus</string>
     <string name="widget_name">继续观看</string>
     <string name="widget_description">回到上次观看的内容</string>
     <string name="widget_overline">继续观看</string>
