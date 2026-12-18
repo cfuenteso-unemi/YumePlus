@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -318,7 +319,7 @@ private fun VideoPlayerModalContent(
     var isControlsVisible by remember { mutableStateOf(true) }
     // Window y of the seek bar row's top; captions are lifted above it while the controls show.
     var seekBarTopPx by remember { mutableStateOf<Int?>(null) }
-    var isUserSeeking by remember { mutableStateOf(false) }
+    var isUserSeeking by remember(video.id) { mutableStateOf(false) }
     var sliderProgress by remember(video.id) { mutableFloatStateOf(0f) }
     // Target of the last slider seek, held on screen until the player reports it (no snap back).
     var pendingSeekMs by remember(video.id) { mutableStateOf<Long?>(null) }
@@ -395,6 +396,9 @@ private fun VideoPlayerModalContent(
     var isEnded by remember(video.id) { mutableStateOf(false) }
     var autoNextCountdown by remember(video.id) { mutableIntStateOf(-1) }
     var autoNextCancelled by remember(video.id) { mutableStateOf(false) }
+    // r53 items 5 + 12: this open has already moved on to the next video (countdown, Play now or Next after the end).
+    // Keyed on video.id: it resets only when the next video is really on screen (AutoNextGate).
+    var autoNextAdvanced by remember(video.id) { mutableStateOf(false) }
     // R28 item 35: the resume notice is shown once per open at a resume point and leaves by itself after
     // ResumeNotice.SHOW_MS on screen. Its deadline lives outside the composition, so a recomposition, a new
     // player state or the window coming back from floating can't bring it back or keep it up.
@@ -1063,6 +1067,9 @@ private fun VideoPlayerModalContent(
         onDispose { if (dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate.playerVideo == video.id) dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate.playerVideo = null }
     }
 
+    // r54 item 8: "Speak subtitles" reads the subtitle file that is on, mixed into this player's sound.
+    dev.asfakul.yumeiro.subtitles.dub.DubFollower(exoPlayer, externalSubs)
+
     // B20 S6: a translated track made for this episode goes in at the same position and is turned on.
     LaunchedEffect(video.id) {
         if (!video.id.startsWith("online:")) return@LaunchedEffect
@@ -1181,6 +1188,33 @@ private fun VideoPlayerModalContent(
             StreamMediaFactory.setMedia(exoPlayer, video.uri, externalSubs, video.title, pos)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = playing
+        }
+    }
+
+    // r52 Q16: "Time by speech" lines the selected subtitle file up with the speech around the current position.
+    var timingBySpeech by remember(video.id) { mutableStateOf(false) }
+    fun timeBySpeech() {
+        val selected = exoPlayer.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).label } }
+        val sub = externalSubs.firstOrNull { it.label != null && it.label == selected } ?: externalSubs.lastOrNull()
+        if (sub == null || timingBySpeech) {
+            if (sub == null) showToast(tr(R.string.time_by_speech_needs_file, "Time by speech works with subtitle files. Load one first"))
+        } else {
+            timingBySpeech = true
+            val pos = exoPlayer.currentPosition
+            val uri = video.uri
+            coroutineScope.launch {
+                val shift = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    dev.asfakul.yumeiro.stream.SpeechAudio.findShift(context, uri, sub.uri, sub.language, pos)
+                }
+                timingBySpeech = false
+                if (shift == null) showToast(tr(R.string.time_by_speech_failed, "Couldn't match the subtitles to the speech here"))
+                else {
+                    subtitleDelayMs = shift
+                    applySubtitleDelay(shift)
+                    showToast(tr(R.string.subtitle_delay_ms, "Subtitle delay: %1\$s ms", if (shift >= 0) "+$shift" else "$shift"))
+                }
+            }
         }
     }
 
@@ -1942,8 +1976,9 @@ private fun VideoPlayerModalContent(
         }
     }
 
-    // Progress updates ticker
-    LaunchedEffect(isPlaying, isUserSeeking) {
+    // Progress updates ticker. r53 item 11: keyed on the lease too, so it reads the player that plays now (another
+    // video can get a new ExoPlayer from PlaybackSession; the old block kept reading the released one).
+    LaunchedEffect(isPlaying, isUserSeeking, lease) {
         var ticks = 0
         while (true) {
             // Duration also while paused/buffering (it used to wait for the first playing tick).
@@ -1976,24 +2011,35 @@ private fun VideoPlayerModalContent(
     val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
     val keyDriven = tvLayout || inputModeManager.inputMode == androidx.compose.ui.input.InputMode.Keyboard
     var keyTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(isControlsVisible, isPlaying, isAnyDialogOpen, isScreenLocked, keyTick) {
-        if (isControlsVisible && isPlaying && !isAnyDialogOpen && !isScreenLocked) {
+    // r53 item 11: never hide the controls under a finger that is dragging the seek bar. Hiding them removed the
+    // slider mid-drag, its onValueChangeFinished never ran, isUserSeeking stayed true and the progress ticker stopped
+    // for the rest of the video (owner: "timer stuck at 00:03 while the video is at 18:24").
+    LaunchedEffect(isControlsVisible, isPlaying, isAnyDialogOpen, isScreenLocked, keyTick, isUserSeeking) {
+        if (dev.asfakul.yumeiro.player.SeekBarSync.mayAutoHide(isControlsVisible, isPlaying, isAnyDialogOpen, isScreenLocked, isUserSeeking)) {
             delay(if (keyDriven) 5000L else 3500L)
             isControlsVisible = false
         }
+    }
+    // r53 item 11: if the seek bar leaves the screen anyway during a drag (lock, PiP, docked ↔ full screen, a dialog),
+    // the drag is over: release it so the bar follows the video again.
+    LaunchedEffect(isControlsVisible, isScreenLocked, hideChrome) {
+        if (dev.asfakul.yumeiro.player.SeekBarSync.dragLost(isUserSeeking, isControlsVisible && !hideChrome, isScreenLocked)) isUserSeeking = false
     }
 
     // Video finished: keep the controls visible and count down to the next video of the queue.
     val currentOnNextVideo by rememberUpdatedState(onNextVideo)
     LaunchedEffect(isEnded) { if (isEnded) { isControlsVisible = true; showResumePill = false; ResumeNotice.dismiss(resumeKey) } }
-    LaunchedEffect(isEnded, nextVideo?.id, autoNextCancelled, autoNextOn) {
-        if (isEnded && nextVideo != null && !autoNextCancelled && autoNextOn) {
+    LaunchedEffect(isEnded, nextVideo?.id, autoNextCancelled, autoNextOn, autoNextAdvanced) {
+        if (dev.asfakul.yumeiro.player.AutoNextGate.mayCount(isEnded, nextVideo != null, autoNextCancelled, autoNextOn, autoNextAdvanced)) {
             for (sec in 3 downTo 1) {
                 autoNextCountdown = sec
                 delay(1000L)
             }
             autoNextCountdown = -1
-            currentOnNextVideo()
+            if (dev.asfakul.yumeiro.player.AutoNextGate.tryAdvance(autoNextAdvanced)) {
+                autoNextAdvanced = true
+                currentOnNextVideo()
+            }
         } else {
             autoNextCountdown = -1
         }
@@ -2214,6 +2260,7 @@ private fun VideoPlayerModalContent(
     // (upgrade check 44700731576). scripts/dex_register_budget.py now holds every method under 224.
     val playerSurface: @Composable () -> Unit = {
     val surfaceTransform = remember { dev.asfakul.yumeiro.player.VideoRotation.SurfaceTransform() }
+    val surfaceHolder = remember { PlayerScreenshot.Holder() } // r55 item 21: the video surface the Screenshot button copies
     LaunchedEffect(video.id) {
         // ROT-1: each video starts upright; drop a GPU turn left from the one before.
         if (chrome.rotationFor != null && chrome.rotationFor != video.id) {
@@ -2265,6 +2312,7 @@ private fun VideoPlayerModalContent(
                     addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> videoSurfaceView?.let { surfaceTransform.apply(it, box) } }
                     surfaceTransform.player = exoPlayer
                     surfaceTransform.watch(exoPlayer, box)
+                    surfaceHolder.view = videoSurfaceView
                 }
             },
             update = { playerView ->
@@ -2285,7 +2333,7 @@ private fun VideoPlayerModalContent(
                 val controlsUp = isControlsVisible && !isScreenLocked && !hideChrome
                 dev.asfakul.yumeiro.player.SubtitleStyleSettings.applyTo(playerView, subtitleStyle, if (controlsUp) seekBarTopPx else null)
             },
-            onRelease = { playerView -> playerView.player = null },
+            onRelease = { playerView -> playerView.player = null; surfaceHolder.view = null },
             // R28-46: the surface may reach past its frame (Crop, Stretch, zoom); the player box clips it.
             modifier = Modifier.fillMaxSize().clipToBounds()
         )
@@ -2593,15 +2641,9 @@ private fun VideoPlayerModalContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.80f),
-                                Color.Black.copy(alpha = 0.20f),
-                                Color.Black.copy(alpha = 0.88f)
-                            )
-                        )
-                    )
+                    // r55 item 21 (owner: "a clean overlay that blends with the video"): dark only behind the top and
+                    // bottom controls, the middle of the picture stays clear (the glass circles carry their own wash).
+                    .background(PlayerScrim.brush)
                     // r48 items 6/13: in full screen the picture reaches into the notch; the controls stay clear of it.
                     .then(if (isFullscreen) Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout) else Modifier)
             ) {
@@ -2670,6 +2712,7 @@ private fun VideoPlayerModalContent(
                     onRotateReset = { rotateVideo(0) },
                     actionsBelow = true,
                     onTogetherClick = { chrome.showTogether = true },
+                    badges = remember(activeVideoFormat, activeAudioFormat) { dev.asfakul.yumeiro.player.MediaBadges.of(activeVideoFormat, activeAudioFormat) },
                 )
 
                 // Round 13: Settings → Player → Player info overlay ("Stats for nerds").
@@ -2688,7 +2731,12 @@ private fun VideoPlayerModalContent(
                         else { exoPlayer.seekTo(0L); currentPositionMs = 0L; showToast(tr(R.string.start_of_the_list, "Start of the list")) }
                     },
                     onNext = {
-                        if (nextVideo != null) onNextVideo() else showToast(tr(R.string.no_next_video, "No next video"))
+                        when {
+                            nextVideo == null -> showToast(tr(R.string.no_next_video, "No next video"))
+                            // r53 items 5 + 12: after the end, Next is the same single move as Play now / the countdown.
+                            isEnded -> if (dev.asfakul.yumeiro.player.AutoNextGate.tryAdvance(autoNextAdvanced)) { autoNextAdvanced = true; autoNextCountdown = -1; onNextVideo() }
+                            else -> onNextVideo()
+                        }
                     },
                     onRewind10s = {
                         seekPlayer(dev.asfakul.yumeiro.player.SeekMath.rewind(exoPlayer.currentPosition, SEEK_STEP_MS))
@@ -2738,7 +2786,7 @@ private fun VideoPlayerModalContent(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onSeekTrackTop = { seekBarTopPx = it },
                     compact = docked,
-                    actionRow = if (!PlayerActionRowPlan.active(docked)) null else ({
+                    actionRow = if (!PlayerActionRowPlan.active(docked)) null else ({ fullscreen ->
                         VideoPlayerActionRow(
                             currentSpeed = currentSpeed,
                             isPipSupported = isPipSupported && autoPipEnabled,
@@ -2763,6 +2811,13 @@ private fun VideoPlayerModalContent(
                             onEnhanceClick = { chrome.showEnhanceSheet = true },
                             onOpenInClick = if (tvPlayer) null else ({ chrome.showOpenIn = true }),
                             onTogetherClick = { chrome.showTogether = true },
+                            trailing = {
+                                // r55 item 21: Screenshot (phone; a TV has no gallery to save to), then Full screen.
+                                if (!tvPlayer) PlayerTile(Icons.Rounded.PhotoCamera, tr(R.string.player_screenshot, "Screenshot"), {
+                                    PlayerScreenshot.take(context, surfaceHolder.view, video.title)
+                                }, "video_screenshot_btn", slot = ActionRowSize.Width, slotHeight = ActionRowSize.Height)
+                                fullscreen()
+                            },
                         )
                     }),
                 )
@@ -2816,7 +2871,10 @@ private fun VideoPlayerModalContent(
             UpNextCard(
                 next = nextVideo,
                 secondsLeft = autoNextCountdown,
-                onPlayNow = { autoNextCountdown = -1; onNextVideo() },
+                onPlayNow = {
+                    autoNextCountdown = -1
+                    if (dev.asfakul.yumeiro.player.AutoNextGate.tryAdvance(autoNextAdvanced)) { autoNextAdvanced = true; onNextVideo() }
+                },
                 onCancel = { autoNextCancelled = true },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -3015,7 +3073,9 @@ private fun VideoPlayerModalContent(
             )
         }
 
-        if (chrome.showSubtitleDialog) {
+        if (chrome.showSubtitleDialog) androidx.compose.runtime.CompositionLocalProvider(
+            LocalTimeBySpeech provides TimeBySpeech(timingBySpeech) { timeBySpeech() },
+        ) {
             SubtitleOptionsDialog(
                 subtitleTracks = subtitleTracksList,
                 isSubtitlesDisabled = isSubtitlesDisabled,
@@ -3086,12 +3146,25 @@ private fun VideoPlayerModalContent(
                     chrome.showOnlineSubtitleDialog = false
                     addExternalSubtitle(sub.uri, sub.mimeType, sub.language, sub.label)
                     showToast(tr(R.string.subtitle_loaded, "Subtitle loaded: %1\$s", sub.label))
+                    if (chrome.translateAfterSearch) { chrome.translateAfterSearch = false; chrome.showTranslateDialog = true }
                 },
-                onDismiss = { chrome.showOnlineSubtitleDialog = false }
+                onDismiss = {
+                    chrome.showOnlineSubtitleDialog = false
+                    if (chrome.translateAfterSearch) { chrome.translateAfterSearch = false; chrome.showTranslateDialog = true }
+                }
             )
         }
 
         if (chrome.showTranslateDialog) {
+            // r53 item 24: "Search subtitles online" inside the translation: the subtitle picked there is loaded and
+            // becomes the translation's source, and the translation comes back.
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                PlayerSubtitleHooks.translateSearch.value = {
+                    chrome.showTranslateDialog = false
+                    PlayerSubtitleHooks.searchOnline.value?.invoke() ?: run { chrome.translateAfterSearch = true; chrome.showOnlineSubtitleDialog = true }
+                }
+                onDispose { PlayerSubtitleHooks.translateSearch.value = null }
+            }
             // R28 item 6: any video can be translated, not only online episodes. Online ones keep their session
             // (its tracks and episode); everything else is searched by its file / post name, and a subtitle the
             // person loaded (file or "Search online") is the English source when it is English.
@@ -3275,6 +3348,8 @@ internal class PlayerChromeState {
     var showOnlineSubtitleDialog by mutableStateOf(false)
     /** R28 item 6: the subtitle translation card for this video. */
     var showTranslateDialog by mutableStateOf(false)
+    /** r53 item 24: the online search was opened from the translation; go back to it afterwards. */
+    var translateAfterSearch by mutableStateOf(false)
     var showQualityDialog by mutableStateOf(false)
     var showSleepSheet by mutableStateOf(false)
     /** r34 item 2: the "Open in…" sheet. */
@@ -3368,4 +3443,6 @@ object PlayerImmersive {
 object PlayerSubtitleHooks {
     /** Set by the online player while it is open: opens its own subtitle search panel. */
     val searchOnline = androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null)
+    /** r53 item 24: set while the translation dialog is open: searches subtitle sites for its source, then comes back. */
+    val translateSearch = androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null)
 }

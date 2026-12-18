@@ -35,6 +35,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import dev.asfakul.yumeiro.BuildConfig
 import dev.asfakul.yumeiro.FeatureFlags
 import dev.asfakul.yumeiro.online.SearchRanker
+import dev.asfakul.yumeiro.online.searchFirstPage
 import dev.asfakul.yumeiro.sources.SourceHub
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -298,9 +299,9 @@ class YumeiroCatalogProvider(
         isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit,
     ): SourceFinder2.Answer {
         val pageUrl = rememberedPage ?: run {
-            var hit = api.search(YumeiroCatalog.query(title)).orEmpty().let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
+            var hit = api.searchFirstPage(YumeiroCatalog.query(title)).let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
             if (hit == null && original != null && original != title) {
-                hit = api.search(YumeiroCatalog.query(original)).orEmpty().let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
+                hit = api.searchFirstPage(YumeiroCatalog.query(original)).let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
             }
             hit?.url
         } ?: return SourceFinder2.Answer(SourceFinder2.Reason.NO_TITLE_MATCH)
@@ -315,9 +316,9 @@ class YumeiroCatalogProvider(
         api: MainAPI, ref: YumeiroCatalog.Ref, title: String, original: String?, year: Int?, strict: Boolean, isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit,
     ): Boolean {
-        var hit = api.search(YumeiroCatalog.query(title)).orEmpty().let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
+        var hit = api.searchFirstPage(YumeiroCatalog.query(title)).let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
         if (hit == null && original != null && original != title) {
-            hit = api.search(YumeiroCatalog.query(original)).orEmpty().let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
+            hit = api.searchFirstPage(YumeiroCatalog.query(original)).let { YumeiroCatalog.best(it, ref.kind, title, original, year, strict) }
         }
         val page = api.load(hit?.url ?: return false) ?: return false
         val play = YumeiroCatalog.dataFor(page, ref) ?: return false

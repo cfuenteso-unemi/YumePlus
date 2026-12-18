@@ -99,6 +99,7 @@ object ProviderHelps {
             listOf(Provider.SORA, Provider.VEGA, Provider.NUVIO, Provider.SKYSTREAM, Provider.ZANGETSU, Provider.HIKARI)),
         ProviderHelp("novels", "LNReader, Legado", tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json) or Legado book sources (JSON). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; Yumeiro only runs them."),
             listOf(Provider.LNREADER, Provider.LEGADO)),
+        ProviderHelp("websites", tr(R.string.ws_title, "Website sources"), tr(R.string.ws_help_any, "Add a movie, show, manga or novel website by its address. Yumeiro reads its pages (titles, search, episodes or chapters) and opens them in its own player and readers. Sites behind a browser check, a sign-in, scripts Yumeiro can't run or copy protection (DRM) may not work."), listOf(Provider.WEBSITE)),
     )
 }
 
@@ -180,6 +181,7 @@ internal fun ExtensionToolsSheet(
     filterCount: Int,
     onSearch: () -> Unit, onFilter: () -> Unit, onProviders: () -> Unit, onAllRepos: () -> Unit,
     onAddAny: () -> Unit, onAddRepo: () -> Unit, onAddFile: () -> Unit, onAddLink: () -> Unit,
+    onAddWebsite: () -> Unit = {},
 ) {
     val p = LocalMtPalette.current
     var addOpen by rememberSaveable { mutableStateOf(false) }
@@ -198,6 +200,7 @@ internal fun ExtensionToolsSheet(
                 Column(Modifier.padding(start = 28.dp)) {
                     ToolRow(tr(R.string.add_anything_auto_detect, "Add anything (auto-detect)"), Icons.Default.Add, "extensions_add_any") { then(onAddAny) }
                     ToolRow(tr(R.string.add_repository, "Add repository"), Icons.Default.Storefront, "extensions_add_repo") { then(onAddRepo) }
+                    ToolRow(tr(R.string.ws_add, "Add a website"), Icons.Default.Language, "extensions_add_website") { then(onAddWebsite) }
                     ToolRow(tr(R.string.install_from_file_cs3_or_apk, "Install from file (.cs3 or .apk)"), Icons.Default.FolderOpen, "extensions_add_file") { then(onAddFile) }
                     ToolRow(tr(R.string.install_from_link, "Install from link"), Icons.Default.Link, "extensions_add_link") { then(onAddLink) }
                 }

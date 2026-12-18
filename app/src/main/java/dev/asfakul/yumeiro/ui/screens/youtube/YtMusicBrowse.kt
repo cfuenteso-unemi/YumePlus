@@ -164,6 +164,8 @@ internal fun ymHomeStale(loadedUnder: String?, now: String): Boolean = loadedUnd
 
 private const val CHIP_HOME = "home"
 private const val CHIP_EXPLORE = "explore"
+/** r54 item 19: the signed-in account's liked songs and playlists. */
+private const val CHIP_LIBRARY = "library"
 
 /**
  * Music → YouTube Music, the way music.youtube.com looks: mood chips across the top, Quick picks
@@ -256,6 +258,7 @@ internal fun YtMusicBrowse(onPlay: (YtItem, List<YtItem>) -> Unit, onBasic: () -
             val target = when (forChip) {
                 CHIP_HOME -> YmBrowse(YtMusicApi.HOME)
                 CHIP_EXPLORE -> YmBrowse(YtMusicApi.EXPLORE)
+                CHIP_LIBRARY -> YmBrowse(YtMusicApi.LIBRARY)
                 else -> chips.firstOrNull { it.browse.params == forChip }?.browse ?: YmBrowse(YtMusicApi.HOME)
             }
             // FE-7b: the page saved on the phone shows at once (no skeleton) while the live one loads.
@@ -425,6 +428,9 @@ internal fun YtMusicBrowse(onPlay: (YtItem, List<YtItem>) -> Unit, onBasic: () -
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("ytmusic_chips")) {
                 item("c_home") { YtChip("Home", chip == CHIP_HOME, modifier = Modifier.testTag("ytmusic_chip_home")) { chip = CHIP_HOME } }
                 item("c_explore") { YtChip("Explore", chip == CHIP_EXPLORE, modifier = Modifier.testTag("ytmusic_chip_explore")) { chip = CHIP_EXPLORE } }
+                if (account.signedIn || chip == CHIP_LIBRARY) item("c_library") {
+                    YtChip(stringResource(R.string.library), chip == CHIP_LIBRARY, modifier = Modifier.testTag("ytmusic_chip_library")) { chip = CHIP_LIBRARY }
+                }
                 itemsIndexed(chips, key = { i, c -> "c$i${c.title}" }) { _, c ->
                     YtChip(c.title, chip == c.browse.params) { chip = c.browse.params ?: CHIP_HOME }
                 }
@@ -437,7 +443,11 @@ internal fun YtMusicBrowse(onPlay: (YtItem, List<YtItem>) -> Unit, onBasic: () -
                 if (chip == CHIP_EXPLORE) item("explore_tiles") { ExploreTiles(open) }
                 // r44 music (Echo-style Home): the speed dial, then the hero carousel, then the shelves.
                 if (chip == CHIP_HOME) item("ym_speed_dial") {
-                    val picks = remember(home.page) {
+                    // FEEDPOS-MUSIC-1 (weekly 49089869690, api33-lowram): keyed on the page's first shelf, not the page.
+                    // Endless loading appends shelves to the same page; when the first song list arrived in a later
+                    // page, the dial above grew from 5 to 9 tiles and pushed the hero 338 px down under the reader.
+                    // A refresh builds new shelves, so the dial still follows a new Home.
+                    val picks = remember(home.page?.shelves?.firstOrNull()) {
                         home.page?.shelves?.firstOrNull { it.style == YmShelf.Style.LIST }?.items?.filterIsInstance<YmItem.Song>()?.map { it.toYt() }.orEmpty()
                     }
                     val tiles = remember(pins, listened, picks) { dev.asfakul.yumeiro.youtube.music.SpeedDial.tiles(pins, listened, picks) }
@@ -495,6 +505,16 @@ internal fun YtMusicBrowse(onPlay: (YtItem, List<YtItem>) -> Unit, onBasic: () -
                     }
                 }
                 pageBody(home, home = true, onOpen = open, onPlay = ::play, onRetry = { loadHome(true) }, skip = heroAt)
+                val libPage = home.page?.takeIf { chip == CHIP_LIBRARY && it.shelves.isEmpty() }
+                if (libPage != null && !home.loading) item("ym_library_none") {
+                    Box(Modifier.testTag("ytmusic_library_empty")) {
+                        YtProblem(
+                            if (libPage.signInWall || !account.signedIn) tr(R.string.tt_sign_in_again, "%1\$s sign-in expired. Sign in again", "YouTube")
+                            else tr(R.string.nothing_here_right_now, "Nothing here right now."),
+                            null,
+                        )
+                    }
+                }
                 if (home.error != null) item("basic") {
                     TextButton(onClick = onBasic, modifier = Modifier.padding(horizontal = 12.dp).testTag("ytmusic_basic")) {
                         Text(stringResource(R.string.use_simple_discovery_instead), color = SpotifyGreen)

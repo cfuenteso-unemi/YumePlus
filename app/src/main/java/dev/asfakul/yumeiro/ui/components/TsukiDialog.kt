@@ -201,7 +201,7 @@ fun TsukiDialog(
                             }
                             if (title != null) {
                                 CompositionLocalProvider(LocalContentColor provides if (titleContentColor.isSpecified()) titleContentColor else p.textPrimary) {
-                                    ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 24.sp, color = LocalContentColor.current)) {
+                                    ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 24.sp)) {
                                         Box(Modifier.semantics { heading() }) { title() }
                                     }
                                 }
@@ -211,7 +211,9 @@ fun TsukiDialog(
                 }
                 if (text != null) {
                     CompositionLocalProvider(LocalContentColor provides if (textContentColor.isSpecified()) textContentColor else p.textSecondary) {
-                        ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(color = LocalContentColor.current, lineHeight = 21.sp)) {
+                        // r54: the colour comes from LocalContentColor only. Put into the style, it overrode the content colour of every
+                        // button inside a dialog body (grey labels on accent buttons, e.g. Subtitles › Load from file).
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp)) {
                             Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(bottom = 16.dp)) { text() }
                         }
                     }

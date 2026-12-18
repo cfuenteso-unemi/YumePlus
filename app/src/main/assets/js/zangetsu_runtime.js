@@ -44,9 +44,10 @@
   var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", "#39": "'" };
   // Text of an HTML fragment: tags dropped, entities decoded, runs of space folded.
   G.htmlText = function (html) {
-    return str(html)
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<[^>]*>/g, "")
+    // Tags are dropped until none is left: one pass left "<scr<b>ipt>" as "<script>" (CodeQL #146).
+    var s = str(html).replace(/<br\s*\/?>/gi, "\n"), prev;
+    do { prev = s; s = s.replace(/<[^>]*>/g, ""); } while (s !== prev);
+    return s
       .replace(/&(#x[0-9a-f]+|#\d+|[a-z0-9]+);/gi, function (m, e) {
         var k = e.toLowerCase();
         if (k.charAt(0) === "#") {

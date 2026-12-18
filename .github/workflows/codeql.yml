@@ -1,6 +1,6 @@
 name: CodeQL
 
-# Static analysis for the Kotlin/Java app and for the workflows themselves (every PR, push and week).
+# Static analysis for the Kotlin/Java app, the Worker (TypeScript), the Python CI scripts and the workflows themselves (every PR, push and week).
 # r51 P1/P2: the weekly run also does the scheduled-only security checks below (never on PRs, so PR CI time is
 # unchanged): OSV-Scanner on resolved dependencies, verification of the published release APKs, and MobSF static
 # analysis of the latest release. Run them now with: gh workflow run codeql.yml
@@ -13,7 +13,7 @@ on:
   # showed up as "new" on the next PR that touched those lines (PR #17). One run per merged code change.
   push:
     branches: [main, beta-main]
-    paths: ["app/**", "extension-kit/**", ".github/workflows/**", ".github/codeql/**", "*.gradle.kts", "gradle/**"]
+    paths: ["app/**", "extension-kit/**", ".github/workflows/**", ".github/codeql/**", ".github/scripts/**", "*.gradle.kts", "gradle/**", "server/**", "tools/**", "scripts/**"]
   schedule:
     - cron: "17 3 * * 0" # every Sunday, 09:17 Asia/Dhaka (r51 P1 item 1: was monthly)
   workflow_dispatch:
@@ -43,6 +43,12 @@ jobs:
             build-mode: none
           - language: java-kotlin
             build-mode: manual
+          # r54: the Cloudflare Worker (server/src, TypeScript) and the Python scripts that workflows run on fetched
+          # third-party data (.github/scripts, tools) were not analysed. Both need no build.
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -89,7 +89,7 @@ object ToolKanji {
         "site_settings" to "設", "site_help" to "助",
         "ext_tool_search" to "検", "ext_tool_filter" to "絞", "ext_tool_providers" to "源", "ext_tool_repos" to "庫",
         "ext_tool_add" to "加", "extensions_add_any" to "加", "extensions_add_repo" to "庫", "extensions_add_file" to "書",
-        "extensions_add_link" to "繋", "ext_tool_help" to "助",
+        "extensions_add_link" to "繋", "extensions_add_website" to "網", "ext_tool_help" to "助",
     )
     fun of(tag: String): String? = marks[tag]
     val all: Map<String, String> get() = marks

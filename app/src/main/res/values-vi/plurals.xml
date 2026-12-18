@@ -39,4 +39,7 @@
         <item quantity="one">%1$d nguồn</item>
         <item quantity="other">%1$d nguồn</item>
     </plurals>
+    <plurals name="cloud_items">
+        <item quantity="other">%1$d mục</item>
+    </plurals>
 </resources>

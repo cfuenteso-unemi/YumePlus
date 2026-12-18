@@ -412,7 +412,10 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val catSel = validCategory(cats, catPick)
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<MangaLibrary.Entry?>(null) }
-    val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::mangaCategoryKey, catSel) }
+    // r53 item 22: search the shelf (inside the picked category), same rule as the Video My List.
+    val query = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val inCategory = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::mangaCategoryKey, catSel) }
+    val saved = remember(inCategory, query.value) { LibrarySearch.filter(inCategory, query.value) { it.title } }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
     catFor?.let { e ->
         CategoryPickSheet(
@@ -429,8 +432,10 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val available = maxWidth - 32.dp
     LazyColumn(Modifier.fillMaxSize().testTag("reading_library"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_library"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (savedAll.isNotEmpty()) readingCategoryTabs(cats, savedAll, ::mangaCategoryKey, catSel, { catPick = it }, { catEditing = true })
-        if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
-        else if (saved.isEmpty()) {
+        shelfSearch(savedAll.size, inCategory.size, saved.size, query, "reading_library")
+        // A search that leaves nothing shows shelfSearch's "Nothing matches." row instead of the shelf.
+        if (savedAll.isNotEmpty() && inCategory.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
+        else if (savedAll.isEmpty()) {
             item("sv_empty") {
                 Column(Modifier.fillMaxWidth().clip(yuRound(20)).background(GlassFill).padding(18.dp)) {
                     Text(stringResource(R.string.nothing_on_your_shelf_yet), color = TextPrimary, fontWeight = FontWeight.Bold)
@@ -440,7 +445,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
                         modifier = Modifier.clip(yuRound(20)).background(SpotifyGreen).clickable(onClick = onOpenSources).padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
-        } else readingSections(saved, spec, available, "sv", { it.key }, { it.lastChapterName != null }) { e, w ->
+        } else if (saved.isNotEmpty()) readingSections(saved, spec, available, "sv", { it.key }, { it.lastChapterName != null }) { e, w ->
             ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) }) {
                 dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize())
             }

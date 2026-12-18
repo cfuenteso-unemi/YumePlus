@@ -77,6 +77,31 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         val watch = due(OnlineBookmarks.items.value)
         if (watch.isEmpty()) return@withContext Result.success()
         runCatching { ExtensionManager.ensureLoaded(ctx) }
+        try {
+            loadHeldPlugins(ctx, watch)
+            check(ctx, watch)
+        } finally {
+            BackgroundLoad.checkInForeground = false
+        }
+        Result.success()
+    }
+
+    /**
+     * r53 item 15: in a process with no screen, plugins that build WebViews are held back (r48 item 34), so their
+     * followed titles were never checked. The check becomes a short foreground job and loads them first. When
+     * Android refuses (Android 12+ from the background) those titles wait for the next check with the app open.
+     */
+    private suspend fun loadHeldPlugins(ctx: Context, watch: List<OnlineBookmarks.Bookmark>) {
+        if (BackgroundLoad.waiting.isEmpty() || watch.all { ExtensionManager.provider(it.api) != null }) return
+        val fg = runCatching { setForeground(getForegroundInfo()) }
+            .onFailure { Log.i(TAG, "held plugins wait: no foreground (${it.javaClass.simpleName})") }.isSuccess
+        if (!fg) return
+        BackgroundLoad.checkInForeground = true
+        runCatching { ExtensionManager.loadHeldNow(ctx) }.onFailure { Log.w(TAG, "held plugins", it) }
+        Log.i(TAG, "held plugins loaded; still waiting=${BackgroundLoad.waiting.size}")
+    }
+
+    private suspend fun check(ctx: Context, watch: List<OnlineBookmarks.Bookmark>) {
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         val found = kotlinx.coroutines.coroutineScope {
             watch.take(MAX_CHECKS).map { b ->
@@ -99,7 +124,6 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
         val toNotify = found.filter { it.first.notify }
         if (toNotify.isNotEmpty()) notify(ctx, toNotify)
-        Result.success()
     }
 
     private fun notify(ctx: Context, found: List<Pair<OnlineBookmarks.Bookmark, Int>>) {
@@ -113,6 +137,8 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                         title = "${b.name} has a new episode".let { if (n > 1) "${b.name}: $n new episodes" else it },
                         body = if (n == 1) tr(R.string.a_new_episode_is_out_tap, "A new episode is out. Tap to watch.") else tr(R.string.new_episodes_are_out_tap_to, "%1\$s new episodes are out. Tap to watch.", n),
                         at = now,
+                        // r53 item 23: the tap opens this title (it used to open only the inbox).
+                        link = dev.asfakul.yumeiro.notify.TitleLinks.online(b.key),
                     ),
                     notificationId = 0x6000 + (b.key.hashCode() and 0xfff),
                 )

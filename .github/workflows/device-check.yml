@@ -102,6 +102,7 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  statuses: write  # r54: content-free marks of the YTG Cloud session probe ("r54 waiting for c")
 
 jobs:
   bench:
@@ -155,6 +156,8 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
+      # r54: one Telegram session must never be open on two emulators at once (Telegram drops a duplicated key).
+      max-parallel: ${{ contains(inputs.test || '', 'R54Cloud') && 1 || 16 }}
       matrix:
         shard: ${{ fromJSON((github.event_name != 'schedule' && !inputs.weekly && inputs.shards) || '[1]') }}
         # G12 X9: tv=true swaps the two phones for one Android TV box at the TV app's minSdk.
@@ -194,10 +197,22 @@ jobs:
           # r39 item 32: the built-in MyAnimeList app id (public client id, sent as X-MAL-CLIENT-ID; never echoed) so the
           # MAL tracking device test searches the real API.
           MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+          # r54 (YTG Cloud account tests, scripts/r54-tg-session.sh): only for R54Cloud* classes. The real test number
+          # (sealed sign-in probe only), the sealed session it left, the key that opens it, and the token that writes it.
+          # None of them is ever echoed; files pass to the app through run-as only.
+          TG_TEST_PHONE: ${{ (contains(inputs.test || '', 'R54CloudSessionProbe') || contains(inputs.test || '', 'R54CloudLive')) && secrets.TG_TEST_PHONE || '' }}
+          TG_SESSION_WRITER: ${{ contains(inputs.test || '', 'R54CloudSessionProbe') && secrets.TG_SESSION_WRITER || '' }}
+          TG_TEST_SESSION_1: ${{ contains(inputs.test || '', 'R54Cloud') && secrets.TG_TEST_SESSION_1 || '' }}
+          TG_TEST_SESSION_2: ${{ contains(inputs.test || '', 'R54Cloud') && secrets.TG_TEST_SESSION_2 || '' }}
+          TG_TEST_SESSION_3: ${{ contains(inputs.test || '', 'R54Cloud') && secrets.TG_TEST_SESSION_3 || '' }}
+          PROBE_SEAL_KEY: ${{ contains(inputs.test || '', 'R54Cloud') && secrets.PROBE_SEAL_KEY || '' }}
+          GH_TOKEN: ${{ contains(inputs.test || '', 'R54Cloud') && github.token || '' }}
           # r51: weekly jobs take their classes from SUITE (scripts/device-check.sh).
           SUITE: ${{ matrix.device.suite || '' }}
           TEST_FILTER: ${{ !matrix.device.suite && (github.event.inputs.test || (inputs.tv && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest,dev.asfakul.yumeiro.BackNavigationDeviceTest,dev.asfakul.yumeiro.StabilityStressDeviceTest' || '')) || '' }}
           FLAVOR: ${{ matrix.device.flavor }}
+          # Q18: the extension sweep splits the market index by shard.
+          SHARD: ${{ matrix.shard }}
           REPEAT: ${{ github.event.inputs.repeat || '1' }}
           HPROF: ${{ inputs.hprof && 'true' || 'false' }}
           GATE1_BASELINE: ${{ inputs.gate1_baseline && 'true' || 'false' }}
@@ -211,7 +226,8 @@ jobs:
           ram-size: ${{ matrix.device.ram }}
           heap-size: ${{ matrix.device.heap }}
           disable-animations: true
-          emulator-options: -no-window -gpu ${{ inputs.gpu || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none
+          # r58: live run 50114709355 hung 82 min after the tests, saving a boot snapshot no later job uses.
+          emulator-options: -no-window -gpu ${{ inputs.gpu || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none -no-snapshot-save
           script: bash scripts/device-check.sh
       - name: Upload results
         if: always()

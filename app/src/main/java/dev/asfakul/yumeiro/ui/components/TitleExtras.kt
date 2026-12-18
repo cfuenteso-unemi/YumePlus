@@ -146,7 +146,8 @@ private fun ArtRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label:
 @Composable
 fun TitleNoteCard(key: String, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    remember(key) { TitleNotes.ensureLoaded(ctx); true }
+    // r57 verify3: the notes file is read off the main thread (StrictMode DiskRead on every title page, TV34 run 50094003312).
+    androidx.compose.runtime.LaunchedEffect(key) { withContext(Dispatchers.IO) { TitleNotes.ensureLoaded(ctx) } }
     val all by TitleNotes.notes.collectAsState()
     val note = all[key]
     var editing by remember { mutableStateOf(false) }

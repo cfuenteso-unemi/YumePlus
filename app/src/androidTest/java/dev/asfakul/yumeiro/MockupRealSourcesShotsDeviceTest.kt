@@ -123,7 +123,7 @@ class MockupRealSourcesShotsDeviceTest {
     }
 
     companion object {
-        const val MANGAYOMI = "https://raw.githubusercontent.com/kodjodevf/mangayomi-extensions/main/index.json"
+        const val MANGAYOMI = "https://raw.githubusercontent.com/kashrtx/yomi-extensions/refs/heads/main/index.json" // kodjodevf index: 404 since Dec 2026
         const val LNREADER = "https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json"
         val MANGA = setOf("MangaDex", "Webtoons", "Mangapill", "Weeb Central")
     }

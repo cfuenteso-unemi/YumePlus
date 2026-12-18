@@ -84,6 +84,13 @@ object ChapterUpdates {
         }
     }
 
+    /** r53 item 23: "m|<manga key>" / "n|<novel key>" → the notification's open-this-title link. */
+    internal fun linkFor(titleKey: String): String? = when {
+        titleKey.startsWith("m|") -> dev.asfakul.yumeiro.notify.TitleLinks.manga(titleKey.removePrefix("m|"))
+        titleKey.startsWith("n|") -> dev.asfakul.yumeiro.notify.TitleLinks.novel(titleKey.removePrefix("n|"))
+        else -> null
+    }
+
     /** Checks every saved manga and novel once; returns the titles with new chapters (name to how many). */
     suspend fun check(c: Context): List<Pair<String, Int>> = withContext(Dispatchers.IO) {
         val titles = runCatching { manga(c) }.getOrDefault(emptyList()) + runCatching { novels(c) }.getOrDefault(emptyList())
@@ -122,6 +129,8 @@ object ChapterUpdates {
                         body = if (add == 1) tr(R.string.a_new_chapter_is_out, "A new chapter is out. Tap to read.")
                             else tr(R.string.new_chapters_are_out, "%1\$d new chapters are out. Tap to read.", add),
                         at = at,
+                        // r53 item 23: the tap opens this title (it used to open only the inbox).
+                        link = linkFor(t.key),
                     ),
                     notificationId = 0x7000 + (t.key.hashCode() and 0xfff),
                 )

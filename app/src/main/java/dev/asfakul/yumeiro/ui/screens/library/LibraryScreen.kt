@@ -593,6 +593,9 @@ fun LibraryScreen(
     } else {
         // r36 B4 (#62): the Library splits into Video and Music, the same sliding tabs as Reading's Manga / Novels.
         var libTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(LibraryTab.VIDEO) }
+        // r53 item 22: the Video tab's search over the saved / downloaded titles (same rule as Reading's shelves).
+        val videoQuery = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+        val shelfShown = remember(shelfUnified, videoQuery.value) { LibrarySearch.filter(shelfUnified, videoQuery.value) { it.name } }
         val layoutSpec = rememberShelfLayout(ShelfLayout.Page.LIBRARY)
         Column(modifier.fillMaxSize().testTag("library_screen_root")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -621,15 +624,18 @@ fun LibraryScreen(
                         contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp)),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
+                        shelfSearch(shelfUnified.size, shelfUnified.size, shelfShown.size, videoQuery, "library_video")
+                        // While searching only the matching titles show (no liked videos / own titles rows).
+                        val extras = LibrarySearch.words(videoQuery.value).isEmpty() && catData.tabFor(catSelected) == null
                         // r50 item 48 (owner: "Library must show all liked items"): favourite titles and liked videos.
                         // It belongs to the All tab: a picked category (Dropped, Planning…) shows only that category.
-                        if (catData.tabFor(catSelected) == null) likedVideoSection(likedVideos, onPlayVideo, onOpenTitle = { onOpenOnlineTitle(it) })
+                        if (extras) likedVideoSection(likedVideos, onPlayVideo, onOpenTitle = { onOpenOnlineTitle(it) })
                         // Q7 (issue #97): the person's own titles sit in the Library itself (All tab), not only in Tools.
-                        if (catData.tabFor(catSelected) == null && onOpenLocalTitle != null && onOpenLocalTitles != null) myTitlesSection(onOpenLocalTitle, onOpenLocalTitles)
+                        if (extras && onOpenLocalTitle != null && onOpenLocalTitles != null) myTitlesSection(onOpenLocalTitle, onOpenLocalTitles)
                         // r39 item 37: one list. Downloaded titles sit with the saved ones (marked, and they open their
                         // normal page, offline too); the Downloaded shelf is gone.
                         videoCategorySection(
-                            catData, shelfUnified, catSelected, { catSelected = it }, { catEditing = true },
+                            catData, shelfShown, catSelected, { catSelected = it }, { catEditing = true },
                             onOpenTitle = { onOpenOnlineTitle(it.toItem()) }, onSetCategories = { catPicking = it },
                             spec = layoutSpec, available = available, downloadedBy = shelfDownloadedBy,
                         )

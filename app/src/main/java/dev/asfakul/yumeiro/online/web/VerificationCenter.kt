@@ -135,6 +135,15 @@ object VerificationCenter {
     /** May a check page for [host] be put in front of the user now (not blocked, not paused)? */
     fun mayAsk(host: String, now: Long = System.currentTimeMillis()): Boolean = VerificationPolicy.mayAsk(site(host), now)
 
+    /**
+     * r55 item 29: may an extension's own check window for [host] stay open? Only a pause the user chose and a firewall
+     * block close it. A FAILED hold means Yumeiro's own silent WebView did not pass the site; it stops Yumeiro from
+     * opening another one, but the extension's own check (XD Movies, AnimePahe) is the way the site is passed in
+     * CloudStream, so it is left to run.
+     */
+    fun closesExtensionChecks(host: String, now: Long = System.currentTimeMillis()): Boolean =
+        VerificationPolicy.closesExtensionChecks(site(host), now)
+
     /** The user asked to forget a site's state (Extensions → Security checks → Forget). */
     fun forget(host: String) {
         sites.remove(VerificationPolicy.normalize(host)); BrowserCheck.forget(VerificationPolicy.normalize(host))
@@ -221,6 +230,10 @@ object VerificationPolicy {
         s.until > 0L && now < s.until && now >= s.at - 60_000L // a clock moved back by more than a minute releases the hold
 
     fun mayAsk(s: VerificationCenter.Site?, now: Long): Boolean = s == null || !holding(s, now)
+
+    /** r55 item 29 (pure): a paused or blocked site closes extension check windows; a FAILED hold does not. */
+    fun closesExtensionChecks(s: VerificationCenter.Site?, now: Long): Boolean =
+        s != null && holding(s, now) && s.state != VerificationCenter.State.FAILED
 
     /** Worth saving: a new state, label or count, or a hold moved by a minute or more. */
     fun changed(before: VerificationCenter.Site?, after: VerificationCenter.Site): Boolean =

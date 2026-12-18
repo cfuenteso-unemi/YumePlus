@@ -97,4 +97,12 @@
         <item quantity="many">%1$d مصدرًا</item>
         <item quantity="other">%1$d مصدر</item>
     </plurals>
+    <plurals name="cloud_items">
+        <item quantity="zero">%1$d عنصر</item>
+        <item quantity="one">عنصر واحد</item>
+        <item quantity="two">عنصران</item>
+        <item quantity="few">%1$d عناصر</item>
+        <item quantity="many">%1$d عنصرًا</item>
+        <item quantity="other">%1$d عنصر</item>
+    </plurals>
 </resources>

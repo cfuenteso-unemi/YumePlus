@@ -88,7 +88,8 @@ internal fun EpisodeDownloadIcon(d: OnlineDetail, version: String, index: Int, e
     val context = LocalContext.current
     val all by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
     val id = remember(d.api, d.url, version, e.data) { OnlineDownloads.episodeId(d.api, d.url, version.ifBlank { null }, e.data) }
-    val item = all.firstOrNull { it.id == id }
+    // r53 item 28a: also a saved copy made when the extension's episode data still had its old token.
+    val item = all.firstOrNull { it.id == id } ?: OnlineDownloads.savedEpisodeOf(all, d.api, d.url, e.data, OnlineDownloads.EpisodeAlt(version.ifBlank { null }, e.label))
     Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
         when (item?.status) {
             OnlineDownloads.Status.DONE -> Icon(Icons.Default.DownloadDone, stringResource(R.string.downloaded_2), tint = SpotifyGreen, modifier = Modifier.size(22.dp).testTag("episode_downloaded"))

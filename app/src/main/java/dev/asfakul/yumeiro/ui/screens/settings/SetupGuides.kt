@@ -241,6 +241,21 @@ object SetupGuides {
         ),
     )
 
+    /** r53 item 10: Refract with a personal key. Checked 2026-12-16 against getrefract.app/developers (authentication, quickstart). */
+    val refract = SetupGuide(
+        id = "refract",
+        title = tr(R.string.rf_guide_title, "Link Refract"),
+        intro = tr(R.string.rf_guide_intro, "Refract is a free tracker for films, shows and anime. With your own key, the episodes and films you watch here are added to your Refract history."),
+        steps = listOf(
+            SetupGuide.Step(tr(R.string.rf_step1, "Install Refract and sign in, or create a free account.")),
+            SetupGuide.Step(tr(R.string.rf_step2, "In Refract open Integrations → Access and connected apps and create a key. Tick Profile read, Library read and History write."), link = dev.asfakul.yumeiro.tracking.Refract.KEY_PAGE, linkLabel = tr(R.string.rf_how, "How to create a key")),
+            SetupGuide.Step(tr(R.string.rf_step3, "Tap Sign in on the Refract card here, paste the key and tap Check and save. Yumeiro asks Refract whether the key works before saving it.")),
+        ),
+        tips = listOf(
+            tr(R.string.rf_tip1, "The key is shown once in Refract, is stored encrypted on this device and only sent to Refract. Revoke it in Refract at any time."),
+        ),
+    )
+
     /**
      * B18: checked 2026-11-28. Sign-up moved to trakt.tv/join (trakt.tv/auth/join is a 404), API apps
      * live at developer.trakt.tv/apps, the form refuses the out-of-band redirect, and a new app starts
@@ -364,5 +379,5 @@ object SetupGuides {
 
     const val TRAKT_REDIRECT = dev.asfakul.yumeiro.tracking.Trakt.REDIRECT_LOCAL
 
-    val all: List<SetupGuide> = listOf(aniyomi, mihon, stremio, javascript, servers, cloudstream, anilist, myAnimeList, kitsu, trakt, subdl, youtube, youtubeCookie, unifiedPush, aiKeys)
+    val all: List<SetupGuide> = listOf(aniyomi, mihon, stremio, javascript, servers, cloudstream, anilist, myAnimeList, kitsu, trakt, refract, subdl, youtube, youtubeCookie, unifiedPush, aiKeys)
 }

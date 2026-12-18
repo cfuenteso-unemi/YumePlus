@@ -62,6 +62,9 @@ object MangaOffline {
     private fun root(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
     private fun folder(c: Context, providerId: String, chapterUrl: String) = File(root(c), folderName(providerId, chapterUrl))
     private fun pageFile(dir: File, i: Int) = File(dir, String.format(java.util.Locale.ROOT, "%04d.img", i))
+    /** r55 item 27: the page files of a saved chapter in order (for the YTG Cloud .cbz); empty when not saved. */
+    internal fun pageFiles(c: Context, providerId: String, chapterUrl: String): List<File> =
+        folder(c, providerId, chapterUrl).takeIf { it.isDirectory }?.let { d -> generateSequence(0) { it + 1 }.map { pageFile(d, it) }.takeWhile { it.isFile }.toList() }.orEmpty()
 
     private fun read(dir: File): Saved? = runCatching {
         val o = JSONObject(File(dir, "meta.json").readText())

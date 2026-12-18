@@ -8,6 +8,8 @@ package dev.asfakul.yumeiro.ui.navigation
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
 import android.content.Context
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.outlined.Cloud as OutlinedCloud
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +87,8 @@ object NavPrefs {
         TRACKING("tracking", tr(R.string.tracking, "Tracking"), tr(R.string.anilist_and_myanimelist_sync, "AniList and MyAnimeList sync"), nav("tracking", tr(R.string.tracking, "Tracking"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Target02Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Target02), newer = true),
         // H-12 (owner item 12): straight to "Play link" (URL, M3U8, MPD, RTSP, magnet), the Network Stream page.
         NETWORK_STREAM("network_stream", tr(R.string.network_stream, "Network stream"), tr(R.string.play_a_link_url_m3u8_dash, "Play a link: URL, M3U8, DASH, RTSP or magnet"), nav("network_stream", tr(R.string.stream, "Stream"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Link01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Link01)),
+        // r53 (owner, 17 Dec 02:37): YTG Cloud, in Yumeiro Space by default and removable like every tool.
+        CLOUD("cloud", tr(R.string.ytg_cloud, "YTG Cloud"), tr(R.string.ytg_cloud_summary, "Save downloads to your own Telegram and play them from there"), nav("cloud", tr(R.string.ytg_cloud, "YTG Cloud"), androidx.compose.material.icons.Icons.Filled.Cloud, androidx.compose.material.icons.Icons.Outlined.OutlinedCloud)),
         ;
         companion object {
             fun of(id: String?): Shortcut? = entries.firstOrNull { it.id == id }
@@ -241,6 +245,17 @@ object NavPrefs {
 
     /** The pager tabs on the bar, in bar order (Yumix first). Hidden ones follow as pages (see MTPlayerApp). */
     fun tabItems(c: Config): List<BottomNavItem> = c.tabs.mapNotNull { r -> bottomNavItems.firstOrNull { it.route == r } }
+
+    /**
+     * r53 item 2: the pager settled on page [at] of [pages]. A page off the bar ([tabs]) that no shortcut asked for
+     * ([asked]) was reached by a swipe past the last tab (or kept after its tab was switched off): the page to go back
+     * to, the last tab on the bar. Null = the page may stay. Pure.
+     */
+    fun hiddenPageBack(pages: List<String>, tabs: List<String>, at: Int, asked: String?): Int? {
+        val route = pages.getOrNull(at)
+        val stays = route == null || route in tabs || route == asked || tabs.isEmpty()
+        return if (stays) null else pages.indexOfLast { it in tabs }.takeIf { it >= 0 }
+    }
 
     /** Everything on the bar: the fixed five, then the custom links. */
     fun barItems(c: Config): List<BottomNavItem> = c.routes.mapNotNull { r ->

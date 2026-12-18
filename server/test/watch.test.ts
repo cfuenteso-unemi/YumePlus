@@ -8,11 +8,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { type Env } from "../src/index.ts";
-import { CODE_LENGTH, MAX_PER_SECOND, WatchRoom, accept, allow, cleanName, emptyState, isCode, newCode, parseInbound } from "../src/watch.ts";
+import { CODE_LENGTH, MAX_PER_SECOND, WatchRoom, accept, allow, cleanName, emptyState, isCode, newCode, parseInbound, uniform } from "../src/watch.ts";
 
 test("codes: 6 characters, no look-alikes", () => {
   for (let i = 0; i < 200; i++) { const c = newCode(); assert.equal(c.length, CODE_LENGTH); assert.ok(isCode(c), c); }
   assert.ok(!isCode("ABCDE0")); assert.ok(!isCode("abcdef")); assert.ok(!isCode("ABCDEFG")); assert.ok(!isCode("ABCDE1"));
+});
+
+test("codes: letters are uniform (values from the incomplete last block of 2^32 are drawn again)", () => {
+  // 2^32 % 31 = 4: the last 4 values would have made letters 0..3 more likely with a plain modulo.
+  const seq = [0xffff_ffff, 0xffff_fffd, 0xffff_fffc, 37];
+  let i = 0;
+  assert.equal(uniform(31, () => seq[i++]), 37 % 31);
+  assert.equal(i, 4, "the three biased draws were rejected");
+  assert.equal(uniform(31, () => 0xffff_fffb), 0xffff_fffb % 31, "the highest unbiased value is kept");
 });
 
 test("accept: validates, clamps and stamps a proposed state", () => {

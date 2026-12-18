@@ -60,6 +60,9 @@ object NovelOffline {
     private fun root(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
     private fun bookDir(c: Context, pluginId: String, path: String) = File(root(c), "b_" + hash("$pluginId|$path"))
     private fun chapterFile(dir: File, chapterPath: String) = File(dir, hash(chapterPath) + ".html")
+    /** r55 item 27: the saved file of one chapter (for the YTG Cloud .zip), or null. */
+    internal fun savedFile(c: Context, pluginId: String, path: String, chapterPath: String): File? =
+        chapterFile(bookDir(c, pluginId, path), chapterPath).takeIf { it.isFile }
 
     // ---- reading (off the main thread) ----
 

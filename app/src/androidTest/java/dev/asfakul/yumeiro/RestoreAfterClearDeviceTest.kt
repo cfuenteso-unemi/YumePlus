@@ -65,6 +65,9 @@ import java.util.zip.ZipOutputStream
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class RestoreAfterClearDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     @get:Rule val hang = HangDumpRule()
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext

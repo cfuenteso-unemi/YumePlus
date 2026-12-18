@@ -49,4 +49,8 @@
         <item quantity="one">%1$d ماخذ</item>
         <item quantity="other">%1$d ماخذ</item>
     </plurals>
+    <plurals name="cloud_items">
+        <item quantity="one">%1$d آئٹم</item>
+        <item quantity="other">%1$d آئٹمز</item>
+    </plurals>
 </resources>

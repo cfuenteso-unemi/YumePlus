@@ -153,7 +153,10 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     val catSel = validCategory(cats, catPick)
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<NovelLibrary.Entry?>(null) }
-    val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::novelCategoryKey, catSel) }
+    // r53 item 22: search the shelf (inside the picked category), same rule as the Video My List.
+    val query = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val inCategory = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::novelCategoryKey, catSel) }
+    val saved = remember(inCategory, query.value) { LibrarySearch.filter(inCategory, query.value) { it.name } }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.READING) { catEditing = false }
     catFor?.let { e ->
         CategoryPickSheet(
@@ -173,21 +176,12 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     ) {
         // r31c item 14: no "Your shelf · Browse" card; the page is the shelf itself.
         if (savedAll.isNotEmpty()) readingCategoryTabs(cats, savedAll, ::novelCategoryKey, catSel, { catPick = it }, { catEditing = true })
-        if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
-        else if (saved.isEmpty()) {
-            item("sv_empty") {
-                Column(Modifier.fillMaxWidth().clip(yuRound(20)).background(GlassFill).padding(18.dp).testTag("reading_novels_empty")) {
-                    Text(tr(R.string.nothing_on_your_shelf_yet, "Nothing on your shelf yet"), color = TextPrimary, fontWeight = FontWeight.Bold)
-                    Text(tr(R.string.tap_the_bookmark_on_a_novel, "Tap the bookmark on a novel to keep it here."), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        tr(R.string.open_novel_sources, "Open novel sources"), color = OnAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                        modifier = Modifier.clip(yuRound(20)).background(SpotifyGreen).clickable(role = Role.Button, onClick = onOpenSources)
-                            .padding(horizontal = 16.dp, vertical = 8.dp).testTag("reading_novels_sources"),
-                    )
-                }
-            }
-        } else readingSections(saved, spec, available, "nsv", { it.key }, { it.chapterPath != null }) { e, w ->
+        shelfSearch(savedAll.size, inCategory.size, saved.size, query, "reading_novels")
+        // A search that leaves nothing shows shelfSearch's "Nothing matches." row instead of the shelf.
+        if (savedAll.isNotEmpty() && inCategory.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
+        else if (savedAll.isEmpty()) {
+            item("sv_empty") { NovelShelfEmpty(onOpenSources) }
+        } else if (saved.isNotEmpty()) readingSections(saved, spec, available, "nsv", { it.key }, { it.chapterPath != null }) { e, w ->
             ShelfCard(e.name, e.chapterName, spec.card, "reading_novel_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenNovel(item(e)) }) {
                 dev.asfakul.yumeiro.ui.screens.online.PosterImage(
                     e.cover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(e.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,
@@ -195,5 +189,20 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
             }
         }
     }
+    }
+}
+
+/** The Novels shelf when nothing is saved: a hint and the way to novel sources. */
+@Composable
+private fun NovelShelfEmpty(onOpenSources: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(yuRound(20)).background(GlassFill).padding(18.dp).testTag("reading_novels_empty")) {
+        Text(tr(R.string.nothing_on_your_shelf_yet, "Nothing on your shelf yet"), color = TextPrimary, fontWeight = FontWeight.Bold)
+        Text(tr(R.string.tap_the_bookmark_on_a_novel, "Tap the bookmark on a novel to keep it here."), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(
+            tr(R.string.open_novel_sources, "Open novel sources"), color = OnAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.clip(yuRound(20)).background(SpotifyGreen).clickable(role = Role.Button, onClick = onOpenSources)
+                .padding(horizontal = 16.dp, vertical = 8.dp).testTag("reading_novels_sources"),
+        )
     }
 }

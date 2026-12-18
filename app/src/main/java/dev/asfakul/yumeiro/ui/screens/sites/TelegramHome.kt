@@ -156,6 +156,7 @@ fun TelegramHome(onBack: () -> Unit) {
     val shown = remember(sites, query) { SavedSites.filter(SavedSites.ordered(sites), query) }
 
     val accountEnabled = remember { TgAccounts.enabled(context) }
+    val accountScope = rememberCoroutineScope()
     val accountUnavailable = remember { TgAccounts.unavailableReason(context) }
     // Read off the main thread; refreshed every time the page comes back from sign-in or signs out.
     val signedIn by produceState<Boolean?>(null, accountEnabled, account, refresh) {
@@ -215,7 +216,10 @@ fun TelegramHome(onBack: () -> Unit) {
 
     if (account && accountEnabled) {
         TelegramAccountScreen(
-            onBack = { account = false; refresh++; backTo?.let { openUrl = it }; backTo = null },
+            onBack = {
+                account = false; backTo?.let { openUrl = it }; backTo = null
+                accountScope.launch { runCatching { TgAccounts.dropUnusedDefault(context) }; refresh++ }
+            },
             onSignedIn = { account = false; refresh++; val b = backTo; backTo = null; if (b != null) openUrl = b else tab = 0 },
             preferQr = preferQr,
         )
@@ -603,7 +607,10 @@ internal fun TelegramUserSheet(
                 scope.launch {
                     val ok = runCatching { TgAccounts.session(context)?.logOut() == true }.getOrDefault(false)
                     signingOut = false
-                    if (ok) { AppMessages.info(context, tr(R.string.signed_out_of_telegram, "Signed out of Telegram")); onSignedOut() }
+                    if (ok) {
+                        runCatching { TgAccounts.afterSignOut(context) } // r53: an extra account's slot goes; the next one becomes default
+                        AppMessages.info(context, tr(R.string.signed_out_of_telegram, "Signed out of Telegram")); onSignedOut()
+                    }
                     else AppMessages.error(context, "Couldn't sign out. Check the connection and try again.")
                 }
             }, modifier = Modifier.testTag("tg_logout_confirm")) { Text(stringResource(R.string.sign_out)) }
@@ -618,18 +625,14 @@ internal fun TelegramUserSheet(
                     Text(unavailable, color = p.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
                 }
                 signedIn -> {
-                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).semantics(mergeDescendants = true) {}.testTag("tg_user_me"), verticalAlignment = Alignment.CenterVertically) {
-                        TelegramAvatar(me?.photoPath, me?.name ?: tr(R.string.telegram, "Telegram"), size = 48.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(me?.name ?: tr(R.string.your_telegram_account, "Your Telegram account"), color = p.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(stringResource(R.string.signed_in), color = p.textSecondary, fontSize = 12.sp)
-                        }
-                    }
+                    TelegramMeRow(me)
                     SettingLink(Icons.AutoMirrored.Filled.Chat, tr(R.string.your_chats, "Your chats"), tr(R.string.videos_and_audio_from_your_chats, "Videos and audio from your chats, groups and the private channels you joined"), "tg_user_chats") { onChats() }
                     SettingSwitch(tr(R.string.bot_mini_apps, "Bot mini apps"), tr(R.string.diskwala_links_open_through_a_telegram, "DiskWala links open through a Telegram downloader bot (third party) with this account"), bot, "tg_user_bot") {
                         bot = it; TgMiniApp.setConsented(context, it)
                     }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.textPrimary.copy(alpha = 0.08f))
+                    // r53: several accounts; the checked one is the default for Telegram and YTG Cloud.
+                    TelegramAccountsList(onSwitched = onSignedOut, onAdd = onSignIn)
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.textPrimary.copy(alpha = 0.08f))
                     SettingLink(Icons.AutoMirrored.Filled.Logout, if (signingOut) tr(R.string.signing_out, "Signing out…") else tr(R.string.sign_out, "Sign out"), tr(R.string.yumeiro_forgets_this_login_on_this, "Yumeiro forgets this login on this phone"), "tg_user_signout") {
                         if (!signingOut) confirmLogout = true
@@ -641,6 +644,20 @@ internal fun TelegramUserSheet(
                     SettingLink(Icons.AutoMirrored.Filled.Login, tr(R.string.sign_in, "Sign in"), tr(R.string.telegram_sends_the_code_yumeiro_never, "Telegram sends the code; Yumeiro never sees your password"), "tg_user_sign_in") { onSignIn() }
                 }
             }
+        }
+    }
+}
+
+/** Who is signed in: photo, name and "Signed in". */
+@Composable
+private fun TelegramMeRow(me: TgAccounts.MeHint?) {
+    val p = LocalMtPalette.current
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).semantics(mergeDescendants = true) {}.testTag("tg_user_me"), verticalAlignment = Alignment.CenterVertically) {
+        TelegramAvatar(me?.photoPath, me?.name ?: tr(R.string.telegram, "Telegram"), size = 48.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(me?.name ?: tr(R.string.your_telegram_account, "Your Telegram account"), color = p.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.signed_in), color = p.textSecondary, fontSize = 12.sp)
         }
     }
 }

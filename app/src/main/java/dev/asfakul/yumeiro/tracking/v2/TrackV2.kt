@@ -104,9 +104,13 @@ object TrackV2 {
         if ((anime || reading) && AniList.signedIn) add("anilist")
         if ((anime || reading) && MyAnimeList.signedIn) add("mal")
         if (anime && Kitsu.signedIn) add("kitsu")
-        if (!reading && Trakt.signedIn) add("trakt")
-        if (!reading && Simkl.signedIn) add("simkl")
+        if (!reading) addAll(videoTrackers())
     }
+
+    /** Signed-in trackers for films and series (not reading). */
+    private fun videoTrackers(): List<String> = listOfNotNull(
+        "trakt".takeIf { Trakt.signedIn }, "refract".takeIf { dev.asfakul.yumeiro.tracking.Refract.signedIn }, "simkl".takeIf { Simkl.signedIn },
+    )
 
     /** V2 replacement for AnimeSync.onProgress. Returns true when V2 handled it (V1 must not run). */
     fun onVideo(context: Context, detail: OnlineDetail, episode: OnlineEpisode?, index: Int, positionMs: Long, durationMs: Long): Boolean {
@@ -201,7 +205,9 @@ object TrackV2 {
     private fun send(app: Context, client: OkHttpClient, item: TrackItem, tracker: String): String {
         val needIds = item.kind == TrackKind.ANIME || item.kind.reading
         var al = item.aniListId; var mal = item.malId; var total = item.total
-        if (needIds && tracker != "trakt" && (al == null || (mal == null && tracker in setOf("mal", "kitsu")))) {
+        // Trakt and Refract find titles by TMDB / IMDb id, not by AniList / MAL id.
+        val missing = al == null || (mal == null && tracker in setOf("mal", "kitsu"))
+        if (needIds && tracker !in ID_FREE && missing) {
             val m = matchCache[item.key] ?: TrackMatch.search(client, item.kind, item.title, item.year).also { matchCache[item.key] = it ?: NO_MATCH }
             if (m != null && m !== NO_MATCH) { al = al ?: m.aniListId; mal = mal ?: m.malId; total = total ?: m.total }
         }
@@ -233,6 +239,10 @@ object TrackV2 {
                     Trakt.Sent.REJECTED -> throw IllegalStateException("Trakt didn't accept it")
                 }
             }
+            "refract" -> {
+                val ep = if (item.kind == TrackKind.MOVIE) null else item.unit
+                dev.asfakul.yumeiro.tracking.Refract.record(client, dev.asfakul.yumeiro.tracking.Refract.Play(item.title, item.year, item.season, ep, item.tmdbId, item.imdbId))
+            }
             "simkl" -> {
                 val ep = if (item.kind == TrackKind.MOVIE) null else item.unit
                 // B18 pattern fix: a false answer (Simkl didn't find it) was logged as sent too.
@@ -254,6 +264,7 @@ object TrackV2 {
     }
 
     private val NO_MATCH = TrackMatch.Match(null, null, null, 0.0)
+    private val ID_FREE = setOf("trakt", "refract")
     private val matchCache = java.util.concurrent.ConcurrentHashMap<String, TrackMatch.Match>()
 }
 

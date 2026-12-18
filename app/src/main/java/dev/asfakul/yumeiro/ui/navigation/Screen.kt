@@ -127,6 +127,8 @@ sealed class Screen(val route: String) {
     /** r33 item 23: the signed-in trackers' own lists, opened from Library › Tools. */
     data object TrackedLists : Screen("library/tracking")
     data object AiSettings : Screen("settings/ai")
+    /** r53 item 27: YTG Cloud (files, insights, settings). */
+    data object Cloud : Screen("cloud")
     /** R28 item 31: the person's instructions, translation style, glossary and notes for Yumeiro AI. */
     data object AiPersonal : Screen("settings/ai/personal")
     /** B21: the assistant space; [ARG] = a MediaCategory code or empty (everything). */

@@ -247,6 +247,12 @@ object SubtitleTranslate {
 
     // region pure helpers
 
+    /**
+     * r53 item 24: the saved source text is used again unless an English file is loaded now that isn't the one it came
+     * from (a subtitle picked in "Search subtitles online" replaces the earlier source). Pure → unit tested.
+     */
+    internal fun reuseSaved(savedUrl: String?, ownUrl: String?): Boolean = ownUrl == null || ownUrl == savedUrl
+
     /** The English track among the stream's own subtitles (by language tag or label); translated ones never count. */
     internal fun englishTrack(subs: List<OnlineSubtitle>): OnlineSubtitle? = subs.filter { !it.auto }.firstOrNull { s ->
         val tag = OnlinePlayback.languageTag(s.language)
@@ -462,9 +468,12 @@ that meaning. Keep native words where people use them. Short, easy to read at su
     private suspend fun source(app: Context, state: Subject, dir: File): Pair<String, String> = withContext(Dispatchers.IO) {
         val saved = File(dir, "source.txt")
         val savedFrom = File(dir, "source.from")
-        if (saved.isFile && saved.length() > 0) return@withContext saved.readText() to savedFrom.takeIf { it.isFile }?.readText().orEmpty().ifBlank { tr(R.string.english_subtitle, "English subtitle") }
-        val client = NetworkClient.get(app)
+        val savedUrl = File(dir, "source.url")
         val own = englishTrack(state.tracks)
+        if (saved.isFile && saved.length() > 0 && reuseSaved(savedUrl.takeIf { it.isFile }?.readText(), own?.url)) {
+            return@withContext saved.readText() to savedFrom.takeIf { it.isFile }?.readText().orEmpty().ifBlank { tr(R.string.english_subtitle, "English subtitle") }
+        }
+        val client = NetworkClient.get(app)
         val (bytes, from) = if (own != null) {
             read(app, own.url, own.headers) to "${own.language} · from the source"
         } else {
@@ -479,10 +488,14 @@ that meaning. Keep native words where people use them. Short, easy to read at su
             read(app, url, emptyMap()) to "English · ${hit.provider}"
         }
         val text = SubtitleCharset.decode(bytes, "en")
-        saved.writeText(text); savedFrom.writeText(from)
+        saved.writeText(text); savedFrom.writeText(from); savedUrl.writeText(own?.url.orEmpty())
         text to from
     }
 
+    /** r54 item 8: the dub reads the subtitle file the same way. */
+    internal fun readBytes(app: Context, url: String, headers: Map<String, String>): ByteArray = read(app, url, headers)
+
+    /** The bytes of a subtitle at [url] (https, the app's cache, or a file the person picked). */
     private fun read(app: Context, url: String, headers: Map<String, String>): ByteArray {
         val uri = Uri.parse(url)
         if (uri.scheme == "file") {

@@ -77,7 +77,15 @@ class DrmLinksDeviceTest {
         override val supportedTypes = setOf(TvType.Movie)
         override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Q1 ${url.substringAfterLast('/')}", url, TvType.Movie, url)
         override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
-            if (data.endsWith("/ck")) {
+            if (data.endsWith("/ckp")) {
+                // r53 item 7: two pairs packed into one link, as the JioTV Plus extension (Star Sports) sends them.
+                callback(newDrmExtractorLink("DrmSite", "ClearKey packed 240p", "$mainUrl/ck/manifest.mpd", ExtractorLinkType.DASH, CLEARKEY_DRM_UUID) {
+                    quality = Qualities.P240.value
+                    kid = "p-YcNz4hkDPCEJH6YHvzuA"
+                    key = "ABEiM0RVZneImaq7zN3u_w\",\"kid\":\"ABEiM0RVZneImaq7zN3u_w\"},{\"kty\":\"oct\",\"k\":\"dqbGXF6nYgRr10mi5jLMuw"
+                    kty = "oct"
+                })
+            } else if (data.endsWith("/ck")) {
                 callback(newDrmExtractorLink("DrmSite", "ClearKey 240p", "$mainUrl/ck/manifest.mpd", ExtractorLinkType.DASH, CLEARKEY_DRM_UUID) {
                     quality = Qualities.P240.value
                     // base64url, as CloudStream extensions pass them (the JSON Web Key form).
@@ -188,6 +196,17 @@ class DrmLinksDeviceTest {
         assertTrue("the ClearKey stream plays to a first frame: ${PlaybackDiagnostics.state.value}", PlaybackDiagnostics.state.value.firstFrame)
         assertEquals("nothing skipped", 0, st?.skipped ?: -1)
         FirstRun.shot("q1_drm_clearkey_playing")
+    }
+
+    /** r53 item 7: Star Sports (JioTV Plus) links carry several ClearKey pairs packed into one link. */
+    @Test fun c_packedClearKeyLinkPlays() {
+        open("/ckp")
+        wait("first frame or failure", 60_000) { PlaybackDiagnostics.state.value.firstFrame || OnlineSession.state.value?.phase == OnlineSession.Phase.FAILED }
+        val st = OnlineSession.state.value
+        log("R53_CKP phase=${st?.phase} msg=${st?.message} skipped=${st?.skipped} link=${st?.link?.name} playback=${PlaybackDiagnostics.state.value}")
+        assertTrue("the packed ClearKey link is offered, not skipped: phase=${st?.phase} msg=${st?.message} skipped=${st?.skipped}", st?.phase != OnlineSession.Phase.FAILED && st?.link != null)
+        assertTrue("the packed ClearKey stream plays to a first frame: ${PlaybackDiagnostics.state.value}", PlaybackDiagnostics.state.value.firstFrame)
+        FirstRun.shot("r53_drm_packed_playing")
     }
 
     @Test fun b_unplayableLinksNameTheirRealReasons() {

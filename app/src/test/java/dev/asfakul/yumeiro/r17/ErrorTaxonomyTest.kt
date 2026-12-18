@@ -92,4 +92,10 @@ class ErrorTaxonomyTest {
     @Test fun `an app signature mismatch still gets the install tip`() {
         assertTrue(ErrorHelp.suggestionsFor("Update failed: certificate mismatch").any { "GitHub releases" in it })
     }
+
+    @Test fun `a source that is not installed any more is not told to download the app update`() {
+        val tips = ErrorHelp.suggestionsFor("This source isn't installed any more")
+        assertTrue("$tips", tips.any { "Install the source again" in it })
+        assertFalse("$tips", tips.any { "GitHub releases" in it })
+    }
 }

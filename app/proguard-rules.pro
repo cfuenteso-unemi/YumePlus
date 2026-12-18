@@ -186,3 +186,8 @@
 -keep class org.libtorrent4j.swig.** { *; }
 -keep class org.libtorrent4j.** { *; }
 -dontwarn org.libtorrent4j.**
+
+# r58 item 33: the WireGuard tunnel library calls into Go through JNI (libwg-go.so); keep its backend as written.
+-keep class com.wireguard.android.backend.** { *; }
+-keep class com.wireguard.config.** { *; }
+-keep class com.wireguard.crypto.** { *; }

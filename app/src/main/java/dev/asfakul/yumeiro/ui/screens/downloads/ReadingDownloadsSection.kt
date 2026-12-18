@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
 import dev.asfakul.yumeiro.ui.components.Icon
@@ -50,6 +51,7 @@ import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** r39 item 31: one saved manga or novel on the Downloads page. */
@@ -73,7 +75,9 @@ fun rememberSavedReading(): State<List<SavedReading>> {
     }
 }
 
-fun LazyGridScope.readingDownloadSection(items: List<SavedReading>, onOpen: ((SavedReading) -> Unit)?, onRemove: (SavedReading) -> Unit) {
+fun LazyGridScope.readingDownloadSection(
+    items: List<SavedReading>, onOpen: ((SavedReading) -> Unit)?, onCloud: ((SavedReading) -> Unit)? = null, onRemove: (SavedReading) -> Unit,
+) {
     if (items.isEmpty()) return
     item("dl_sec_reading", span = { GridItemSpan(maxLineSpan) }) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -97,11 +101,29 @@ fun LazyGridScope.readingDownloadSection(items: List<SavedReading>, onOpen: ((Sa
                         tr(R.string.rd_chapters_saved, "%1\$d chapters", r.chapters) + " · " + ReadingDownloads.size(r.bytes),
                         color = TextTertiary, fontSize = 12.sp, maxLines = 1)
                 }
+                // r55 item 27: the whole title as one .cbz / .zip in YTG Cloud.
+                if (onCloud != null) IconButton(onClick = { onCloud(r) }, modifier = Modifier.testTag("dl_reading_cloud")) {
+                    Icon(Icons.Default.CloudUpload, tr(R.string.save_to_ytg_cloud_short, "Save to YTG Cloud"), tint = TextSecondary)
+                }
                 IconButton(onClick = { onRemove(r) }, modifier = Modifier.testTag("dl_reading_remove")) {
                     Icon(Icons.Default.DeleteOutline, tr(R.string.removed_from_this_device, "Removed from this device"), tint = TextSecondary)
                 }
             }
         }
+    }
+}
+
+/**
+ * r55 item 27: packs [r] and uploads it to YTG Cloud, with toasts for start, end and failure. Runs in the
+ * cloud actions scope so leaving the Downloads page does not cancel it.
+ */
+fun saveReadingToCloud(context: android.content.Context, r: SavedReading, passphrase: String?) {
+    val app = context.applicationContext
+    dev.asfakul.yumeiro.ui.components.AppMessages.info(app, tr(R.string.cloud_reading_packing, "Packing %1\$s for YTG Cloud…", r.title.ifBlank { r.url }))
+    dev.asfakul.yumeiro.ui.screens.cloud.CloudActions.scope.launch {
+        runCatching { dev.asfakul.yumeiro.cloud.CloudArchive.upload(app, dev.asfakul.yumeiro.cloud.CloudArchive.Title(r.manga, r.source, r.url, r.title), passphrase) { _, _ -> } }
+            .onSuccess { dev.asfakul.yumeiro.ui.components.AppMessages.success(app, tr(R.string.saved_to_ytg_cloud, "Saved to YTG Cloud")) }
+            .onFailure { if (it !is kotlinx.coroutines.CancellationException) dev.asfakul.yumeiro.ui.components.AppMessages.error(app, dev.asfakul.yumeiro.ui.screens.cloud.CloudActions.failText(it)) }
     }
 }
 

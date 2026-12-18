@@ -174,6 +174,7 @@ private val MalBlue = androidx.compose.ui.graphics.Color(0xFF6C8EEF)
 private val KitsuOrange = androidx.compose.ui.graphics.Color(0xFFFD755C)
 private val TraktRed = androidx.compose.ui.graphics.Color(0xFFED1C24)
 private val SimklBlue = androidx.compose.ui.graphics.Color(0xFF3D9BE9)
+private val RefractViolet = androidx.compose.ui.graphics.Color(0xFF8B6CF6)
 private val LastFmRed = androidx.compose.ui.graphics.Color(0xFFD51007)
 private val SubDlGreen = androidx.compose.ui.graphics.Color(0xFF2FB673)
 
@@ -181,6 +182,49 @@ private val SubDlGreen = androidx.compose.ui.graphics.Color(0xFF2FB673)
  * B19: paste a SubDL key, SubDL checks it, then it is saved. Shared by the Tracking page and
  * Settings → Subtitles so both say the same thing. The form stays open with the reason on failure.
  */
+/** r53 item 10: paste a Refract personal key; Refract checks it (GET /v1/me) before it is saved. */
+@Composable
+private fun RefractKeyDialog(onDismiss: () -> Unit, onLinked: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    TsukiDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(tr(R.string.rf_title, "Refract personal key")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr(R.string.rf_hint, "In the Refract app open Integrations → Access and connected apps, create a key with Profile read, Library read and History write, and paste it here."), color = TextSecondary, fontSize = 13.sp)
+                TextButton(onClick = { dev.asfakul.yumeiro.ui.screens.extras.Links.open(context, dev.asfakul.yumeiro.tracking.Refract.KEY_PAGE) },
+                    modifier = Modifier.testTag("refract_key_page")) { Text(tr(R.string.rf_how, "How to create a key"), color = SpotifyGreen, fontSize = 13.sp) }
+                OutlinedTextField(key, { key = it; error = null }, singleLine = true, enabled = !busy, label = { Text(tr(R.string.rf_label, "Key (rfk_…)")) },
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("refract_key_field"))
+                error?.let { e ->
+                    Text(e, color = dev.asfakul.yumeiro.ui.theme.WarnTone, fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth().testTag("refract_key_error").semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+                }
+                if (busy) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && key.isNotBlank(), modifier = Modifier.testTag("refract_key_save"), onClick = {
+                busy = true; error = null
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { dev.asfakul.yumeiro.tracking.Refract.link(context, NetworkClient.get(context), key) }
+                    busy = false
+                    when (r) {
+                        is dev.asfakul.yumeiro.tracking.Refract.KeyCheck.Valid -> onLinked(r.name)
+                        dev.asfakul.yumeiro.tracking.Refract.KeyCheck.Rejected -> error = tr(R.string.rf_rejected, "Refract didn't accept this key. Create a new one in the Refract app and paste it again.")
+                        is dev.asfakul.yumeiro.tracking.Refract.KeyCheck.Unreachable -> error = r.reason
+                    }
+                }
+            }) { Text(tr(R.string.check_and_save, "Check and save")) }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
 @Composable
 internal fun SubDlKeyDialog(onDismiss: () -> Unit, onLinked: (String) -> Unit) {
     val context = LocalContext.current
@@ -240,6 +284,7 @@ fun TrackingScreen(onBack: () -> Unit) {
     var lastfmJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var editId by remember { mutableStateOf<String?>(null) }
     var subdlForm by remember { mutableStateOf(false) }
+    var refractForm by remember { mutableStateOf(false) }
     // A key saved before B19 (Settings → Subtitles) has no account name yet: ask SubDL once.
     LaunchedEffect(Unit) {
         // R35b item 3: these read stored tokens (Keystore), so the check runs off the main thread.
@@ -334,6 +379,12 @@ fun TrackingScreen(onBack: () -> Unit) {
                         }
                     },
                     onSignOut = { Simkl.signOut(context); refresh++ },
+                )
+
+                // r53 item 10: Refract, with the user's own personal key.
+                TrackerCard(
+                    name = "Refract", guide = SetupGuides.refract, tint = RefractViolet, user = dev.asfakul.yumeiro.tracking.Refract.user(), configured = true, tag = "refract",
+                    onSetUp = null, onSignIn = { refractForm = true }, onSignOut = { dev.asfakul.yumeiro.tracking.Refract.signOut(context); refresh++ },
                 )
 
                 GroupLabel(tr(R.string.subtitles, "Subtitles"))
@@ -440,6 +491,10 @@ fun TrackingScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { kitsuForm = false }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+    if (refractForm) RefractKeyDialog(onDismiss = { refractForm = false }) { name ->
+        refractForm = false; refresh++
+        AppMessages.success(context, tr(R.string.rf_linked, "Refract linked as %1\$s. Watched episodes and films now go to Refract", name))
     }
     if (subdlForm) SubDlKeyDialog(onDismiss = { subdlForm = false }) { name ->
         subdlForm = false; refresh++

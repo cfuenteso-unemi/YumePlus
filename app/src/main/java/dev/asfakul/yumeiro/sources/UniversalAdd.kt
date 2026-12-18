@@ -80,6 +80,8 @@ object UniversalAdd {
         LEGADO_SOURCES(tr(R.string.ua_kind_legado, "Legado book sources")),
         /** R28 item 39: an LNReader plugin list, read in Novels. */
         LNREADER_REPO(tr(R.string.ua_kind_lnreader, "LNReader plugin list")),
+        /** r54 item 33: any other website with titles on its front page becomes a source (sources/websites). */
+        WEBSITE(tr(R.string.ua_kind_website, "Website")),
         ;
 
         /** F-05: formats Yumeiro recognises but can't run in this version (Nuvio runs once `scripts_nuvio` is on, ADR-057). */
@@ -271,11 +273,24 @@ object UniversalAdd {
                 val kind = sniff(url, body) ?: h.kind?.takeIf { it == Kind.SORA_MODULE || it == Kind.LEGADO_SOURCES || it == Kind.LNREADER_REPO } ?: continue
                 return@runCatching addAs(context, kind, url, body)
             }
+            // r54 item 33: no extension format anywhere at the link: a website with titles becomes a source.
+            if (h.kind == null) website(context, h.url)?.let { return@runCatching it }
             throw IllegalStateException(
                 if (lastError != null && candidates(h.url).size == 1) tr(R.string.couldnt_open_that_link, "Couldn't open that link: ") + dev.asfakul.yumeiro.online.OnlineErrors.friendly(lastError!!, "it didn't answer")
                 else tr(R.string.yumeiro_couldnt_find_an_extension_repository, "Yumeiro couldn't find an extension, repository, add-on or server at that link"),
             )
         }
+    }
+
+    /**
+     * r54 item 33: [url] added as a website source, or null when it isn't one (the caller then says no
+     * extension was found, as before). A site behind a browser check says so instead.
+     */
+    private suspend fun website(context: Context, url: String): Outcome? {
+        val r = dev.asfakul.yumeiro.sources.websites.WebsiteSources.add(context, url)
+        val browserCheck = dev.asfakul.yumeiro.sources.websites.SiteReader.reason(dev.asfakul.yumeiro.sources.websites.SiteProbe.Why.BROWSER_CHECK)
+        if (r.exceptionOrNull()?.message == browserCheck) error(browserCheck)
+        return r.getOrNull()?.let { Outcome(Kind.WEBSITE, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.name)) }
     }
 
     /**
@@ -343,6 +358,7 @@ object UniversalAdd {
         Kind.HIKARI_REPO -> dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.addRepo(context, url).getOrThrow()
             .let { Outcome(kind, tr(R.string.ua_script_repo_added, "%1\$s added (%2\$s). Install them in Sources → Script sources", it.name, it.plugins.count { p -> !p.disabled }.toString())) }
         Kind.SKY_PLUGIN -> error(notYetMessage(kind))
+        Kind.WEBSITE -> website(context, url) ?: error(dev.asfakul.yumeiro.sources.websites.SiteReader.reason(dev.asfakul.yumeiro.sources.websites.SiteProbe.Why.NO_TITLES))
         Kind.JELLYFIN, Kind.EMBY, Kind.PLEX -> {
             val base = url.substringBefore("/System/Info/Public").substringBefore("/identity").removeSuffix("/manifest.json")
             val sk = when (kind) { Kind.EMBY -> HomeServers.Kind.EMBY; Kind.PLEX -> HomeServers.Kind.PLEX; else -> HomeServers.Kind.JELLYFIN }

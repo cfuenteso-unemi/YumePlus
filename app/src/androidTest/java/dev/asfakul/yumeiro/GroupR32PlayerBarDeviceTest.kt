@@ -104,8 +104,9 @@ class GroupR32PlayerBarDeviceTest {
         assertTrue("the open tab is the wide one · ${r.map { it.width / density }}dp", r[0].width > rest.maxOf { it.width } * 1.5f)
         assertTrue("the others are even · ${rest.map { it.width / density }}dp", rest.all { kotlin.math.abs(it.width - rest[0].width) < tol })
         assertTrue("its label shows", has("online_watch_tab_details_label"))
-        assertTrue("the first segment starts at the bar's start · $bar ${r.first()}", r.first().left - bar!!.left < 8f * density)
-        assertTrue("More ends at the bar's end, no hole beside it · $bar ${r.last()}", bar.right - r.last().right < 8f * density)
+        // r53 item 25: the pill sits 8 dp inside the rim on every side (as the bottom navigation bar), so 9 dp max.
+        assertTrue("the first segment starts at the bar's start · $bar ${r.first()}", r.first().left - bar!!.left <= 9f * density)
+        assertTrue("More ends at the bar's end, no hole beside it · $bar ${r.last()}", bar.right - r.last().right <= 9f * density)
         val screenW = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels
         assertTrue("the bar spans the width (16 dp margins) · $bar w=$screenW", bar.width >= screenW - 34f * density)
         assertTrue("one row · $r", r.all { kotlin.math.abs(it.center.y - r[0].center.y) < tol })

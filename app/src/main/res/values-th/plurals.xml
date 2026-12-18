@@ -39,4 +39,7 @@
         <item quantity="one">%1$d แหล่ง</item>
         <item quantity="other">%1$d แหล่ง</item>
     </plurals>
+    <plurals name="cloud_items">
+        <item quantity="other">%1$d รายการ</item>
+    </plurals>
 </resources>

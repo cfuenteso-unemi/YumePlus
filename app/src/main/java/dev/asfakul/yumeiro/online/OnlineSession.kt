@@ -379,7 +379,7 @@ object OnlineSession {
      */
     private fun playSaved(app: Context, s: State, resumeMs: Long?): Boolean {
         dev.asfakul.yumeiro.online.download.OnlineDownloads.ensureLoaded(app)
-        val saved = dev.asfakul.yumeiro.online.download.OnlineDownloads.savedEpisode(s.api, s.detail.url, s.data) ?: return false
+        val saved = dev.asfakul.yumeiro.online.download.OnlineDownloads.savedEpisode(s.api, s.detail.url, s.data, s.version.ifBlank { null }, s.episode?.label) ?: return false
         job?.cancel()
         job = scope.launch {
             val local = kotlinx.coroutines.withContext(Dispatchers.IO) { savedLink(app, saved) }
@@ -513,6 +513,7 @@ object OnlineSession {
             // r52 (run 49019290636 d_, api33-lowram): the list finished in 301 ms, before the picture started; the start that
             // followed published again with done=false and the list stayed "not done" for good. Once gathered, it stays done.
             var gathered = false
+            var heldNoted = false
             fun publish(doneNow: Boolean, error: String? = null) {
                 val t = System.currentTimeMillis()
                 if (!doneNow && t - lastPublish < PUBLISH_GAP_MS) { pendingPublish = true; return }
@@ -567,7 +568,15 @@ object OnlineSession {
                 lastPublish = 0L
                 publish(false)
                 kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-                    if (_state.value?.data == data) playCurrent(context, 0, resumeMs)
+                    // r55 i33 (run 50040194488, phones): links were gathered, the start never reached the player and the
+                    // session sat on RESOLVING for good. A start that finds the session changed or its list still empty
+                    // says why and is tried again on the next tick instead of being spent.
+                    val cur = _state.value
+                    if (cur?.data == data && cur.links.isNotEmpty()) playCurrent(context, 0, resumeMs)
+                    else {
+                        if (!heldNoted) Log.w(TAG, "start held: same=${cur?.data == data} listed=${cur?.links?.size} gathered=${links.size}")
+                        heldNoted = true; started = false
+                    }
                 }
             }
             // Round 2 (heat): 300 ms instead of 150 ms, slower again when the phone is warm.
@@ -702,7 +711,7 @@ object OnlineSession {
         // id IncomingMedia publishes an equal item, its StateFlow drops it, the player never reloads
         // and the session sat on the old error forever (the last resort was never reached).
         val id = videoIdFor(s.api, data) + ":" + link.url.hashCode().toUInt().toString(16) + (if (s.refreshed) "r" else "")
-        val resume = resumeMs ?: OnlineHistory.progressOf(s.api, data)?.takeIf { !it.finished }?.positionMs ?: 0L
+        val resume = resumeMs ?: OnlineHistory.progressFor(s.api, s.detail.url, data, s.episode)?.takeIf { !it.finished }?.positionMs ?: 0L
         _state.update { cur -> (cur ?: s).copy(phase = Phase.PLAYING, linkIndex = linkIndex, videoId = id, message = null, visible = maxOf(s.visible, linkIndex + 1), offer = null) }
         dev.asfakul.yumeiro.player.StartTimeline.mark("player start", link.qualityLabel)
         Log.i(TAG, "play ${s.title} via ${link.name}${link.via?.let { " from $it" }.orEmpty()} (${link.qualityLabel}, ${link.formatLabel}) ${link.url.take(120)}")

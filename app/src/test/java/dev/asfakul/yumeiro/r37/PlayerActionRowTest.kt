@@ -111,12 +111,12 @@ class PlayerActionRowTest {
             assertEquals("$t once, in the row", 1, rule.onAllNodesWithTag(t, true).fetchSemanticsNodes().size)
             val b = rule.onNodeWithTag(t, true).getUnclippedBoundsInRoot()
             assertTrue("$t sits under the seek bar ($b vs $seek)", b.top >= seek.bottom)
-            assertTrue("$t compact: ${b.right - b.left} x ${b.bottom - b.top}", (b.right - b.left) <= 48.5.dp && (b.bottom - b.top) <= 44.5.dp) // r52 A11Y-PLAYER-1: 48 dp touch slot
+            assertTrue("$t compact: ${b.right - b.left} x ${b.bottom - b.top}", (b.right - b.left) <= 48.5.dp && (b.bottom - b.top) <= 48.5.dp) // r52 A11Y-PLAYER-1 + r55 item 21: 48 x 48 dp touch slot
         }
         for (t in listOf("video_info_btn", "video_rotate_btn", "video_sleep_timer_btn", "video_anime4k_btn", "video_open_in_btn"))
             assertFalse("$t is in More, not on screen", has(t))
         val r = rule.onNodeWithTag("video_action_row", true).getUnclippedBoundsInRoot()
-        assertTrue("one slim row (${r.bottom - r.top})", (r.bottom - r.top) <= 45.dp)
+        assertTrue("one slim row (${r.bottom - r.top})", (r.bottom - r.top) <= 49.dp)
         for (t in listOf("video_pip_btn", "video_screen_lock_btn", "video_subtitle_btn", "video_quality_btn", "video_audio_track_btn", "video_speed_btn", "video_aspect_ratio_btn"))
             rule.onNodeWithTag(t, true).performClick()
         // r50 item 8: a long press on Subtitles turns captions on / off.

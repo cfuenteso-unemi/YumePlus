@@ -31,17 +31,44 @@
     error: function () { host("log", ["E"].concat(fmt(arguments))); },
   };
 
-  // ---- timers (no real clock: callbacks run as soon as the job queue drains) -----------
-  var timerId = 0, cancelled = {};
-  G.setTimeout = function (fn, _ms) {
-    var id = ++timerId, args = Array.prototype.slice.call(arguments, 2);
-    Promise.resolve().then(function () { if (!cancelled[id] && typeof fn === "function") fn.apply(null, args); });
+  // ---- timers -------------------------------------------------------------------------------
+  // r54 item 30: a timer is a macrotask, as in a browser or SkyStream: it runs only after every promise
+  // job queued before it, and at its time. The host's event loop (ScriptRuntime) asks __nextTimer() for
+  // the earliest due time and calls __runTimer(). They used to run on the next promise job, so a
+  // plugin's own `Promise.race(request, setTimeout(reject, 14000))` always timed out first and threw
+  // the answer away (ScreenScape: "catalog (TMDB) returned no content" with all 18 requests answered).
+  var timerId = 0, timers = [];
+  function addTimer(fn, ms, args, every) {
+    var id = ++timerId, wait = Math.max(0, Number(ms) || 0);
+    timers.push({ id: id, at: Date.now() + wait, fn: fn, args: args, every: every ? Math.max(1, wait) : 0 });
     return id;
-  };
-  G.clearTimeout = function (id) { cancelled[id] = true; };
-  G.setInterval = function () { return ++timerId; };
-  G.clearInterval = function () {};
+  }
+  function dropTimer(id) { timers = timers.filter(function (t) { return t.id !== id; }); }
+  G.setTimeout = function (fn, ms) { return addTimer(fn, ms, Array.prototype.slice.call(arguments, 2), false); };
+  G.setInterval = function (fn, ms) { return addTimer(fn, ms, Array.prototype.slice.call(arguments, 2), true); };
+  G.clearTimeout = dropTimer;
+  G.clearInterval = dropTimer;
+  G.setImmediate = function (fn) { return addTimer(fn, 0, Array.prototype.slice.call(arguments, 1), false); };
+  G.clearImmediate = dropTimer;
   G.queueMicrotask = function (fn) { Promise.resolve().then(fn); };
+  function earliest() {
+    var best = -1;
+    for (var i = 0; i < timers.length; i++) if (best < 0 || timers[i].at < timers[best].at) best = i;
+    return best;
+  }
+  /** Due time (epoch ms) of the earliest timer, -1 when none is set. */
+  G.__nextTimer = function () { var i = earliest(); return i < 0 ? -1 : timers[i].at; };
+  /** Runs the earliest timer (an interval is set again); false when none is set. */
+  G.__runTimer = function () {
+    var i = earliest();
+    if (i < 0) return false;
+    var t = timers[i];
+    if (t.every) t.at = Math.max(t.at, Date.now()) + t.every; else timers.splice(i, 1);
+    if (typeof t.fn === "function") {
+      try { t.fn.apply(null, t.args); } catch (e) { G.console.error("timer: " + str(e && e.message || e)); }
+    }
+    return true;
+  };
 
   // ---- base64 ------------------------------------------------------------------------------
   var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -165,7 +192,12 @@
     s._l.forEach(function (fn) { try { fn({ type: "abort" }); } catch (e) {} });
     if (typeof s.onabort === "function") s.onabort({ type: "abort" });
   };
-  AbortSignal.timeout = function () { return new AbortSignal(); };
+  // r54 item 30: a real timeout now that timers keep time.
+  AbortSignal.timeout = function (ms) {
+    var c = new AbortController();
+    G.setTimeout(function () { var e = new Error("The operation timed out"); e.name = "TimeoutError"; c.abort(e); }, ms);
+    return c.signal;
+  };
   G.AbortController = AbortController;
   G.AbortSignal = AbortSignal;
 
@@ -190,15 +222,45 @@
     }
     return str(data);
   }
-  function rawRequest(method, url, headers, body, timeoutMs) {
+  // r54 item 30: requests run on the host in parallel (SkyStream, browsers and Node do the same), and the
+  // answer comes back as a promise. They used to block one after the other, so a plugin that asks 18 rows
+  // or 30 servers "at once" spent the whole call budget waiting. The host's event loop hands each answer
+  // back through __httpDone(id); the body is fetched with http_take so it never goes through source text.
+  var waiting = {}, reqId = 0;
+  function rawRequest(method, url, headers, body, timeoutMs, signal) {
     var opts = {};
     if (timeoutMs) opts.timeout = Math.max(1, Math.ceil(timeoutMs / 1000));
     var args = [null, opts, str(url), headers];
     if (body !== null) args.push(body);
-    var r = JSON.parse(host("http_" + method.toLowerCase(), args) || "{}");
-    if (!r.statusCode) throw new Error("Network request failed: " + str(url));
-    return r;
+    var id = ++reqId;
+    return new Promise(function (resolve, reject) {
+      waiting[id] = { ok: resolve, fail: reject, url: str(url) };
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", function () {
+          if (!waiting[id]) return;
+          delete waiting[id];
+          reject(signal.reason || new Error("Aborted"));
+        });
+      }
+      host("http_async", [id, "http_" + method.toLowerCase(), JSON.stringify(args)]);
+    });
   }
+  // r56: another long host job on the same pool (SkyStream's solveCaptcha). Resolves with the host's answer object.
+  G.__hostAsync = function (channel, args) {
+    var id = ++reqId;
+    return new Promise(function (resolve, reject) {
+      waiting[id] = { ok: resolve, fail: reject, url: str(channel) };
+      host("http_async", [id, str(channel), JSON.stringify(args || [])]);
+    });
+  };
+  G.__httpDone = function (id) {
+    var w = waiting[id], raw = host("http_take", [id]);
+    if (!w) return;
+    delete waiting[id];
+    var r;
+    try { r = JSON.parse(raw || "{}"); } catch (e) { r = {}; }
+    if (!r.statusCode) w.fail(new Error(r.error ? str(r.error) + ": " + w.url : "Network request failed: " + w.url)); else w.ok(r);
+  };
   function Headers(o) {
     this._m = {};
     var self = this;
@@ -215,14 +277,13 @@
 
   G.fetch = function (input, init) {
     init = init || {};
-    return new Promise(function (resolve) {
-      var url = typeof input === "object" && input.url ? input.url : str(input);
-      var method = (init.method || "GET").toUpperCase();
-      var headers = headerObj(init.headers);
-      if (init.signal && init.signal.aborted) throw init.signal.reason || new Error("Aborted");
-      var r = rawRequest(method, url, headers, bodyOf(init.body, headers), 0);
+    var url = typeof input === "object" && input.url ? input.url : str(input);
+    var method = (init.method || "GET").toUpperCase();
+    var headers = headerObj(init.headers);
+    if (init.signal && init.signal.aborted) return Promise.reject(init.signal.reason || new Error("Aborted"));
+    return rawRequest(method, url, headers, bodyOf(init.body, headers), 0, init.signal).then(function (r) {
       var text = str(r.body);
-      resolve({
+      return {
         ok: r.statusCode >= 200 && r.statusCode < 300,
         status: r.statusCode,
         statusText: str(r.reasonPhrase),
@@ -232,7 +293,7 @@
         text: function () { return Promise.resolve(text); },
         json: function () { return Promise.resolve().then(function () { return JSON.parse(text); }); },
         clone: function () { return this; },
-      });
+      };
     });
   };
 
@@ -256,9 +317,13 @@
         }
         if (c.signal && c.signal.aborted) { var ab = new Error("canceled"); ab.code = "ERR_CANCELED"; ab.name = "CanceledError"; throw ab; }
         var method = (c.method || "get").toUpperCase();
-        var r;
-        try { r = rawRequest(method, url, c.headers, method === "GET" || method === "HEAD" ? null : bodyOf(c.data, c.headers), c.timeout); }
-        catch (e) { var ne = new Error(e.message); ne.code = "ERR_NETWORK"; ne.config = c; ne.isAxiosError = true; throw ne; }
+        rawRequest(method, url, c.headers, method === "GET" || method === "HEAD" ? null : bodyOf(c.data, c.headers), c.timeout, c.signal)
+          .then(function (r) { answer(c, url, r, resolve, reject); }, function (e) {
+            var ne = new Error(e && e.message); ne.code = "ERR_NETWORK"; ne.config = c; ne.isAxiosError = true; reject(ne);
+          });
+      });
+    }
+    function answer(c, url, r, resolve, reject) {
         var data = str(r.body);
         if (c.responseType !== "text" && c.responseType !== "arraybuffer") {
           var t = data.replace(/^\s+/, "");
@@ -274,7 +339,6 @@
         var err = new Error("Request failed with status code " + r.statusCode);
         err.response = res; err.config = c; err.isAxiosError = true; err.code = r.statusCode >= 500 ? "ERR_BAD_RESPONSE" : "ERR_BAD_REQUEST";
         reject(err);
-      });
     }
     var ax = function (a, b) { return typeof a === "string" ? request(Object.assign({}, b || {}, { url: a })) : request(a || {}); };
     ax.request = request;

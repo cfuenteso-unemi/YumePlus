@@ -65,6 +65,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import dev.asfakul.yumeiro.library.LocalTitleShelf
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,13 +110,40 @@ private fun rememberMerged(t: LocalLibrary.Title): LocalLibrary.Title {
 /** The poster to draw: the title's own, else its first episode's thumbnail. */
 private fun posterOf(t: LocalLibrary.Title, eps: List<LocalLibrary.Episode>): String? = t.cover ?: eps.firstOrNull { !it.video.thumbnailUri.isNullOrBlank() }?.video?.thumbnailUri ?: eps.firstOrNull()?.video?.uri
 
+/** r53 item 28: the My titles shelves — All / Favourites / Watching. */
+@Composable
+private fun ShelfPills(shelf: LocalTitleShelf.Shelf, onPick: (LocalTitleShelf.Shelf) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (sh in LocalTitleShelf.Shelf.entries) {
+            val label = when (sh) {
+                LocalTitleShelf.Shelf.ALL -> tr(R.string.all, "All")
+                LocalTitleShelf.Shelf.FAVOURITE -> tr(R.string.favorites, "Favorites")
+                LocalTitleShelf.Shelf.WATCHING -> tr(R.string.watching, "Watching")
+            }
+            dev.asfakul.yumeiro.ui.components.FilterPill(label, shelf == sh, { onPick(sh) }, testTag = "lt_shelf_" + sh.key)
+        }
+    }
+}
+
+/** r53 item 28: what an empty Favourites / Watching shelf says. */
+@Composable
+private fun ShelfEmpty(shelf: LocalTitleShelf.Shelf) {
+    Text(
+        if (shelf == LocalTitleShelf.Shelf.FAVOURITE) tr(R.string.lt_no_favourites, "No favourite titles yet. Tap the heart on a title to add it here.")
+        else tr(R.string.lt_no_watching, "Titles you have started watching show up here."),
+        color = TextTertiary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp).testTag("lt_shelf_empty"),
+    )
+}
+
 /** Issue #91: "My titles" — the local library's titles as a poster grid, plus "New title". */
 @Composable
 fun LocalTitlesGrid(videos: List<VideoItem>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LocalLibrary.init(context) } }
     val stored by LocalLibrary.titles.collectAsState()
-    val titles = remember(stored, videos) { LocalLibrary.withAuto(stored, videos).sortedBy { it.name.lowercase() } }
+    // r53 item 28: All / Favourites / Watching.
+    var shelf by rememberSaveable { mutableStateOf(LocalTitleShelf.Shelf.ALL) }
+    val titles = remember(stored, videos, shelf) { LocalTitleShelf.of(shelf, LocalLibrary.withAuto(stored, videos), videos) }
     var creating by remember { mutableStateOf(false) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(118.dp),
@@ -123,7 +157,9 @@ fun LocalTitlesGrid(videos: List<VideoItem>, onOpen: (String) -> Unit, modifier:
                 color = TextTertiary, fontSize = 12.sp, lineHeight = 17.sp,
             )
         }
-        item(key = "lt_new") {
+        item(key = "lt_shelves", span = { GridItemSpan(maxLineSpan) }) { ShelfPills(shelf) { shelf = it } }
+        if (titles.isEmpty() && shelf != LocalTitleShelf.Shelf.ALL) item(key = "lt_shelf_empty", span = { GridItemSpan(maxLineSpan) }) { ShelfEmpty(shelf) }
+        if (shelf == LocalTitleShelf.Shelf.ALL) item(key = "lt_new") {
             Column(
                 Modifier.clip(yuRound(12)).clickable(role = Role.Button) { creating = true }.testTag("local_title_new"),
             ) {
@@ -201,6 +237,14 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, tr(R.string.back, "Back"), tint = TextPrimary)
                 }
                 // Q7 (issue #97): the title's own actions sit in a top-right menu, like an online title's My List menu.
+                // r53 item 28: a favourite title shows under My titles → Favourites.
+                IconButton(onClick = { LocalLibrary.update(context, title.id, videos) { it.copy(favorite = !it.favorite) } },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 52.dp).testTag("local_title_fav")
+                        .semantics { selected = title.favorite }) {
+                    Icon(if (title.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        if (title.favorite) tr(R.string.remove_from_favorites, "Remove from Favorites") else tr(R.string.add_to_favorites, "Add to Favorites"),
+                        tint = if (title.favorite) p.accent else TextPrimary)
+                }
                 Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                     IconButton(onClick = { menu = true }, modifier = Modifier.testTag("local_title_menu")) {
                         Icon(Icons.Default.MoreVert, tr(R.string.more_options, "More options"), tint = TextPrimary)

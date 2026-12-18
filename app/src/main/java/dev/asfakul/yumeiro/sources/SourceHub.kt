@@ -37,6 +37,8 @@ object SourceHub {
         HIKARI("Hikari"),
         // R28 item 39: Sora (Sulfur) modules (one JSON manifest + one script; video, manga or novel).
         SORA("Sora"),
+        // r54 item 33: websites added as sources (sources/websites, one engine for every site).
+        WEBSITE("Website"),
     }
 
     data class State(

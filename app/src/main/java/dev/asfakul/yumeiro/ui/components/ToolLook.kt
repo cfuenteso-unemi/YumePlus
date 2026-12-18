@@ -97,6 +97,7 @@ object ToolLooks {
         "assistant" -> ToolLook(FUJI, "智")
         "tracking" -> ToolLook(SHU, "追")
         "network_stream" -> ToolLook(SORA, "流")
+        "cloud" -> ToolLook(SEIJI, "雲")
         else -> NEUTRAL
     }
 

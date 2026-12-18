@@ -18,11 +18,13 @@ class CloudflareInterceptor(private val userAgent: () -> String) : Interceptor {
         val url = request.url.toString()
         val cleared = runCatching { BrowserCheck.solveBlocking(url) }.getOrNull() ?: return response
         response.close()
-        val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
-        val retry = request.newBuilder()
-            .header("User-Agent", userAgent())
-            .apply { if (cookies.isNotBlank()) header("Cookie", cookies) }
-            .build()
+        val cookies = CookieManager.getInstance().getCookie(url).orEmpty().split(';').mapNotNull { part ->
+            val name = part.substringBefore('=').trim()
+            if (name.isEmpty()) null else name to part.substringAfter('=', "").trim()
+        }.toMap()
+        // r57 SEC4-1: withClearance tags the cookies as this site's, so a redirect to another site drops them.
+        val retry = if (cookies.isEmpty()) request.newBuilder().header("User-Agent", userAgent()).build()
+        else BrowserCheck.withClearance(request, BrowserCheck.Clearance(cookies, userAgent()))
         @Suppress("UNUSED_VARIABLE") val unused = cleared
         return chain.proceed(retry)
     }

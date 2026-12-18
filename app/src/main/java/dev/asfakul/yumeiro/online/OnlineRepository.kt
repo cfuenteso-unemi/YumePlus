@@ -611,9 +611,7 @@ object OnlineRepository {
         val key = "${api.name}|${searchQueryKey(api, q)}"
         val dk = diskKey(api, "search", searchQueryKey(api, q))
         val asked = System.currentTimeMillis()
-        val results = try {
-            api.search(q, 1)?.items
-        } catch (e: NotImplementedError) { null } ?: api.search(q).orEmpty()
+        val results = api.searchFirstPage(q)
         val items = results.mapNotNull { runCatching { it.toItem(api.name) }.getOrNull() }.distinctBy { it.url }
         // FE-S1 (SpeedDeviceTest run 44883372732: a repeated search took 15.1 s): empty answers are kept as well
         // (memory 10 min, phone 1 h like any search); errors and timeouts are not, so Retry still asks again.

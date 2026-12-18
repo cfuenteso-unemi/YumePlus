@@ -154,6 +154,19 @@ fun BackupScreen(onBack: () -> Unit) {
             else foreign = parsed
         }
     }
+    // r53 item 3: the library as a .tachibk for Mihon / Aniyomi.
+    val tachiFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        if (uri != null) work(tr(R.string.fx_title, "Export for Mihon / Aniyomi")) {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { dev.asfakul.yumeiro.backup.TachiExport.export(context, it) } }.getOrNull()
+            }
+            when {
+                r == null -> AppMessages.error(context, tr(R.string.fx_failed, "Couldn't write that file"))
+                r.manga + r.anime == 0 -> AppMessages.info(context, tr(R.string.fx_none, "No saved title comes from a Mihon or Aniyomi extension"))
+                else -> AppMessages.success(context, tr(R.string.fx_done, "%1\$d manga and %2\$d anime exported", r.manga, r.anime))
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         SubPageHeader(title = tr(R.string.backup_storage_reset, "Backup, storage & reset"), onBack = onBack)
@@ -209,6 +222,13 @@ fun BackupScreen(onBack: () -> Unit) {
                     tr(R.string.fi_hint, "Adds to what's here and never removes anything. Titles open once their extension or plugin is installed."),
                     color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+
+            Block(tr(R.string.fx_title, "Export for Mihon / Aniyomi"), tr(R.string.fx_hint, "Saved manga and anime from Mihon and Aniyomi extensions, with read chapters, as a .tachibk file. Titles from other sources stay out.")) {
+                OutlinedButton(
+                    onClick = { tachiFile.launch(dev.asfakul.yumeiro.backup.TachiExport.suggestedName()) },
+                    enabled = busy == null, shape = yuRound(20), modifier = Modifier.fillMaxWidth().testTag("export_tachibk"),
+                ) { Text(tr(R.string.fx_save, "Save a .tachibk file"), maxLines = 1) }
             }
 
             // Make a backup

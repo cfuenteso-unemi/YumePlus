@@ -832,8 +832,10 @@ fun WatchActionBar(modifier: Modifier = Modifier, content: @Composable androidx.
     Row(
         modifier.fillMaxWidth().heightIn(min = WATCH_BAR_HEIGHT).clip(shape).background(glass.fill)
             .background(glass.sheen, shape).border(1.dp, glass.rim, shape)
-            .padding(horizontal = dev.asfakul.yumeiro.ui.components.NavCapsule.RowPad / 2, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
+            // r53 item 25: the lit pill sits 8 dp inside the rim on every side, as on the bottom navigation bar
+            // (was 4 dp on the sides against 8 dp on top and bottom, plus 2 dp gaps between segments).
+            .padding(horizontal = dev.asfakul.yumeiro.ui.components.NavCapsule.RowPad, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
 }

@@ -106,6 +106,8 @@ object ResetCenter {
             }
             // NBUG-13: the proxy settings went with mt_network; its sealed password goes too.
             context.getSharedPreferences(dev.asfakul.yumeiro.network.AppProxy.SECRET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+            // r58 item 33: the WireGuard tunnel goes down and its config goes too.
+            runCatching { dev.asfakul.yumeiro.network.YuWireGuard.remove(context) }
         }
     }
 

@@ -75,6 +75,19 @@
 #     Worker (BuildConfig.CLOUD_HOST, https/wss only) on Cloudflare, the same host as notify/CloudAlerts.kt; Cloudflare
 #     issues and rotates its edge certificates automatically, so a pin would break rooms at each rotation. Only a room
 #     code, a display name and play/pause/seek/episode messages are sent; nothing is stored after the room empties.
+# 14. (2026-12-17, r54, CQ-143) js/weak-cryptographic-algorithm in server/test/lastfm.test.ts: the test checks the
+#     Worker's own MD5 against Node's MD5 (Last.fm's api_sig is MD5 by Last.fm's definition, rule 1); test code only.
+# 15. (2026-12-17, r54, CQ-147..149) java/potentially-weak-cryptographic-algorithm in cloud/XChaCha.kt: the query flags
+#     every algorithm name outside its short allow list; ChaCha20-Poly1305 (RFC 8439) is a modern AEAD, used here as
+#     XChaCha20-Poly1305 for the Telegram Cloud file encryption (CloudCrypt). Not weak.
+# 16. (2026-12-17, r55, CQ-151) Pinning (rule 2): youtube/YtAccountHttp.kt sends the user's own YouTube library
+#     requests (youtubei on youtube.com / music.youtube.com) with the account; same hosts and reasoning as
+#     youtube/YtAccount.kt: Google rotates its certificates, youtube.com is HTTPS-only, system CAs.
+# 17. (2026-12-17, r57 sec4, CQ-152) JavaScript (rule 3 shape): online/web/CaptchaTokens.kt offScreen() renders a
+#     Cloudflare Turnstile widget for a SkyStream plugin's solveCaptcha; Turnstile is JavaScript. The page is Yumeiro's
+#     own HTML (site key filtered to [0-9A-Za-z_-]), only http(s) origins, no JS bridge (the token is read by
+#     evaluateJavascript polling), SafeWebView.harden, allowFileAccess/allowContentAccess = false where it is created,
+#     main-frame navigation blocked, destroyed after the check.
 #  7. java/unsafe-cert-trust in network/DnsMessage.kt (DNS-over-TLS): the socket comes from the system
 #     SSLSocketFactory (system CAs, no custom TrustManager), sets endpointIdentificationAlgorithm = "HTTPS" via
 #     setSSLParameters before the handshake and then checks the name with the system HostnameVerifier. The
@@ -85,7 +98,7 @@ def suppressed:
   | ((($r == "java/weak-cryptographic-algorithm") or ($r == "java/potentially-weak-cryptographic-algorithm"))
       and ($u | test("^app/src/main/java/(eu/kanade/|dev/asfakul/yumeiro/sources/js/JsCrypto\\.kt$|dev/asfakul/yumeiro/sources/ecosystem/ScriptCrypto\\.kt$|dev/asfakul/yumeiro/youtube/YtAuthHash\\.kt$|dev/asfakul/yumeiro/scrobble/LastFmSignature\\.kt$|dev/asfakul/yumeiro/music/server/SubsonicToken\\.kt$|com/lagradost/cloudstream3/extractors/(Vidplay|VidSrcTo)\\.kt$)")))
     or (($r == "java/android/missing-certificate-pinning")
-      and ($u | test("^app/src/main/java/dev/asfakul/yumeiro/(tracking/(Kitsu|Trakt|Simkl)|scrobble/LastFm|lyrics/LrcLib|sources/servers/PlexProvider|notify/(PushWake|CloudAlerts)|watch/WatchTogether|youtube/YtAccount|online/subtitles/(OpenSubtitles|SubDL|SubSource)|online/anime/(AniList|AniSkip|AnimeIds)|youtube/music/YtMusicApi|notify/FcmPush|online/ExtensionMarket|sources/UniversalAdd|subtitles/OnlineSubtitles|online/EpisodeStills|online/upcoming/Upcoming|stream/TeraBoxApi|stream/torrent/TorrentEngine|online/telegram/td/TdEngine|tracking/v2/TrackReading|online/meta/TitleFacts|online/anime/IntroDb|network/AppProxy|online/subtitles/FreeSubtitles|sports/SportsScores|tracking/mal/MalTrack|addons/BlocklistDiscovery)\\.kt$")))
+      and ($u | test("^app/src/main/java/dev/asfakul/yumeiro/(tracking/(Kitsu|Trakt|Simkl)|scrobble/LastFm|lyrics/LrcLib|sources/servers/PlexProvider|notify/(PushWake|CloudAlerts)|watch/WatchTogether|youtube/YtAccount(Http)?|online/subtitles/(OpenSubtitles|SubDL|SubSource)|online/anime/(AniList|AniSkip|AnimeIds)|youtube/music/YtMusicApi|notify/FcmPush|online/ExtensionMarket|sources/UniversalAdd|subtitles/OnlineSubtitles|online/EpisodeStills|online/upcoming/Upcoming|stream/TeraBoxApi|stream/torrent/TorrentEngine|online/telegram/td/TdEngine|tracking/v2/TrackReading|online/meta/TitleFacts|online/anime/IntroDb|network/AppProxy|online/subtitles/FreeSubtitles|sports/SportsScores|tracking/mal/MalTrack|addons/BlocklistDiscovery)\\.kt$")))
     or (($r == "java/android/websettings-javascript-enabled")
       and (($u == "app/src/main/java/dev/asfakul/yumeiro/ui/screens/settings/YouTubeAccountScreen.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/ui/screens/online/BrowserCheckHost.kt")
@@ -94,7 +107,8 @@ def suppressed:
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/web/BrowserCheck.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/stream/CloudRecapture.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/sources/ecosystem/HikariHost.kt")
-        or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/reddit/RedditBrowserFeed.kt")))
+        or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/reddit/RedditBrowserFeed.kt")
+        or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/web/CaptchaTokens.kt")))
     or (($r == "java/android/webview-addjavascriptinterface")
       and (($u == "app/src/main/java/dev/asfakul/yumeiro/ui/screens/stream/PageStreamFinderDialog.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/web/HeadlessCapture.kt")
@@ -103,6 +117,10 @@ def suppressed:
       and ($u | test("^app/src/main/java/dev/asfakul/yumeiro/(ui/screens/stream/PageStreamFinderDialog|ui/screens/settings/YouTubeAccountScreen|online/web/HeadlessCapture|online/ExtensionCheckWindows|sources/ecosystem/HikariHost|online/web/AdGate|online/reddit/RedditBrowserFeed)\\.kt$")))
     or ((($r == "java/weak-cryptographic-algorithm") or ($r == "java/potentially-weak-cryptographic-algorithm"))
       and ($u == "app/src/main/java/dev/asfakul/yumeiro/online/download/HlsDownloader.kt"))
+    or (($r == "java/potentially-weak-cryptographic-algorithm")
+      and ($u == "app/src/main/java/dev/asfakul/yumeiro/cloud/XChaCha.kt"))
+    or (($r == "js/weak-cryptographic-algorithm")
+      and ($u == "server/test/lastfm.test.ts"))
     or (($r == "java/unsafe-cert-trust")
       and ($u == "app/src/main/java/dev/asfakul/yumeiro/network/DnsMessage.kt"));
 .runs |= map(.results |= map(select(suppressed | not)))

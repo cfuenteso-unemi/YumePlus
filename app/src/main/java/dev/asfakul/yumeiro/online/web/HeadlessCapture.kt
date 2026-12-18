@@ -39,8 +39,28 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 object HeadlessCapture {
     private const val TAG = "HeadlessCapture"
-    private val main = Handler(Looper.getMainLooper())
+    // Lazy so the pure helpers below (isTurnstile, askedForHumanCheck) load on a plain JVM too.
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private const val PROGRESSIVE_GRACE_MS = 2_500L
+
+    /**
+     * r58 (item 33b, hamyra.xyz): pages whose off-screen load ran Cloudflare's Turnstile widget (a per-play human
+     * check). Kept so a page that then gave no stream can say why, instead of only "no stream". Host -> last time.
+     */
+    private val humanCheck = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val HUMAN_CHECK_KEEP_MS = 10 * 60_000L
+
+    /** Pure → unit-tested: a request of Cloudflare's Turnstile widget. */
+    fun isTurnstile(url: String): Boolean {
+        val u = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        return u.host.equals("challenges.cloudflare.com", true) && u.path.orEmpty().contains("turnstile", true)
+    }
+
+    /** True when an off-screen load of a page on [host] met a Turnstile check in the last few minutes. */
+    fun askedForHumanCheck(host: String?): Boolean {
+        val at = host?.lowercase()?.removePrefix("www.")?.let { humanCheck[it] }
+        return at != null && System.currentTimeMillis() - at < HUMAN_CHECK_KEEP_MS
+    }
 
     /** JS that starts the page's player (muted autoplay is allowed) and clicks common play buttons. */
     private const val NUDGE_JS = """
@@ -48,11 +68,11 @@ object HeadlessCapture {
   function go(){
     try { document.querySelectorAll('video').forEach(function(v){ v.muted = true; var p = v.play(); if (p && p.catch) p.catch(function(){}); }); } catch(e) {}
     try {
-      var sel = ['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label=Play]','.fp-ui','.playbtn'];
+      var sel = ['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label=Play]','button[aria-label^=Play]','.fp-ui','.playbtn'];
       sel.forEach(function(s){ var b = document.querySelector(s); if (b) b.click(); });
     } catch(e) {}
   }
-  go(); setTimeout(go, 1200); setTimeout(go, 3000); setTimeout(go, 6000);
+  go(); setTimeout(go, 1200); setTimeout(go, 3000); setTimeout(go, 6000); setTimeout(go, 10000);
 })();
 """
 
@@ -139,11 +159,20 @@ object HeadlessCapture {
         }, "MTFinder")
 
         SafeWebView.harden(web)
+        // r57 item 33: the nudge also runs in every frame, from its start: a player inside a frame of another site
+        // (kissasian's Byse server: its Play button lives in a bxpway.org frame) is never reached from the page itself.
+        val everyFrame = runCatching {
+            androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT) &&
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, NUDGE_JS, setOf("*")) != null
+        }.getOrDefault(false)
         // A crashed page renderer must not take the app down: give up on this page instead.
         web.webViewClient = object : SafeWebViewClient(onGone = { if (!result.isCompleted) result.complete(null) }) {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 // Ads never load, so they can't be captured as "the stream" (black screen bug).
                 if (AdFilter.isAd(request.url.toString())) return AdFilter.blocked()
+                if (isTurnstile(request.url.toString())) {
+                    android.net.Uri.parse(pageUrl).host?.lowercase()?.removePrefix("www.")?.let { humanCheck[it] = System.currentTimeMillis() }
+                }
                 val c = capture.onRequest(request.url.toString(), request.method, request.requestHeaders.orEmpty())
                 if (c != null) main.post { deliver(c) }
                 return null
@@ -152,7 +181,7 @@ object HeadlessCapture {
             override fun onPageFinished(view: WebView, url: String?) {
                 if (result.isCompleted) return
                 view.evaluateJavascript(PageStreamCapture.HOOK_JS, null)
-                view.evaluateJavascript(NUDGE_JS, null)
+                if (!everyFrame) view.evaluateJavascript(NUDGE_JS, null)
             }
         }
         return web

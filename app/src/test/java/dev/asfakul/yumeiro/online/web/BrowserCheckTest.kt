@@ -70,4 +70,12 @@ class BrowserCheckTest {
         assertEquals(false, BrowserCheckPolicy.recentlyFailed(now - BrowserCheckPolicy.FAILED_RETRY_MS, now))
         assertEquals(false, BrowserCheckPolicy.recentlyFailed(now + 5_000, now)) // clock moved back: check again
     }
+
+    @Test fun requestWithItsOwnPassIsTheExtensions() {
+        fun req(cookie: String?) = okhttp3.Request.Builder().url("https://huh.xdmovies.wtf/").apply { cookie?.let { header("Cookie", it) } }.build()
+        assertEquals(true, BrowserCheck.bringsOwnPass(req("xd=1; cf_clearance=abc")))
+        assertEquals(true, BrowserCheck.bringsOwnPass(req("__ddg2_=x")))
+        assertEquals(false, BrowserCheck.bringsOwnPass(req("session=1")))
+        assertEquals(false, BrowserCheck.bringsOwnPass(req(null)))
+    }
 }

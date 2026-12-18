@@ -103,6 +103,24 @@ object OnlineHistory {
         }
     }
 
+    /**
+     * r53 item 6 (owner: "Yumeiro does not keep my last position"): a key that survives an extension changing its
+     * episode data between loads. Title page address without its host + season + episode number; a movie (no episode)
+     * uses the title alone. Null for an episode without a number (nothing stable to match on). Pure.
+     */
+    internal fun stableKey(api: String, titleUrl: String, episode: OnlineEpisode?): String? {
+        val t = titleUrl.takeIf { it.isNotBlank() }?.let(::hostFree)
+        return when {
+            t == null -> null
+            episode == null -> "#m|$api|$t"
+            else -> episode.episode?.let { n -> "#e|$api|$t|${episode.season ?: 0}|$n" }
+        }
+    }
+
+    /** Saved spot of one episode (or movie): the exact data first, then [stableKey]. */
+    fun progressFor(api: String, titleUrl: String, data: String, episode: OnlineEpisode?): Progress? =
+        progressOf(api, data) ?: stableKey(api, titleUrl, episode)?.let { k -> synchronized(this) { progress[k] } }
+
     /** hostFree(key) → newest progress (rebuilt after a change; guarded by `this`). */
     private var looseIndex: HashMap<String, Progress>? = null
     private fun hostIndex(): HashMap<String, Progress> = looseIndex ?: HashMap<String, Progress>(progress.size * 2).also { m ->
@@ -160,7 +178,11 @@ object OnlineHistory {
         val data = episode?.data ?: detail.playData ?: return
         synchronized(this) {
             progress.remove(progressKey(detail.api, data))
-            progress[progressKey(detail.api, data)] = Progress(positionMs, durationMs, now, done = watchedAtMs != null && positionMs >= watchedAtMs)
+            val p = Progress(positionMs, durationMs, now, done = watchedAtMs != null && positionMs >= watchedAtMs)
+            progress[progressKey(detail.api, data)] = p
+            // r53 item 6: the same spot under the title + episode number, for sources whose episode data changes
+            // between loads (tokens, timestamps, signed links): the exact key never matched again.
+            stableKey(detail.api, detail.url, episode)?.let { k -> progress.remove(k); progress[k] = p }
             while (progress.size > MAX_PROGRESS) progress.remove(progress.keys.first())
             looseIndex = null
         }

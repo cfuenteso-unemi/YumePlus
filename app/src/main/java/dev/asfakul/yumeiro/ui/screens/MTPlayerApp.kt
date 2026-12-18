@@ -147,7 +147,30 @@ fun MTPlayerApp(
     val barItems = remember(navConfig) { dev.asfakul.yumeiro.ui.navigation.NavPrefs.barItems(navConfig) }
     val pageItemsNow by androidx.compose.runtime.rememberUpdatedState(pageItems)
     val tabPager = rememberPagerState { bottomNavItems.size }
-    LaunchedEffect(tabPager) { androidx.compose.runtime.snapshotFlow { tabPager.settledPage }.collect { TabPagerProbe.page = it; android.util.Log.i("YuGateTab", "settled page $it") } }
+    // r53 item 2: a tab switched off in Settings stays a page (Home shortcuts open it) but is not part of the bar's
+    // swipe: the pager may rest on it only when a shortcut asked for it ([askedTop]).
+    val navTabsNow by androidx.compose.runtime.rememberUpdatedState(navConfig.tabs)
+    val askedTop = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(tabPager) {
+        androidx.compose.runtime.snapshotFlow { tabPager.settledPage }.collect {
+            TabPagerProbe.page = it; android.util.Log.i("YuGateTab", "settled page $it")
+            val route = pageItemsNow.getOrNull(it)?.route ?: return@collect
+            val back = dev.asfakul.yumeiro.ui.navigation.NavPrefs.hiddenPageBack(pageItemsNow.map { i -> i.route }, navTabsNow, it, askedTop[0])
+            if (route in navTabsNow) askedTop[0] = null
+            else if (back != null) { android.util.Log.i("YuGateTab", "page $route is off the bar: back to $back"); runCatching { tabPager.animateScrollToPage(back) } }
+        }
+    }
+    // r53 item 2: the tab on screen was just switched off (Settings, profile change): show the first tab of the bar.
+    LaunchedEffect(navConfig.tabs) {
+        askedTop[0] = null
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        val route = pageItemsNow.getOrNull(tabPager.currentPage)?.route
+        if (route != null && route !in navConfig.tabs && navConfig.tabs.isNotEmpty()) {
+            android.util.Log.i("YuGateTab", "tab $route switched off: first tab")
+            tabPager.requestScrollToPage(0)
+        }
+    }
     val tabScope = rememberCoroutineScope()
     // R15 (run 43650046635): the tab pager must never rest between two pages. With nothing
     // dragging or animating it, an offset left over (a fling cut short by a focus move) is settled
@@ -210,6 +233,7 @@ fun MTPlayerApp(
                 }
             }
             val page = pageItemsNow.indexOfFirst { it.route == route }
+            askedTop[0] = route
             android.util.Log.i("YuGateTab", "navigateTop $route → page $page (now ${tabPager.currentPage})")
             if (page >= 0 && page != tabPager.currentPage) tabJump.value?.cancel()
             if (fromPage && page >= 0 && page != tabPager.currentPage) {
@@ -224,7 +248,13 @@ fun MTPlayerApp(
                 // jumps while invisible (no page in between is composed), and the target fades in
                 // with a short glide from the side it lives on.
                 val dir = if (page > tabPager.currentPage) 1f else -1f
-                if (kotlin.math.abs(page - tabPager.currentPage) == 1 || reducedMotionNow) {
+                if (reducedMotionNow && tabJumpHold) {
+                    // r56: with animations off (accessibility, and every CI emulator) a far jump used the plain
+                    // animateScrollToPage below at Default priority; on TV the focused Home card's bring-into-view
+                    // interrupted it on the page in between (TV34 50070921647, TV24 50070938970: Library never opened).
+                    // No motion is wanted here anyway, so it snaps with the priority a bring-into-view cannot interrupt.
+                    tabPager.scroll(androidx.compose.foundation.MutatePriority.PreventUserInput) { with(tabPager) { updateCurrentPage(page) } }
+                } else if (kotlin.math.abs(page - tabPager.currentPage) == 1 || reducedMotionNow) {
                     tabPager.animateScrollToPage(page, animationSpec = androidx.compose.animation.core.tween(360, easing = dev.asfakul.yumeiro.ui.components.YuMotion.Emphasized))
                 } else {
                     tabFade.animateTo(0f, androidx.compose.animation.core.tween(110, easing = dev.asfakul.yumeiro.ui.components.YuMotion.EmphasizedAccelerate))
@@ -250,9 +280,13 @@ fun MTPlayerApp(
                     var retries = 0
                     while (true) {
                         kotlinx.coroutines.delay(300)
-                        if (tabJump.value !== jump) break // a newer jump took over
+                        if (tabJump.value !== jump) { android.util.Log.i("YuGateTab", "jump to $page: a newer jump took over"); break }
                         val dragged = tabDrags.intValue != dragsAtStart
-                        if (!dev.asfakul.yumeiro.ui.navigation.TabJump.needsRetry(page, tabPager.currentPage, dragged, retries)) break
+                        if (!dev.asfakul.yumeiro.ui.navigation.TabJump.needsRetry(page, tabPager.currentPage, dragged, retries)) {
+                            // r56: why a jump was left where it is (TV34 run 50070921647 stayed on Home with no retry).
+                            android.util.Log.i("YuGateTab", "jump to $page check: page ${tabPager.currentPage} dragged=$dragged retries=$retries")
+                            break
+                        }
                         retries++
                         android.util.Log.i("YuGateTab", "jump to $page landed on ${tabPager.currentPage}: snap again ($retries)")
                         runCatching { tabPager.scroll(androidx.compose.foundation.MutatePriority.PreventUserInput) { with(tabPager) { updateCurrentPage(page) } } }
@@ -274,7 +308,7 @@ fun MTPlayerApp(
                     navController.navigate(route) { launchSingleTop = true }
                 }
                 navGuard.pushed(navController.currentBackStackEntry?.id)
-            }
+            }.onFailure { android.util.Log.w("YuNav", "navigate $route failed on ${Thread.currentThread().name}", it) }
         }
     }
     val popSub: () -> Unit = remember(navController) {
@@ -390,6 +424,10 @@ fun MTPlayerApp(
                 navigateSub(Screen.Downloads.route); dev.asfakul.yumeiro.ui.screens.downloads.DownloadsNav.consumed()
             }
         }
+    }
+    // r53 item 27: YTG Cloud opened from the download popup, Library or Downloads.
+    LaunchedEffect(navigateSub) {
+        dev.asfakul.yumeiro.cloud.CloudNav.requests.collect { if (it != null) { navigateSub(Screen.Cloud.route); dev.asfakul.yumeiro.cloud.CloudNav.consumed() } }
     }
     // Item 50: a tap on the playing notification brings that player back full screen.
     val latestTrack = androidx.compose.runtime.rememberUpdatedState(playbackState.currentTrack)
@@ -897,6 +935,7 @@ fun MTPlayerApp(
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.READING -> navigateSub(Screen.ReadingLibrary.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.TRACKING -> navigateSub(Screen.Tracking.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.ASSISTANT -> openAssistant(null)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.CLOUD -> navigateSub(Screen.Cloud.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NETWORK_STREAM -> {
                 dev.asfakul.yumeiro.ui.screens.stream.StreamLaunch.openLink()
                 openVideos(dev.asfakul.yumeiro.ui.screens.online.VideoSource.LIVE)
@@ -1631,6 +1670,9 @@ fun MTPlayerApp(
                     page(subPad, Screen.AiSettings.route) {
                         OpaquePage { dev.asfakul.yumeiro.ui.screens.settings.AiSettingsScreen(onBack = popSub, onPersonal = { navigateSub(Screen.AiPersonal.route) }) }
                     }
+                    page(subPad, Screen.Cloud.route) {
+                        OpaquePage { dev.asfakul.yumeiro.ui.screens.cloud.CloudScreen(onBack = popSub, onOpenTelegram = { navigateSub(Screen.Telegram.route) }) }
+                    }
                     page(subPad, Screen.AiPersonal.route) {
                         OpaquePage { dev.asfakul.yumeiro.ui.screens.settings.AiPersonalScreen(onBack = popSub) }
                     }
@@ -1798,6 +1840,7 @@ fun MTPlayerApp(
                                     "stats" -> Screen.Stats.route
                                     "websites" -> Screen.WebSites.route
                                     "telegram" -> Screen.Telegram.route
+                                    "cloud" -> { dev.asfakul.yumeiro.cloud.CloudNav.startTab = dev.asfakul.yumeiro.cloud.CloudNav.Tab.SETTINGS; Screen.Cloud.route }
                                     "extensions" -> Screen.Extensions.route
                                     "market" -> Screen.ExtensionMarket.route
                                     else -> Screen.Privacy.route
@@ -1831,6 +1874,7 @@ fun MTPlayerApp(
                 if (spaceOpen) dev.asfakul.yumeiro.ui.space.SpaceSheet(
                     onDismiss = { spaceOpen = false },
                     onOpen = { tool -> onBarNavigate(dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX + tool.id) },
+                    onOpenRoute = { navigateSub(it) },
                 )
                 // r31 corrections item 3: the Music icon opens Online / Offline (and the Mix) as the one sheet.
                 if (musicSourceOpen) dev.asfakul.yumeiro.ui.components.SourceSheet(
@@ -2173,6 +2217,7 @@ fun MTPlayerApp(
         }
 
         // One handler for in-app actions from the inbox and from tapped notifications (deep links).
+        val titleLinkScope = rememberCoroutineScope()
         val runInboxAction: (String) -> Unit = { link ->
             when (link) {
                 "update" -> dev.asfakul.yumeiro.update.UpdateManager.get(context).showDialog()
@@ -2184,6 +2229,23 @@ fun MTPlayerApp(
                 "support" -> dev.asfakul.yumeiro.ui.screens.extras.AppPages.open(dev.asfakul.yumeiro.ui.screens.extras.AppPages.Page.SUPPORT)
                 // F19: back on Settings after the restart a language change makes.
                 "settings" -> navigateSub(Screen.Settings.route)
+                // r53 item 23: "Tap to read" / "Tap to watch" opens that title; gone from the library → the inbox.
+                else -> if (dev.asfakul.yumeiro.notify.TitleLinks.isTitleLink(link)) titleLinkScope.launch {
+                    val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { dev.asfakul.yumeiro.notify.TitleLinks.resolve(context, link) }.getOrNull()
+                    }
+                    // r56: navigate on the main thread. The continuation after the IO lookup could resume off main
+                    // (seen under a Compose test clock); navigate() there left the new entry INITIALIZED (the throw is
+                    // swallowed by navigateSub's runCatching), the page never showed and the app crashed when the
+                    // activity was destroyed ("State must be at least 'CREATED' to be moved to 'DESTROYED'").
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                        when (target) {
+                            is dev.asfakul.yumeiro.notify.TitleLinks.Target.Route -> navigateSub(target.route)
+                            is dev.asfakul.yumeiro.notify.TitleLinks.Target.Online -> openOnline(target.item)
+                            null -> dev.asfakul.yumeiro.ui.screens.extras.AppPages.open(dev.asfakul.yumeiro.ui.screens.extras.AppPages.Page.INBOX)
+                        }
+                    }
+                }
             }
         }
         val pendingAction by dev.asfakul.yumeiro.ui.screens.extras.AppPages.action.collectAsState()

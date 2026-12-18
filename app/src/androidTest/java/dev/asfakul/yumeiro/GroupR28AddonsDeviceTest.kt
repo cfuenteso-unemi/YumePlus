@@ -43,6 +43,9 @@ import java.io.File
  */
 @RunWith(AndroidJUnit4::class)
 class GroupR28AddonsDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     @get:Rule(order = 0) val hang = HangDumpRule()
     @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
     private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext

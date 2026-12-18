@@ -33,5 +33,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_REF: ${{ inputs.ref }}
         run: |
+          # GitHub's default shell is "bash -e" without pipefail: "| tee" would turn a FAIL verdict (exit 1) into a
+          # green gate. Reproduced: the step exits 0 on a failing verdict without this line, 1 with it.
+          set -o pipefail
           REF=${INPUT_REF:-${GITHUB_REF_NAME#gate-run/}}
           scripts/ci/pre_release_gate.sh "$REF" | tee -a "$GITHUB_STEP_SUMMARY"

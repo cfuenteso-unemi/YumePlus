@@ -134,6 +134,15 @@ class JsBridge(
         val timed = (a.getOrNull(1) as? JsonObject)?.get("timeout")?.let { (it as? JsonPrimitive)?.contentOrNull?.toLongOrNull() }
             ?.let { guarded.newBuilder().callTimeout(it, TimeUnit.SECONDS).build() } ?: guarded
         return timed.newCall(req).execute().use { r ->
+            // r56 item 30: a server that ignores a probe's Range and sends a whole video is refused on its declared
+            // length, as SkyStream does ("too large"), instead of handing the script 5 MB of binary text: TJ-Plugins'
+            // probes check several streams at once, and KatDrama ran out of script memory on those bodies.
+            tooLarge(r)?.let { why ->
+                return@use buildJsonObject {
+                    put("statusCode", 0); put("body", ""); put("error", why)
+                    put("headers", JsonObject(r.headers.toMultimap().mapValues { JsonPrimitive(it.value.joinToString(",")) }))
+                }.toString()
+            }
             buildJsonObject {
                 put("statusCode", r.code)
                 put("body", if (method == "HEAD") "" else capped(r))
@@ -147,8 +156,18 @@ class JsBridge(
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
-    /** SRC-2: every script request is checked on every hop (redirects, rebinding) against private addresses. */
-    private val guarded: OkHttpClient by lazy { client.newBuilder().addNetworkInterceptor(dev.asfakul.yumeiro.network.PublicOnly).build() }
+    /**
+     * SRC-2: every script request is checked on every hop (redirects, rebinding) against private addresses.
+     * r55 SEC: and never carries the Google / YouTube session the YouTube sign-in left in the WebView store.
+     */
+    private val guarded: OkHttpClient by lazy {
+        client.newBuilder().addNetworkInterceptor(dev.asfakul.yumeiro.network.PublicOnly)
+            .addNetworkInterceptor(dev.asfakul.yumeiro.network.AccountCookies.Strip) // r56 SEC3: header cookies too
+            .cookieJar(dev.asfakul.yumeiro.network.AccountCookies.ScriptJar(client.cookieJar)).build()
+    }
+
+    private fun tooLarge(r: okhttp3.Response): String? =
+        if (oversizedMedia(r.body.contentLength(), r.body.contentType()?.toString())) "Response too large (${r.body.contentLength()} bytes)" else null
 
     /** SRC-2: a script can't fill memory with one huge response (5 MB, the rest is dropped). */
     private fun capped(r: okhttp3.Response): String {
@@ -255,6 +274,16 @@ class JsBridge(
         private const val TAG = "JsBridge"
         /** SRC-2: largest response body handed to a script. */
         internal const val MAX_BODY = 5L * 1024 * 1024
+
+        /**
+         * r56: a body declared larger than [MAX_BODY] that is not text (video, audio, archives, octet-stream). Text pages
+         * keep the old cut at 5 MB. Pure → unit-tested.
+         */
+        internal fun oversizedMedia(length: Long, contentType: String?): Boolean {
+            if (length <= MAX_BODY) return false
+            val t = contentType?.lowercase().orEmpty()
+            return !(t.startsWith("text/") || "json" in t || "xml" in t || "javascript" in t || "mpegurl" in t || "x-www-form" in t)
+        }
         /** Upper bound for one `xxxExtractor` call from a JS source. */
         const val EXTRACTOR_TIMEOUT_MS = 30_000L
     }

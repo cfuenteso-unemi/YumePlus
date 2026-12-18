@@ -38,6 +38,8 @@ object NovelReaderPrefs {
         val autoSpeed: Int = 3,
         val ttsRate: Float = 1.0f,
         val ttsContinue: Boolean = true,
+        /** r53 item 16: follow the phone, or hold portrait / landscape while reading. */
+        val rotation: dev.asfakul.yumeiro.ui.components.ReaderRotation = dev.asfakul.yumeiro.ui.components.ReaderRotation.FOLLOW,
     )
 
     const val MIN_SIZE = 14
@@ -66,6 +68,7 @@ object NovelReaderPrefs {
             autoSpeed = p.getInt("auto_speed", 3).coerceIn(MIN_AUTO, MAX_AUTO),
             ttsRate = p.getFloat("tts_rate", 1.0f).coerceIn(0.5f, 3f),
             ttsContinue = p.getBoolean("tts_continue", true),
+            rotation = dev.asfakul.yumeiro.ui.components.ReaderRotation.of(p.getString("rotation", null)),
         )
     }
 
@@ -74,7 +77,7 @@ object NovelReaderPrefs {
             .putString("font", s.font.key).putString("theme", s.theme.key).putBoolean("justify", s.justify)
             .putBoolean("keep_on", s.keepScreenOn).putBoolean("volume_keys", s.volumeKeys).putBoolean("tap_scroll", s.tapToScroll)
             .putBoolean("bilingual", s.bilingual).putInt("auto_speed", s.autoSpeed).putFloat("tts_rate", s.ttsRate)
-            .putBoolean("tts_continue", s.ttsContinue).apply()
+            .putBoolean("tts_continue", s.ttsContinue).putString("rotation", s.rotation.key).apply()
     }
 
     /** Auto-scroll speed in dp per second for level [level] (1 slow … 10 fast). */

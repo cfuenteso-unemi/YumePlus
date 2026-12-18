@@ -114,7 +114,13 @@ object OtherSources {
             .toList()
 
     /** The search result that is the same title as [name] / [year] / [series], or null. Same cleaned name only. */
-    fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? {
+    fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? = picks(name, year, series, items).firstOrNull()
+
+    /**
+     * r53 item 9: every search result that may be the same title, best first (the same year first). Search results
+     * often carry no year, so a same-named remake passes here; [sameRelease] checks the loaded page.
+     */
+    fun picks(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): List<OnlineItem> {
         val want = TitleDedupe.compute(name, null)
         val wantYear = year ?: want.year
         val ok = items.filter { i ->
@@ -125,8 +131,23 @@ object OtherSources {
             val s = seriesOf(i.type)
             series == null || s == null || s == series
         }
-        return ok.firstOrNull { wantYear != null && TitleDedupe.compute(it.name, null).year == wantYear } ?: ok.firstOrNull()
+        return ok.sortedByDescending { wantYear != null && TitleDedupe.compute(it.name, null).year == wantYear }
     }
+
+    /**
+     * r53 item 9 (\"Signal\" 2016 played the 2018 remake behind the 2016 poster): the loaded page of another source's
+     * match is the same release when both years are known and at most a year apart (sites differ on air vs release
+     * year), and a series is not a movie. Unknown stays allowed. Pure.
+     */
+    fun sameRelease(want: OnlineDetail, other: OnlineDetail): Boolean {
+        val wy = want.year
+        val oy = other.year
+        val yearOk = wy == null || oy == null || kotlin.math.abs(wy - oy) <= 1
+        val ws = kindSeries(want.kind)
+        val os = kindSeries(other.kind)
+        return yearOk && (ws == null || os == null || ws == os)
+    }
+    private fun kindSeries(k: OnlineKind): Boolean? = when (k) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> null }
 
     /**
      * The other title's version for the playing [want] version (\"Sub\", \"Dub\", or \"\"): the same name, else the
@@ -184,41 +205,59 @@ object OtherSources {
         if (apis.isEmpty()) return@channelFlow
         val series = seriesOf(detail.type) ?: when (detail.kind) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> if (episode == null) false else null }
         val loads = Semaphore(LOADS)
+        val want = Want(detail, version, episode)
         val byName = apis.associateBy { it.name }
         val q = queryFor(detail.name)
         Log.i(TAG, "sweep \"$q\" in ${apis.size}: ${apis.joinToString { it.name }}")
         withTimeoutOrNull(SWEEP_MS) {
             OnlineRepository.search(q, apis, lane = lane).collect { u ->
                 val api = byName[u.api] ?: return@collect
-                val m = pick(detail.name, detail.year, series, u.items)
-                if (m == null) {
+                val m = picks(detail.name, detail.year, series, u.items).take(MAX_TRIES)
+                if (m.isEmpty()) {
                     Log.i(TAG, "${u.api}: no match in ${u.items.size} (${u.error ?: "ok"}): ${u.items.take(6).joinToString(" | ") { it.name.take(40) }}")
                     // R28-3 (device run 46220674418: Internet Archive had the film, but ranked it past its first page):
                     // a full first page with no match asks for the second page once before giving up on that site.
                     if (u.error != null || u.items.size < FULL_PAGE) return@collect
                     launch {
                         val more = OnlineRepository.searchPage(api, q, 2)
-                        val m2 = pick(detail.name, detail.year, series, more)
-                        if (m2 == null) { Log.i(TAG, "${u.api}: no match on page 2 either (${more.size})"); return@launch }
-                        follow(api, u.api, m2, detail, version, episode, loads)
+                        val m2 = picks(detail.name, detail.year, series, more).take(MAX_TRIES)
+                        if (m2.isEmpty()) { Log.i(TAG, "${u.api}: no match on page 2 either (${more.size})"); return@launch }
+                        follow(api, m2, want, loads)
                     }
                     return@collect
                 }
-                launch { follow(api, u.api, m, detail, version, episode, loads) }
+                launch { follow(api, m, want, loads) }
             }
         }
     }
 
-    /** Loads the matching title [m] of [apiName] and streams its links, or logs why it cannot play [episode]. */
-    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, m: OnlineItem, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore) {
-        val other = loads.withPermit { withTimeoutOrNull(LOAD_MS) { runCatching { OnlineRepository.load(api, m.url) }.getOrNull() } }
+    /** What a sweep looks for: [detail]'s [episode] in [version]. */
+    private data class Want(val detail: OnlineDetail, val version: String, val episode: OnlineEpisode?)
+
+    /** Loads the first of [tries] on [api] that is the same release and streams its links, or logs why it cannot play. */
+    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, tries: List<OnlineItem>, want: Want, loads: Semaphore) {
+        val (detail, version, episode) = want
+        val apiName = api.name
+        var m = tries.first()
+        var other: OnlineDetail? = null
+        var i = 0
+        while (other == null && i < tries.size) {
+            m = tries[i++]
+            val url = m.url
+            val o = loads.withPermit { withTimeoutOrNull(LOAD_MS) { runCatching { OnlineRepository.load(api, url) }.getOrNull() } }
+            if (o != null && sameRelease(detail, o)) other = o
+            else if (o != null) Log.i(TAG, "$apiName: \"${m.name}\" is another release (${o.year} vs ${detail.year})")
+        }
         val data = other?.let { dataFor(it, version, episode) }
-        if (data == null) { Log.i(TAG, "$apiName: \"${m.name}\" has no matching episode"); return }
+        if (other == null || data == null) { Log.i(TAG, "$apiName: \"${m.name}\" has no matching episode"); return }
         Log.i(TAG, "$apiName: matched \"${m.name}\"")
         send(Hit.Matched(apiName, m.name, m.url))
         val shared = audioUnknownFor(version, other.versions)
         OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
     }
+
+    /** r53 item 9: same-named results loaded per source before giving up (a remake listed first). */
+    private const val MAX_TRIES = 3
 
     /** A search page this size or larger may have more on the next page. */
     private const val FULL_PAGE = 20

@@ -134,6 +134,9 @@ object ErrorHelp {
             }
             has("storage", "space", "disk", "enospc") -> out += tr(R.string.free_some_storage_space_and_retry, "Free some storage space and retry")
             has("permission") -> out += tr(R.string.allow_the_permission_in_android_settings, "Allow the permission in Android settings → Apps → Yumeiro")
+            // r55: "This source isn't installed any more" is a missing source, not a broken app update.
+            has("isn't installed", "isn’t installed", "not installed", "no longer installed", "uninstalled") ->
+                out += tr(R.string.source_missing_install_again, "Install the source again in Yumix, or open the title from another source")
             has("signature", "certificate mismatch", "install") -> out += tr(R.string.download_the_update_again_from_the, "Download the update again from the official GitHub releases page")
             has("empty", "no results", "nothing") -> out += tr(R.string.try_another_search_category_or_source, "Try another search, category or source")
         }

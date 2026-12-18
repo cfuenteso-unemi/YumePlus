@@ -451,7 +451,10 @@ fun OnlineHomeScreen(
         // F-21: language chip, source count, ecosystem and repo per row; built once per provider set.
         val labels = remember(providers, showFilter) { if (showFilter && dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.EXTENSION_LABELS)) providers.associate { it.name to dev.asfakul.yumeiro.online.ExtensionLabels.forApi(it) } else emptyMap() }
         val originOf = remember(providers, showFilter) { if (showFilter) providers.associate { it.name to runCatching { repoOrigin(dev.asfakul.yumeiro.online.ExtensionManager.extensionOf(it)?.repoUrl) }.getOrNull() } else emptyMap() }
-        val sourceOf = remember(providers, showFilter) { if (showFilter) providers.associate { it.name to dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).label } else emptyMap() }
+        // r57 item 33b: added websites are one "Websites" group (localized) beside the extension providers.
+        val websitesLabel = androidx.compose.ui.res.stringResource(R.string.websites)
+        val sourceOf = remember(providers, showFilter, websitesLabel) { if (showFilter) providers.associate { it.name to dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).let { e ->
+            if (e == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.WEBSITE) websitesLabel else e.label } } else emptyMap() }
         val hasHome = remember(providers, showFilter) { if (showFilter) providers.associate { it.name to runCatching { it.hasMainPage }.getOrDefault(false) } else emptyMap() }
         // r44 N2 (owner: "Show videos from shows only 30 of the extensions"): the sheet listed only extensions whose
         // code had loaded; with 100+ installed it opened while most were still loading and looked cut short. Every

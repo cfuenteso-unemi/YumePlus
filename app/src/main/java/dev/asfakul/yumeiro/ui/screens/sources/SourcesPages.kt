@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Terminal
@@ -83,6 +84,7 @@ enum class SourcePage(val tag: String, val title: String) {
     JS("js", "JavaScript"),
     SERVERS("servers", tr(R.string.home_servers, "Home servers")),
     SCRIPTS("scripts", tr(R.string.script_repos, "Script repos")),
+    WEBSITES("websites", tr(R.string.ws_title, "Website sources")),
 }
 
 data class SourceRoute(val page: SourcePage, val part: HubPart? = null) {
@@ -101,7 +103,7 @@ data class SourceRoute(val page: SourcePage, val part: HubPart? = null) {
 
 object SourcesNav {
     /** Old tab order kept for shortcuts and deep links (`sources?tab=1` = Mihon). */
-    private val legacy = listOf(SourcePage.ANIYOMI, SourcePage.MIHON, SourcePage.STREMIO, SourcePage.JS, SourcePage.SERVERS, SourcePage.SCRIPTS)
+    private val legacy = listOf(SourcePage.ANIYOMI, SourcePage.MIHON, SourcePage.STREMIO, SourcePage.JS, SourcePage.SERVERS, SourcePage.SCRIPTS, SourcePage.WEBSITES)
     val home = SourceRoute(SourcePage.HOME)
 
     fun start(tab: Int): List<SourceRoute> = legacy.getOrNull(tab)?.let { listOf(home, SourceRoute(it)) } ?: listOf(home)
@@ -210,6 +212,7 @@ object ProvidersPage {
         VEGA("src_page_vega", Section.VIDEO, SourcePage.SCRIPTS),
         LEGACY("src_page_scripts", Section.VIDEO, SourcePage.SCRIPTS),
         SERVERS("src_page_servers", Section.VIDEO, SourcePage.SERVERS),
+        WEBSITES("src_page_websites", Section.VIDEO, SourcePage.WEBSITES),
         MIHON("src_page_mihon", Section.MANGA, SourcePage.MIHON),
         MANGAYOMI_MANGA("src_page_js_manga", Section.MANGA, SourcePage.JS),
         SORA_MANGA("src_page_sora_manga", Section.MANGA, SourcePage.SCRIPTS),
@@ -258,6 +261,7 @@ internal fun SourcesHome(lastOpened: SourcePage?, onOpenCloudStream: (() -> Unit
     val scripts by EcosystemRegistry.state.collectAsState()
     val scriptProblems by EcosystemRegistry.problems.collectAsState()
     val novels by dev.asfakul.yumeiro.sources.novel.NovelSources.state.collectAsState()
+    val websites by dev.asfakul.yumeiro.sources.websites.WebsiteSources.sites.collectAsState()
     val focus = remember { SourcePage.entries.associateWith { FocusRequester() } }
     LaunchedEffect(lastOpened) { if (lastOpened != null) runCatching { focus.getValue(lastOpened).requestFocus() } }
     val notSet = tr(R.string.not_set_up, "Not set up")
@@ -308,6 +312,7 @@ internal fun SourcesHome(lastOpened: SourcePage?, onOpenCloudStream: (() -> Unit
                     ProvidersPage.Entry.VEGA -> { val (s, a) = scriptStatus(e); SourcePageRow(e.tag, Icons.Filled.Terminal, "Vega", tr(R.string.vega_provider_repositories, "Vega provider repositories"), s, a, f, open) }
                     ProvidersPage.Entry.LEGACY -> { val (s, a) = scriptStatus(e); SourcePageRow(e.tag, Icons.Filled.Terminal, tr(R.string.prov_legacy, "Legacy script repos"), tr(R.string.prov_legacy_about, "SkyStream, Zangetsu and Hikari repositories"), s, a, f, open) }
                     ProvidersPage.Entry.SERVERS -> SourcePageRow(e.tag, Icons.Filled.Dns, tr(R.string.prov_home_server, "Home server"), tr(R.string.jellyfin_emby_plex_dlna_webdav_smb, "Jellyfin, Emby, Plex, DLNA, WebDAV, SMB"), if (servers.isEmpty()) tr(R.string.none_added, "None added") else count(servers.size, "server"), null, f, open)
+                    ProvidersPage.Entry.WEBSITES -> SourcePageRow(e.tag, Icons.Filled.Language, tr(R.string.ws_title, "Website sources"), tr(R.string.ws_about, "Movie, show, manga and novel websites added as sources"), if (websites.isEmpty()) tr(R.string.none_added, "None added") else count(websites.size, "website"), null, f, open)
                     ProvidersPage.Entry.MIHON -> { val (s, a) = tachiStatus(TachiyomiExtensions.Kind.MANGA); SourcePageRow(e.tag, Icons.Filled.MenuBook, tr(R.string.mihon, "Mihon") + " / " + tr(R.string.aniyomi, "Aniyomi"), tr(R.string.manga_extensions, "Manga extensions"), s, a, f, open) }
                     ProvidersPage.Entry.MANGAYOMI_MANGA -> SourcePageRow(e.tag, Icons.Filled.Code, "Mangayomi", tr(R.string.mangayomi_format_sources, "Mangayomi-format sources"), jsStatus(0), null, f, open)
                     ProvidersPage.Entry.SORA_MANGA -> { val (s, a) = scriptStatus(e, dev.asfakul.yumeiro.sources.ecosystem.SoraAdapter.Kind.MANGA); SourcePageRow(e.tag, Icons.Filled.Terminal, "Sora", tr(R.string.prov_sora_about, "Sora modules"), s, a, f, open) }

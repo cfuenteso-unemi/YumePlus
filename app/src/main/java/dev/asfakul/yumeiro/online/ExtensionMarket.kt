@@ -28,7 +28,12 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 // Precompiled once (never during composition, scrolling or per call): see docs/STABILITY-R15.md.
-private val RX_EXTENSIONMARKET_1 = Regex("[A-Za-z0-9_.\\-]{1,120}")
+/**
+ * r53 item 20: CloudStream accepts spaces inside an extension's name ("CNC Verse", "CNC Verse Mobile" in the CNC repo);
+ * they were dropped. Letters, digits, _ . - and single inner spaces; never a leading dot or space (file names are built
+ * from it, with anything else replaced).
+ */
+private val RX_EXTENSIONMARKET_1 = Regex("[A-Za-z0-9_\\-](?:[A-Za-z0-9_.\\-]| (?! )){0,118}[A-Za-z0-9_.\\-]|[A-Za-z0-9_\\-]")
 
 /**
  * Extension Market: extensions from the repositories listed in `.github/extensions/sources.json`,

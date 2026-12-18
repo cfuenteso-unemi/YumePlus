@@ -111,6 +111,8 @@ object OnlineDownloads {
         val moreAudio: List<String> = emptyList(),
         /** r37 item 22: what to look up intro / outro times with (an [OfflineSkips.Query] as JSON), saved next to the file. */
         val skipQuery: String? = null,
+        /** r53 item 27: saved to YTG Cloud instead of the phone ([dev.asfakul.yumeiro.cloud.CloudTarget.encode]). */
+        val cloud: String? = null,
     ) {
         val fraction: Float get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f
         val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
@@ -194,10 +196,29 @@ object OnlineDownloads {
      * Issue #79: the finished download of this episode in the open profile (not the private vault), or null. In
      * memory only; the caller checks the file (off the main thread).
      */
-    fun savedEpisode(api: String, titleUrl: String, data: String?): Item? = savedEpisodeOf(items.value, api, titleUrl, data)
+    fun savedEpisode(api: String, titleUrl: String, data: String?, version: String? = null, label: String? = null): Item? =
+        savedEpisodeOf(items.value, api, titleUrl, data, EpisodeAlt(version, label))
 
-    internal fun savedEpisodeOf(list: List<Item>, api: String, titleUrl: String, data: String?): Item? =
-        list.firstOrNull { !it.hidden && it.status == Status.DONE && it.api == api && it.titleUrl == titleUrl && it.data == data }
+    /**
+     * The saved file of one episode: the exact episode data first. r53 item 28a: many extensions put a token or a
+     * timestamp in the episode data, so after the next load of the title the exact match failed and a downloaded
+     * episode streamed from the network again (slow to open, nothing offline). Then the same title (host-free
+     * address) + the same Sub / Dub version + the same episode label ("E3 · Name") is the match. Pure.
+     */
+    internal fun savedEpisodeOf(list: List<Item>, api: String, titleUrl: String, data: String?, alt: EpisodeAlt? = null): Item? {
+        val done = list.filter { !it.hidden && it.status == Status.DONE && it.api == api }
+        return done.firstOrNull { it.titleUrl == titleUrl && it.data == data }
+            ?: alt?.takeIf { !it.label.isNullOrBlank() && titleUrl.isNotBlank() }?.let { a ->
+                val t = dev.asfakul.yumeiro.online.OnlineHistory.hostFree(titleUrl)
+                done.firstOrNull {
+                    it.kind == Kind.EPISODE && it.episodeLabel == a.label && (it.version ?: "") == (a.version ?: "") &&
+                        dev.asfakul.yumeiro.online.OnlineHistory.hostFree(it.titleUrl) == t
+                }
+            }
+    }
+
+    /** The Sub / Dub version and episode label used by [savedEpisodeOf] when the exact data no longer matches. */
+    data class EpisodeAlt(val version: String?, val label: String?)
 
     fun ensureLoaded(context: Context) {
         if (loaded) return
@@ -295,6 +316,8 @@ object OnlineDownloads {
             val id = episodeId(detail.api, detail.url, version, ep.data)
             val old = get(id)
             if (old != null && (old.active || isSaved(context, old))) return@mapNotNull null
+            // r53 item 28a: already saved under the episode's older data (a token that changed): not twice.
+            if (old == null && savedEpisodeOf(items.value, detail.api, detail.url, ep.data, EpisodeAlt(version.ifBlank { null }, ep.label))?.let { isSaved(context, it) } == true) return@mapNotNull null
             Item(
                 id = id, title = detail.name, api = detail.api, titleUrl = detail.url,
                 episodeLabel = ep.label,
@@ -445,6 +468,8 @@ object OnlineDownloads {
         DownloadNotices.close(context, id)
         val item = get(id)
         update { list -> list.filterNot { it.id == id } }
+        // r53 item 27: a cancelled cloud save leaves nothing: its uploaded parts and temp parts go too.
+        if (item?.cloud != null) offMain { kotlinx.coroutines.runBlocking { dev.asfakul.yumeiro.cloud.CloudUpload.discard(context, id) } }
         // G8 D8 (R17): the files and the MediaStore row (a binder call) were removed on the main
         // thread when Delete was tapped; a folder of 24 episodes did it 24 times.
         if (item != null) offMain {
@@ -499,6 +524,8 @@ object OnlineDownloads {
     }
     internal fun finished(id: String, bytes: Long) = set(id) { it.copy(status = Status.DONE, bytes = bytes, total = bytes, error = null, finishedAt = System.currentTimeMillis(), stage = null) }
     internal fun stage(id: String, stage: String?) = set(id, persist = false) { it.copy(stage = stage) }
+    /** r53 item 27: a cloud save finished: it leaves the Downloads list (its parts stay in YTG Cloud). */
+    internal fun cloudDone(id: String) = update { list -> list.filterNot { it.id == id } }
     internal fun resolved(id: String, change: (Item) -> Item) = set(id, change = change)
     internal fun failed(id: String, message: String) = set(id) { it.copy(status = Status.FAILED, error = message) }
     internal fun paused(id: String) = set(id) { if (it.status != Status.DONE) it.copy(status = Status.PAUSED) else it }
@@ -511,8 +538,17 @@ object OnlineDownloads {
     }
 
     private fun update(change: (List<Item>) -> List<Item>) {
-        synchronized(this) { _all.value = change(_all.value); publish() }
+        synchronized(this) { _all.value = cloudTagged(_all.value, change(_all.value)); publish() }
         write()
+    }
+
+    /** r53 item 27: downloads queued while the popup's YTG Cloud target runs carry it. */
+    private fun cloudTagged(before: List<Item>, after: List<Item>): List<Item> {
+        val target = dev.asfakul.yumeiro.cloud.CloudTarget.pending
+        if (target == null || !onMain()) return after
+        // New items are new objects (a re-queued failed download keeps its id but is a new Item).
+        val old = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>()).apply { addAll(before) }
+        return after.map { if (it !in old) it.copy(cloud = target.encode(), keep = false) else it }
     }
 
     private var lastWrite = 0L
@@ -571,7 +607,7 @@ object OnlineDownloads {
         .put("keep", i.keep).put("finishedAt", i.finishedAt).put("quality", i.quality).put("publicUri", i.publicUri)
         .put("base", i.baseName).put("dash", i.isDash).put("audio", i.audioUrl)
         .put("hidden", i.hidden).put("profile", i.profile).put("maxH", i.maxHeight)
-        .put("aPref", i.audioPref).put("sPref", i.subsPref).put("tm", i.toMusic).put("skq", i.skipQuery)
+        .put("aPref", i.audioPref).put("sPref", i.subsPref).put("tm", i.toMusic).put("skq", i.skipQuery).put("cloud", i.cloud)
         .put("aus", JSONArray().apply { i.moreAudio.forEach { put(it) } })
         .put("subs", JSONArray().apply { i.subs.forEach { (l, u) -> put(JSONArray().put(l).put(u)) } })
 
@@ -594,7 +630,7 @@ object OnlineDownloads {
             hidden = o.optBoolean("hidden"), profile = o.optString("profile").ifBlank { "0" },
             maxHeight = o.optInt("maxH", -1),
             audioPref = str("aPref"), subsPref = o.optString("sPref", DownloadTracks.SUBS_ALL), toMusic = o.optBoolean("tm"),
-            skipQuery = str("skq"), moreAudio = o.optJSONArray("aus")?.let { a -> (0 until a.length()).mapNotNull { k -> a.optString(k).ifBlank { null } } }.orEmpty(),
+            skipQuery = str("skq"), cloud = str("cloud"), moreAudio = o.optJSONArray("aus")?.let { a -> (0 until a.length()).mapNotNull { k -> a.optString(k).ifBlank { null } } }.orEmpty(),
             subs = o.optJSONArray("subs")?.let { a -> (0 until a.length()).mapNotNull { k -> a.optJSONArray(k)?.let { p -> p.optString(0) to p.optString(1) }?.takeIf { it.second.isNotBlank() } } }.orEmpty(),
         )
     }

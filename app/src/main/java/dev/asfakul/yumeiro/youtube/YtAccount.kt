@@ -54,7 +54,7 @@ object YtAccount {
     fun forgetProfile(context: Context, profileId: String) {
         OnlineSettings.init(context)
         OnlineSettings.setSecret(context, secretKey(profileId), null)
-        if (loaded && dev.asfakul.yumeiro.profiles.Profiles.currentId(context) == profileId) { cookie = null; _state.value = State() }
+        if (loaded && dev.asfakul.yumeiro.profiles.Profiles.currentId(context) == profileId) { cookie = null; _state.value = State(); forgetIdentity() }
     }
     const val LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
 
@@ -89,6 +89,8 @@ object YtAccount {
         _state.value = _state.value.copy(signedIn = true, since = now)
         YouTube.invalidateAll()
         dev.asfakul.yumeiro.youtube.music.YtMusicApi.invalidate()
+        YtAccountLibrary.clear() // r54 item 19: never the previous account's playlists
+        forgetIdentity()
         return true
     }
 
@@ -131,11 +133,56 @@ object YtAccount {
         runCatching { expireWebCookies(CookieManager.getInstance()) }
         YouTube.invalidateAll()
         dev.asfakul.yumeiro.youtube.music.YtMusicApi.invalidate()
+        YtAccountLibrary.clear() // r54 item 19: never the previous account's playlists
+        forgetIdentity()
     }
 
     /** Tests: forget what this process loaded (a profile switch restarts the app, which does the same). */
     @androidx.annotation.VisibleForTesting
-    internal fun resetForTests() { loaded = false; cookie = null; _state.value = State() }
+    internal fun resetForTests() { loaded = false; cookie = null; _state.value = State(); forgetIdentity() }
+
+    /**
+     * r55 item 19: the channel the session acts as. A Google account can own brand channels; youtube.com then works as
+     * the channel the user picked, and its own requests say so with `X-Goog-PageId` (the channel's page id, the
+     * first half of the page's `DATASYNC_ID` "<page>||<user>", `DELEGATED_SESSION_ID` in its config). Without it
+     * YouTube answers as the personal channel, whose liked videos and playlists are often empty. The id is read
+     * from youtube.com's own page with the same cookie (never guessed, never from another session), once per
+     * process and account, kept in memory only. Null = the personal channel or not known yet.
+     */
+    @Volatile var pageId: String? = null
+        private set
+    @Volatile private var identityAt = 0L
+    @Volatile private var identityKnown = false
+
+    private fun forgetIdentity() { pageId = null; identityKnown = false; identityAt = 0L }
+
+    /**
+     * Learns [pageId] for the saved account if not known yet ([fetchPage] reads a youtube.com page with the account).
+     * A failed read (offline) is tried again after [IDENTITY_RETRY_MS]. Blocking; call off the main thread.
+     */
+    fun ensureIdentity(fetchPage: () -> String?, now: Long = System.currentTimeMillis()) {
+        if (cookie == null || identityKnown || now - identityAt < IDENTITY_RETRY_MS) return
+        identityAt = now
+        val html = runCatching { fetchPage() }.getOrNull()
+        // Only a page that is signed in tells which channel the session is; a sign-in page tells nothing.
+        if (html != null && YtCookiePaste.pageLooksSignedIn(html) == true) {
+            pageId = pageIdFrom(html)
+            identityKnown = true
+        }
+    }
+
+    private const val IDENTITY_RETRY_MS = 5 * 60_000L
+    private val delegatedRe = Regex("\"DELEGATED_SESSION_ID\":\"(\\d{6,32})\"")
+    private val dataSyncRe = Regex("\"DATASYNC_ID\":\"([^\"]{1,80})\"")
+
+    /** The brand channel's page id in a signed-in youtube.com page, or null for the personal channel. */
+    internal fun pageIdFrom(html: String): String? {
+        val delegated = delegatedRe.find(html)?.groupValues?.get(1)
+        val ds = dataSyncRe.find(html)?.groupValues?.get(1).orEmpty()
+        val page = ds.substringBefore("||")
+        val user = ds.substringAfter("||", "")
+        return delegated ?: page.takeIf { user.isNotEmpty() && it.length in 6..32 && it.all(Char::isDigit) }
+    }
 
     /** Whether the current thread's YouTube requests should carry the account. */
     fun active(): Boolean = cookie != null && (_state.value.mode == Mode.ALWAYS || forced.get() == true)
@@ -159,6 +206,14 @@ object YtAccount {
         return accountHeaders(url, cookie ?: return emptyMap(), existingCookie, nowSec)
     }
 
+    /**
+     * r54 item 19: headers for the user's own library (liked videos and songs, their playlists). Those pages exist
+     * only for the account, so they carry it whenever one is saved, whatever [Mode] says ([headersFor] is anonymous
+     * in [Mode.WHEN_BLOCKED], and YouTube answered every library page with its "Sign in" placeholder).
+     */
+    fun libraryHeadersFor(url: String, nowSec: Long = System.currentTimeMillis() / 1000): Map<String, String> =
+        cookie?.let { accountHeaders(url, it, null, nowSec) }.orEmpty()
+
     // region pure helpers (unit-tested)
 
     internal fun accountHeaders(url: String, cookie: String, existingCookie: String?, nowSec: Long): Map<String, String> {
@@ -170,6 +225,7 @@ object YtAccount {
             out["Authorization"] = YtAuthHash.header(s, origin, nowSec)
             out["X-Origin"] = origin
             out["X-Goog-AuthUser"] = "0"
+            pageId?.let { out["X-Goog-PageId"] = it } // r55 item 19: the brand channel the session acts as
         }
         return out
     }

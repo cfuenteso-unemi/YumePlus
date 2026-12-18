@@ -149,7 +149,12 @@ data class InstalledExtension(
 
 /** Parsing of CloudStream repository files. Lenient: bad entries are skipped, never thrown. */
 object ExtensionFormats {
-    private val NAME = Regex("[A-Za-z0-9_.\\-]{1,120}")
+    /**
+     * r53 item 20: CloudStream accepts spaces inside an extension's name ("CNC Verse", "CNC Verse Mobile" in the CNC repo);
+     * they were dropped. Letters, digits, _ . - and single inner spaces; never a leading dot or space (file names are built
+     * from it, with anything else replaced).
+     */
+    private val NAME = Regex("[A-Za-z0-9_\\-](?:[A-Za-z0-9_.\\-]| (?! )){0,118}[A-Za-z0-9_.\\-]|[A-Za-z0-9_\\-]")
 
     private val CATEGORY = mapOf(
         "anime" to "Anime", "animemovie" to "Anime", "ova" to "Anime",

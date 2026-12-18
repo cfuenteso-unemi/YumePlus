@@ -151,6 +151,8 @@ fun VideoPlayerTopBar(
     actionsBelow: Boolean = false,
     /** r48 item 41: "Watch together" in the More menu (null = not offered). */
     onTogetherClick: (() -> Unit)? = null,
+    /** r55 item 21: the playing stream's media badges (1080p, HEVC, 10-bit, HDR, AAC 5.1); see MediaBadges. */
+    badges: List<String> = emptyList(),
 ) {
     // OL-7: the buttons get exactly the room they use, at the trailing edge; the title takes the rest.
     val aligned = dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.PLAYER_TOPBAR_ALIGN)
@@ -163,7 +165,8 @@ fun VideoPlayerTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = if (actionsBelow && !compact) 16.dp else edgeDp.dp, vertical = if (compact) 0.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        // r55 item 21: Back, the title pill and the tools line up on their centres; the badges hang under the pill.
+        verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top
     ) {
         // r42: the full-screen bar follows AnymeX's top controls: a 48 dp primary Back tile (26 dp rounded arrow,
         // 18 dp corners), the title at 14 sp w600, and accent info chips under it (12 sp, 8 dp corners).
@@ -175,6 +178,7 @@ fun VideoPlayerTopBar(
                 onClick = onBackClick,
                 tag = "video_player_back_btn",
                 kind = PlayerKit.Kind.PRIMARY,
+                slot = ActionRowSize.Width,
             )
         } else IconButton(
             onClick = onBackClick,
@@ -191,34 +195,43 @@ fun VideoPlayerTopBar(
             )
         }
 
-        Spacer(modifier = Modifier.width(if (anymex) 12.dp else 6.dp))
+        Spacer(modifier = Modifier.width(if (anymex) 8.dp else 6.dp))
 
-        // Title and info chips
-        Column(modifier = Modifier.weight(1f)) {
+        if (anymex) {
+            // r55 item 21: the title is one glass pill with an info mark (tap: video details), the media badges under it.
+            Column(modifier = Modifier.weight(1f)) {
+                Box(Modifier.height(ActionRowSize.Height * PlayerKit.scale(dev.asfakul.yumeiro.Edition.isTv)), contentAlignment = Alignment.CenterStart) {
+                    PlayerTitlePill(video.title, onInfoClick)
+                }
+                Row(
+                    Modifier.padding(top = 6.dp, start = 4.dp).testTag("video_player_badges"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val shown = badges.ifEmpty { listOfNotNull(video.resolution.takeIf { it.isNotBlank() }) }
+                    shown.forEachIndexed { i, b -> PlayerInfoChip(b, if (i == 0) "video_player_chip_quality" else "video_player_badge_$i") }
+                    if (video.folderName.isNotBlank()) PlayerInfoChip(video.folderName, "video_player_chip_folder", Modifier.weight(1f, fill = false))
+                    PlayerStatusChips()
+                }
+            }
+        } else Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = video.title,
-                style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = TextPrimary,
-                fontWeight = if (anymex) FontWeight.SemiBold else FontWeight.Bold,
-                fontSize = if (anymex) playerSp(PlayerKit.TitleText) else androidx.compose.ui.unit.TextUnit.Unspecified,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("video_player_title")
             )
-            if (anymex) Row(
-                Modifier.padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (video.resolution.isNotBlank()) PlayerInfoChip(video.resolution, "video_player_chip_quality")
-                if (video.folderName.isNotBlank()) PlayerInfoChip(video.folderName, "video_player_chip_folder", Modifier.weight(1f, fill = false))
-            }
         }
+        // r52 Q14: the slim docked bar has no chip line; the clock and battery sit after the title.
+        if (!anymex) Row(Modifier.padding(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { PlayerStatusChips() }
 
         if (actionsBelow && PlayerActionRowPlan.active(compact)) {
             // A running sleep timer stays visible at the top while its button is down in the row.
             if (sleepLabel != null) Text(sleepLabel, color = SpotifyGreen, style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp).testTag("video_sleep_dot"))
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp).testTag("video_sleep_dot"))
             // r42: the online player's tools tray sits at the end of this row; keep the title clear of it.
             val reserve by PlayerTopReserve.width
             // r44 N14: subtitles, PiP and lock sit level with the title (AnymeX's top bar), next to the online
@@ -489,6 +502,42 @@ fun VideoPlayerTopBar(
     }
 }
 
+/**
+ * r55 item 21: the title in one glass pill: an info mark, then the title on one line. On a phone a tap opens the same
+ * video details as More > Details; on TV it is not a focus stop (D-pad order unchanged). 44 dp high (53 dp on TV).
+ */
+@Composable
+internal fun PlayerTitlePill(title: String, onInfoClick: () -> Unit) {
+    val k = PlayerKit.scale(dev.asfakul.yumeiro.Edition.isTv)
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    // TV: the pill is not a focus stop, so the D-pad walks the top row exactly as before (Details stays in More).
+    val tv = dev.asfakul.yumeiro.Edition.isTv
+    Row(
+        Modifier.height(PlayerKit.TitlePillHeight * k)
+            .playerGlass(shape, focused)
+            .then(if (tv) Modifier else Modifier.clickable(interactionSource = source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClick = onInfoClick))
+            .padding(start = if (tv) 18.dp else 12.dp, end = 18.dp)
+            .testTag("video_player_title_pill"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!tv) {
+            Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.video_details), tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp * k))
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = title,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = playerSp(PlayerKit.TitleText) * k,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("video_player_title"),
+        )
+    }
+}
+
 /** R17: the More button at the end of the top row and its labelled menu (see [TopBarFit]). */
 @Composable
 private fun VideoPlayerMoreMenu(
@@ -605,8 +654,8 @@ fun VideoPlayerCenterControls(
     val skips = !compact && dev.asfakul.yumeiro.player.VideoPrefs.Extra.PREV_NEXT !in off
     val seeks = dev.asfakul.yumeiro.player.VideoPrefs.Extra.SEEK !in off
     val seekStep by dev.asfakul.yumeiro.player.VideoPrefs.seekStepSec.collectAsState() // r50 item 12
-    // r42: AnymeX's centre controls: previous / next as 44 dp tiles (24 dp icons, 16 dp corners), play / pause an
-    // 80 dp target with a 42 dp icon, 32 dp between them (20 dp when the seek buttons sit in the row too).
+    // r42: play / pause an 80 dp target with a 42 dp icon, 32 dp between the centre buttons (20 dp with the seek buttons).
+    // r53 item 21: previous / rewind / forward / next are 52 dp round glass buttons (26 dp icons), like play / pause.
     Row(
         modifier = modifier.padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(
@@ -617,7 +666,7 @@ fun VideoPlayerCenterControls(
         @Composable
         fun side(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, tag: String, enabledLook: Boolean = true) {
             if (compact) CenterRoundButton(icon, label, onClick, tag, 38, 20, enabledLook = enabledLook)
-            else PlayerTile(icon, label, onClick, tag, kind = PlayerKit.Kind.NORMAL, enabledLook = enabledLook, slot = 48.dp)
+            else PlayerTile(icon, label, onClick, tag, kind = PlayerKit.Kind.ROUND, enabledLook = enabledLook, slot = 56.dp)
         }
         if (skips) side(Icons.Rounded.SkipPrevious, tr(R.string.previous_video, "Previous video"), onPrevious, "video_previous_btn", hasPrevious)
         if (seeks) side(Icons.Rounded.FastRewind, tr(R.string.rewind_n_s, "Rewind %1\$d s", seekStep), onRewind10s, "video_rewind_10s_btn")
@@ -627,7 +676,7 @@ fun VideoPlayerCenterControls(
         val playPressed by playSource.collectIsPressedAsState()
         val playFocused by playSource.collectIsFocusedAsState()
         val playScale by androidx.compose.animation.core.animateFloatAsState(
-            if (playPressed) PlayerKit.PressScale else 1f,
+            if (playPressed) PlayerKit.PRESS_SCALE else 1f,
             androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 700f), label = "play",
         )
         Box(
@@ -635,10 +684,12 @@ fun VideoPlayerCenterControls(
                 .size(if (compact) 50.dp else PlayerKit.PlaySize)
                 .graphicsLayer { scaleX = playScale; scaleY = playScale }
                 .clip(CircleShape)
-                .background(if (compact) Color.White else Color.White.copy(alpha = if (playPressed) 0.16f else 0.08f))
+                // r53 item 21: the same round glass as the side buttons (D53-11); the docked player keeps its solid disc.
+                .then(if (compact) Modifier else Modifier.background(PlayerKit.GlassScrim))
+                .background(if (compact) Color.White else PlayerKit.GlassFill.copy(alpha = if (playPressed) 0.24f else PlayerKit.GlassFill.alpha))
                 .then(if (compact) Modifier else Modifier.border(
                     if (playFocused) 2.dp else PlayerKit.Rim,
-                    if (playFocused) Color.White else Color.White.copy(alpha = 0.14f), CircleShape,
+                    if (playFocused) Color.White else PlayerKit.GlassRim, CircleShape,
                 ))
                 .then(if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier)
                 .clickable(interactionSource = playSource, indication = if (compact) androidx.compose.material3.ripple() else null) { onPlayPause() }
@@ -790,8 +841,11 @@ fun VideoPlayerBottomBar(
     isLoading: Boolean = false,
     /** BUG-5 TV-5: TV layout is always full screen, so it has no full-screen toggle. */
     showFullscreenButton: Boolean = true,
-    /** r37 item 21: the full-screen action row, drawn under the seek bar. */
-    actionRow: (@Composable () -> Unit)? = null,
+    /**
+     * r37 item 21: the full-screen action row, drawn under the seek bar. r55 item 21: it is handed the Full screen
+     * button so it can end its right-hand cluster with it.
+     */
+    actionRow: (@Composable (fullscreen: @Composable () -> Unit) -> Unit)? = null,
     /** Window y of the seek track's top: captions rise just above it while the controls show (the time labels sit
      *  at the sides, so centred captions don't need to clear them). */
     onSeekTrackTop: (Int) -> Unit = {},
@@ -829,23 +883,14 @@ fun VideoPlayerBottomBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         val known = durationMs.takeIf { it > dev.asfakul.yumeiro.player.SeekMath.UNKNOWN }
         val displayPos = if (isUserSeeking) {
             dev.asfakul.yumeiro.player.SeekMath.positionFor(sliderProgress, known) ?: currentPositionMs
         } else currentPositionMs
-        val remainingMs = ((known ?: displayPos) - displayPos).coerceAtLeast(0L)
-
-        // r42: AnymeX's bottom controls. Portrait: seek bar, then the two time chips (8 dp under it), then the action
-        // row (12 dp under them). Landscape: seek bar, then one row: time chip, the actions, length chip.
-        val portrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val posChip: @Composable () -> Unit = { PlayerTimeChip(formatDuration(displayPos), TextPrimary, "video_time_position") }
-        val durChip: @Composable () -> Unit = {
-            if (known != null) PlayerTimeChip(
-                "-${formatDuration(remainingMs)}  /  ${formatDuration(durationMs)}", TextPrimary, "video_time_duration",
-            ) else DurationPending(isLive = isLive, isLoading = isLoading)
-        }
+        // r55 item 21: elapsed on the left of the bar, the same "-left  /  length" label as before on the right (owner:
+        // visual redesign only, so the label keeps its text and has no new tap). Plain text with a soft shadow, no chip.
         val fullscreenTile: @Composable () -> Unit = {
             if (showFullscreenButton) PlayerTile(
                 icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
@@ -853,58 +898,48 @@ fun VideoPlayerBottomBar(
                 onClick = onToggleFullscreen,
                 tag = "video_fullscreen_btn",
                 kind = PlayerKit.Kind.COMPACT,
-                slot = 44.dp,
+                slot = ActionRowSize.Width,
             )
         }
-        val slider: @Composable () -> Unit = {
-            val currentRatio = dev.asfakul.yumeiro.player.SeekMath.fraction(currentPositionMs, known)
+        Row(Modifier.fillMaxWidth().testTag("video_seek_row"), verticalAlignment = Alignment.CenterVertically) {
+            PlayerTimeChip(PlayerTimeLabels.elapsed(displayPos), TextPrimary, "video_time_position")
+            Spacer(Modifier.width(12.dp))
             MarkedSeekSlider(
-                value = if (isUserSeeking) sliderProgress else currentRatio,
+                value = if (isUserSeeking) sliderProgress else dev.asfakul.yumeiro.player.SeekMath.fraction(currentPositionMs, known),
                 onValueChange = onSeekProgressChange,
                 onValueChangeFinished = onSeekProgressFinish,
                 enabled = known != null,
                 durationMs = known ?: 0L,
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .weight(1f)
                     .testTag("video_seekbar")
                     .onGloballyPositioned { onSeekTrackTop(it.positionInWindow().y.toInt()) }
             )
+            Spacer(Modifier.width(12.dp))
+            if (known != null) {
+                PlayerTimeChip(PlayerTimeLabels.right(displayPos, known), TextPrimary, "video_time_duration")
+            } else DurationPending(isLive = isLive, isLoading = isLoading)
         }
-        slider()
-        if (portrait || actionRow == null) {
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                posChip()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    durChip()
-                    if (showFullscreenButton) { Spacer(Modifier.width(6.dp)); fullscreenTile() }
-                }
-            }
-            if (actionRow != null) {
-                Spacer(Modifier.height(8.dp))
-                actionRow()
-            }
-        } else {
-            Row(modifier = Modifier.fillMaxWidth().testTag("video_bottom_row"), verticalAlignment = Alignment.CenterVertically) {
-                posChip()
-                Spacer(Modifier.width(16.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { actionRow() }
-                Spacer(Modifier.width(16.dp))
-                durChip()
-                if (showFullscreenButton) { Spacer(Modifier.width(6.dp)); fullscreenTile() }
-            }
+        if (actionRow != null) {
+            actionRow(fullscreenTile)
+        } else if (showFullscreenButton) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { fullscreenTile() }
         }
     }
 }
 
+/** r55 item 21: the seek row's two labels. Pure. */
+internal object PlayerTimeLabels {
+    fun elapsed(posMs: Long): String = formatDuration(posMs.coerceAtLeast(0L))
+    /** Right of the bar, unchanged from r42: "-12:34  /  24:00" (time left, then the length). */
+    fun right(posMs: Long, durationMs: Long): String =
+        "-${formatDuration((durationMs - posMs).coerceAtLeast(0L))}  /  ${formatDuration(durationMs)}"
+}
+
 /**
- * r42: the full-screen player's time, AnymeX's measure (studied, MIT, not copied): 14 sp semibold with even-width
- * digits in a glass chip, 16 x 8 dp padding, 20 dp corners, a 0.5 dp rim. 14 sp as seen: the app's compact
- * text scale ([dev.asfakul.yumeiro.ui.theme.UiScale]) is undone here so the time doesn't shrink to 12 sp.
+ * r42 + r55 item 21: the full-screen player's time: 14 sp semibold with even-width digits (tnum), white with a soft
+ * shadow so it reads on bright frames. No chip around it (owner: no boxes); 18 sp on TV. The app's compact text
+ * scale ([dev.asfakul.yumeiro.ui.theme.UiScale]) is undone here so the time doesn't shrink to 12 sp.
  */
 @Composable
 internal fun PlayerTimeChip(text: String, color: Color, tag: String) {
@@ -913,25 +948,19 @@ internal fun PlayerTimeChip(text: String, color: Color, tag: String) {
     Text(
         text = text,
         color = color,
-        fontSize = (PlayerTimeSize.SP / f).sp,
+        fontSize = (PlayerTimeSize.SP * PlayerKit.scale(dev.asfakul.yumeiro.Edition.isTv) / f).sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.5.sp,
+        letterSpacing = 0.3.sp,
         maxLines = 1,
-        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-        modifier = Modifier
-            .background(PlayerTimeSize.Fill, PlayerTimeSize.Shape)
-            .then(Modifier.border(0.5.dp, PlayerTimeSize.Rim, PlayerTimeSize.Shape))
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag(tag),
+        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum", shadow = PlayerTimeSize.Shadow),
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp).testTag(tag),
     )
 }
 
-/** r42: the player time chip's measures (see [PlayerTimeChip]). */
+/** r42 + r55: the player time's measures (see [PlayerTimeChip]). */
 object PlayerTimeSize {
     const val SP = 14f
-    val Shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
-    val Fill = Color.White.copy(alpha = 0.08f)
-    val Rim = Color.White.copy(alpha = 0.14f)
+    val Shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.6f), androidx.compose.ui.geometry.Offset(0f, 1f), 4f)
 }
 
 @Composable

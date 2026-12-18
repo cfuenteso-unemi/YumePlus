@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker, { type Env } from "../src/index.ts";
-import { buildManifest, editionAssets, isComplete, parseSums, pick, retryAfterS, type GhRelease } from "../src/updates.ts";
+import { buildManifest, editionAssets, isComplete, mirrorUrl, parseSums, pick, retryAfterS, type GhRelease } from "../src/updates.ts";
 
 const H = (c: string) => c.repeat(64);
 const asset = (name: string, digest: string | null, size = 100) => ({
@@ -250,4 +250,12 @@ test("GET manifest: GitHub unreachable and no copy yet → 503 with Retry-After 
     assert.equal(r.status, 503);
     assert.equal(r.headers.get("retry-after"), "120");
   } finally { globalThis.fetch = real; }
+});
+
+test("mirrorUrl drops any trailing slashes of the base, fast on long runs (CodeQL #141)", () => {
+  assert.equal(mirrorUrl("https://dl.example/yu///", "v1.0", "a b.apk"), "https://dl.example/yu/v1.0/a%20b.apk");
+  assert.equal(mirrorUrl("https://dl.example/yu", "v1", "x.apk"), "https://dl.example/yu/v1/x.apk");
+  const t = Date.now();
+  mirrorUrl("https://d/" + "/".repeat(200_000) + "x", "v1", "x.apk");
+  assert.ok(Date.now() - t < 500);
 });

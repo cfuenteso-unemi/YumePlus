@@ -47,6 +47,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo "Encrypted value for a running sealed probe; nothing to do here."
+      - name: Relay the login code to the YTG Cloud session probe (r54, steps "code relay")
+        # The owner's login code sits in the temporary TG_LOGIN_CODE secret; it leaves this job only sealed with
+        # PROBE_SEAL_KEY, as a commit status that the probe (scripts/r54-tg-session.sh) reads. r57 SEC4: the 2-step
+        # password is never relayed (the "p" path is removed); an account with one is signed in by hand.
+        # r58: "code relay <sha>" posts on the device run's commit (the branch may have moved since it started).
+        if: ${{ startsWith(inputs.steps, 'code relay') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_STEPS: ${{ inputs.steps }}
+          PROBE_SEAL_KEY: ${{ secrets.PROBE_SEAL_KEY }}
+          TG_LOGIN_CODE: ${{ secrets.TG_LOGIN_CODE }}
+        run: |
+          [ -n "$PROBE_SEAL_KEY" ] || { echo "PROBE_SEAL_KEY missing"; exit 1; }
+          [ -n "$TG_LOGIN_CODE" ] || { echo "TG_LOGIN_CODE is not set"; exit 1; }
+          b=$(printf 'c:%s' "$TG_LOGIN_CODE" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PROBE_SEAL_KEY | base64 -w0)
+          [ ${#b} -le 140 ] || { echo "sealed code too long for a status"; exit 1; }
+          sha=$(printf '%s' "$RELAY_STEPS" | sed -n 's/^code relay \([0-9a-f]\{40\}\)$/\1/p')
+          [ "$RELAY_STEPS" = "code relay" ] || [ -n "$sha" ] || { echo "steps must be 'code relay' or 'code relay <40-hex sha>'"; exit 1; }
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/${sha:-$GITHUB_SHA}" -f state=success -f context="r54-relay-c" -f description="$b" > /dev/null
+          echo "relayed c (sealed)"
   probe:
     if: ${{ !startsWith(inputs.steps || '', 'code ') }}
     runs-on: ubuntu-latest

@@ -41,6 +41,8 @@ object Profiles {
     val PROFILE_FILES = listOf("online_history.json", "online_bookmarks.json",
         // B20-A1: the reading libraries are the profile's own too (a locked default profile kept them in backups made elsewhere).
         "manga/library.json", "novel/library.json",
+        // r53 item 3: saved titles' chapter counts (ChapterUpdates) are per profile too.
+        "reading/chapter_counts.json",
         // B20: taste signals, Discovery picks, AI context and assistant chats.
         "intel/signals.json", "intel/feed.json", "intel/ai_context.json", "intel/chats.json")
 
@@ -410,7 +412,7 @@ object Profiles {
     val SCOPED_PREFS = listOf(
         // r36 R3 (#52 / #47): Telegram's starred chats, Continue watching, cache tracking and sealed key, and the
         // Yumix default sources were kept per profile but stayed on the phone after the profile was deleted.
-        "telegram_shelf", "telegram_cache", "telegram_account", "yumix_defaults",
+        "telegram_shelf", "telegram_cache", "telegram_account", "telegram_accounts", "yumix_defaults",
         // r48 items 28 and 25: release reminders and the kept YouTube Music playlists are the profile's own.
         "release_reminders", "ym_downloaded_playlists",
         // r48 #91: the local library's titles.
@@ -435,6 +437,8 @@ object Profiles {
         "sub_tl",
         // R28-33: the profile's own YouTube account (mode, sign-in time; the cookie is a sealed secret) and topics.
         "yt_account", "yt_topics",
+        // r53 item 27: YTG Cloud's destination, name template, chunks and encryption choice.
+        "ytg_cloud", "ytg_cloud_secret",
     )
 
     internal fun root(context: Context) = File(context.applicationContext.filesDir, "profiles")

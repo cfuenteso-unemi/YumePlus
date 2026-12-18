@@ -40,7 +40,9 @@ DISCOVERY = os.environ.get("DISCOVERY", "1") != "0"
 BRANCH = "extensions"
 MIRROR = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 COMMUNITY_DB = "https://raw.githubusercontent.com/recloudstream/cs-repos/master/repos-db.json"
-NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,120}$")
+# r53 item 20: CloudStream accepts spaces inside a name ("CNC Verse", "CNC Verse Mobile"); they were dropped here.
+# Letters, digits, _ . - and single inner spaces; never a leading dot or space (file names are built from it).
+NAME_RE = re.compile(r"^[A-Za-z0-9_\-](?:[A-Za-z0-9_.\-]| (?! )){0,118}[A-Za-z0-9_.\-]$|^[A-Za-z0-9_\-]$")
 UA = "Yumeiro-extension-market/2.0 (+https://github.com/%s)" % REPO
 NOW = datetime.now(timezone.utc)
 now = lambda: NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -61,7 +63,9 @@ def fetch(url, limit, accept="*/*", gh=False, tries=3):
     last = None
     for attempt in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+            # r53 item 20: a plugin file name may hold a space ("CNC Verse.cs3"); urllib refuses raw spaces.
+            safe = urllib.parse.quote(url, safe=":/?&=%#+,;@~!$'()*[]")
+            with urllib.request.urlopen(urllib.request.Request(safe, headers=headers), timeout=30) as r:
                 data = r.read(limit + 1)
                 if len(data) > limit:
                     raise ValueError("file larger than %d bytes" % limit)
@@ -475,7 +479,7 @@ def main():
             e["updated"] = (old or {}).get("updated") if not changed else (pushed if not old and pushed else now())
             e["updated"] = e["updated"] or pushed or now()
             if c["origin"] == "curated":
-                rel = "files/%s/%s.cs3" % (rid, e["internalName"])
+                rel = "files/%s/%s.cs3" % (rid, e["internalName"].replace(" ", "_"))
                 try:
                     data = fetch(e["url"], max_bytes)
                     sha = hashlib.sha256(data).hexdigest()

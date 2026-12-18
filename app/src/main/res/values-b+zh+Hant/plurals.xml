@@ -39,4 +39,7 @@
         <item quantity="one">%1$d 個來源</item>
         <item quantity="other">%1$d 個來源</item>
     </plurals>
+    <plurals name="cloud_items">
+        <item quantity="other">%1$d 項</item>
+    </plurals>
 </resources>

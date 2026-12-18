@@ -4,6 +4,11 @@
 set -u
 adb logcat -c || true
 (adb logcat -v time > logcat.txt &) ; sleep 1
+# EMU-LOST-1 (weekly 49089869690: the 4 GB TV34 and api36 emulators vanished mid-StabilityStress, "Connection refused"
+# on the console port, nothing in logcat): host memory and the largest processes every 20 s, and the kernel log when
+# adb is lost, so the next loss names its cause (host OOM killer, or the emulator itself).
+mkdir -p stress
+( while :; do echo "== $(date -u +%H:%M:%S) $(free -m | awk 'NR==2{print "used="$3"M avail="$7"M"}') swap=$(free -m | awk 'NR==3{print $3"M"}')"; ps -eo rss=,comm= --sort=-rss | head -6 | awk '{printf "  %dM %s\n", $1/1024, $2}'; sleep 20; done ) > stress/host-mem.txt 2>&1 &
 # R16: other processes' crash/ANR dialogs (run 43676915487: "System UI isn't responding" on api33)
 # sit above the app and swallow test input. Hide them; every ANR is still in logcat ("ANR in")
 # and /data/anr, which the evidence step below collects.
@@ -95,6 +100,8 @@ adb_alive() {
   timeout 20 adb shell dumpsys deviceidle unforce > /dev/null 2>&1 || true
   if timeout 20 adb shell true > /dev/null 2>&1; then echo "HARNESS adb back after reconnect"; return 0; fi
   echo "HARNESS adb lost before $C (run $N): stopping; the remaining classes are not run"
+  { sudo -n dmesg -T 2>/dev/null | tail -60; echo "-- host memory now"; free -m; pgrep -a -f 'qemu|emulator' | cut -c1-160; } > stress/host-dmesg.txt 2>&1 || true
+  grep -iE 'out of memory|oom-kill|killed process' stress/host-dmesg.txt | sed 's/^/HARNESS host: /' | head -5
   ADB_LOST=1; return 1
 }
 # GATE-1-QUIET (gate 44982381315, api33-lowram): during the walk Google Maps'
@@ -137,6 +144,51 @@ seed_yumeiro_on() {
   done
   echo "SEED_YUMEIRO $(adb shell "run-as dev.asfakul.yumeiro.debug ls shared_prefs" 2>/dev/null | tr -d '\r' | grep -c '^yumeiro_') prefs present"
 }
+# r58 item 33: R58WireGuardDeviceTest needs a real WireGuard server. A kernel WireGuard peer on this CI host
+# (10.66.66.1/24, UDP 51820; the emulator reaches the host as 10.0.2.2) with a web server that answers only on wg0,
+# keys made for this run only. The client config and a one-time nonce go to /data/local/tmp; nothing is echoed.
+if echo "$FILTER" | grep -q "R58WireGuard"; then
+  # r59: a `( set -e ... ) || echo` subshell ignores set -e, so r58 never saw the failing step ("0 peer").
+  # Each step now reports itself (no key material is ever printed).
+  wg_step() { local name=$1; shift; if ! out=$("$@" 2>&1); then echo "R58_WG step FAILED: $name: $(echo "$out" | head -3 | tr '\n' ' ')"; return 1; fi; }
+  wg_setup() {
+    command -v wg > /dev/null 2>&1 || { sudo apt-get update -qq > /dev/null 2>&1 || true; wg_step apt-wireguard-tools sudo apt-get install -y -qq wireguard-tools || return 1; }
+    sudo modprobe wireguard > /dev/null 2>&1 || echo "R58_WG modprobe wireguard: not loaded ($(uname -r))"
+    # r59: even a root-owned key in /run gave "fopen: Permission denied": Ubuntu's AppArmor profile for /usr/bin/wg
+    # (profiles attach by path) blocks the read. A copy at another path runs unconfined; only this test host uses it.
+    echo "R58_WG apparmor: $(sudo aa-status 2>/dev/null | grep -cw wg) wg profile(s)"
+    sudo install -m 755 "$(command -v wg)" /usr/local/sbin/yu-wg || { echo "R58_WG step FAILED: copy wg"; return 1; }
+    W=$(mktemp -d); chmod 700 "$W"
+    wg genkey > "$W/c.key" && wg pubkey < "$W/c.key" > "$W/c.pub" || { echo "R58_WG step FAILED: genkey"; return 1; }
+    sudo ip link del wg-yu > /dev/null 2>&1 || true
+    if ! wg_step ip-link-add sudo ip link add wg-yu type wireguard; then
+      # Kernel module missing on this runner: fall back to the userspace implementation if the distro has it.
+      { sudo apt-get install -y -qq wireguard-go > /dev/null 2>&1 && wg_step wireguard-go sudo wireguard-go wg-yu; } || return 1
+    fi
+    wg_step ip-addr sudo ip addr add 10.66.66.1/24 dev wg-yu || return 1
+    # r59: as root, `wg set private-key <file>` could not fopen a key the runner wrote (temp dir, stdin redirect and
+    # pipe all gave "fopen: Permission denied", likely sudo's use_pty). The server key is made and read by root only.
+    sudo sh -c 'umask 077; mkdir -p /run/yu-wg && wg genkey > /run/yu-wg/s.key && wg pubkey < /run/yu-wg/s.key > /run/yu-wg/s.pub' || { echo "R58_WG step FAILED: root genkey"; return 1; }
+    sudo cat /run/yu-wg/s.pub > "$W/s.pub"
+    wg_step wg-set sudo /usr/local/sbin/yu-wg set wg-yu listen-port 51820 private-key /run/yu-wg/s.key peer "$(cat "$W/c.pub")" allowed-ips 10.66.66.2/32 || return 1
+    sudo rm -rf /run/yu-wg
+    wg_step ip-up sudo ip link set wg-yu up || return 1
+    # Direct connections to the test server (from the emulator via the host) are refused; only wg-yu may reach it.
+    wg_step iptables sudo iptables -I INPUT -p tcp --dport 8866 ! -i wg-yu -j REJECT --reject-with tcp-reset || return 1
+    mkdir -p "$W/www"; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$W/www/nonce.txt"
+    (cd "$W/www" && nohup python3 -m http.server 8866 --bind 10.66.66.1 > /dev/null 2>&1 &)
+    printf '[Interface]\nPrivateKey = %s\nAddress = 10.66.66.2/32\n\n[Peer]\nPublicKey = %s\nEndpoint = 10.0.2.2:51820\nAllowedIPs = 10.66.66.0/24\nPersistentKeepalive = 5\n' \
+      "$(cat "$W/c.key")" "$(cat "$W/s.pub")" > "$W/yu_wg.conf"
+    adb push "$W/yu_wg.conf" /data/local/tmp/yu_wg.conf > /dev/null 2>&1
+    adb push "$W/www/nonce.txt" /data/local/tmp/yu_wg_nonce > /dev/null 2>&1
+    adb shell chmod 644 /data/local/tmp/yu_wg.conf /data/local/tmp/yu_wg_nonce > /dev/null 2>&1
+    adb shell appops set dev.asfakul.yumeiro.debug ACTIVATE_VPN allow > /dev/null 2>&1
+    rm -f "$W/c.key" "$W/yu_wg.conf"
+    sleep 1
+    echo "R58_WG server up: $(sudo /usr/local/sbin/yu-wg show wg-yu peers | grep -c .) peer, listen $(sudo /usr/local/sbin/yu-wg show wg-yu listen-port), http $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://10.66.66.1:8866/nonce.txt || echo none) from host (expect 000/reset), appops $(adb shell appops get dev.asfakul.yumeiro.debug ACTIVATE_VPN | tr -d '\r')"
+  }
+  wg_setup || echo "R58_WG server setup FAILED"
+fi
 for N in $(seq 1 "$REPEAT"); do
 for C in $(echo "$FILTER" | tr ',' ' '); do
   adb_alive || break 2
@@ -194,6 +246,16 @@ for C in $(echo "$FILTER" | tr ',' ' '); do
     adb shell killall -INT perfetto > /dev/null 2>&1 || true
     sleep 4
     adb pull /data/misc/perfetto-traces/gate.pftrace stress/trace/ > /dev/null 2>&1 || echo "GATE_TRACE no trace: $(head -3 stress/trace/perfetto-gate.txt)"
+  elif [ "$C" = "dev.asfakul.yumeiro.ExtensionSweepDeviceTest" ]; then
+    # Q18: the extension sweep (a probe). Shard k takes market ranks (k-1)*40 .. k*40, ten per call so one
+    # slow site costs one call, not the job. Each extension's line is written as it finishes (files/stress).
+    P=dev.asfakul.yumeiro.debug; SH=${SHARD:-1}; : > "inst-$C.txt"; RC=1
+    for K in 0 1 2 3; do
+      F=$(( (SH - 1) * 40 + K * 10 ))
+      timeout 1500 adb shell am instrument -w -r -e class "$C" -e from $F -e count 10 -e shard $SH $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C-$K.txt" 2>&1
+      cat "inst-$C-$K.txt" >> "inst-$C.txt"; grep -q '^OK (' "inst-$C-$K.txt" && RC=0
+      echo "YuSweepScript shard $SH chunk $K from $F: $(grep -cE '^OK \(' "inst-$C-$K.txt") ok"
+    done
   elif [ "$C" = "dev.asfakul.yumeiro.UpdateFeedDeviceTest" ]; then
     # FE-Q1 / FE-Q2: a installs extensions and saves homes; b = relaunch; c = after an in-place update
     # (`adb install -r` of the same debug APK: new code path, data kept, like a store update).
@@ -388,13 +450,40 @@ for C in $(echo "$FILTER" | tr ',' ' '); do
     timeout 120 adb shell am instrument -w -r -e class "$C#a_crashForReal" -e crash 1 $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C-a.txt" 2>&1
     echo "YuCrashUiScript phase a: $(grep -cE 'Process crashed|IllegalStateException: YuCrashUi' "inst-$C-a.txt") crash lines · pidof='$(adb shell pidof $P | tr -d '\r')'"
     timeout 600 adb shell am instrument -w -r -e class "$C#b_readShareAndDelete" -e crashed 1 $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
+  elif [ "$C" = "dev.asfakul.yumeiro.R54CloudSessionProbeDeviceTest" ]; then
+    # r54 (root, option A): the one sealed sign-in of the real test account; the code is relayed during the run and
+    # the session goes only into the TG_TEST_SESSION_* secrets (scripts/r54-tg-session.sh). Never echoed.
+    . scripts/r54-tg-session.sh
+    r54_phone
+    r54_relay_watch & R54W=$!
+    timeout 3300 adb shell am instrument -w -r -e class "$C" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
+    kill $R54W 2> /dev/null; wait $R54W 2> /dev/null
+    if grep -qE "^OK \(" "inst-$C.txt"; then r54_export || { echo "R54 session export failed"; echo "TESTS_FAILED" > failed.txt; }; fi
+    r54_cleanup
+  elif [ "$C" = "dev.asfakul.yumeiro.R54CloudLiveDeviceTest" ]; then
+    # r54 (root, 17 Dec): the real account end to end in ONE run: sign in (code relayed during the run), every account
+    # step, delete the clips, log out. Nothing is exported; the app's data is wiped after the run.
+    . scripts/r54-tg-session.sh
+    r54_signal_check
+    r54_phone
+    r54_relay_watch & R54W=$!
+    timeout 3600 adb shell am instrument -w -r -e class "$C" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
+    kill $R54W 2> /dev/null; wait $R54W 2> /dev/null
+    r54_cleanup
+    adb shell pm clear dev.asfakul.yumeiro.debug > /dev/null 2>&1 || true
+  elif [ "${C#dev.asfakul.yumeiro.R54Cloud}" != "$C" ]; then
+    # r54 YTG Cloud: account tests restore the sealed session (TG_TEST_SESSION_*); the rest need no account.
+    . scripts/r54-tg-session.sh
+    r54_restore
+    timeout 1800 adb shell am instrument -w -r -e class "$C" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
+    r54_cleanup
   else
   timeout 900 adb shell am instrument -w -r -e class "$C" -e rounds $R -e hprof $H -e gate1Baseline "$GB" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
   fi
   grep -E "INSTRUMENTATION_STATUS: (class|test|stack)=|INSTRUMENTATION_STATUS_CODE|INSTRUMENTATION_CODE|OK \(|FAILURES|Tests run" "inst-$C.txt" | cut -c1-400 | tail -150
   if [ $RC -eq 124 ]; then echo "TIMEOUT in $C (last test started above)"; echo "TESTS_FAILED" > failed.txt; adb shell am force-stop dev.asfakul.yumeiro.debug || true; fi
   # Only this class's lines; crash blocks (AndroidRuntime) and foreground-service decisions included.
-  tail -n +$((L0 + 1)) logcat.txt | grep -E "YuStress|YuResume|YuChannel|YuYtQuality|YuWidgetTest|YuDecoderFault|YuAnime4k|YuRtl|YuA11y|YuHeat|YuClosed|YuCrashUi|YuLibraryTest|YuEmptyProfile|YuDownloadTest|YuSettingsWalk|YuBackupTest|YuRestoreClear|YuSharedFile|YuNbug9|YuBackdropTest|YuPlayerFx|YuNotifyFx|YuPermFlow|YuPermScript|YuNetState|YuDialogs|YuLowStorage|YuMessages|YuBgFx|YuFeedPos|YuQualityTest|YuPinTest|YuExtTest|YuLocalPlayer|YuStart|YuGate|YuStall|YuMemory|YuPlayerTest|YuSurfaceTest|YuHang|YuSession|YuR28[A-Za-z]*|YuClarity|MarketProbe|OtherSources|OnlineSession|Extensions|SubTranslate|Reddit[A-Za-z]*|YuStartup|MTDeviceTest|ANR in|FATAL|OutOfMemory|AndroidRuntime|MediaSessionService|MediaNotification|ForegroundService|startForeground|ActiveServices" | cut -c1-300 | tail -260 || true
+  tail -n +$((L0 + 1)) logcat.txt | grep -E "YuSweep|YuCloud[A-Za-z]*|YuStress|YuResume|YuChannel|YuYtQuality|YuWidgetTest|YuDecoderFault|YuAnime4k|YuRtl|YuA11y|YuHeat|YuClosed|YuCrashUi|YuLibraryTest|YuEmptyProfile|YuDownloadTest|YuSettingsWalk|YuBackupTest|YuRestoreClear|YuSharedFile|YuNbug9|YuBackdropTest|YuPlayerFx|YuNotifyFx|YuPermFlow|YuPermScript|YuNetState|YuDialogs|YuLowStorage|YuMessages|YuBgFx|YuFeedPos|YuQualityTest|YuPinTest|YuExtTest|YuLocalPlayer|YuStart|YuGate|YuStall|YuMemory|YuPlayerTest|YuSurfaceTest|YuHang|YuSession|YuR28[A-Za-z]*|YuClarity|MarketProbe|OtherSources|OnlineSession|Extensions|SubTranslate|Reddit[A-Za-z]*|YuStartup|MTDeviceTest|ANR in|FATAL|OutOfMemory|AndroidRuntime|MediaSessionService|MediaNotification|ForegroundService|startForeground|ActiveServices" | cut -c1-300 | tail -260 || true
   # Full stack of every failing test (the line filter above keeps only its first line).
   awk '/^INSTRUMENTATION_STATUS: stack=/{p=1} /^INSTRUMENTATION_STATUS: (test|class|current|id|numtests|stream)=|^INSTRUMENTATION_STATUS_CODE/{p=0} p' "inst-$C.txt" | grep -vE "^\s+at (org\.junit|java\.lang\.reflect|jdk\.internal|androidx\.test\.internal)" | head -80
   grep -qE "FAILURES!!!|INSTRUMENTATION_STATUS_CODE: -2|Process crashed" "inst-$C.txt" && echo "TESTS_FAILED" > failed.txt
@@ -420,13 +509,17 @@ for C in $(echo "$FILTER" | tr ',' ' '); do
   echo "::endgroup::"
 done
 done
+# r59: server-side view of the tunnel (handshake time and byte counts only; never keys).
+if echo "$FILTER" | grep -q "R58WireGuard" && ip link show wg-yu > /dev/null 2>&1; then
+  echo "R58_WG after: handshake=$(sudo /usr/local/sbin/yu-wg show wg-yu latest-handshakes | awk '{print $2}') transfer=$(sudo /usr/local/sbin/yu-wg show wg-yu transfer | awk '{print $2 "/" $3}')"
+fi
 mkdir -p stress && timeout 120 adb pull /sdcard/Android/data/dev.asfakul.yumeiro.debug/files/stress stress/ || true
 timeout 120 adb pull /sdcard/Android/data/dev.asfakul.yumeiro.debug/files/shots stress/ || true
 timeout 120 adb pull /sdcard/Android/data/dev.asfakul.yumeiro.debug/files/feedpos stress/ || true
 timeout 60 adb shell dumpsys meminfo dev.asfakul.yumeiro.debug > stress/meminfo.txt || true
 timeout 60 adb shell dumpsys activity exit-info dev.asfakul.yumeiro.debug > stress/exit-info.txt || true
 timeout 60 adb shell ls /data/anr > stress/anr-list.txt 2>&1 || true
-grep -E "YuStress|YuResume|YuChannel|YuYtQuality|YuWidgetTest|YuDecoderFault|YuAnime4k|YuRtl|YuA11y|YuHeat|YuClosed|YuCrashUi|YuLibraryTest|YuEmptyProfile|YuDownloadTest|YuBackupTest|YuFeedPos|YuHomeNavTest|YuQ9|YuQ10|YuQ11|YuDrmLinks|YuQualityTest|YuPinTest|YuExtTest|YuLocalPlayer|YuStart|YuGate|YuStall|YuMemory|YuPlayerTest|YuSurfaceTest|YuHang|YuSession|YuR28[A-Za-z]*|YuClarity|MarketProbe|OtherSources|OnlineSession|Extensions|SubTranslate|Reddit[A-Za-z]*|MTDeviceTest|StrictMode|ANR in|FATAL|OutOfMemory|lowmemorykiller" logcat.txt > stress/logcat-key.txt || true
+grep -E "YuSweep|YuStress|YuResume|YuChannel|YuYtQuality|YuWidgetTest|YuDecoderFault|YuAnime4k|YuRtl|YuA11y|YuHeat|YuClosed|YuCrashUi|YuLibraryTest|YuEmptyProfile|YuDownloadTest|YuBackupTest|YuFeedPos|YuHomeNavTest|YuQ9|YuQ10|YuQ11|YuDrmLinks|YuQualityTest|YuPinTest|YuExtTest|YuLocalPlayer|YuStart|YuGate|YuStall|YuMemory|YuPlayerTest|YuSurfaceTest|YuHang|YuSession|YuR28[A-Za-z]*|YuClarity|MarketProbe|OtherSources|OnlineSession|Extensions|SubTranslate|Reddit[A-Za-z]*|MTDeviceTest|StrictMode|ANR in|FATAL|OutOfMemory|lowmemorykiller" logcat.txt > stress/logcat-key.txt || true
 cp inst-*.txt repeat-results.txt stress/ 2>/dev/null || true
 echo "::group::evidence"; tail -n 400 stress/logcat-key.txt; cat stress/exit-info.txt | head -80; cat stress/anr-list.txt; for f in $(find stress -type f -name '*report*.txt' | head -20); do echo "== $f"; head -c 6000 "$f"; done; echo "::endgroup::"
 # FINAL-15: a lost adb link is a failed run, never a quiet partial pass.

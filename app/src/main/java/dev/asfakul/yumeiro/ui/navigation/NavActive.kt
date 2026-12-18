@@ -61,6 +61,7 @@ object NavActive {
             NavPrefs.Shortcut.UPCOMING -> r == Screen.OnlineUpcoming.route
             NavPrefs.Shortcut.READING -> r == Screen.ReadingLibrary.route
             NavPrefs.Shortcut.INBOX -> false // a sheet over the page, not a route
+            NavPrefs.Shortcut.CLOUD -> r == Screen.Cloud.route
         }
     }
 

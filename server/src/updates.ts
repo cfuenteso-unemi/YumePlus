@@ -66,7 +66,14 @@ export function parseSums(text: string | undefined): Map<string, string> {
 }
 
 /** Joins a mirror base ("https://dl.example/yumeiro") with a tag and a file name. */
-export const mirrorUrl = (base: string, tag: string, name: string) => `${base.replace(/\/+$/, "")}/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+export const mirrorUrl = (base: string, tag: string, name: string) => `${trimSlashes(base)}/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+
+/** [s] without trailing "/" (a loop, not /\/+$/: that regex is quadratic on long runs of "/", CodeQL #141). */
+function trimSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
 
 /**
  * The files of one release for one edition, each with a trusted SHA-256: GitHub's `digest` and the release's

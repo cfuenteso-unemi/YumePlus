@@ -286,6 +286,15 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     // Round 13: thumbnails for episodes the extension sends without one.
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(d.api, d.url) { dev.asfakul.yumeiro.online.EpisodeStills.ensure(ctx, d) }
+    // r53 item 18: progress on the user's trackers marks the episodes up to it watched here (only adds).
+    LaunchedEffect(d.api, d.url, ordered.size) {
+        if (ordered.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val remote = dev.asfakul.yumeiro.tracking.TrackPull.remoteProgress(ctx, dev.asfakul.yumeiro.tracking.mal.MalTrack.videoKey(d.api, d.url), d.name, false, d.year)
+            val mark = dev.asfakul.yumeiro.tracking.TrackPull.episodesToMark(ordered, remote) { OnlineHistory.progressOf(d.api, it.data)?.finished == true }
+            if (mark.isNotEmpty()) OnlineHistory.markWatched(ctx, d.api, mark, true)
+        }
+    }
     val stillsMap by dev.asfakul.yumeiro.online.EpisodeStills.stills.collectAsState()
     val stills = stillsMap[dev.asfakul.yumeiro.online.EpisodeStills.keyOf(d)]
     // Q3 (r52): a movie watched to the end stays in History but plays from the start here, as before.

@@ -265,55 +265,81 @@ object EcosystemRegistry {
 
     // region plugins
 
+    /**
+     * r57-k4: the coroutine body stays a few calls long on purpose. On Android 7.0 (API 24, TV boxes) ART's JIT
+     * deoptimizes a hot method when a guess about a call fails; with the whole install (download loop, try/finally,
+     * prepare, state change) in this one coroutine frame, the deoptimized frame kept a dead register as an object, and
+     * the next GC during publish() aborted the app ("Tried to mark 0xebadde09", Found invalid root ...
+     * install coroutine, vreg 30) — 3 of 3 TV24 runs that install a whole repository
+     * (50070909596, 50087644332, 50089809050). The work now runs in plain functions that return before publish().
+     */
     suspend fun install(context: Context, repo: Repo, entry: PluginEntry): Result<Installed> = withContext(Dispatchers.IO) {
         runCatching {
-            val adapter = adapters[repo.ecosystem] ?: error("Yumeiro can't run ${repo.ecosystem.label} plugins in this version")
-            val base = Installed(repo.url, repo.ecosystem, RepoFormats.safeId(entry.id), entry.name, entry.version, entry.lang, emptyMap())
-            val dir = dirOf(context, base)
-            val staging = File(dir.parentFile, dir.name + ".new").apply { deleteRecursively(); mkdirs() }
-            val used = root(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            val hashes = LinkedHashMap<String, String>()
-            var total = 0L
-            try {
-                for ((fileName, url) in entry.files) {
-                    val safe = RepoFormats.safeId(fileName)
-                    val bytes = runCatching { fetchBytes(context, url, MAX_FILE_BYTES) }.getOrElse { e ->
-                        if (fileName in adapter.required(entry)) throw IllegalStateException("Couldn't download $fileName: ${e.message}") else null
-                    } ?: continue
-                    total += bytes.size
-                    require(used + total <= MAX_TOTAL_BYTES) { "Script sources are using all their space (50 MB). Remove some first." }
-                    File(staging, safe).writeBytes(bytes)
-                    // R28 item 19: a repository that publishes the file's hash gets it checked.
-                    entry.sha256?.let { want -> require(entry.files.size != 1 || sha256(bytes) == want) { "$fileName doesn't match the hash its repository lists" } }
-                    hashes[safe] = sha256(bytes)
-                }
-                val missing = adapter.required(entry) - hashes.keys
-                require(missing.isEmpty()) { "This plugin is missing ${missing.joinToString()}" }
-                // R28 item 44: the version being replaced is kept (code and record) so it can be rolled back.
-                _state.value.installed.firstOrNull { it.key == base.key }?.let { old ->
-                    if (dir.isDirectory) runCatching { dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, old.key, old.version, encodeOne(old).toString(), dir) }
-                }
-                dir.deleteRecursively()
-                require(staging.renameTo(dir)) { "Couldn't save the plugin" }
-            } finally { staging.deleteRecursively() }
-            val prepared = base.copy(hashes = hashes, extra = entry.meta?.let { JsonObject(mapOf("meta" to it)) } ?: JsonObject(emptyMap()))
-            val prepExtra = runCatching { adapter.prepare(context, prepared, dir) }.getOrDefault(JsonObject(emptyMap()))
-            // F-05-N: the media types the manifest declares, for stream-only adapters that filter by them.
-            val typed = if (entry.types.isEmpty()) prepExtra else JsonObject(prepExtra + ("types" to JsonArray(entry.types.map(::JsonPrimitive))))
-            // R28 item 22: the logo the repository lists (Zangetsu "logo", SkyStream/Vega "icon"), for ExtensionLogo.
-            val logoed = entry.icon?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                ?.let { JsonObject(typed + (LOGO_KEY to JsonPrimitive(it))) } ?: typed
-            // R28 item 39: the plugin's own manifest (Sora) is kept with it; prepare() may read it from extra["meta"] too.
-            val extra = if (entry.meta == null) logoed else JsonObject(logoed + ("meta" to entry.meta))
-            val done = prepared.copy(extra = extra)
-            change(context) { s ->
-                otherState = otherState.copy(installed = otherState.installed.filterNot { it.key == done.key })
-                s.copy(installed = s.installed.filterNot { it.key == done.key } + done)
-            }
-            SCOPE.claim(context, SCOPE.SCRIPT_PLUGINS, done.key)
+            val done = finishInstall(context, entry, stageInstall(context, repo, entry))
             publish(context)
             done
         }
+    }
+
+    private class Staged(val adapter: RuntimeAdapter, val base: Installed, val dir: File, val hashes: Map<String, String>)
+
+    /** Downloads the plugin's files into a staging folder (caps, hashes) and swaps it in for the installed folder. */
+    private fun stageInstall(context: Context, repo: Repo, entry: PluginEntry): Staged {
+        val adapter = adapters[repo.ecosystem] ?: error("Yumeiro can't run ${repo.ecosystem.label} plugins in this version")
+        val base = Installed(repo.url, repo.ecosystem, RepoFormats.safeId(entry.id), entry.name, entry.version, entry.lang, emptyMap())
+        val dir = dirOf(context, base)
+        val staging = File(dir.parentFile, dir.name + ".new").apply { deleteRecursively(); mkdirs() }
+        try {
+            val hashes = downloadFiles(context, adapter, entry, staging)
+            // R28 item 44: the version being replaced is kept (code and record) so it can be rolled back.
+            _state.value.installed.firstOrNull { it.key == base.key }?.let { old ->
+                if (dir.isDirectory) runCatching { dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, old.key, old.version, encodeOne(old).toString(), dir) }
+            }
+            dir.deleteRecursively()
+            require(staging.renameTo(dir)) { "Couldn't save the plugin" }
+            return Staged(adapter, base, dir, hashes)
+        } finally { staging.deleteRecursively() }
+    }
+
+    private fun downloadFiles(context: Context, adapter: RuntimeAdapter, entry: PluginEntry, staging: File): Map<String, String> {
+        val used = root(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val hashes = LinkedHashMap<String, String>()
+        var total = 0L
+        for ((fileName, url) in entry.files) {
+            val safe = RepoFormats.safeId(fileName)
+            val bytes = runCatching { fetchBytes(context, url, MAX_FILE_BYTES) }.getOrElse { e ->
+                if (fileName in adapter.required(entry)) throw IllegalStateException("Couldn't download $fileName: ${e.message}") else null
+            } ?: continue
+            total += bytes.size
+            require(used + total <= MAX_TOTAL_BYTES) { "Script sources are using all their space (50 MB). Remove some first." }
+            File(staging, safe).writeBytes(bytes)
+            // R28 item 19: a repository that publishes the file's hash gets it checked.
+            entry.sha256?.let { want -> require(entry.files.size != 1 || sha256(bytes) == want) { "$fileName doesn't match the hash its repository lists" } }
+            hashes[safe] = sha256(bytes)
+        }
+        val missing = adapter.required(entry) - hashes.keys
+        require(missing.isEmpty()) { "This plugin is missing ${missing.joinToString()}" }
+        return hashes
+    }
+
+    /** Runs the adapter's prepare step, then records the plugin (state + profile scope). */
+    private suspend fun finishInstall(context: Context, entry: PluginEntry, st: Staged): Installed {
+        val prepared = st.base.copy(hashes = st.hashes, extra = entry.meta?.let { JsonObject(mapOf("meta" to it)) } ?: JsonObject(emptyMap()))
+        val prepExtra = runCatching { st.adapter.prepare(context, prepared, st.dir) }.getOrDefault(JsonObject(emptyMap()))
+        // F-05-N: the media types the manifest declares, for stream-only adapters that filter by them.
+        val typed = if (entry.types.isEmpty()) prepExtra else JsonObject(prepExtra + ("types" to JsonArray(entry.types.map(::JsonPrimitive))))
+        // R28 item 22: the logo the repository lists (Zangetsu "logo", SkyStream/Vega "icon"), for ExtensionLogo.
+        val logoed = entry.icon?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?.let { JsonObject(typed + (LOGO_KEY to JsonPrimitive(it))) } ?: typed
+        // R28 item 39: the plugin's own manifest (Sora) is kept with it; prepare() may read it from extra["meta"] too.
+        val extra = if (entry.meta == null) logoed else JsonObject(logoed + ("meta" to entry.meta))
+        val done = prepared.copy(extra = extra)
+        change(context) { s ->
+            otherState = otherState.copy(installed = otherState.installed.filterNot { it.key == done.key })
+            s.copy(installed = s.installed.filterNot { it.key == done.key } + done)
+        }
+        SCOPE.claim(context, SCOPE.SCRIPT_PLUGINS, done.key)
+        return done
     }
 
     fun uninstall(context: Context, key: String) {

@@ -122,6 +122,25 @@ class AnticipatorPrepareTest {
         assertTrue("a timed-out search is not a miss: $r2", r2 is Anticipator.Outcome.Failed)
     }
 
+    /**
+     * r53 item 1 (Signal ep 11 Hindi dub, ep 12 original only): the own extension was still listing servers when the
+     * 45 s preparation ended. The first servers it had (original audio) were kept as the whole list and the episode
+     * started with it marked complete, so the slower Hindi server never appeared. A list the extension did not finish
+     * is not prepared, and a merely slow own extension does not send the episode to another source.
+     */
+    @Test fun aListTheOwnExtensionDidNotFinishIsNotPrepared() = runTest {
+        val partial = Fake(own = flow {
+            emit(LinkEvent.Link(link("https/original.mp4", "Original")))
+            awaitCancellation() // the Hindi server is still being extracted
+        })
+        val r = Anticipator.prepare(target, partial, emptyList(), { _, _ -> })
+        assertTrue("a partial list is not prepared: $r", r is Anticipator.Outcome.Failed)
+        val slowEmpty = Fake(own = flow { awaitCancellation() }, others = flowOf(OtherSources.Hit.Event("Other", LinkEvent.Link(link("https/o.mp4")))))
+        val r2 = Anticipator.prepare(target, slowEmpty, emptyList(), { _, _ -> })
+        assertTrue("a slow own extension is not replaced by another source: $r2", r2 is Anticipator.Outcome.Failed)
+        assertEquals(0, slowEmpty.othersAsked)
+    }
+
     @Test fun onlyTheFirstThreeLinksAreProbed() = runTest {
         val links = (1..6).map { link("https/l$it.mp4") }.toTypedArray()
         val src = Fake(own = ownDone(*links), dead = setOf("https/l1.mp4", "https/l2.mp4", "https/l3.mp4", "https/l4.mp4"))

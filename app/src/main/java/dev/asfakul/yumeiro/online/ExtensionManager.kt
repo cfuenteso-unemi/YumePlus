@@ -226,20 +226,39 @@ object ExtensionManager {
      */
     fun loadWaiting(context: Context) {
         if (BackgroundLoad.waiting.isEmpty() || BackgroundLoad.mustWait(context) || !BackgroundLoad.isSettled()) return
-        scope.launch {
-            mutex.withLock {
-                val keys = BackgroundLoad.waiting.toList()
-                if (keys.isEmpty()) return@withLock
-                val added = HashMap<String, LoadInfo>()
-                keys.forEach { k ->
-                    BackgroundLoad.waiting -= k
-                    val ext = _state.value.installed.firstOrNull { it.key == k && it.enabled }
-                    if (ext != null) added[k] = runCatching { loadInternal(context, ext) }.getOrElse { LoadInfo(error = describeLoadError(it)) }
-                }
-                if (added.isNotEmpty()) {
-                    _state.update { it.copy(runtime = it.runtime + added, generation = it.generation + 1) }
-                    OnlineRepository.refreshAfterExtensionChange()
-                }
+        scope.launch { loadHeld(context) }
+    }
+
+    /**
+     * r53 item 15: [loadWaiting] for a library update check that runs as a foreground service with no screen; returns
+     * once the held plugins are loaded, so the check can ask them.
+     */
+    suspend fun loadHeldNow(context: Context) {
+        if (BackgroundLoad.waiting.isEmpty()) return
+        // The process's importance reaches "foreground service" a moment after the service starts.
+        kotlinx.coroutines.withTimeoutOrNull(HELD_WAIT_MS) {
+            while (BackgroundLoad.mustWait(context)) kotlinx.coroutines.delay(HELD_POLL_MS)
+        }
+        if (BackgroundLoad.mustWait(context) || !BackgroundLoad.isSettled()) return
+        withContext(Dispatchers.IO) { loadHeld(context) }
+    }
+
+    private const val HELD_WAIT_MS = 3_000L
+    private const val HELD_POLL_MS = 100L
+
+    private suspend fun loadHeld(context: Context) {
+        mutex.withLock {
+            val keys = BackgroundLoad.waiting.toList()
+            if (keys.isEmpty()) return@withLock
+            val added = HashMap<String, LoadInfo>()
+            keys.forEach { k ->
+                BackgroundLoad.waiting -= k
+                val ext = _state.value.installed.firstOrNull { it.key == k && it.enabled }
+                if (ext != null) added[k] = runCatching { loadInternal(context, ext) }.getOrElse { LoadInfo(error = describeLoadError(it)) }
+            }
+            if (added.isNotEmpty()) {
+                _state.update { it.copy(runtime = it.runtime + added, generation = it.generation + 1) }
+                OnlineRepository.refreshAfterExtensionChange()
             }
         }
     }
@@ -848,14 +867,17 @@ object ExtensionManager {
             PluginManagerHook.currentlyLoading(file.absolutePath)
             // CloudStream loads plugins with the activity as context; some extensions rely on that.
             val loadContext = com.lagradost.cloudstream3.CommonActivity.activity ?: context
-            try {
-                if (instance is Plugin) instance.load(loadContext) else instance.load()
-            } finally { PluginManagerHook.currentlyLoading(null) }
+            runLoad(instance, loadContext)
             synchronized(plugins) { plugins[ext.key] = instance }
             val mine = APIHolder.allProviders.toList().filter { it.sourcePlugin == file.absolutePath }
             mine.forEach { api -> runCatching { api.init() } }
             Log.i(TAG, "Loaded ${ext.internalName}: ${mine.map { it.name }}")
             LoadInfo(mine.map { it.name }, loaded = true)
+        } catch (t: NeedsScreen) {
+            removeRegistrations(file.absolutePath)
+            BackgroundLoad.waiting += ext.key
+            Log.i(TAG, "${ext.internalName} needs the app's screen to load: waits for it (${t.cause?.message?.take(120)})")
+            LoadInfo(waiting = true)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to load ${ext.internalName}", t)
             // Remove anything it managed to register before failing.
@@ -863,6 +885,25 @@ object ExtensionManager {
             LoadInfo(error = describeLoadError(t))
         }
     }
+
+    /** Runs the plugin's load; a failed cast of the context without a screen is [NeedsScreen]. */
+    private fun runLoad(instance: BasePlugin, loadContext: Context) {
+        try {
+            if (instance is Plugin) instance.load(loadContext) else instance.load()
+        } catch (e: ClassCastException) {
+            if (loadContext is android.app.Activity) throw e
+            throw NeedsScreen(e)
+        } finally { PluginManagerHook.currentlyLoading(null) }
+    }
+
+    /**
+     * r54 (sweep 50028293996: CNC Verse's SKTech, PlayZ TV, Sportzx, PlayFy and Subscription Manager "can't run in this
+     * app: not a CloudStream extension"). CloudStream always loads a plugin from its activity, and these plugins cast
+     * the context they get to an activity. With no screen (a background job started the process, or a test) Yumeiro
+     * passed the application context, the cast failed and the install was refused. Such a plugin now waits for the
+     * app's screen like a WebView plugin does ([BackgroundLoad.waiting], loaded by [loadWaiting]).
+     */
+    private class NeedsScreen(cause: ClassCastException) : Exception(cause)
 
     /**
      * R28 item 3: an extension from the market loaded for one search only, never installed. Its providers are not in

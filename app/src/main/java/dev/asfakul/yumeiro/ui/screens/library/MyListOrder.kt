@@ -26,11 +26,10 @@ internal object MyListOrder {
         items: List<OnlineBookmarks.Bookmark>, query: String, status: String?, downloadedOnly: Boolean,
         sort: Sort, descending: Boolean, watchedAt: Map<String, Long>, downloaded: Map<String, Int>,
     ): List<OnlineBookmarks.Bookmark> {
-        val q = query.trim()
         val kept = items.filter { b ->
             (status == null || (status == "FAV" && b.favorite) || b.status.name == status) &&
                 (!downloadedOnly || (downloaded[b.key] ?: 0) > 0) &&
-                (q.isEmpty() || b.name.contains(q, ignoreCase = true))
+                LibrarySearch.matches(b.name, query)
         }
         val asc: Comparator<OnlineBookmarks.Bookmark> = when (sort) {
             Sort.ADDED -> compareBy { it.addedAt }

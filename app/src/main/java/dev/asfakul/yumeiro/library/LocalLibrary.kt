@@ -52,6 +52,8 @@ object LocalLibrary {
         val addedAt: Long = 0L,
         /** True for a `Yumeiro/Library/<Title>` folder nobody has edited yet (not stored). */
         val auto: Boolean = false,
+        /** r53 item 28: marked as a favourite (My titles → Favourites). */
+        val favorite: Boolean = false,
     )
 
     data class Episode(val video: VideoItem, val number: Float?, val label: String)
@@ -239,7 +241,7 @@ object LocalLibrary {
                 put("genres", JSONArray(t.genres)); t.year?.let { put("year", it) }; t.status?.let { put("status", it) }
                 t.anilistId?.let { put("anilist", it) }; t.malId?.let { put("mal", it) }
                 if (t.episodeNames.isNotEmpty()) put("epNames", JSONObject().also { o -> t.episodeNames.forEach { (k, v) -> o.put(k.toString(), v) } })
-                put("added", t.addedAt)
+                put("added", t.addedAt); if (t.favorite) put("fav", true)
             })
         }
     }.toString()
@@ -259,7 +261,7 @@ object LocalLibrary {
                 description = o.optString("description").ifBlank { null }, genres = genres,
                 year = o.optInt("year").takeIf { it > 0 }, status = o.optString("status").ifBlank { null },
                 anilistId = o.optInt("anilist").takeIf { it > 0 }, malId = o.optInt("mal").takeIf { it > 0 },
-                episodeNames = names, addedAt = o.optLong("added"),
+                episodeNames = names, addedAt = o.optLong("added"), favorite = o.optBoolean("fav"),
             )
         }
     }

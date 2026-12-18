@@ -29,6 +29,30 @@ object FakeExtension {
         .setPositiveButton("Donate", null).setNegativeButton("Later", null)
         .show()
 
+    /**
+     * r55 item 29: an extension's own Cloudflare check window, as XD Movies opens it (CfWebViewDialog): a title, a line
+     * naming the site and a WebView whose page shows a Turnstile box. The page is local (no network); its address is
+     * [siteUrl], so Yumeiro reads the site from it.
+     */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    fun securityCheck(activity: Activity, siteUrl: String): AlertDialog {
+        val web = android.webkit.WebView(activity)
+        web.settings.javaScriptEnabled = true
+        web.loadDataWithBaseURL(
+            siteUrl,
+            "<html><head><title>Just a moment...</title></head><body><h2>Verify you are human</h2>" +
+                "<div class=\"cf-turnstile\" style=\"width:300px;height:65px;border:1px solid #888\">Verify you are human</div></body></html>",
+            "text/html", "utf-8", siteUrl,
+        )
+        val box = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(TextView(activity).apply { text = "FakeExt · protected by Cloudflare" })
+            addView(web, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 600))
+        }
+        return AlertDialog.Builder(activity).setTitle("Quick security check").setView(box)
+            .setNegativeButton("Cancel", null).show()
+    }
+
     fun login(activity: Activity): AlertDialog = AlertDialog.Builder(activity)
         .setTitle("Log in to FakeExt")
         .setView(EditText(activity).apply { hint = "Username" })

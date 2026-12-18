@@ -395,33 +395,48 @@ fun VideoPlayerSettingsCard() {
         SettingsToggleRow(tr(R.string.show_device_videos, "Show device videos"), tr(R.string.show_device_videos_desc, "Off hides the videos on this device from Videos and Continue watching. Your titles in My titles stay"), deviceOn,
             { PlayerSettings.setShowDeviceVideos(context, it) }, "toggle_show_device_videos")
         SettingsDivider()
+        if (deviceOn) {
+            val hideTitled by PlayerSettings.hideTitledVideos.collectAsState()
+            SettingsToggleRow(tr(R.string.hide_titled_videos, "Hide videos that are in My titles"),
+                tr(R.string.hide_titled_videos_desc, "Videos you grouped into a title stay out of All videos. Open them from the title"), hideTitled,
+                { PlayerSettings.setHideTitledVideos(context, it) }, "toggle_hide_titled_videos")
+            SettingsDivider()
+        }
         if (!dev.asfakul.yumeiro.Edition.isTv) {
             val boostOn by PlayerSettings.volumeBoost.collectAsState()
             SettingsToggleRow(tr(R.string.volume_boost_up_to_200, "Volume boost up to 200 %"), tr(R.string.swipe_up_past_full_volume_to, "Swipe up past full volume to make quiet videos louder. It resets for every video. Loud sound can damage your hearing and small speakers"), boostOn,
                 { PlayerSettings.setVolumeBoost(context, it) }, "toggle_volume_boost")
             SettingsDivider()
         }
+        PlayerStatusSettings()
         // H-1: dynamic range compressor, every video player path (also the TV, for decoded sound).
         dev.asfakul.yumeiro.ui.screens.video.DrcPresetRow(Modifier.padding(top = 6.dp))
         dev.asfakul.yumeiro.ui.screens.video.DrcCustomSliders()
         SettingsDivider()
-        val back by PlayerSettings.backAction.collectAsState()
-        Text(stringResource(R.string.back_button_while_a_video_plays), color = TextPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
-        Text(stringResource(R.string.you_can_also_swipe_down_on), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-        PlayerSettings.BackAction.entries.forEach { a ->
-            Row(
-                Modifier.fillMaxWidth().clip(yuRound(10))
-                    .clickable { PlayerSettings.setBackAction(context, a) }
-                    .padding(vertical = 2.dp)
-                    .testTag("back_action_${a.name.lowercase()}"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = back == a, onClick = { PlayerSettings.setBackAction(context, a) },
-                    colors = RadioButtonDefaults.colors(selectedColor = SpotifyGreen))
-                Column(Modifier.weight(1f)) {
-                    Text(a.label, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
-                    Text(a.detail, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                }
+        BackActionChoice()
+    }
+}
+
+/** What the back button does while a video plays. */
+@Composable
+private fun BackActionChoice() {
+    val context = LocalContext.current
+    val back by PlayerSettings.backAction.collectAsState()
+    Text(stringResource(R.string.back_button_while_a_video_plays), color = TextPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+    Text(stringResource(R.string.you_can_also_swipe_down_on), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+    PlayerSettings.BackAction.entries.forEach { a ->
+        Row(
+            Modifier.fillMaxWidth().clip(yuRound(10))
+                .clickable { PlayerSettings.setBackAction(context, a) }
+                .padding(vertical = 2.dp)
+                .testTag("back_action_${a.name.lowercase()}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = back == a, onClick = { PlayerSettings.setBackAction(context, a) },
+                colors = RadioButtonDefaults.colors(selectedColor = SpotifyGreen))
+            Column(Modifier.weight(1f)) {
+                Text(a.label, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                Text(a.detail, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -487,7 +502,6 @@ fun DeveloperCard() {
         MadeInBangladesh()
     }
 }
-
 
 /** "Made with love in Bangladesh" tagline with a small drawn flag (green field, red disc). */
 @Composable

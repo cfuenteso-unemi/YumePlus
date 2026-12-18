@@ -40,6 +40,7 @@ import java.util.concurrent.Executors
  *  - the page wants a person (Turnstile / hCaptcha / reCAPTCHA widget, or still checking after
  *    [REVEAL_AFTER_MS]) → it is shown, framed as "From extension: …", once; a second check window for
  *    the same site while one is open is closed;
+ *  - Yumeiro's own silent check failed moments ago (FAILED hold) → the window is left to run (r55 item 29);
  *  - the user closed it without passing → the site is paused (10 min, then 30 min, 2 h, 6 h, a day);
  *    check windows for a paused site close at once. Extensions → Security checks → Check now lifts it.
  * A check that arrives during a video or while the user types waits behind the existing quiet card.
@@ -90,8 +91,8 @@ object ExtensionCheckWindows {
     fun step(page: Page, elapsedMs: Long, mayAsk: Boolean, quiet: Boolean = false): Step = when {
         page == Page.BLOCK -> Step.CLOSE_BLOCKED
         !mayAsk -> Step.KEEP // paused or blocked meanwhile: the caller closes it
-        // VERIFY-3 (A5): never shown by itself. A tap-the-box widget goes to Yumeiro's own check at once; a running
-        // check gets [SHOW_ANYWAY_MS] to pass unseen (most do), then goes there too.
+        // VERIFY-3 (A5): never shown by itself. A tap-the-box widget waits behind the Verify card at once (r55 item 29:
+        // kept open, Verify shows it); a running check gets [SHOW_ANYWAY_MS] to pass unseen (most do), then waits too.
         quiet && page == Page.HUMAN -> Step.HAND_OFF
         quiet -> if (elapsedMs >= SHOW_ANYWAY_MS) Step.HAND_OFF else Step.WAIT
         page == Page.HUMAN -> Step.REVEAL
@@ -131,7 +132,7 @@ object ExtensionCheckWindows {
         val host0 = webHost(root) ?: lastHost[extKey]
         host0?.let { h ->
             if (VerificationCenter.isBlocked(h)) { close(root, tr(R.string.blocks_this_network, "%1\$s blocks this network", h)); return }
-            if (!VerificationCenter.mayAsk(h)) { close(root, tr(R.string.is_paused_after_the_user_closed, "%1\$s is paused after the user closed its check", h)); return }
+            if (VerificationCenter.closesExtensionChecks(h)) { close(root, tr(R.string.is_paused_after_the_user_closed, "%1\$s is paused after the user closed its check", h)); return }
             shown[h]?.takeIf { it !== root && it.isAttachedToWindow }?.let { close(root, "a check for $h is already open"); return }
         }
         Log.i(TAG, "$extName opened a check window (site ${host0 ?: "not loaded yet"}); reading its page before showing it")
@@ -143,10 +144,13 @@ object ExtensionCheckWindows {
         var lastRead = 0L
         var reading = false
         var closing = false
+        /** r55 item 29: kept (concealed) behind the Verify card, waiting for the user, since this uptime; 0 = not. */
+        var waitingSince = 0L
         lateinit var tick: Runnable
         fun finish(host: String?) {
             main.removeCallbacks(tick)
             host?.let { h -> if (shown[h] === root) shown.remove(h) }
+            if (waitingSince > 0L && !revealed && host != null) dropNote(handOffText(extName, host))
             if (host == null) return
             // Passed = the site's pass cookie is there and is not the one that was there before.
             io.execute {
@@ -166,7 +170,7 @@ object ExtensionCheckWindows {
             host?.let { lastHost[extKey] = it }
             if (!root.isAttachedToWindow) { finish(host); return@Runnable }
             val elapsed = SystemClock.uptimeMillis() - start
-            if (host != null && !revealed && (VerificationCenter.isBlocked(host) || !VerificationCenter.mayAsk(host))) {
+            if (host != null && !revealed && VerificationCenter.closesExtensionChecks(host)) {
                 if (!closing) { closing = true; close(root, tr(R.string.is_on_hold, "%1\$s is on hold", host)) }
                 main.postDelayed(tick, POLL_MS); return@Runnable
             }
@@ -179,13 +183,24 @@ object ExtensionCheckWindows {
                         if (!root.isAttachedToWindow) return@evaluateJavascript
                         val p = page(r)
                         val h = webHost(root) ?: host
-                        when (step(p, SystemClock.uptimeMillis() - start, h == null || VerificationCenter.mayAsk(h), quiet())) {
-                            Step.HAND_OFF -> if (!closing) {
-                                closing = true
+                        when (step(p, SystemClock.uptimeMillis() - start, h == null || !VerificationCenter.closesExtensionChecks(h), quiet())) {
+                            Step.HAND_OFF -> if (!closing && waitingSince == 0L) {
                                 val url = runCatching { web.url }.getOrNull()?.takeIf { it.startsWith("http") } ?: h?.let { "https://$it/" }
                                 if (h != null) VerificationCenter.report(h, VerificationCenter.Outcome.NEEDS_PERSON, extName)
-                                close(root, "handed to Yumeiro's own check (${p.name.lowercase()})")
-                                if (h != null && url != null) handOff(root.context.applicationContext, extName, h, url)
+                                // r55 item 29: the extension's own check stays open (hidden) behind the Verify card, and
+                                // Verify shows it: the extension's request then goes on once the user passed it, as in
+                                // CloudStream. Closing it here failed every load of XD Movies at once.
+                                val kept = h != null && holdForUser(root.context.applicationContext, extName, h) {
+                                    if (root.isAttachedToWindow && !revealed && !closing) { revealed = true; reveal(root) }
+                                }
+                                if (kept) {
+                                    waitingSince = SystemClock.uptimeMillis(); h?.let { shown[it] = root }
+                                    Log.i(TAG, "$extName's check for $h needs a person (${p.name.lowercase()}): kept behind the Verify card")
+                                } else {
+                                    closing = true
+                                    close(root, "handed to Yumeiro's own check (${p.name.lowercase()})")
+                                    if (h != null && url != null) handOff(root.context.applicationContext, extName, h, url)
+                                }
                             }
                             Step.CLOSE_BLOCKED -> {
                                 if (h != null) {
@@ -210,7 +225,12 @@ object ExtensionCheckWindows {
             }
             // A held window the user opened from the card counts as shown from now on.
             if (held && !revealed && !ExtensionWindowWatch.isConcealed(root)) revealed = true
-            if (quiet() && !revealed && !held && web == null && elapsed >= SHOW_ANYWAY_MS && !closing) {
+            val open = !revealed && !closing
+            val waitedOut = waitingSince > 0L && heldTooLong(SystemClock.uptimeMillis() - waitingSince)
+            val quietClose = quiet() && !held && waitingSince == 0L && web == null && elapsed >= SHOW_ANYWAY_MS
+            if (open && waitedOut) {
+                closing = true; close(root, "nobody tapped Verify within ${HELD_CHECK_MS / 1000} s")
+            } else if (open && quietClose) {
                 // VERIFY-3: nothing to read and still open: closed rather than put over the screen.
                 closing = true; close(root, "no page to judge after ${SHOW_ANYWAY_MS / 1000} s")
             }
@@ -242,8 +262,48 @@ object ExtensionCheckWindows {
         val now = System.currentTimeMillis()
         if (!mayNoteHandOff(handOffNoteAt[host], now, dev.asfakul.yumeiro.update.AppVisibility.isForeground)) return
         handOffNoteAt[host] = now
-        dev.asfakul.yumeiro.ui.components.AppMessages.showQuiet(ctx, handOffText(extName, host), "Verify") {
+        dev.asfakul.yumeiro.ui.components.AppMessages.showQuiet(ctx, handOffText(extName, host), tr(R.string.am_verify, "Verify")) {
             dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(url)
+        }
+    }
+
+    /** r55 item 29: how long an extension's check waits behind the Verify card before it is closed (it sees "cancelled"). */
+    const val HELD_CHECK_MS = 60_000L
+
+    /** Pure → unit-tested. */
+    fun heldTooLong(waitedMs: Long): Boolean = waitedMs >= HELD_CHECK_MS
+
+    /**
+     * r55 item 29: the Verify card for an extension's own check that is kept open behind it; [onVerify] shows that
+     * window. False (nothing shown) while the app is off screen or the site's note was shown recently: the caller then
+     * closes the window as before.
+     */
+    private fun holdForUser(ctx: android.content.Context, extName: String, host: String, onVerify: () -> Unit): Boolean {
+        val now = System.currentTimeMillis()
+        if (!mayNoteHandOff(handOffNoteAt[host], now, dev.asfakul.yumeiro.update.AppVisibility.isForeground)) return false
+        handOffNoteAt[host] = now
+        dev.asfakul.yumeiro.ui.components.AppMessages.showQuiet(ctx, handOffText(extName, host), tr(R.string.am_verify, "Verify")) { main.post(onVerify) }
+        return true
+    }
+
+    /**
+     * r56: the Verify card for a SkyStream plugin's Turnstile check ([dev.asfakul.yumeiro.online.web.CaptchaTokens]);
+     * [onVerify] shows the widget. False when nothing could be shown (app off screen, or the site's card was shown
+     * recently). Never opens a window by itself, so nothing appears over a video.
+     */
+    fun offerVerify(ctx: android.content.Context, extName: String, host: String, onVerify: () -> Unit): Boolean {
+        val shown = java.util.concurrent.CompletableFuture<Boolean>()
+        main.post { shown.complete(runCatching { holdForUser(ctx, extName, host, onVerify) }.getOrDefault(false)) }
+        return runCatching { shown.get(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+    }
+
+    private fun dropNote(text: String) {
+        val m = dev.asfakul.yumeiro.ui.components.AppMessages
+        main.post {
+            runCatching {
+                m.dropWaiting(text)
+                m.current.value?.takeIf { it.text == text }?.let { m.dismiss(it.id) }
+            }
         }
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -523,6 +525,7 @@ fun SubtitleOptionsDialog(
                             Text(text = stringResource(R.string.st_title), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
+                    TimeBySpeechButton()
 
                     if (externalSubtitleName != null) {
                         Spacer(modifier = Modifier.height(6.dp))
@@ -706,42 +709,48 @@ fun SubtitleOptionsDialog(
                     // Stepper chips
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // r54: equal widths and one line each; the widest label (+1.0s) was squeezed to one letter a line.
                         OutlinedButton(
                             onClick = { onAdjustDelay(subtitleDelayMs - 1000L) },
                             shape = yuRound(8),
-                            modifier = Modifier.testTag("subtitle_delay_sub_1s")
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("subtitle_delay_sub_1s")
                         ) {
-                            Text(stringResource(R.string.t_1_0s), fontSize = 11.sp, color = TextPrimary)
+                            Text(stringResource(R.string.t_1_0s), fontSize = 11.sp, color = TextPrimary, maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = { onAdjustDelay(subtitleDelayMs - 250L) },
                             shape = yuRound(8),
-                            modifier = Modifier.testTag("subtitle_delay_sub_250ms")
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("subtitle_delay_sub_250ms")
                         ) {
-                            Text(stringResource(R.string.t_250ms), fontSize = 11.sp, color = TextPrimary)
+                            Text(stringResource(R.string.t_250ms), fontSize = 11.sp, color = TextPrimary, maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = { onAdjustDelay(0L) },
                             shape = yuRound(8),
-                            modifier = Modifier.testTag("subtitle_delay_reset")
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("subtitle_delay_reset")
                         ) {
-                            Text(stringResource(R.string.reset), fontSize = 11.sp, color = SpotifyGreen)
+                            Text(stringResource(R.string.reset), fontSize = 11.sp, color = SpotifyGreen, maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = { onAdjustDelay(subtitleDelayMs + 250L) },
                             shape = yuRound(8),
-                            modifier = Modifier.testTag("subtitle_delay_add_250ms")
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("subtitle_delay_add_250ms")
                         ) {
-                            Text(stringResource(R.string.t_250ms_2), fontSize = 11.sp, color = TextPrimary)
+                            Text(stringResource(R.string.t_250ms_2), fontSize = 11.sp, color = TextPrimary, maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = { onAdjustDelay(subtitleDelayMs + 1000L) },
                             shape = yuRound(8),
-                            modifier = Modifier.testTag("subtitle_delay_add_1s")
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("subtitle_delay_add_1s")
                         ) {
-                            Text(stringResource(R.string.t_1_0s_2), fontSize = 11.sp, color = TextPrimary)
+                            Text(stringResource(R.string.t_1_0s_2), fontSize = 11.sp, color = TextPrimary, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -1228,5 +1237,32 @@ private fun AspectZoomRow(scale: Float, onZoom: (Int) -> Unit) {
             TextButton(onClick = { onZoom(0) }, enabled = !atMin, modifier = Modifier.testTag("aspect_zoom_reset"),
                 colors = ButtonDefaults.textButtonColors(contentColor = SpotifyGreen)) { Text(stringResource(R.string.reset)) }
         }
+    }
+}
+
+/** r52 Q16: what the player hands the subtitle dialog for "Time by speech" (null: not offered). */
+class TimeBySpeech(val busy: Boolean, val run: () -> Unit)
+
+val LocalTimeBySpeech = androidx.compose.runtime.compositionLocalOf<TimeBySpeech?> { null }
+
+/** r52 Q16: lines the subtitle file up with the speech in the video (see [dev.asfakul.yumeiro.stream.SpeechSync]). */
+@Composable
+private fun TimeBySpeechButton() {
+    val t = LocalTimeBySpeech.current ?: return
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { if (!t.busy) t.run() },
+        shape = yuRound(10),
+        border = BorderStroke(1.dp, SpotifyGreen.copy(alpha = 0.6f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = SpotifyGreen),
+        modifier = Modifier.fillMaxWidth().testTag("subtitle_time_by_speech"),
+    ) {
+        if (t.busy) androidx.compose.material3.CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+        else Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = if (t.busy) stringResource(R.string.time_by_speech_listening) else stringResource(R.string.time_by_speech),
+            fontWeight = FontWeight.Bold, fontSize = 13.sp,
+        )
     }
 }

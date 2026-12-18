@@ -34,6 +34,9 @@ zxing = "3.5.3"
 kotlinxCoroutines = "1.11.0"
 # Shared HTTP stack: Media3 OkHttp data source + configurable DNS (DoH) for streams
 okhttp = "5.5.1"
+# r58 item 33 (network parity): modern TLS engine (Apache-2.0) and the user's own WireGuard tunnel (Apache-2.0).
+conscrypt = "2.5.3"
+wireguardTunnel = "1.0.20260102"
 
 # CloudStream extension API (hosts .cs3 extensions). Pinned to a stable release.
 cloudstreamLibrary = "4.8.0"
@@ -136,6 +139,8 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 okhttp-dnsoverhttps = { group = "com.squareup.okhttp3", name = "okhttp-dnsoverhttps", version.ref = "okhttp" }
 okhttp-brotli = { group = "com.squareup.okhttp3", name = "okhttp-brotli", version.ref = "okhttp" }
 okhttp-zstd = { group = "com.squareup.okhttp3", name = "okhttp-zstd", version.ref = "okhttp" }
+conscrypt-android = { group = "org.conscrypt", name = "conscrypt-android", version.ref = "conscrypt" }
+wireguard-tunnel = { group = "com.wireguard.android", name = "tunnel", version.ref = "wireguardTunnel" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }

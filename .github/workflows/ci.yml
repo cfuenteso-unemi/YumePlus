@@ -206,6 +206,40 @@ jobs:
         run: |
           ./gitleaks git --redact --no-banner -c .gitleaks.toml .
           ./gitleaks dir --redact --no-banner -c .gitleaks.toml .
+      # r56 SEC3: the exact values of the owner's keys are in no branch, tag, pull request or commit of this public
+      # repository (gitleaks only finds key-shaped strings). Prints names and PASS / FOUND only, never a value.
+      # Client ids that ship in the app by design (AniList, MAL, Kitsu, FCM) are not listed. Fork PRs get no secrets
+      # and are skipped name by name.
+      - name: Owner key values absent from all history (names only)
+        env:
+          SECRET_NAMES: >-
+            TMDB_API_KEY TRAKT_CLIENT_ID SIMKL_CLIENT_ID OPENSUBTITLES_API_KEY LASTFM_API_KEY LASTFM_SHARED_SECRET
+            LRCLIB_APP_ID CLOUDFLARE_API_TOKEN FIREBASE_SERVICE_ACCOUNT_JSON YUMEIRO_TG_API_ID YUMEIRO_TG_API_HASH
+            TG_TEST_PHONE GEMINI_API_KEY GEMINI_API_KEYS MT_KEYSTORE_PASSWORD MT_KEY_PASSWORD MT_KEYSTORE_BASE64
+            PROBE_SEAL_KEY DATA_BRANCH_DEPLOY_KEY
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SHARED_SECRET: ${{ secrets.LASTFM_SHARED_SECRET }}
+          LRCLIB_APP_ID: ${{ secrets.LRCLIB_APP_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          YUMEIRO_TG_API_ID: ${{ secrets.YUMEIRO_TG_API_ID }}
+          YUMEIRO_TG_API_HASH: ${{ secrets.YUMEIRO_TG_API_HASH }}
+          TG_TEST_PHONE: ${{ secrets.TG_TEST_PHONE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          MT_KEYSTORE_PASSWORD: ${{ secrets.MT_KEYSTORE_PASSWORD }}
+          MT_KEY_PASSWORD: ${{ secrets.MT_KEY_PASSWORD }}
+          MT_KEYSTORE_BASE64: ${{ secrets.MT_KEYSTORE_BASE64 }}
+          PROBE_SEAL_KEY: ${{ secrets.PROBE_SEAL_KEY }}
+          DATA_BRANCH_DEPLOY_KEY: ${{ secrets.DATA_BRANCH_DEPLOY_KEY }}
+        run: |
+          # Pull-request heads too (a closed PR's commits stay public).
+          git fetch -q origin '+refs/pull/*/head:refs/pull/*/head' '+refs/tags/*:refs/tags/*' || true
+          bash .github/scripts/secret_values_absent.sh
 
   # r51 P2: static analysis and style, parallel to the build (no Gradle, ~2 min). New detekt findings (not in
   # config/detekt/baseline.xml) and ktlint findings on lines this change adds or edits fail the job; existing code

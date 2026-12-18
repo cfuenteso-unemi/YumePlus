@@ -37,10 +37,30 @@ import java.io.File
  */
 object ScriptRuntime {
     const val CALL_BUDGET_MS = 25_000L
+    /**
+     * r56 item 26/30: a title page or a stream lookup of a SkyStream plugin. SkyStream gives a plugin call 90 s
+     * (TJ-Plugins' notes: "the app gives 90 s"; its stand-alone plugins plan their stream lookups for 60 s), and
+     * CloudStream gives loadLinks 2 min. With 25 s, HiCine, RareAnimes and All-in-one were stopped mid-lookup
+     * (50067505828). Home and search keep [CALL_BUDGET_MS]: many sources answer those at once.
+     */
+    const val SLOW_CALL_BUDGET_MS = 90_000L
+
+    /** r56: the whole call's time. A SkyStream title page or stream lookup gets [SLOW_CALL_BUDGET_MS]. */
+    internal fun budgetOf(invoker: String, fn: String): Long =
+        if (invoker == "__invokeSky" && (fn == "load" || fn == "loadStreams")) SLOW_CALL_BUDGET_MS else CALL_BUDGET_MS
+
     const val EVAL_TIMEOUT_MS = 20_000L
-    /** One network request; well under the call budget so a hung host can't hold a call open. */
-    const val REQUEST_TIMEOUT_MS = 12_000L
-    private const val MAX_SPINS = 400
+    /**
+     * One network request; well under the call budget so a hung host can't hold a call open. r56: 15 s, SkyStream's
+     * own HTTP timeout (TJ-Plugins test their plugins against it); 12 s cut slow mirror pages the plugins expect.
+     */
+    const val REQUEST_TIMEOUT_MS = 15_000L
+    /** r54 item 30: longest single wait for a request; the loop looks at its clock again after it. */
+    private const val WAIT_SLICE_MS = 250L
+    /** Turns with nothing running, no timer and no answer before the call counts as "didn't answer". */
+    private const val MAX_IDLE = 50
+    /** A stuck interval can't spin the loop forever inside the budget. */
+    private const val MAX_TURNS = 20_000
 
     @Volatile private var runtimeJs: String? = null
     @Volatile private var gate: Semaphore? = null
@@ -89,14 +109,15 @@ object ScriptRuntime {
         require(invoker == "__invoke" || invoker == "__invokePositional" || invoker == "__invokeSky" || invoker == "__invokeZan" || invoker == "__invokeSora") { "Unknown invoker" }
         require(preludes.all { it in PRELUDES }) { "Unknown runtime file" }
         val app = context.applicationContext
+        val budget = budgetOf(invoker, fn)
         return gate(app).withPermit {
-            withTimeout(CALL_BUDGET_MS) {
+            withTimeout(budget) {
                 withContext(Dispatchers.IO) {
                     val bridge = JsBridge(app, client(app), JsPreferences(app, "script_$storeName"))
                     // QuickJS can only stop running JavaScript, not a blocking host call, so the
                     // budget is enforced in both places: each evaluate gets what is left of it, and
                     // the host refuses requests once it is spent.
-                    val deadline = System.currentTimeMillis() + CALL_BUDGET_MS - 500
+                    val deadline = System.currentTimeMillis() + budget - 500
                     val host = ScriptHost(bridge, ScriptHost.KvStore(app, storeName), storeName, deadline)
                     var result: String? = null
                     var failure: String? = null
@@ -138,21 +159,63 @@ object ScriptRuntime {
                         val call = if (invoker == "__invokeSky" || invoker == "__invokeZan" || invoker == "__invokeSora") "$invoker(${quote(fn)}, ${quote(argsJson)})"
                             else "$invoker(${quote(entry)}, ${quote(fn)}, ${quote(argsJson)})"
                         q.evaluate<Any?>(call, "call.js", false)
-                        var spins = 0
-                        while (result == null && failure == null && spins++ < MAX_SPINS) {
-                            if (System.currentTimeMillis() >= deadline) throw ScriptException(STOPPED)
-                            q.evaluationTimeoutMillis = left()
-                            q.evaluate<Any?>("0", "tick.js", false)
-                        }
+                        EventLoop(q, host, deadline).run { result != null || failure != null }
                         failure?.let { throw ScriptException(it.lineSequence().first().take(300)) }
                         RepoFormats.json.parseToJsonElement(result ?: throw ScriptException("The source didn't answer"))
                     } catch (e: QuickJsInterruptedException) {
                         throw ScriptException(STOPPED, e)
                     } finally {
+                        host.close()
                         runCatching { QuickJsGuard.close(q) }
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * r54 item 30: the call's event loop, as in a browser or SkyStream. Each turn hands finished requests back to
+     * the script (their promise jobs run inside that evaluate), and runs a timer when it is due. While requests are
+     * running it waits for whichever comes first, an answer or the next timer; with nothing running, a timer runs at
+     * once (no point waiting on a clock nobody else is racing). It ends when the script answers, when nothing is
+     * left that could make it answer, or when the call's budget is spent.
+     */
+    private class EventLoop(private val q: QuickJs, private val host: ScriptHost, private val deadline: Long) {
+        private fun left() = (deadline - System.currentTimeMillis()).coerceIn(1L, EVAL_TIMEOUT_MS)
+
+        private suspend fun eval(code: String): Any? {
+            q.evaluationTimeoutMillis = left()
+            return q.evaluate<Any?>(code, "loop.js", false)
+        }
+
+        private suspend fun deliver(ids: List<Int>) { for (id in ids) eval("__httpDone($id)") }
+
+        suspend fun run(answered: () -> Boolean) {
+            var idle = 0
+            var turns = 0
+            while (!answered() && turns++ < MAX_TURNS) {
+                if (!turn() && ++idle > MAX_IDLE) return
+            }
+        }
+
+        /** One turn; false when nothing ran and nothing is running (the script may never answer). */
+        private suspend fun turn(): Boolean {
+            val now = System.currentTimeMillis()
+            if (now >= deadline) throw ScriptException(STOPPED)
+            val next = (eval("__nextTimer()") as? Number)?.toLong() ?: -1L
+            val wait = when {
+                host.inFlight == 0 -> 0L
+                next >= 0 -> (next - now).coerceIn(0L, WAIT_SLICE_MS)
+                else -> WAIT_SLICE_MS
+            }
+            val ready = host.ready(wait)
+            val timerDue = next >= 0 && (host.inFlight == 0 || System.currentTimeMillis() >= next)
+            when {
+                ready.isNotEmpty() -> deliver(ready)
+                timerDue -> eval("__runTimer()")
+                host.inFlight == 0 -> eval("0")
+            }
+            return ready.isNotEmpty() || timerDue || host.inFlight > 0
         }
     }
 

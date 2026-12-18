@@ -34,6 +34,9 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class NovelEngineDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     private val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun log(s: String) = Log.w("YuNovelTest", s)
     private lateinit var server: MockWebServer

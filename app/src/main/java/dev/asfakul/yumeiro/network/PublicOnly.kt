@@ -20,13 +20,22 @@ import java.net.InetAddress
 object PublicOnly : Interceptor {
     const val MESSAGE = "Blocked: private address"
 
+    /**
+     * Device tests only: their fixtures (plugin repos, chapters) come from MockWebServer on 127.0.0.1. Lets loopback
+     * through, nothing else of the private ranges. App code never sets it.
+     */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var allowLoopbackForTests = false
+
     fun isPrivate(a: InetAddress): Boolean = a.isMulticastAddress || SmartDns.isBogon(a)
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val address = chain.connection()?.route()?.socketAddress?.address
         // Through a proxy the socket address is the proxy's; the proxy is the user's own choice.
         val viaProxy = chain.connection()?.route()?.proxy?.type() != java.net.Proxy.Type.DIRECT
-        if (address != null && !viaProxy && isPrivate(address)) throw IOException(MESSAGE)
+        val refused = address != null && isPrivate(address) && !(allowLoopbackForTests && address.isLoopbackAddress)
+        if (refused && !viaProxy) throw IOException(MESSAGE)
         return chain.proceed(chain.request())
     }
 }

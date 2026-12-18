@@ -24,7 +24,7 @@ data class NovelPlugin(
     val owner: String? = null,
 ) {
     /** Where the user manages it: the label of the screen that installed it, or null for Novels' own sources. */
-    val formatLabel: String get() = when (format) { NovelBackends.LEGADO -> "Legado"; NovelBackends.SORA -> "Sora"; NovelBackends.MANGAYOMI -> "Mangayomi"; else -> "LNReader" }
+    val formatLabel: String get() = when (format) { NovelBackends.LEGADO -> "Legado"; NovelBackends.SORA -> "Sora"; NovelBackends.MANGAYOMI -> "Mangayomi"; NovelBackends.WEBSITE -> "Website"; else -> "LNReader" }
     /** LNReader writes languages with a left-to-right mark in front (`\u200eالعربية`). */
     val language: String get() = lang.replace("\u200e", "").trim()
 

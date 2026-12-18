@@ -161,7 +161,8 @@ object PlaybackSession {
         if (cur != null) {
             cur.revoke()
             val p = cur.player
-            if (net == network && !StreamMediaFactory.usedEffects(p) && runCatching { reset(p) }.isSuccess) {
+            val reusable = !StreamMediaFactory.usedEffects(p) && StreamMediaFactory.keepsReadAhead(p)
+            if (net == network && reusable && runCatching { reset(p) }.isSuccess) {
                 currentUri = uri
                 reused++
                 return Lease(key, p, resumed = false).also { current = it }

@@ -119,6 +119,7 @@ fun SourcesHubScreen(onBack: () -> Unit, initialTab: Int = -1, onOpenCloudStream
                 SourcePage.JS -> JsTab(nav)
                 SourcePage.SCRIPTS -> { nav.Header(tr(R.string.script_repos, "Script repos"), tr(R.string.vega_provider_repositories, "Vega provider repositories")); ScriptReposTab() }
                 SourcePage.SERVERS -> ServersTab(nav)
+                SourcePage.WEBSITES -> WebsitesTab(nav)
             }
         }
     }

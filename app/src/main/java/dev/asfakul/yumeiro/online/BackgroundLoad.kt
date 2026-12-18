@@ -63,7 +63,21 @@ object BackgroundLoad {
     /** Device tests: force the settle answer. */
     @Volatile var testSettled: Boolean? = null
 
-    fun isSettled(): Boolean = testSettled ?: settled
+    /**
+     * r53 item 15: a library update check made itself a foreground service (its "Checking for new episodes" notice)
+     * while no screen is open. Plugins held back in this process may load then: there is no screen to keep smooth and
+     * the main thread is free. Before this, a background check skipped every followed title of those plugins.
+     */
+    @Volatile var checkInForeground: Boolean = false
+
+    /** Pure → unit tested: the settle answer, with a screenless foreground check counting as settled. */
+    internal fun settledFor(settled: Boolean, checkInForeground: Boolean, noScreen: Boolean): Boolean =
+        settled || (checkInForeground && noScreen)
+
+    fun isSettled(): Boolean = testSettled ?: settledFor(
+        settled, checkInForeground,
+        checkInForeground && !dev.asfakul.yumeiro.update.AppVisibility.isForeground && com.lagradost.cloudstream3.CommonActivity.activity == null,
+    )
 
     /** Pure → unit tested: low-end phones get longer, their first seconds are the busiest. */
     internal fun settleDelayMs(lowEnd: Boolean): Long = if (lowEnd) 6_000L else 2_000L

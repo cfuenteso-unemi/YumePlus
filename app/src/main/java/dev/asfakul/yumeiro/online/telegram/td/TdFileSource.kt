@@ -9,6 +9,7 @@ import dev.asfakul.yumeiro.stream.local.ByteSource
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
+import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 
@@ -92,6 +93,9 @@ class TdFileSource(
             if (ready <= 0 && f != null && hasDisk(f) && !onTheWay(f, position)) ready = prefixAt(position)
             if (ready > 0) {
                 val path = f!!.obj("local")?.str("path").orEmpty()
+                // r58 (live YTG Cloud run 50114709355): TDLib's copy of a file this device uploaded is the upload's
+                // temp part, deleted once it is sent; TDLib still says "on disk". Drop that copy once and fetch it.
+                if (path.isNotEmpty() && !onDisk(path, position) && dropStaleCopy(position)) continue
                 if (path.isNotEmpty()) {
                     if (window > 0 && !superseded()) {
                         topUp(f, position, ready)
@@ -233,6 +237,21 @@ class TdFileSource(
         val start = local.long("download_offset")
         val end = start + local.long("downloaded_prefix_size")
         return askedAt != Long.MIN_VALUE && position >= start && position <= end + aheadBytes
+    }
+
+    @Volatile private var droppedStale = false
+
+    private fun onDisk(path: String, position: Long): Boolean =
+        (rafPath == path && raf != null) || File(path).length() > position
+
+    /** True once: TDLib forgets the missing local copy and is asked for the file from [position]. */
+    private fun dropStaleCopy(position: Long): Boolean {
+        if (droppedStale) return false
+        droppedStale = true
+        synchronized(fileGuard) { runCatching { raf?.close() }; raf = null; rafPath = "" }
+        runCatching { runBlocking { client.call("deleteFile") { put("file_id", fileId) } } }
+        runCatching { request(position) }.onFailure { lastError = it.message }
+        return true
     }
 
     private fun readFile(path: String, position: Long, buffer: ByteArray, offset: Int, count: Int): Int = synchronized(fileGuard) {

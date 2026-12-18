@@ -37,6 +37,9 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class GroupR28AllSourcesDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     @get:Rule(order = 0) val hang = HangDumpRule()
     @get:Rule(order = 1) val perms = StartupPermissionsRule()
     @get:Rule(order = 2) val rule = createAndroidComposeRule<MainActivity>()

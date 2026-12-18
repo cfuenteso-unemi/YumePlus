@@ -7,6 +7,7 @@ package dev.asfakul.yumeiro.online.web
 
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
+import dev.asfakul.yumeiro.network.CrossHostCookies
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -59,6 +61,10 @@ object BrowserCheck {
         /** Opened by the user (captcha / sign in): never auto-closes, finished with Done. */
         val manual: Boolean = false,
         val purpose: Purpose = Purpose.CHECK,
+        /** r56: a Turnstile widget page ([CaptchaTokens]) shown for [url]'s site instead of loading [url]. */
+        val html: String? = null,
+        /** r56: where the widget's token goes. */
+        internal val token: CompletableDeferred<String>? = null,
     )
 
     /** Why a site page is shown. */
@@ -69,6 +75,14 @@ object BrowserCheck {
 
     private val cleared = ConcurrentHashMap<String, Clearance>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    private val reusedLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /**
+     * r53 item 14: each site has its own [locks] entry, but nothing limited the total, so a page meeting checks on
+     * eight sites built eight off-screen WebViews on the main thread at once (Xiaomi freeze of 25 Nov, PSS 924 MB).
+     * At most [MAX_HEADLESS] hidden check pages run together; the others wait their turn.
+     */
+    private const val MAX_HEADLESS = 2
+    private val headlessSlots = kotlinx.coroutines.sync.Semaphore(MAX_HEADLESS)
     private val main by lazy { Handler(Looper.getMainLooper()) } // lazy: classify / retryBlocked stay usable off the main looper
     @Volatile private var appContext: Context? = null
     @Volatile private var ua: String? = null
@@ -364,7 +378,7 @@ object BrowserCheck {
                 return@withLock null
             }
             Log.i(TAG, "Checking $host in a WebView")
-            headless(page)?.let { return@withLock it.also { cleared[host] = it; VerificationCenter.report(host, VerificationCenter.Outcome.PASSED) } }
+            headlessSlots.withPermit { headless(page) }?.let { return@withLock it.also { cleared[host] = it; VerificationCenter.report(host, VerificationCenter.Outcome.PASSED) } }
             // Round 13: the interactive captcha page is gone. It only ever showed a blank screen
             // (Turnstile / hCaptcha refuse to render inside an app WebView), so a check that the
             // silent pass can't clear now just fails this source and playback moves to the next.
@@ -457,7 +471,7 @@ object BrowserCheck {
                     if (hasClearance(c)) { found = Clearance(c, userAgent()); break }
                     if (web == null) break // renderer gone
                     // A Turnstile checkbox needs a human: stop waiting and show the page right away.
-                    if (waited >= 2_500 && waited % 1_500 == 0L && needsHuman(web)) break
+                    if (waited >= 2_500 && waited % 1_500 == 0L && needsHuman(web, waited >= WIDGET_AFTER_MS)) break
                 }
                 found
             }
@@ -469,17 +483,26 @@ object BrowserCheck {
     }
 
     /** True when the page shows an interactive widget (Turnstile / hCaptcha) a person has to tap. */
-    private suspend fun needsHuman(web: WebView?): Boolean {
+    private suspend fun needsHuman(web: WebView?, widgetCounts: Boolean): Boolean {
         val w = web ?: return false
         val done = CompletableDeferred<Boolean>()
         withContext(Dispatchers.Main) {
-            runCatching { w.evaluateJavascript(NEEDS_HUMAN_JS) { r -> done.complete(r == "true") } }.onFailure { done.complete(false) }
+            runCatching { w.evaluateJavascript(if (widgetCounts) NEEDS_HUMAN_OR_WIDGET_JS else NEEDS_HUMAN_JS) { r -> done.complete(r == "true") } }.onFailure { done.complete(false) }
         }
         return withTimeoutOrNull(1_500) { done.await() } ?: false
     }
 
     /** JS: an interactive challenge widget is on the page. */
     val NEEDS_HUMAN_JS = """(function(){try{return !!(document.querySelector('iframe[src*="challenges.cloudflare.com"]')||document.querySelector('.cf-turnstile,#turnstile-wrapper,#cf-chl-widget,iframe[src*="hcaptcha.com"]'));}catch(e){return false}})()"""
+
+    /**
+     * r55 item 29: current Cloudflare pages draw the Turnstile iframe inside a closed shadow root, so [NEEDS_HUMAN_JS]
+     * never saw it and the headless check ran its full time (huh.xdmovies.wtf: 20 s, run 50045626235). The widget's
+     * light-DOM parts (its response field, its container) are visible. A managed challenge may still clear by
+     * itself, so they count only after [WIDGET_AFTER_MS] without a clearance.
+     */
+    const val WIDGET_AFTER_MS = 8_000L
+    const val NEEDS_HUMAN_OR_WIDGET_JS = """(function(){try{return !!(document.querySelector('iframe[src*="challenges.cloudflare.com"]')||document.querySelector('.cf-turnstile,#turnstile-wrapper,#cf-chl-widget,iframe[src*="hcaptcha.com"]')||document.querySelector('input[name="cf-turnstile-response"],[id^="cf-chl-widget-"],#challenge-stage input[type="checkbox"]'));}catch(e){return false}})()"""
 
     /** JS: the page is a firewall block (not a challenge). */
     val IS_BLOCK_JS =
@@ -565,7 +588,40 @@ object BrowserCheck {
     }
 
     /** Called by the UI when the user closes the check page. */
-    fun cancel() { _pending.value?.done?.complete(false); _pending.value = null }
+    fun cancel() {
+        val p = _pending.value
+        p?.done?.complete(false); _pending.value = null
+        // r56: the user closed a Turnstile widget: the site is paused like any closed check.
+        if (p?.token != null && !p.token.isCompleted) VerificationCenter.report(p.host, VerificationCenter.Outcome.CLOSED_BY_USER)
+    }
+
+    /** r56: the app context (null before [init]). */
+    internal fun context(): Context? = appContext
+
+    /** r56: script sources can run before the app's online runtime starts (TV24 run 50087644332: no context, no check). */
+    fun ensure(context: Context) { if (appContext == null) init(context) }
+
+    /** r56: shows [CaptchaTokens]' widget page for [origin] in the check sheet (only after the user tapped Verify). */
+    internal fun openToken(origin: String, html: String, token: CompletableDeferred<String>) {
+        val host = runCatching { java.net.URI(origin).host }.getOrNull() ?: return
+        _pending.value?.done?.complete(false)
+        val done = CompletableDeferred<Boolean>()
+        _pending.value = Pending(origin, host, done, html = html, token = token)
+        scope.launch { try { done.await() } finally { if (_pending.value?.done === done) _pending.value = null } }
+    }
+
+    /** r56: the sheet read a token from the widget. */
+    fun deliverToken(value: String) {
+        val p = _pending.value ?: return
+        p.token?.complete(value)
+        p.done.complete(true)
+    }
+
+    /** r56: the wait for [token] ended without one: its sheet, if open, closes. */
+    internal fun closeToken(token: CompletableDeferred<String>) {
+        val p = _pending.value ?: return
+        if (p.token === token) { p.done.complete(false); _pending.value = null }
+    }
 
     /** Called by the UI when the user taps Done on a page they opened themselves. */
     fun finish() { _pending.value?.done?.complete(true) }
@@ -573,7 +629,7 @@ object BrowserCheck {
     /** Called by the UI after each page load of the check page. */
     fun onPageLoaded(url: String) {
         val p = _pending.value ?: return
-        if (p.manual) return
+        if (p.manual || p.html != null) return
         if (hasClearance(webCookies(p.url)) || hasClearance(webCookies(url))) p.done.complete(true)
     }
 
@@ -612,13 +668,26 @@ object BrowserCheck {
         return withClearance(request, Clearance(web, userAgent()))
     }
 
+    /**
+     * r54 item 29 (XD Movies): some extensions pass Cloudflare in their own WebView and send the pass cookie with that
+     * WebView's user agent (XD Movies cleans "; wv" out of it). A pass is valid only with the agent that earned it.
+     * Yumeiro replaced both with its own pass and agent whenever it held one for the site, so every request of the
+     * extension met the check again, and on a check it opened its own WebView for 20 s before the extension could try.
+     * CloudStream sends an extension's headers unchanged. A request that already carries a pass cookie is the
+     * extension's own: Yumeiro leaves it alone. Pure → unit tested.
+     */
+    internal fun bringsOwnPass(request: Request): Boolean =
+        hasClearance(request.headers("Cookie").flatMap { it.split(';') }.associate { it.substringBefore('=').trim() to it.substringAfter('=', "").trim() })
+
     /** [request] with the clearance cookies and matching user agent for its host. */
     fun withClearance(request: Request, c: Clearance): Request {
         val existing = request.header("Cookie").orEmpty().split(';').mapNotNull { part ->
             val n = part.substringBefore('=').trim(); if (n.isEmpty()) null else n to part.substringAfter('=', "").trim()
         }.toMap()
         val merged = (existing + c.cookies).entries.joinToString("; ") { "${it.key}=${it.value}" }
-        return request.newBuilder().header("Cookie", merged).header("User-Agent", c.userAgent).build()
+        val builder = request.newBuilder().header("Cookie", merged).header("User-Agent", c.userAgent)
+        // r57 SEC4-1: these cookies are this site's only; a redirect to another site drops them (CrossHostCookies).
+        return CrossHostCookies.tag(request, builder, c.cookies.map { "${it.key}=${it.value}" }).build()
     }
 
     /**
@@ -644,43 +713,36 @@ object BrowserCheck {
         override fun intercept(chain: okhttp3.Interceptor.Chain): Response {
             val request = chain.request()
             val host = request.url.host
-            val c = cleared[host] ?: cleared.entries.firstOrNull { host.endsWith("." + it.key) }?.value
-                ?: return chain.proceed(request)
-            return chain.proceed(withClearance(request, c))
+            // r54 item 29: the extension's own pass for this site goes out unchanged (a redirect to another site still
+            // gets that site's pass).
+            val own = bringsOwnPass(request) && chain.call().request().url.host == host
+            val c = if (own) null else cleared[host] ?: cleared.entries.firstOrNull { host.endsWith("." + it.key) }?.value
+            return chain.proceed(c?.let { withClearance(request, it) } ?: request)
         }
+    }
+
+    private fun passThrough(chain: okhttp3.Interceptor.Chain, request: Request): Response {
+        if (request.header(SKIP_HEADER) != null) return chain.proceed(request.newBuilder().removeHeader(SKIP_HEADER).build())
+        return chain.proceed(request).also { if (verdict(it) == Verdict.CHALLENGE) noteChallenge(request.url.host, url = request.url.toString()) }
     }
 
     private class CheckInterceptor(private val interactive: Boolean) : okhttp3.Interceptor {
         override fun intercept(chain: okhttp3.Interceptor.Chain): Response {
             var request = chain.request()
-            if (request.header(SKIP_HEADER) != null) {
-                return chain.proceed(request.newBuilder().removeHeader(SKIP_HEADER).build())
-            }
+            // r54 item 29: an extension that passed the check itself sends its pass and agent as they are, and a new check
+            // goes back to it (it passes it again its own way, as in CloudStream).
+            if (request.header(SKIP_HEADER) != null || bringsOwnPass(request)) return passThrough(chain, request)
             val host = request.url.host
-            clearanceFor(host)?.let { request = withClearance(request, it) }
+            clearanceFor(host)?.let {
+                request = withClearance(request, it)
+                // r57 network parity: test hook / diagnostics — a stored pass sent without opening a WebView (once per site).
+                if (reusedLogged.add(host)) Log.i(TAG, "$host pass reused")
+            }
             request = withSiteCookies(request)
             val response = chain.proceed(request)
             when (verdict(response)) {
                 Verdict.NONE -> return response
-                Verdict.BLOCKED -> {
-                    // r50 item 1: Cloudflare answers apps' HTTP clients with "Sorry, you have been blocked" (403) on sites
-                    // a browser on the same network passes (checked on animepahe.pw: curl 403 block page, Chrome a
-                    // check it passes). CloudStream sends every Cloudflare 403/503 to its WebView; Yumeiro gave up
-                    // here. Now the silent WebView pass is tried once (it never shows a page); only when that fails too
-                    // is the site marked blocked.
-                    if (!onMainThread() && retryBlocked(response.code, response.header("Server"), response.header("cf-ray") != null)) {
-                        val page = challengePage(request.url.toString(), request.method, request.header("Accept"))
-                        val clearance = solveBlocking(request.url.toString(), interactive = false, page = page)
-                        if (clearance != null) {
-                            Log.i(TAG, "$host: the firewall page cleared in the WebView")
-                            response.close()
-                            return chain.proceed(withClearance(chain.request(), clearance))
-                        }
-                    }
-                    Log.w(TAG, "$host refused the request with a firewall block, also in the WebView")
-                    noteBlocked(host, request.url.toString())
-                    return response
-                }
+                Verdict.BLOCKED -> return blocked(chain, request, response)
                 Verdict.RATE_LIMITED -> {
                     Log.i(TAG, "$host asked to slow down (rate limit) — no note")
                     return response
@@ -693,6 +755,28 @@ object BrowserCheck {
             val clearance = solveBlocking(request.url.toString(), interactive = interactive, page = page) ?: return response
             response.close()
             return chain.proceed(withClearance(chain.request(), clearance))
+        }
+
+        /**
+         * r50 item 1: Cloudflare answers apps' HTTP clients with "Sorry, you have been blocked" (403) on sites a browser
+         * on the same network passes (checked on animepahe.pw: curl 403 block page, Chrome a check it passes).
+         * CloudStream sends every Cloudflare 403/503 to its WebView; Yumeiro gave up here. Now the silent WebView pass is
+         * tried once (it never shows a page); only when that fails too is the site marked blocked.
+         */
+        private fun blocked(chain: okhttp3.Interceptor.Chain, request: Request, response: Response): Response {
+            val host = request.url.host
+            if (!onMainThread() && retryBlocked(response.code, response.header("Server"), response.header("cf-ray") != null)) {
+                val page = challengePage(request.url.toString(), request.method, request.header("Accept"))
+                val clearance = solveBlocking(request.url.toString(), interactive = false, page = page)
+                if (clearance != null) {
+                    Log.i(TAG, "$host: the firewall page cleared in the WebView")
+                    response.close()
+                    return chain.proceed(withClearance(chain.request(), clearance))
+                }
+            }
+            Log.w(TAG, "$host refused the request with a firewall block, also in the WebView")
+            noteBlocked(host, request.url.toString())
+            return response
         }
     }
 }
