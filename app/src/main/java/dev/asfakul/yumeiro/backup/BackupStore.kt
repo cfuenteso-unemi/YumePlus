@@ -7,6 +7,7 @@ package dev.asfakul.yumeiro.backup
 
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
+import dev.asfakul.yumeiro.storage.StorageRoot
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
@@ -61,9 +62,15 @@ object BackupStore {
         c.contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission }
     }
 
+    private fun rootBackup(c: Context): Uri? = StorageRoot.folderUri(c, "autobackup")
+
+    internal fun destinationKey(c: Context): String =
+        (folderUri(c) ?: rootBackup(c))?.toString().orEmpty()
+
     /** Human description of where the next backup goes. */
     fun locationLabel(c: Context): String = when {
         folderUri(c) != null -> tr(R.string.your_chosen_folder, "Your chosen folder: ") + (folderUri(c)?.let { DocumentsContract.getTreeDocumentId(it).substringAfter(':').ifBlank { "storage root" } } ?: "")
+        rootBackup(c) != null -> "${StorageRoot.displayPath(c)}/autobackup"
         Build.VERSION.SDK_INT >= 29 || !legacyNeedsPermission(c) -> tr(R.string.phone_storage_download_yumeiro_backups, "Phone storage › Download › Yumeiro › Backups")
         else -> tr(R.string.app_storage_removed_if_you_uninstall, "App storage (removed if you uninstall). Allow storage access to keep backups in Downloads")
     }
@@ -85,8 +92,11 @@ object BackupStore {
     suspend fun save(context: Context, kind: String, sections: Set<Backup.Section>, password: CharArray? = null): Item = withContext(Dispatchers.IO) {
         val c = context.applicationContext
         val name = Backup.suggestedName(kind, locked = password != null)
+        val custom = folderUri(c)
+        val parent = custom?.let { DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it)) }
+            ?: rootBackup(c)
         val item = when {
-            folderUri(c) != null -> saveToTree(c, folderUri(c)!!, name, sections, kind, password)
+            parent != null -> saveToTree(c, parent, name, sections, kind, password)
             Build.VERSION.SDK_INT >= 29 -> saveToDownloads(c, name, sections, kind, password)
             !legacyNeedsPermission(c) -> saveToFile(c, File(legacyDir().apply { mkdirs() }, name), sections, kind, Where.LEGACY, password)
             else -> saveToFile(c, File(appDir(c)?.apply { mkdirs() } ?: error("No storage available"), name), sections, kind, Where.APP, password)
@@ -104,8 +114,7 @@ object BackupStore {
     /** r44 N16: safety copies (made before a restore or reset) kept. */
     const val SAFETY_KEEP = 3
 
-    private suspend fun saveToTree(c: Context, tree: Uri, name: String, sections: Set<Backup.Section>, kind: String, password: CharArray?): Item {
-        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    private suspend fun saveToTree(c: Context, parent: Uri, name: String, sections: Set<Backup.Section>, kind: String, password: CharArray?): Item {
         val doc = DocumentsContract.createDocument(c.contentResolver, parent, if (password != null) MIME_LOCKED else MIME, name) ?: error("Couldn't create a file in that folder")
         try {
             val out = c.contentResolver.openOutputStream(doc, "wt") ?: error("Couldn't write to that folder")
@@ -144,7 +153,10 @@ object BackupStore {
     suspend fun list(context: Context): List<Item> = withContext(Dispatchers.IO) {
         val c = context.applicationContext
         val out = ArrayList<Item>()
-        folderUri(c)?.let { out += runCatching { listTree(c, it) }.getOrDefault(emptyList()) }
+        val chosen = folderUri(c)?.let { DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it)) }
+        listOfNotNull(chosen, runCatching { rootBackup(c) }.getOrNull()).distinct().forEach { parent ->
+            out += runCatching { listTree(c, parent) }.getOrDefault(emptyList())
+        }
         if (Build.VERSION.SDK_INT >= 29) out += runCatching { listDownloads(c) }.getOrDefault(emptyList())
         if (Build.VERSION.SDK_INT < 29 && !legacyNeedsPermission(c)) out += listDir(legacyDir(), Where.LEGACY)
         appDir(c)?.let { out += listDir(it, Where.APP) }
@@ -155,7 +167,7 @@ object BackupStore {
         ?.map { Item(Uri.fromFile(it), it.name, it.length(), it.lastModified(), where) }.orEmpty()
 
     private fun listTree(c: Context, tree: Uri): List<Item> {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(tree))
         val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
         val out = ArrayList<Item>()

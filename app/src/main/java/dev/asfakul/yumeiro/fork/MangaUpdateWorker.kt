@@ -230,7 +230,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             progress.end(showSummary = !retryPending && !isStopped)
         }
         if (!isStopped && !UpdateProgress.cancelRequested) {
-            pendingNotifications.forEach { (entry, fresh) -> notify(ctx, entry, fresh) }
+            coroutineScope {
+                pendingNotifications.chunked(4).forEach { batch ->
+                    batch.map { (entry, fresh) -> async { notify(ctx, entry, fresh) } }.awaitAll()
+                }
+            }
         }
         if (retryPending) return@withLock Result.retry()
         if (!isStopped && !UpdateProgress.cancelRequested) NewsHistory.checked(ctx, anime = false)
@@ -436,17 +440,20 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         if (!tmp.renameTo(file)) Log.w(TAG, "could not save ${file.name}")
     }
 
-    private fun notify(ctx: Context, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {
+    private suspend fun notify(ctx: Context, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {
         val target = fresh.maxByOrNull { it.number } ?: return
         val cover = MangaLibrary.get(entry.providerId, entry.url)?.cover?.takeIf { it.isNotBlank() }
             ?: entry.cover
-        val headers = runCatching { SourceHub.manga(entry.providerId)?.coverHeaders().orEmpty() }
-            .getOrDefault(emptyMap())
+        val provider = SourceHub.manga(entry.providerId)
+        val url = LibraryHealer.sanitizeCover(cover, entry.providerId, provider?.name, provider?.baseUrl)
+            ?: cover?.let { dev.asfakul.yumeiro.sources.manga.MangaWeb.join(provider?.baseUrl, it) }
+            ?: cover
+        val headers = runCatching { provider?.coverHeaders().orEmpty() }.getOrDefault(emptyMap())
         val names = fresh.sortedBy { it.number }.map {
             if (it.number < 0) it.name else "Cap. " + it.number.toString().removeSuffix(".0")
         }
         val shown = names.take(8).joinToString(", ") + if (names.size > 8) " y ${names.size - 8} más" else ""
-        AppNotifier.post(
+        AppNotifier.postChapter(
             ctx,
             Inbox.Item(
                 id = "manga-${entry.key.hashCode()}-${fresh.map { it.url }.hashCode()}",
@@ -455,9 +462,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 body = shown,
                 at = System.currentTimeMillis(),
                 link = NewsHistory.actionForEntry("m|${entry.key}|${target.url}"),
-                imageUrl = cover,
+                imageUrl = url,
             ),
-            notificationId = 0x7000 + (entry.key.hashCode() and 0xfff),
+            sourceCover = url?.takeIf {
+                provider is dev.asfakul.yumeiro.sources.tachiyomi.MihonMangaProvider && it.startsWith("http", true)
+            }?.let { dev.asfakul.yumeiro.ui.image.SourceCover(entry.providerId, it) },
             imageHeaders = headers,
         )
     }

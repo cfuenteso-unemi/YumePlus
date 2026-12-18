@@ -28,12 +28,17 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
-import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 // Precompiled once (never during composition, scrolling or per call): see docs/STABILITY-R15.md.
@@ -119,17 +124,40 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
         callback: (ExtractorLink) -> Unit,
     ): Boolean = io {
         val episode = SEpisode.create().apply { url = data; name = "" }
-        val videos = if (usesHosters()) {
-            runCatching { source.getHosterList(episode) }.getOrNull()?.flatMap { h -> videosOf(h) }
-                ?: source.getVideoList(episode)
-        } else {
-            source.getVideoList(episode)
-        }
         var any = false
-        for (raw in videos) {
-            val video = if (raw.videoUrl.isBlank() || !raw.initialized) runCatching { http?.resolveVideo(raw) }.getOrNull() ?: raw else raw
-            val url = video.videoUrl.ifBlank { runCatching { http?.getVideoUrl(video) }.getOrNull().orEmpty() }
-            if (url.isBlank()) continue
+        channelFlow {
+            val permits = Semaphore(3)
+            val delivered = java.util.concurrent.atomic.AtomicBoolean()
+            suspend fun emitVideo(raw: Video) {
+                val video = if (raw.videoUrl.isBlank() || !raw.initialized) {
+                    tryServer { http?.resolveVideo(raw) } ?: raw
+                } else raw
+                val url = video.videoUrl.ifBlank { tryServer { http?.getVideoUrl(video) }.orEmpty() }
+                if (url.isBlank()) return
+                send(video to url)
+                delivered.set(true)
+            }
+
+            if (hasHosterApi) {
+                val hosters = tryServer { source.getHosterList(episode) }.orEmpty()
+                coroutineScope {
+                    hosters.forEach { hoster ->
+                        launch {
+                            permits.withPermit {
+                                val videos = hoster.videoList ?: tryServer { source.getVideoList(hoster) }.orEmpty()
+                                videos.forEach { emitVideo(it) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!delivered.get()) {
+                val legacyVideos = source.getVideoList(episode)
+                coroutineScope {
+                    legacyVideos.forEach { video -> launch { permits.withPermit { emitVideo(video) } } }
+                }
+            }
+        }.collect { (video, url) ->
             val type = if (url.contains(".m3u8", true)) ExtractorLinkType.M3U8 else if (url.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.VIDEO
             val headers = (video.headers ?: http?.headers)?.toMap().orEmpty()
             callback(newExtractorLink(name, video.videoTitle.ifBlank { name }, url, type) {
@@ -143,8 +171,15 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
         any
     }
 
-    private suspend fun videosOf(h: Hoster): List<Video> =
-        h.videoList ?: runCatching { source.getVideoList(h) }.getOrDefault(emptyList())
+    private suspend fun <T> tryServer(call: suspend () -> T): T? = try {
+        call()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private val hasHosterApi by lazy { usesHosters() }
 
     /** Lib 16+ sources that override the hoster API; older ones only implement getVideoList(episode). */
     private fun usesHosters(): Boolean {

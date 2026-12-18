@@ -61,7 +61,7 @@ object NovelOffline {
     private fun legacyRoot(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
     private fun root(c: Context): File {
         val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c.applicationContext)
-        return StorageRoot.folderFile(c, "downloads/.profiles/$profile/$DIR") ?: legacyRoot(c)
+        return StorageRoot.offlineFolder(c, "novels", profile) ?: legacyRoot(c)
     }
     private fun bookDir(c: Context, pluginId: String, path: String) = File(root(c), "b_" + hash("$pluginId|$path"))
     private fun chapterFile(dir: File, chapterPath: String) = File(dir, hash(chapterPath) + ".html")

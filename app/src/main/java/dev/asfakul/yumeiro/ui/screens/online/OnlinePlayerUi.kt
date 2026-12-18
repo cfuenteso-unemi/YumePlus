@@ -111,6 +111,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.asfakul.yumeiro.online.ExtensionManager
 import dev.asfakul.yumeiro.online.OnlineHistory
 import dev.asfakul.yumeiro.online.OnlineSession
 import dev.asfakul.yumeiro.ui.screens.watch.WatchScreenStatus
@@ -408,9 +409,19 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
     val context = LocalContext.current
     val split = dev.asfakul.yumeiro.ui.screens.watch.AudioSplit
     val audioPref by dev.asfakul.yumeiro.online.AudioLanguages.preferred.collectAsState()
+    val otherMode by dev.asfakul.yumeiro.online.OtherSources.mode.collectAsState()
     // Round 13: never render every source at once. The first 10 (plus the playing one) are
     // shown; "Load more" adds 10 each time. Indices still point at state.links.
-    val visibleLinks = remember(state.links, state.shownLinks) { state.links.subList(0, state.shownLinks) }
+    val animeIndices = remember(state.links, state.api) {
+        val names = state.links.mapTo(HashSet()) { it.via ?: state.api }.filterTo(HashSet()) { name ->
+            ExtensionManager.provider(name)?.let(dev.asfakul.yumeiro.online.OtherSources::isAniyomi) == true
+        }
+        state.links.indices.filter { (state.links[it].via ?: state.api) in names }
+    }
+    var animeOnly by remember(state.data) { mutableStateOf(false) }
+    val showingAnime = animeOnly && animeIndices.isNotEmpty()
+    val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
+    val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
     val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
     val allGroups = remember(visibleLinks, state.version, audioPref) {
         split.groups(visibleLinks.map { it.audioText }, state.version, audioPref, unknown = visibleLinks.indices.filterTo(HashSet()) { visibleLinks[it].audioUnknown }).let { g -> if (g.size == 1) listOf(g[0].copy(kind = null)) else g }
@@ -419,14 +430,20 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
     val groups = allGroups.filter { activeAudio == null || allGroups.size == 1 || it.key == activeAudio }
     val folded = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.listSaver(save = { it.toList() }, restore = { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(it) } })) { androidx.compose.runtime.mutableStateListOf<String>() }
     // Round 12: only the group that's playing starts open; long groups show a page at a time.
-    val defaultOpen = (groups.firstOrNull { state.linkIndex in it.indices } ?: groups.firstOrNull())?.key?.ifBlank { "all" }
+    val defaultOpen = (groups.firstOrNull { indices.indexOf(state.linkIndex) in it.indices } ?: groups.firstOrNull())?.key?.ifBlank { "all" }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (animeIndices.isNotEmpty() && animeIndices.size < state.links.size) item(key = "source_families") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                dev.asfakul.yumeiro.ui.components.FilterPill("Todas", !showingAnime, { animeOnly = false })
+                dev.asfakul.yumeiro.ui.components.FilterPill("Aniyomi · ${animeIndices.size}", showingAnime, { animeOnly = true })
+            }
+        }
         if (audioOptions.size > 1) item(key = "audio_filter") {
             dev.asfakul.yumeiro.ui.screens.watch.AudioFilterRow(audioOptions, audioPref, { k -> pickAudio(context, state, k, selectAudio) }, onDark = ink.luminance() > 0.5f)
         }
         groups.forEach { g ->
         val kind = g.kind
-        val idx = g.indices
+        val idx = g.indices.map(indices::get)
         val gk = g.key.ifBlank { "all" }
         // r50 item 11: sources not tied to Sub or Dub ("More sources", kind null) get their own header when other
         // groups are shown; without one they looked like part of the Dub (or Sub) group above them.
@@ -466,12 +483,20 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
             }
         }
         }
-        if (state.hiddenLinks > 0) item(key = "load_more") {
-            dev.asfakul.yumeiro.ui.screens.watch.LoadMoreSources(state.hiddenLinks, SpotifyGreen, ink, { OnlineSession.loadMore() })
+        val remaining = if (showingAnime) animeIndices.size - indices.size else state.hiddenLinks
+        if (remaining > 0) item(key = "load_more") {
+            dev.asfakul.yumeiro.ui.screens.watch.LoadMoreSources(remaining, SpotifyGreen, ink, { OnlineSession.loadMore() })
         }
         // r37 item 24: a title opened from one extension: the other extensions' sources on request.
         if (state.canShowSimilar) item(key = "show_similar") {
             dev.asfakul.yumeiro.ui.screens.watch.ShowSimilarSources(state.held.count { !it.audioOnly }, SpotifyGreen, ink, { OnlineSession.showSimilar() })
+        }
+        if (state.linksDone && state.phase == OnlineSession.Phase.PLAYING && !state.canShowSimilar &&
+            otherMode != dev.asfakul.yumeiro.online.OtherSources.Mode.OFF
+        ) item(key = "search_other_sources") {
+            androidx.compose.material3.TextButton(onClick = { OnlineSession.searchOtherSources(context) }) {
+                Text("Buscar en otras fuentes", color = SpotifyGreen)
+            }
         }
         if (state.subtitles.isNotEmpty()) item { Text("${state.subtitles.size} subtitle track${if (state.subtitles.size == 1) "" else "s"} available in Captions", color = ink.copy(alpha = 0.5f), fontSize = 11.sp, modifier = Modifier.padding(6.dp)) }
     }
@@ -779,7 +804,16 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             // of sources stay tidy. Indices still point at state.links, so switching is unchanged.
             val split = dev.asfakul.yumeiro.ui.screens.watch.AudioSplit
             val audioPref by dev.asfakul.yumeiro.online.AudioLanguages.preferred.collectAsState()
-            val visibleLinks = remember(state.links, state.shownLinks) { state.links.subList(0, state.shownLinks) }
+            val animeIndices = remember(state.links, state.api) {
+        val names = state.links.mapTo(HashSet()) { it.via ?: state.api }.filterTo(HashSet()) { name ->
+            ExtensionManager.provider(name)?.let(dev.asfakul.yumeiro.online.OtherSources::isAniyomi) == true
+        }
+        state.links.indices.filter { (state.links[it].via ?: state.api) in names }
+    }
+    var animeOnly by remember(state.data) { mutableStateOf(false) }
+    val showingAnime = animeOnly && animeIndices.isNotEmpty()
+    val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
+    val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
             val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
             val rows = remember(visibleLinks, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
                 val isCurrent = v == state.version || versions.size == 1

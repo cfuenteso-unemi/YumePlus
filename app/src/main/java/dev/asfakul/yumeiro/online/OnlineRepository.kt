@@ -29,6 +29,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
@@ -498,14 +499,14 @@ object OnlineRepository {
     data class SearchUpdate(val api: String, val items: List<OnlineItem>, val error: String? = null)
 
     /** Searches every provider in parallel; emits each provider's results as soon as they arrive. */
-    fun search(query: String, apis: List<MainAPI>, retry: Boolean = false, lane: Int = PriorityGate.PICKED): Flow<SearchUpdate> = channelFlow {
+    fun search(query: String, apis: List<MainAPI>, retry: Boolean = false, lane: Int = PriorityGate.PICKED, preserveOrder: Boolean = false): Flow<SearchUpdate> = channelFlow {
         val q = query.trim()
         if (q.isEmpty()) return@channelFlow
         val failMemory = dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE_S3_FAIL_MEMORY)
         val adaptive = dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE_S4_ADAPTIVE_TIMEOUT)
         val speed = dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.E4_SPEED_ORDER)
         // SPEED-2: fastest measured searchers take the permits first; quarantined ones go last.
-        val ordered = if (speed) ExtensionSpeed.order(apis, { it.name }, null, { ExtensionSpeed.stat(searchKey(it)) }, System.currentTimeMillis()) else apis
+        val ordered = if (speed && !preserveOrder) ExtensionSpeed.order(apis, { it.name }, null, { ExtensionSpeed.stat(searchKey(it)) }, System.currentTimeMillis()) else apis
         for (api in ordered) {
             launch {
                 // SPEED-2: a saved answer is sent at once, without waiting for a permit behind slow live searches.
@@ -862,7 +863,7 @@ object OnlineRepository {
             channel.close()
         }
         awaitClose { job.cancel() }
-    }
+    }.buffer(kotlinx.coroutines.channels.Channel.UNLIMITED)
 
     internal fun mapLink(link: ExtractorLink, base: String? = null): LinkEvent {
         val url = if (link.type == ExtractorLinkType.TORRENT || link.type == ExtractorLinkType.MAGNET) link.url

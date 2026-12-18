@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * links arrive marked with the extension they came from.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], application = android.app.Application::class)
 class GroupNOtherSourcesTest {
     private val tag = System.nanoTime().toString()
     private fun item(name: String, type: String? = "TV series", api: String = "x") = OnlineItem(name, "https://e.invalid/$name", api, null, type = type)
@@ -102,6 +102,31 @@ class GroupNOtherSourcesTest {
         assertTrue(list.none { it === own || it === clone || it === music || it === adult || it === films || it === lookup })
         assertTrue("an 18+ title may ask 18+ sources", OtherSources.candidates(own.name, true, true, listOf(adult), { false }).contains(adult))
         assertTrue("a film asks film sources", OtherSources.candidates(own.name, false, false, listOf(films), { false }).contains(films))
+    }
+
+    @Test fun foregroundAlternatesKeepAniyomiAndStreamingInTheSameQueue() {
+        val streaming = List(25) { Show("Streaming $it", "Show") }
+        val anime = List(8) { Show("Aniyomi $it", "Show", setOf(TvType.Anime)) }
+        val result = OtherSources.candidates(
+            "Own", true, false, streaming + anime, { false },
+            cap = Int.MAX_VALUE, animeCap = Int.MAX_VALUE,
+        )
+        assertEquals(listOf(anime[0], streaming[0], anime[1], streaming[1]), result.take(4))
+        assertEquals(33, result.size)
+    }
+
+    @Test fun aBurstOfLinksReachesThePicker() = runBlocking {
+        val api = object : MainAPI() {
+            override var mainUrl = "https://example.invalid"
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (ExtractorLink) -> Unit): Boolean {
+                repeat(200) { callback(newExtractorLink("Burst", "Server $it", "https://example.invalid/$it.m3u8")) }
+                return true
+            }
+        }
+        val events = OnlineRepository.links(api, "episode").toList()
+        assertEquals(200, events.count { it is LinkEvent.Link })
+        assertTrue(events.last() is LinkEvent.Done)
     }
 
     @Test fun additionalSearchPagesAreReusedFromDiskAfterReopen() = runBlocking {

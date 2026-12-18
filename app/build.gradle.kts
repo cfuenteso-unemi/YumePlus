@@ -52,7 +52,12 @@ val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePassword, releaseKe
 // In-app updater configuration (GitHub Releases)
 // ---------------------------------------------------------------------------------------------
 val updateRepoOwner = secret("MT_UPDATE_REPO_OWNER", "updateRepoOwner") ?: "cfuenteso-unemi"
-val updateRepoName = secret("MT_UPDATE_REPO_NAME", "updateRepoName") ?: "yumeirofork"
+val configuredUpdateRepo = secret("MT_UPDATE_REPO_NAME", "updateRepoName")
+val updateRepoName = when {
+    updateRepoOwner.equals("cfuenteso-unemi", ignoreCase = true) &&
+        (configuredUpdateRepo == null || configuredUpdateRepo.equals("yumeirofork", ignoreCase = true)) -> "YumePlus"
+    else -> configuredUpdateRepo ?: "YumePlus"
+}
 
 // Optional read-only token so the updater keeps working once the repository becomes private.
 // It is injected at build time only (never committed) and lightly obfuscated in the binary.

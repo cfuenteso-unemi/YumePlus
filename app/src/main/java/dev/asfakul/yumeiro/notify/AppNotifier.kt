@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import dev.asfakul.yumeiro.MainActivity
 import dev.asfakul.yumeiro.R
 import kotlinx.coroutines.launch
+import androidx.core.graphics.drawable.toBitmap
 
 /**
  * One place that posts Yumeiro notifications: every one goes to the in-app inbox and, when the
@@ -142,7 +143,7 @@ object AppNotifier {
      * Before, a push that came within 12 min of any other notice waited for an inexact alarm (hours in Doze, or never on
      * phones that stop alarms of closed apps), so "push doesn't arrive when the app is closed".
      */
-    fun post(c: Context, item: Inbox.Item, notificationId: Int = item.id.hashCode(), inboxOnly: Boolean = false, immediate: Boolean = false, imageHeaders: Map<String, String> = emptyMap()): Boolean {
+    fun post(c: Context, item: Inbox.Item, notificationId: Int = item.id.hashCode(), inboxOnly: Boolean = false, immediate: Boolean = false, imageHeaders: Map<String, String> = emptyMap(), artwork: android.graphics.Bitmap? = null, deferArtwork: Boolean = true): Boolean {
         NotifySettings.init(c)
         settingFor(item.kind)?.let { if (!NotifySettings.get(c, it)) return false }
         if (!Inbox.add(c, item)) return false
@@ -152,13 +153,62 @@ object AppNotifier {
         if (why != Block.NONE) { Log.i(TAG, "inbox only (${why.name}): ${item.id}"); return true }
         if (item.kind == Inbox.Kind.EPISODE) {
             showEpisodeSummary(c)
-            show(c, item, episodeNotificationId(item), imageHeaders = imageHeaders)
+            show(c, item, episodeNotificationId(item), largeIcon = artwork, imageHeaders = imageHeaders, loadArtwork = deferArtwork && artwork == null)
             return true
         }
         // Round 13: paced, so a catch-up run never drops a pile of notifications at once.
         if (immediate && dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.PUSH_NOW)) { show(c, item, notificationId); return true }
         NotifyPacer.offer(c, item, notificationId) { i, n -> show(c, i, n) }
         return true
+    }
+
+    /** Awaits the thumbnail during the chapter worker so it is present on the initial notification. */
+    suspend fun postChapter(
+        c: Context,
+        item: Inbox.Item,
+        imageHeaders: Map<String, String>,
+        sourceCover: dev.asfakul.yumeiro.ui.image.SourceCover? = null,
+    ) {
+        NotifySettings.init(c)
+        val artwork = if (settingFor(item.kind)?.let { NotifySettings.get(c, it) } != false && block(c, item.kind) == Block.NONE) {
+            chapterArtwork(c, item, imageHeaders, sourceCover)
+        } else null
+        post(c, item, imageHeaders = imageHeaders, artwork = artwork, deferArtwork = false)
+    }
+
+    private suspend fun chapterArtwork(
+        c: Context,
+        item: Inbox.Item,
+        headers: Map<String, String>,
+        sourceCover: dev.asfakul.yumeiro.ui.image.SourceCover? = null,
+    ): android.graphics.Bitmap? {
+        val url = item.imageUrl?.takeIf { it.isNotBlank() } ?: return null
+        return kotlinx.coroutines.withTimeoutOrNull(4500) {
+            try {
+                val request = coil.request.ImageRequest.Builder(c).data(sourceCover ?: url)
+                    .allowHardware(false).size(192, 288).apply {
+                        if (sourceCover != null) {
+                            fetcherFactory(dev.asfakul.yumeiro.ui.image.SourceCoverFetcher.Factory)
+                            diskCacheKey(sourceCover.url)
+                        } else headers.forEach { (name, value) -> runCatching { addHeader(name, value) } }
+                    }.build()
+                when (val result = coil.Coil.imageLoader(c).execute(request)) {
+                    is coil.request.SuccessResult -> result.drawable.toBitmap(
+                        width = result.drawable.intrinsicWidth.coerceIn(1, 192),
+                        height = result.drawable.intrinsicHeight.coerceIn(1, 288),
+                    )
+                    is coil.request.ErrorResult -> {
+                        Log.d(TAG, "Notification artwork unavailable: ${item.id}", result.throwable)
+                        null
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Notification artwork: ${item.id}", error)
+                null
+            }
+        }
     }
 
     /** Shows a queued item now ([NotifyPacer]); settings and system blocks are checked again. */
@@ -223,7 +273,7 @@ object AppNotifier {
         try { manager.notify(EPISODE_SUMMARY_ID, summary) } catch (e: Exception) { Log.w(TAG, "episode summary", e) }
     }
 
-    private fun show(c: Context, item: Inbox.Item, notificationId: Int, largeIcon: android.graphics.Bitmap? = null, imageHeaders: Map<String, String> = emptyMap()) {
+    private fun show(c: Context, item: Inbox.Item, notificationId: Int, largeIcon: android.graphics.Bitmap? = null, imageHeaders: Map<String, String> = emptyMap(), loadArtwork: Boolean = true) {
         val open = Intent(c, MainActivity::class.java).setAction(ACTION_OPEN_INBOX).putExtra(EXTRA_ITEM, item.id)
             .apply { item.link?.let { putExtra(EXTRA_LINK, it) } }
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -256,16 +306,13 @@ object AppNotifier {
             android.content.pm.PackageManager.PERMISSION_GRANTED) return
         try { NotificationManagerCompat.from(c).notify(notificationId, b.build()) }
         catch (e: Exception) { Log.w(TAG, "notify", e) }
-        if (largeIcon == null && item.kind == Inbox.Kind.EPISODE && !item.imageUrl.isNullOrBlank() && artworkLoading.add(item.id)) {
+        if (loadArtwork && largeIcon == null && item.kind == Inbox.Kind.EPISODE && !item.imageUrl.isNullOrBlank() && artworkLoading.add(item.id)) {
             artworkScope.launch {
-                val bitmap = runCatching {
-                    val request = coil.request.ImageRequest.Builder(c).data(item.imageUrl).allowHardware(false).size(192, 288)
-                        .apply { imageHeaders.forEach { (name, value) -> addHeader(name, value) } }.build()
-                    val result = coil.Coil.imageLoader(c).execute(request)
-                    (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                }.onFailure { Log.w(TAG, "notification artwork: ${item.id}", it) }.getOrNull()
-                artworkLoading.remove(item.id)
-                if (bitmap != null) show(c, item, notificationId, bitmap)
+                try {
+                    chapterArtwork(c, item, imageHeaders)?.let { show(c, item, notificationId, it) }
+                } finally {
+                    artworkLoading.remove(item.id)
+                }
             }
         }
     }

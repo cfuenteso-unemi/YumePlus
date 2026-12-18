@@ -90,6 +90,32 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+internal data class MigrationOptions(
+    val progress: Boolean = true,
+    val history: Boolean = true,
+    val library: Boolean = true,
+    val categories: Boolean = true,
+    val deepSearch: Boolean = false,
+    val keepOriginal: Boolean = true,
+) {
+    val transfersData: Boolean get() = progress || history || library || categories
+}
+
+@Composable
+internal fun MigrationOptionsRow(options: MigrationOptions, onChange: (MigrationOptions) -> Unit, manga: Boolean = false) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        item { FilterPill("Progreso", options.progress, { onChange(options.copy(progress = !options.progress)) }) }
+        item { FilterPill("Historial", options.history, { onChange(options.copy(history = !options.history)) }) }
+        item { FilterPill("Biblioteca y favoritos", options.library, { onChange(options.copy(library = !options.library)) }) }
+        item { FilterPill("Categorías", options.categories, { onChange(options.copy(categories = !options.categories)) }) }
+        item { FilterPill("Búsqueda profunda", options.deepSearch, { onChange(options.copy(deepSearch = !options.deepSearch)) }) }
+        if (manga) item { FilterPill("Conservar origen", options.keepOriginal, { onChange(options.copy(keepOriginal = !options.keepOriginal)) }) }
+    }
+}
+
+internal fun migrationTitle(title: String): String =
+    dev.asfakul.yumeiro.online.SearchRanker.normalize(title).filter { it.isLetterOrDigit() }
+
 object SourceMigration {
     private val LABELLED = Regex("""(?i)(?:cap[ií]tulo|cap|chapter|ch|ep)\.?\s*(\d+(?:\.\d+)?)""")
     private val ANY = Regex("""(\d+(?:\.\d+)?)""")
@@ -107,32 +133,48 @@ object SourceMigration {
      * Moves [old] to [picked] of [target]. Chapters are matched by number: what was read in the old source stays read.
      * The categories go with the title and the old entry is removed at the end. Throws when the new source has no chapters.
      */
-    suspend fun migrate(ctx: Context, old: MangaLibrary.Entry, target: MangaProvider, picked: MangaItem): Result {
+    suspend fun migrate(ctx: Context, old: MangaLibrary.Entry, target: MangaProvider, picked: MangaItem): Result =
+        migrate(ctx, old, target, picked, MigrationOptions(keepOriginal = false))
+
+    internal suspend fun migrate(ctx: Context, old: MangaLibrary.Entry, target: MangaProvider, picked: MangaItem, options: MigrationOptions): Result {
+        require(options.transfersData) { "Elige qué datos quieres transferir" }
+        require(old.providerId != target.id || old.url != picked.url) { "Elige otra obra como destino" }
+        val current = MangaLibrary.get(old.providerId, old.url) ?: error("La obra original ya no está disponible")
         val fresh = UpdateGuard.limit(60_000) { target.chapters(picked.url) }.orEmpty()
         if (fresh.isEmpty()) error("La fuente nueva no devolvió capítulos")
-        val oldList = SourceHub.manga(old.providerId)
+        val oldList = SourceHub.manga(current.providerId).takeIf { options.progress || options.history }
             ?.let { p -> UpdateGuard.limit(30_000) { runCatching { p.chapters(old.url) }.getOrNull() } }.orEmpty()
 
-        val readNumbers = oldList.filter { it.url in old.readChapters && it.number >= 0 }.map { it.number }.toSet()
-        val lastNumber = oldList.firstOrNull { it.url == old.lastChapterUrl }?.number?.takeIf { it >= 0 } ?: numberIn(old.lastChapterName)
-        val approximate = readNumbers.isEmpty() && old.readChapters.isNotEmpty()
+        val readNumbers = oldList.filter { options.progress && it.url in current.readChapters && it.number >= 0 }.map { it.number }.toSet()
+        val lastNumber = oldList.firstOrNull { it.url == current.lastChapterUrl }?.number?.takeIf { it >= 0 } ?: numberIn(current.lastChapterName)
+        val approximate = options.progress && readNumbers.isEmpty() && current.readChapters.isNotEmpty()
         val readUrls = if (!approximate) fresh.filter { it.number >= 0 && it.number in readNumbers }.map { it.url }
         else if (lastNumber == null) emptyList()
         else fresh.filter { it.number >= 0 && it.number <= lastNumber }.map { it.url }
-        val last = lastNumber?.let { n -> fresh.firstOrNull { it.number == n } }
+        val last = lastNumber?.takeIf { options.history }?.let { n -> fresh.firstOrNull { it.number == n } }
 
         val entry = MangaLibrary.Entry(
-            providerId = target.id, url = picked.url, title = old.title, cover = picked.cover ?: old.cover, saved = true,
+            providerId = target.id, url = picked.url, title = picked.title, cover = picked.cover ?: current.cover,
+            saved = options.library && current.saved,
             lastChapterUrl = last?.url, lastChapterName = last?.name, lastPage = 0,
             readChapters = readUrls.distinct(), updatedAt = System.currentTimeMillis(),
+            addedAt = current.addedAt.takeIf { options.library } ?: 0,
+            readAt = current.readAt.takeIf { last != null } ?: 0,
         )
         // The three writes go together: leaving halfway would duplicate the title or lose its categories.
         withContext(NonCancellable + Dispatchers.IO) {
             MangaLibrary.importAll(ctx, listOf(entry))
             val oldCat = mangaCategoryKey(old)
             val newCat = mangaCategoryKey(entry)
-            LibraryCategories.Store.update(ctx, LibraryCategories.Domain.MANGA) { d -> d.assign(newCat, d.of(newCat) + d.of(oldCat)).assign(oldCat, emptySet()) }
-            MangaLibrary.remove(ctx, old.key)
+            // Keep unmatched reading data at the original source, even if the user chose to replace it.
+            val removeOrigin = !options.keepOriginal && options.library && options.progress && options.history &&
+                options.categories && !approximate && readUrls.size >= current.readChapters.size &&
+                (current.lastChapterUrl == null || last != null)
+            if (options.categories) LibraryCategories.Store.update(ctx, LibraryCategories.Domain.MANGA) { d ->
+                val merged = d.assign(newCat, d.of(newCat) + d.of(oldCat))
+                if (removeOrigin) merged.assign(oldCat, emptySet()) else merged
+            }
+            if (removeOrigin) MangaLibrary.remove(ctx, old.key)
         }
         return Result(readUrls.distinct().size, approximate)
     }
@@ -141,8 +183,11 @@ object SourceMigration {
 /** What one source answered: [items], or [error]. */
 private data class SourceSearch(val items: List<MangaItem> = emptyList(), val error: String? = null)
 
-private suspend fun searchSource(source: MangaProvider, query: String): SourceSearch = try {
-    val items = UpdateGuard.limit(20_000) { source.search(query, 1).items }
+private suspend fun searchSource(source: MangaProvider, query: String, deep: Boolean = false): SourceSearch = try {
+    val items = UpdateGuard.limit(20_000) {
+        val first = source.search(query, 1)
+        first.items + if (deep && first.hasNext) source.search(query, 2).items else emptyList()
+    }
     if (items == null) SourceSearch(error = "La fuente no respondió a tiempo") else SourceSearch(items.distinctBy { it.url })
 } catch (e: Throwable) {
     // Our own cancel (new query, screen closed) goes on; anything from inside the extension is this source's error.
@@ -155,6 +200,131 @@ private suspend fun searchSource(source: MangaProvider, query: String): SourceSe
  * saved from that source are marked "En biblioteca". [onDone] runs once the title has moved.
  */
 @Composable
+fun MangaMigrationBrowser(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val entries by MangaLibrary.entries.collectAsState()
+    val hub by SourceHub.state.collectAsState()
+    val extensions by dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.state.collectAsState()
+    val adult by OnlineSettings.adult.collectAsState()
+    val palette = LocalMtPalette.current
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var selectedSource by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var onlyMissing by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var sortByCount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var descending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var individual by remember { mutableStateOf<MangaLibrary.Entry?>(null) }
+    var batch by remember { mutableStateOf<List<MangaLibrary.Entry>?>(null) }
+
+    LaunchedEffect(context) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaLibrary.load(context) }
+    }
+    val providers = remember(hub.generation) { SourceHub.mangaProviders().associateBy { it.id } }
+    val installed = remember(extensions.installed) {
+        extensions.installed.flatMap { apk -> apk.sourceIds.map { "mihon:$it" to apk } }.toMap()
+    }
+    val grouped = remember(entries, providers, installed, adult) {
+        entries.filter { it.saved && (adult || (providers[it.providerId]?.nsfw != true && installed[it.providerId]?.nsfw != true)) }
+            .groupBy { it.providerId }
+    }
+    val titles = grouped[selectedSource].orEmpty()
+    val sourceName: (String) -> String = { id -> providers[id]?.name ?: installed[id]?.name ?: id }
+    val leaveSource = {
+        selectedSource = null
+        query = ""
+    }
+    androidx.activity.compose.BackHandler(enabled = selectedSource != null || query.isNotBlank()) {
+        if (selectedSource != null) leaveSource() else query = ""
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (selectedSource == null) onBack() else leaveSource() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás", tint = palette.textPrimary)
+            }
+            Text(selectedSource?.let(sourceName) ?: "Selecciona una fuente a migrar",
+                modifier = Modifier.weight(1f), color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+            if (selectedSource != null && titles.isNotEmpty()) {
+                TextButton(onClick = { batch = titles }) { Text("Migrar todas", color = palette.accent) }
+            }
+        }
+        YuSearchField(query, { query = it }, if (selectedSource == null) "Buscar fuentes" else "Buscar obras",
+            "migration_browse_search", Modifier.padding(vertical = 6.dp))
+
+        if (selectedSource == null) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                item { FilterPill("Sin fuente", onlyMissing, { onlyMissing = !onlyMissing }) }
+                item { FilterPill(if (sortByCount) "Por cantidad" else "Por nombre", sortByCount, { sortByCount = !sortByCount }) }
+                item { FilterPill(if (descending) "Descendente" else "Ascendente", descending, { descending = !descending }) }
+            }
+            val matching = grouped.entries.filter { (id, _) ->
+                (!onlyMissing || id !in providers) &&
+                    (sourceName(id).contains(query.trim(), true) || providers[id]?.lang?.contains(query.trim(), true) == true)
+            }
+            val comparator = if (sortByCount) {
+                compareBy<Map.Entry<String, List<MangaLibrary.Entry>>> { it.value.size }.thenBy { sourceName(it.key).lowercase() }
+            } else compareBy { row: Map.Entry<String, List<MangaLibrary.Entry>> -> sourceName(row.key).lowercase() }
+            val rows = matching.sortedWith(if (descending) comparator.reversed() else comparator)
+            if (rows.isEmpty()) Text("No hay fuentes con obras guardadas para este filtro.", color = palette.textSecondary)
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                items(rows, key = { it.key }) { (id, works) ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        selectedSource = id
+                        query = ""
+                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val apk = installed[id]
+                        val provider = providers[id]
+                        if (apk != null) {
+                            dev.asfakul.yumeiro.ui.screens.online.ShelfIcon(
+                                dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Row(
+                                    id, sourceName(id), apk.versionName,
+                                    dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Provider.MIHON,
+                                    dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.MANGA, apk.iconUrl,
+                                )
+                            )
+                        } else {
+                            Box(Modifier.size(44.dp).clip(yuRound(12)).background(palette.glass),
+                                contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Public, null, tint = palette.accent)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(sourceName(id), color = palette.textPrimary, fontWeight = FontWeight.Medium)
+                            val language = provider?.lang?.takeIf { it.isNotBlank() }?.let {
+                                java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.getDefault())
+                            }
+                            Text(language ?: if (provider == null) "Fuente no disponible" else provider.ecosystem,
+                                color = palette.textSecondary, fontSize = 12.sp)
+                        }
+                        Surface(color = palette.accent.copy(alpha = 0.18f), shape = yuRound(8)) {
+                            Text(works.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = palette.accent)
+                        }
+                    }
+                }
+            }
+        } else {
+            val shown = titles.filter { it.title.contains(query.trim(), true) }.sortedBy { it.title.lowercase() }
+            if (shown.isEmpty()) Text("No hay obras guardadas para este filtro.", color = palette.textSecondary)
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                items(shown, key = { it.key }) { entry ->
+                    Row(Modifier.fillMaxWidth().clickable { individual = entry }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(entry.title, Modifier.weight(1f), color = palette.textPrimary)
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Migrar obra", tint = palette.accent)
+                    }
+                }
+            }
+        }
+    }
+    individual?.let { entry ->
+        SourceMigrationSheet(entry, onDismiss = { individual = null }, onDone = { individual = null })
+    }
+    batch?.let { works ->
+        MassMigrationSheet(works, onDismiss = { batch = null }, onDone = { batch = null })
+    }
+}
+
+@Composable
 fun SourceMigrationSheet(entry: MangaLibrary.Entry, onDismiss: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val palette = LocalMtPalette.current
@@ -163,6 +333,7 @@ fun SourceMigrationSheet(entry: MangaLibrary.Entry, onDismiss: () -> Unit, onDon
     val adult by OnlineSettings.adult.collectAsState()
     val library by MangaLibrary.entries.collectAsState()
     var query by remember { mutableStateOf(entry.title) }
+    var options by remember { mutableStateOf(MigrationOptions()) }
     var onlyWithResults by remember { mutableStateOf(false) }
     /** The source opened with its arrow (all its results), null = all sources. */
     var opened by remember { mutableStateOf<String?>(null) }
@@ -178,17 +349,19 @@ fun SourceMigrationSheet(entry: MangaLibrary.Entry, onDismiss: () -> Unit, onDon
             .sortedBy { it.name.lowercase() }
     }
     val savedKeys = remember(library) { library.filter { it.saved }.mapTo(HashSet()) { it.providerId + "|" + it.url } }
-    fun key(source: MangaProvider) = query.trim() + "|" + source.id
+    fun key(source: MangaProvider) = "${options.deepSearch}|${query.trim()}|${source.id}"
 
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { MangaLibrary.load(context) } }
-    LaunchedEffect(query, sources, retry) {
+    LaunchedEffect(query, sources, retry, options.deepSearch) {
         val q = query.trim()
         if (q.isEmpty()) return@LaunchedEffect
         delay(600)
         val gate = Semaphore(5)
         coroutineScope {
-            sources.filter { results[q + "|" + it.id] == null }.forEach { source ->
-                launch { gate.withPermit { results[q + "|" + source.id] = searchSource(source, q) } }
+            val deep = options.deepSearch
+            sources.filter { results[key(it)] == null }.forEach { source ->
+                val searchKey = key(source)
+                launch { gate.withPermit { results[searchKey] = searchSource(source, q, deep) } }
             }
         }
     }
@@ -219,6 +392,7 @@ fun SourceMigrationSheet(entry: MangaLibrary.Entry, onDismiss: () -> Unit, onDon
                     }
                 }
                 YuSearchField(query, { query = it }, "Buscar el título", "fork_migrate_title_search", Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                if (!working) MigrationOptionsRow(options, { options = it }, manga = true)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilterPill("Con resultados", onlyWithResults, { onlyWithResults = !onlyWithResults })
                     Spacer(Modifier.weight(1f))
@@ -279,16 +453,16 @@ fun SourceMigrationSheet(entry: MangaLibrary.Entry, onDismiss: () -> Unit, onDon
             onDismissRequest = { picked = null },
             title = { Text("¿Migrar a ${source.name}?") },
             text = {
-                Text(item.title + if (inLibrary) "\n\nYa está en tu biblioteca con esta fuente: se unirá lo leído y se quitará la entrada anterior." else "")
+                Text(item.title + if (inLibrary) "\n\nYa está en tu biblioteca con esta fuente: se combinarán los datos seleccionados." else "")
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = options.transfersData, onClick = {
                     picked = null
                     working = true
                     error = null
                     scope.launch {
                         try {
-                            val r = SourceMigration.migrate(context, entry, source, item)
+                            val r = SourceMigration.migrate(context, entry, source, item, options)
                             val note = if (r.approximate) " (aproximado: la fuente anterior no respondió)" else ""
                             Toast.makeText(context, "Migrado a ${source.name}: ${r.read} capítulos leídos conservados$note", Toast.LENGTH_LONG).show()
                             onDone()
@@ -331,6 +505,7 @@ fun MassMigrationSheet(entries: List<MangaLibrary.Entry>, onDismiss: () -> Unit,
     var matches by remember { mutableStateOf<List<MassMatch>>(emptyList()) }
     var working by remember { mutableStateOf(false) }
     var doneCount by remember { mutableStateOf(0) }
+    var options by remember { mutableStateOf(MigrationOptions()) }
 
     val sources = remember(hub.generation, sourceQuery, adult) {
         SourceHub.mangaProviders()
@@ -339,7 +514,7 @@ fun MassMigrationSheet(entries: List<MangaLibrary.Entry>, onDismiss: () -> Unit,
             .sortedBy { it.name.lowercase() }
     }
 
-    LaunchedEffect(target, globalSearch) {
+    LaunchedEffect(target, globalSearch, options.deepSearch) {
         val p = target
         if (p == null && !globalSearch) return@LaunchedEffect
         matches = entries.map { MassMatch(it) }
@@ -353,9 +528,9 @@ fun MassMigrationSheet(entries: List<MangaLibrary.Entry>, onDismiss: () -> Unit,
                         val candidates = allSources.filter { it.id != entry.providerId }
                         var best: Pair<MangaProvider, MangaItem>? = null
                         for (src in candidates) {
-                            val found = searchSource(src, entry.title).items
-                            val exact = found.firstOrNull { it.title.equals(entry.title, ignoreCase = true) } ?: found.firstOrNull()
-                            if (exact != null) { best = src to exact; break }
+                            val found = searchSource(src, entry.title, options.deepSearch).items
+                            val exact = found.filter { migrationTitle(it.title) == migrationTitle(entry.title) }
+                            if (exact.size == 1) { best = src to exact.single(); break }
                         }
                         matches = matches.toMutableList().also { list ->
                             list[index] = list[index].copy(
@@ -374,6 +549,7 @@ fun MassMigrationSheet(entries: List<MangaLibrary.Entry>, onDismiss: () -> Unit,
     YuSheet(onDismissRequest = { if (!working) onDismiss() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
             Text("Migración masiva (${entries.size})", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (!working) MigrationOptionsRow(options, { options = it }, manga = true)
             if (target == null && !globalSearch) {
                 Text("Elige la fuente de destino o busca automáticamente en todas.", color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
                 Row(
@@ -443,7 +619,7 @@ fun MassMigrationSheet(entries: List<MangaLibrary.Entry>, onDismiss: () -> Unit,
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss, enabled = !working) { Text("Cerrar", color = TextSecondary) }
                     TextButton(
-                        enabled = !working && !searching && ready > 0,
+                        enabled = !working && !searching && ready > 0 && options.transfersData,
                         onClick = {
                             working = true
                             doneCount = 0
@@ -453,9 +629,10 @@ fun MassMigrationSheet(entries: List<MangaLibrary.Entry>, onDismiss: () -> Unit,
                                 for (item in toRun) {
                                     val src = item.target ?: continue
                                     val picked = item.match ?: continue
-                                    runCatching { SourceMigration.migrate(context, item.entry, src, picked) }
+                                    runCatching { SourceMigration.migrate(context, item.entry, src, picked, options) }
                                         .onSuccess { ok++; doneCount = ok }
                                         .onFailure { e ->
+                                            if (e is CancellationException) throw e
                                             matches = matches.map {
                                                 if (it.entry.key == item.entry.key) it.copy(status = "Error: ${e.message ?: "falló"}") else it
                                             }

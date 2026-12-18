@@ -72,6 +72,9 @@ object StorageRoot {
         return File(root, segments.joinToString(File.separator)).apply { mkdirs() }
     }
 
+    fun offlineFolder(context: Context, media: String, profile: String): File? =
+        folderFile(context, "downloads/$media/$profile")?.takeIf { it.isDirectory && it.canWrite() }
+
     internal const val CACHE_ASSETS = "assets"
 
     /** Rebuildable disk caches that can live in the selected folder. */

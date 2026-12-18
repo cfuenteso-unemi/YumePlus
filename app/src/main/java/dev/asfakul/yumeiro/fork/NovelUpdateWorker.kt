@@ -215,7 +215,11 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 progress.end(showSummary = !isStopped)
             }
             if (!isStopped && !UpdateProgress.cancelRequested) {
-                pendingNotifications.forEach { (entry, fresh) -> notify(ctx, entry, fresh) }
+                coroutineScope {
+                    pendingNotifications.chunked(4).forEach { batch ->
+                        batch.map { (entry, fresh) -> async { notify(ctx, entry, fresh) } }.awaitAll()
+                    }
+                }
             }
             if (complete.get() && !isStopped && !UpdateProgress.cancelRequested) NewsHistory.checkedNovels(ctx)
             Result.success()
@@ -353,14 +357,14 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         NovelOffline.enqueue(ctx, details.copy(chapters = (details.chapters + pick).distinctBy { it.path }), pick)
     }
 
-    private fun notify(ctx: Context, entry: NovelLibrary.Entry, fresh: List<NovelChapter>) {
+    private suspend fun notify(ctx: Context, entry: NovelLibrary.Entry, fresh: List<NovelChapter>) {
         val target = fresh.lastOrNull() ?: return
         val cover = NovelSources.cachedDetails(entry.pluginId, entry.path)?.cover?.takeIf { it.isNotBlank() }
             ?: NovelLibrary.get(entry.pluginId, entry.path)?.cover?.takeIf { it.isNotBlank() }
             ?: entry.cover
         val names = fresh.map { it.name }
         val shown = names.take(4).joinToString(", ") + if (names.size > 4) " y ${names.size - 4} más" else ""
-        AppNotifier.post(
+        AppNotifier.postChapter(
             ctx,
             Inbox.Item(
                 id = "novel-${entry.key.hashCode()}-${fresh.map { it.path }.hashCode()}",
@@ -371,7 +375,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 link = NewsHistory.actionForEntry("n|${entry.key}|${target.path}"),
                 imageUrl = cover,
             ),
-            notificationId = 0x8000 + (entry.key.hashCode() and 0xfff),
+
             imageHeaders = dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(entry.pluginId),
         )
     }

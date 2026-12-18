@@ -68,9 +68,9 @@ class UpdateChannelTest {
     @Test fun `only upstream builds use the hosted update manifest`() {
         assertTrue(UpdateConfig.usesOfficialUpdateManifest("siamform", "yumeiro"))
         assertTrue(UpdateConfig.usesOfficialUpdateManifest("SIAMFORM", "YUMEIRO"))
-        assertFalse(UpdateConfig.usesOfficialUpdateManifest("cfuenteso-unemi", "yumeirofork"))
+        assertFalse(UpdateConfig.usesOfficialUpdateManifest("cfuenteso-unemi", "YumePlus"))
         assertTrue(UpdateConfig.isConfiguredReleaseAsset(
-            "https://github.com/cfuenteso-unemi/yumeirofork/releases/download/v1/update.apk",
+            "https://github.com/cfuenteso-unemi/YumePlus/releases/download/v1/update.apk",
         ))
         assertFalse(UpdateConfig.isConfiguredReleaseAsset(
             "https://github.com/siamform/yumeiro/releases/download/v1/update.apk",

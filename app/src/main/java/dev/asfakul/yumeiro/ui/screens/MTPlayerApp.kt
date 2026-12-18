@@ -1434,14 +1434,7 @@ fun MTPlayerApp(
                                     )
                                 },
                                 migrationContent = { close ->
-                                    dev.asfakul.yumeiro.ui.screens.manga.MangaHomeScreen(
-                                        onBack = close,
-                                        onOpenTitle = { navigateSub(Screen.MangaTitle.route(it.providerId, it.url, it.title, it.cover)) },
-                                        onOpenSources = { navigateSub(Screen.SourcesHub.route(1)) },
-                                        onResume = { entry ->
-                                            navigateSub(Screen.MangaReader.route(entry.providerId, entry.url, entry.title, entry.lastChapterUrl.orEmpty(), entry.lastChapterName.orEmpty()))
-                                        },
-                                    )
+                                    dev.asfakul.yumeiro.fork.MigrationBrowser(onBack = close)
                                 },
                                 // forkbycarl: a source tapped in Explore › Sources opens its own catalog.
                                 onBrowseManga = { id ->

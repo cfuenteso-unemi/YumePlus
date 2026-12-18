@@ -303,7 +303,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
         .sortedBy { it.displayName.lowercase() }
     // GROUP D: Installed is the page; Browse and Repositories open as their own pages (no inner tab row).
     val part = nav.route.part ?: HubPart.INSTALLED
-    val updates = installed.count { e -> available.any { it.entry.pkg == e.pkg && e.versionCode < it.entry.code } }
+    val updates = TachiyomiExtensions.updatesFrom(installed, available.associateBy { it.entry.pkg }).size
     val help = (if (kind == TachiyomiExtensions.Kind.ANIME) "Compatible Aniyomi anime extensions can be installed privately or through Android. Their trusted sources appear in Videos → Online."
         else "Compatible Mihon / Tachiyomi manga extensions can be installed privately or through Android. Their trusted sources appear in Manga.") +
         "\n\nAdd a repository with +: GitHub repo links, raw links or the index.min.json URL. Only add repositories you trust."
@@ -378,7 +378,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                         if (shown.isEmpty() && !loading) note("noavail", if (query.isBlank()) tr(R.string.your_repositories_list_nothing_for_this, "Your repositories list nothing for this app yet. Pull Refresh or add another repository.") else tr(R.string.nothing_matches_2, "Nothing matches \"%1\$s\".", query))
                         items(shown.take(400), key = { "a" + it.repo.url + it.entry.pkg }) { a ->
                             val have = installedPkgs[a.entry.pkg]
-                            val upd = have != null && have.versionCode < a.entry.code
+                            val upd = have != null && TachiyomiExtensions.isUpdate(have, a)
                             HubCard(a.displayName, "${extensionLanguageLabel(a.entry.lang)} · v${a.entry.version}" + (if (a.entry.nsfw == 1) " · 18+" else ""), badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null) {
                                 if (have == null || upd) Button(
                                     onClick = {

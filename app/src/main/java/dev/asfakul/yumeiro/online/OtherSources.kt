@@ -12,6 +12,8 @@ import android.util.Log
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.TvType
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,8 +38,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [OWN_HOLD_MS], or finishes with none, the first working link from anywhere starts. Failover then
  * walks the whole list, so a dead own link moves on to another extension's link.
  *
- * Bounded for low-end phones and 200 000 users: at most [MAX_SOURCES] extensions, [LOADS] title pages
- * loaded at once, one sweep of [SWEEP_MS] per episode, and it stops with the session.
+ * Background preparation uses a capped set. Foreground discovery schedules the installed candidates, with
+ * [LOADS] title pages and fallback searches at once and a [SWEEP_MS] budget per episode.
  */
 object OtherSources {
     private const val TAG = "OtherSources"
@@ -94,7 +96,7 @@ object OtherSources {
      * the same site (its clones read the same catalogue), not stream-lookup add-ons (they join through
      * [StreamAddons]), no 18+ source for a normal title, at most [cap].
      */
-    fun candidates(own: String, series: Boolean?, adult: Boolean, apis: List<MainAPI>, isLookup: (MainAPI) -> Boolean, cap: Int = MAX_SOURCES): List<MainAPI> =
+    fun candidates(own: String, series: Boolean?, adult: Boolean, apis: List<MainAPI>, isLookup: (MainAPI) -> Boolean, cap: Int = MAX_SOURCES, animeCap: Int = ANIYOMI_SLOTS): List<MainAPI> =
         apis.asSequence()
             .filter { it.name != own && !it.name.startsWith("$own · ") && !own.startsWith("${it.name} · ") }
             .filter { !isLookup(it) }
@@ -114,12 +116,18 @@ object OtherSources {
             .distinctBy { it.name }
             .toList()
             .let { all ->
-                // Streaming sources come first (at most [cap]); the Aniyomi ones come after them, in their own places.
-                val (bridge, rest) = all.partition { isAniyomi(it) }
-                rest.take(cap) + bridge.take(ANIYOMI_SLOTS)
+                val (bridge, rest) = all.partition(::isAniyomi)
+                interleave(bridge.take(animeCap), rest.take(cap))
             }
 
-    /** An anime source from an installed Aniyomi extension (they join as a lower priority than streaming sources). */
+    private fun <T> interleave(first: List<T>, second: List<T>): List<T> = buildList {
+        repeat(maxOf(first.size, second.size)) { index ->
+            first.getOrNull(index)?.let(::add)
+            second.getOrNull(index)?.let(::add)
+        }
+    }
+
+    /** An anime source from an installed Aniyomi extension. */
     fun isAniyomi(api: MainAPI): Boolean {
         val plugin = api.sourcePlugin.orEmpty()
         val name = api.name
@@ -197,53 +205,63 @@ object OtherSources {
         if (apis.isEmpty()) return@channelFlow
         val series = seriesOf(detail.type) ?: when (detail.kind) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> if (episode == null) false else null }
         val loads = Semaphore(LOADS)
+        val extractions = Semaphore(LOADS)
         val byName = apis.associateBy { it.name }
         val q = queryFor(detail.name)
         // forkbycarl SRC-4: other names of the title (romaji, Japanese, synonyms) for the Aniyomi sources, which often
         // list it under another name; looked up in the background (the title's own alt names, else AniList).
-        val alts = CompletableDeferred<List<String>>()
-        launch { alts.complete(if (apis.any { isAniyomi(it) }) runCatching { altQueries(detail, q) }.getOrDefault(emptyList()) else emptyList()) }
-        Log.i(TAG, "sweep \"$q\" in ${apis.size}: ${apis.joinToString { it.name }}")
+        val retries = Semaphore(LOADS)
+        Log.i(TAG, "Looking for alternatives in ${apis.size} sources")
         withTimeoutOrNull(SWEEP_MS) {
-            OnlineRepository.search(q, apis, lane = lane).collect { u ->
-                val api = byName[u.api] ?: return@collect
-                val m = pick(detail.name, detail.year, series, u.items)
-                if (m == null) {
-                    Log.i(TAG, "${u.api}: no match in ${u.items.size} (${u.error ?: "ok"}): ${u.items.take(6).joinToString(" | ") { it.name.take(40) }}")
-                    if (isAniyomi(api) && u.error == null) launch {
-                        for (alt in alts.await()) {
-                            val other = runCatching { OnlineRepository.searchPage(api, alt, 1) }.getOrDefault(emptyList())
-                            val m3 = pick(alt, detail.year, series, other) ?: continue
-                            Log.i(TAG, "${u.api}: matched by other name \"$alt\"")
-                            follow(api, u.api, m3, detail, version, episode, loads)
-                            return@launch
-                        }
-                    }
-                    // R28-3 (device run 46220674418: Internet Archive had the film, but ranked it past its first page):
-                    // a full first page with no match asks for the second page once before giving up on that site.
-                    if (u.error != null || u.items.size < FULL_PAGE) return@collect
+            coroutineScope {
+                var aliases: kotlinx.coroutines.Deferred<List<String>>? = null
+                OnlineRepository.search(q, apis, lane = lane, preserveOrder = true).collect { update ->
+                    val api = byName[update.api] ?: return@collect
+                    if (update.error != null) return@collect
+                    val first = pick(detail.name, detail.year, series, update.items)
+                    val animeAliases = if (first == null && isAniyomi(api)) {
+                        aliases ?: async {
+                            try {
+                                altQueries(detail, q)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                detail.altTitles.map(::queryFor).filter { it.isNotBlank() && !it.equals(q, true) }.distinct()
+                            }
+                        }.also { aliases = it }
+                    } else null
                     launch {
-                        val more = OnlineRepository.searchPage(api, q, 2)
-                        val m2 = pick(detail.name, detail.year, series, more)
-                        if (m2 == null) { Log.i(TAG, "${u.api}: no match on page 2 either (${more.size})"); return@launch }
-                        follow(api, u.api, m2, detail, version, episode, loads)
+                        val match = first ?: run {
+                                val names = animeAliases?.await().orEmpty()
+                                retries.withPermit {
+                                    var found: OnlineItem? = null
+                                    for (alias in names) {
+                                        found = pick(alias, detail.year, series, OnlineRepository.searchPage(api, alias, 1))
+                                        if (found != null) break
+                                    }
+                                    found ?: if (update.items.size >= FULL_PAGE) {
+                                        pick(detail.name, detail.year, series, OnlineRepository.searchPage(api, q, 2))
+                                    } else null
+                                }
+                            }
+                        if (match != null) follow(api, update.api, match, detail, version, episode, loads, extractions)
                     }
-                    return@collect
                 }
-                launch { follow(api, u.api, m, detail, version, episode, loads) }
             }
         }
     }
 
     /** Loads the matching title [m] of [apiName] and streams its links, or logs why it cannot play [episode]. */
-    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, m: OnlineItem, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore) {
+    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, m: OnlineItem, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore) {
         val other = loads.withPermit { withTimeoutOrNull(LOAD_MS) { runCatching { OnlineRepository.load(api, m.url) }.getOrNull() } }
         val data = other?.let { dataFor(it, version, episode) }
         if (data == null) { Log.i(TAG, "$apiName: \"${m.name}\" has no matching episode"); return }
         Log.i(TAG, "$apiName: matched \"${m.name}\"")
         send(Hit.Matched(apiName, m.name, m.url))
         val shared = audioUnknownFor(version, other.versions)
-        OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
+        extractions.withPermit {
+            OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
+        }
     }
 
     private const val ALT_QUERIES = 3

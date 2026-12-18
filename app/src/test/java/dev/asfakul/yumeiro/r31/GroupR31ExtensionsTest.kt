@@ -55,6 +55,27 @@ class GroupR31ExtensionsTest {
         assertEquals(Media.STREAMING, ExtensionShelf.mediaForVideoTypes(setOf(TvType.Movie, TvType.TvSeries)))
     }
 
+    @Test fun apkUpdatesRequireTheSameSignerAndNewerVersionCode() {
+        val extensions = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions
+        val kind = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.ANIME
+        val installed = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Installed(
+            "example.extension", "Example", kind, "16.8", 8, 16.0, false, "aabb", true, 1,
+        )
+        val entry = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.IndexEntry(
+            "Example", installed.pkg, "example.apk", code = 9,
+        )
+        val offer = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Available(
+            dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Repo(
+                "https://example.com", kind, fingerprint = "AA:BB",
+            ),
+            entry,
+        )
+        assertTrue(extensions.isUpdate(installed, offer))
+        assertFalse(extensions.isUpdate(installed, offer.copy(repo = offer.repo.copy(fingerprint = "ccdd"))))
+        assertFalse(extensions.isUpdate(installed, offer.copy(repo = offer.repo.copy(fingerprint = null))))
+        assertFalse(extensions.isUpdate(installed, offer.copy(entry = entry.copy(code = 8))))
+    }
+
     @Test fun d_helpCoversEveryProvider() {
         val covered = ProviderHelps.all().flatMap { it.providers }.toSet()
         assertEquals(Provider.entries.toSet(), covered)

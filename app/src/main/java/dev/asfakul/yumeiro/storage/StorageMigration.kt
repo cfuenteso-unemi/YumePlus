@@ -14,12 +14,13 @@ import java.io.File
 object StorageMigration {
     private const val TAG = "StorageMigration"
     private const val PREFS = "storage_root"
-    private const val MIGRATED_ROOT = "migrated_root"
+    private const val MIGRATED_ROOT = "migrated_root_v2"
 
     /**
      * Copies existing app-managed files into the selected root without deleting or overwriting data.
      * Returns false when any copy fails so the caller can report it and retry later.
      */
+    @Synchronized
     fun migrate(context: Context): Boolean {
         val app = context.applicationContext
         val uri = StorageRoot.rootUri(app)?.toString() ?: return false
@@ -34,9 +35,16 @@ object StorageMigration {
             )
             copyMissing(oldDownloads, downloads)
 
-            val profile = Profiles.currentId(app)
-            migrateProfileFolder(app, profile, "manga_offline")
-            migrateProfileFolder(app, profile, "novel_offline")
+            for (profile in Profiles.all(app)) {
+                migrateProfileFolder(app, profile.id, "manga", "manga_offline")
+                migrateProfileFolder(app, profile.id, "novels", "novel_offline")
+                val logs = File(profileDirectory(app, profile.id), "update_logs")
+                if (logs.isDirectory) {
+                    val destination = StorageRoot.folderFile(app, "logs/${profile.id}")
+                        ?: error("No se puede crear el destino de los registros.")
+                    copyMissing(logs, destination)
+                }
+            }
 
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
@@ -49,24 +57,37 @@ object StorageMigration {
         }
     }
 
-    private fun migrateProfileFolder(context: Context, profile: String, name: String) {
-        val source = Profiles.file(context, name)
-        val target = StorageRoot.folderFile(context, "downloads/.profiles/$profile/$name")
+    private fun migrateProfileFolder(context: Context, profile: String, media: String, name: String) {
+        val privateFiles = File(profileDirectory(context, profile), name)
+        val hiddenFiles = StorageRoot.folderFile(context, "downloads/.profiles/$profile")?.let { File(it, name) }
+        if (!privateFiles.exists() && hiddenFiles?.exists() != true) return
+        val target = StorageRoot.offlineFolder(context, media, profile)
             ?: error("No se puede crear el destino de $name.")
-        copyMissing(source, target)
+        hiddenFiles?.let { copyMissing(it, target) }
+        copyMissing(privateFiles, target)
     }
+
+    private fun profileDirectory(context: Context, profile: String): File =
+        if (profile == Profiles.DEFAULT) context.filesDir else File(Profiles.root(context), profile)
 
     private fun copyMissing(source: File, target: File) {
         if (!source.exists() || source.canonicalFile == target.canonicalFile) return
         if (source.isDirectory) {
             check(target.isDirectory || target.mkdirs()) { "No se pudo crear ${target.absolutePath}." }
             val children = source.listFiles() ?: error("No se pudo leer ${source.absolutePath}.")
-            children.forEach { child -> copyMissing(child, File(target, child.name)) }
+            children.filterNot { it.name.endsWith(".part") || it.name.endsWith(".tmp") }
+                .forEach { child -> copyMissing(child, File(target, child.name)) }
         } else if (!target.exists()) {
             check(target.parentFile?.isDirectory == true || target.parentFile?.mkdirs() == true) {
                 "No se pudo crear la carpeta de ${target.absolutePath}."
             }
-            source.copyTo(target, overwrite = false)
+            val temporary = File.createTempFile("migration-", ".tmp", target.parentFile)
+            try {
+                source.copyTo(temporary, overwrite = true)
+                if (!target.exists()) check(temporary.renameTo(target)) { "No se pudo copiar ${target.name}." }
+            } finally {
+                temporary.delete()
+            }
         }
     }
 }

@@ -63,7 +63,7 @@ object MangaOffline {
     private fun legacyRoot(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
     private fun root(c: Context): File {
         val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c.applicationContext)
-        return StorageRoot.folderFile(c, "downloads/.profiles/$profile/$DIR") ?: legacyRoot(c)
+        return StorageRoot.offlineFolder(c, "manga", profile) ?: legacyRoot(c)
     }
     private fun folder(c: Context, providerId: String, chapterUrl: String) = File(root(c), folderName(providerId, chapterUrl))
     private fun pageFile(dir: File, i: Int) = File(dir, String.format(java.util.Locale.ROOT, "%04d.img", i))

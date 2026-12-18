@@ -25,7 +25,13 @@ object UpdateLog {
     private val lock = Any()
     private val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
-    fun file(c: Context, kind: String): File = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, "update_logs/$kind.log")
+    fun file(c: Context, kind: String): File {
+        val profiles = dev.asfakul.yumeiro.profiles.Profiles
+        val profile = profiles.currentId(c)
+        val custom = dev.asfakul.yumeiro.storage.StorageRoot.folderFile(c, "logs/$profile")
+            ?.takeIf { it.isDirectory && it.canWrite() }
+        return custom?.let { File(it, "$kind.log") } ?: profiles.file(c.applicationContext, "update_logs/$kind.log")
+    }
 
     fun line(c: Context, kind: String, text: String) {
         synchronized(lock) {

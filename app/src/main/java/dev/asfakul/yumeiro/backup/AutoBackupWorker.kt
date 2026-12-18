@@ -27,7 +27,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (!BackupMeta.autoEnabled(c)) return Result.success()
         return try {
             val sections = sections(c)
-            val fp = fingerprint(c, sections)
+            val fp = BackupStore.destinationKey(c) + ":" + fingerprint(c, sections)
             if (fp == BackupMeta.lastAutoFingerprint(c)) {
                 // r44 N16: nothing new to save, but still clean what an earlier run left over.
                 BackupStore.prune(c, "auto", BackupMeta.autoKeep(c))

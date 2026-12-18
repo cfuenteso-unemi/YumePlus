@@ -323,12 +323,20 @@ object TachiyomiExtensions {
 
     /** Every extension offered by the saved repos of [kind], newest version per package. */
     suspend fun available(context: Context, kind: Kind): List<Available> = withContext(Dispatchers.IO) {
-        _state.value.repos.filter { it.kind == kind }.flatMap { repo ->
+        val state = _state.value
+        val installed = state.installed.filter { it.kind == kind }.associateBy { it.pkg }
+        state.repos.filter { it.kind == kind }.flatMap { repo ->
             val idx = runCatching { fetchRepoIndex(context, repo) }.getOrNull() ?: return@flatMap emptyList()
             val r = repo.copy(fingerprint = idx.meta.fingerprint ?: repo.fingerprint)
             idx.entries.map { Available(r, it) }
-        }.groupBy { it.entry.pkg }.map { (_, list) -> list.maxBy { it.entry.code } }
-            .filter { OnlineSettings.adult.value || it.entry.nsfw == 0 }
+        }.filter { offer ->
+            val lib = libVersion(offer.entry.lib ?: offer.entry.version.substringBeforeLast('.', ""))
+            (lib == null || supportsLibrary(kind, lib)) && (OnlineSettings.adult.value || offer.entry.nsfw == 0)
+        }.groupBy { it.entry.pkg }.mapNotNull { (pkg, offers) ->
+            val current = installed[pkg]
+            val candidates = if (current == null) offers else offers.filter { sameSigner(current, it) }
+            candidates.maxByOrNull { it.entry.code }
+        }
             .sortedBy { it.displayName.lowercase() }
     }
 
@@ -554,7 +562,19 @@ object TachiyomiExtensions {
 
     /** Pure: which installed extensions have a newer version code on offer. Unit-tested. */
     fun updatesFrom(installed: List<Installed>, offered: Map<String, Available>): List<Pair<Installed, Available>> =
-        installed.mapNotNull { i -> offered[i.pkg]?.takeIf { it.repo.kind == i.kind && it.entry.code > i.versionCode }?.let { i to it } }
+        installed.mapNotNull { current ->
+            offered[current.pkg]?.takeIf { isUpdate(current, it) }?.let { current to it }
+        }
+
+    fun isUpdate(installed: Installed, offer: Available): Boolean =
+        installed.pkg == offer.entry.pkg && installed.kind == offer.repo.kind &&
+            installed.versionCode > 0 && offer.entry.code > installed.versionCode && sameSigner(installed, offer)
+
+    private fun sameSigner(installed: Installed, offer: Available): Boolean {
+        val signer = installed.signature?.let(TachiyomiIndex::cleanFingerprint) ?: return false
+        val fingerprint = offer.repo.fingerprint?.let(TachiyomiIndex::cleanFingerprint) ?: return false
+        return signer.isNotEmpty() && signer == fingerprint
+    }
 
     /** R28 item 44: the version kept from before the last update, if any. */
     fun previous(context: Context, pkg: String): dev.asfakul.yumeiro.addons.AddonBackups.Saved? =
@@ -744,11 +764,7 @@ object TachiyomiExtensions {
             lib, nsfw, sig, trusted, 0, installedInAndroid = installedInAndroid,
         )
 
-        val libOk = when (kind) {
-            Kind.ANIME -> lib != null && lib in SUPPORTED_ANIME_LIB
-            Kind.MANGA -> lib != null && lib in MIN_MANGA_LIB..MAX_MANGA_LIB
-        }
-        if (!libOk) return LoadResult(base.copy(error = tr(R.string.extension_library_isnt_supported_yet, "Extension library %1\$s isn't supported yet", lib)))
+        if (lib == null || !supportsLibrary(kind, lib)) return LoadResult(base.copy(error = tr(R.string.extension_library_isnt_supported_yet, "Extension library %1\$s isn't supported yet", lib)))
         if (sig == null) return LoadResult(base.copy(error = tr(R.string.this_extension_isnt_signed, "This extension isn't signed")))
         if (!trusted) return LoadResult(base) // Shown as "Trust this extension?" in the UI.
         if (nsfw && !OnlineSettings.adult.value) return LoadResult(base.copy(error = "18+ — turn on adult content to load it"))
@@ -790,6 +806,11 @@ object TachiyomiExtensions {
 
     fun isExtensionPackage(context: Context, pkg: String): Boolean =
         runCatching { context.packageManager.getPackageInfo(pkg, FLAGS) }.getOrNull()?.let { kindOf(it) != null } == true
+
+    private fun supportsLibrary(kind: Kind, lib: Double): Boolean = when (kind) {
+        Kind.ANIME -> lib in SUPPORTED_ANIME_LIB
+        Kind.MANGA -> lib in MIN_MANGA_LIB..MAX_MANGA_LIB
+    }
 
     private fun kindOf(info: PackageInfo): Kind? {
         val features = info.reqFeatures.orEmpty().mapNotNull { it.name }
