@@ -193,7 +193,7 @@ object MangaTranslate {
 
     fun clear(c: Context) {
         mem.evictAll()
-        File(c.cacheDir, DIR).deleteRecursively()
+        dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(c, DIR).deleteRecursively()
     }
 
     private fun watchMemory(c: Context) {
@@ -207,12 +207,12 @@ object MangaTranslate {
     }
 
     private fun readDisk(c: Context, key: String): List<MangaTlPlan.Bubble>? = runCatching {
-        val f = File(File(c.cacheDir, DIR), "$key.json")
+        val f = File(dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(c, DIR), "$key.json")
         if (!f.isFile) null else MangaTlPlan.decode(f.readText()).also { f.setLastModified(System.currentTimeMillis()) }
     }.getOrNull()
 
     private fun writeDisk(c: Context, key: String, list: List<MangaTlPlan.Bubble>) = runCatching {
-        val d = File(c.cacheDir, DIR).apply { mkdirs() }
+        val d = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(c, DIR).apply { mkdirs() }
         File(d, "$key.json").writeText(MangaTlPlan.encode(list))
         val files = d.listFiles().orEmpty().sortedBy { it.lastModified() }
         var total = files.sumOf { it.length() }

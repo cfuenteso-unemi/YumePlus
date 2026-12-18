@@ -126,7 +126,8 @@ object DataCache {
         if (!source.exists() || source.canonicalFile == target.canonicalFile) return
         if (source.isDirectory) {
             check(target.isDirectory || target.mkdirs()) { "No se pudo crear ${target.absolutePath}." }
-            source.listFiles()?.forEach { child -> copyMissing(child, File(target, child.name)) }
+            source.listFiles()?.filterNot { it.name == StorageRoot.CACHE_ASSETS }
+                ?.forEach { child -> copyMissing(child, File(target, child.name)) }
                 ?: error("No se pudo leer ${source.absolutePath}.")
         } else if (!target.exists()) {
             check(target.parentFile?.isDirectory == true || target.parentFile?.mkdirs() == true) {
@@ -196,7 +197,10 @@ object DataCache {
     fun clearMemory() = synchronized(memory) { memory.clear(); memoryChars = 0 }
 
     /** Deletes everything now, on the calling thread. For background callers and tests; the UI uses [invalidateAll]. */
-    fun clearAll() { clearMemory(); root?.deleteRecursively(); root?.mkdirs() }
+    fun clearAll() {
+        clearMemory()
+        root?.listFiles()?.filterNot { it.name == StorageRoot.CACHE_ASSETS }?.forEach { it.deleteRecursively() }
+    }
 
     /**
      * G2 E12 / ST-22: drops every saved page at once without touching the disk on the calling
@@ -213,7 +217,7 @@ object DataCache {
         clearMemory()
         clearer.execute {
             runCatching {
-                root?.walkBottomUp()?.forEach { f -> if (f.isFile && f.lastModified() <= stamp) f.delete() }
+                root?.let { dataFiles(it).forEach { f -> if (f.lastModified() <= stamp) f.delete() } }
             }.onFailure { Log.w(TAG, "clear", it) }
         }
     }
@@ -221,7 +225,11 @@ object DataCache {
     /** Test hook: waits until background deletes queued so far are done. */
     internal fun awaitClearForTests() { clearer.submit {}.get(30, java.util.concurrent.TimeUnit.SECONDS) }
 
-    fun bytesUsed(): Long = root?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
+    private fun dataFiles(root: File) = root.walkTopDown()
+        .onEnter { it == root || it.name != StorageRoot.CACHE_ASSETS }
+        .filter { it.isFile }
+
+    fun bytesUsed(): Long = root?.let { dataFiles(it).sumOf(File::length) } ?: 0
 
     /**
      * Deletes entries older than [keepMs], then the oldest ones until the folder fits [maxBytes].
@@ -229,7 +237,7 @@ object DataCache {
      */
     fun purge(keepMs: Long = Settings.keepDays * 86_400_000L, maxBytes: Long = Settings.maxBytes, now: Long = System.currentTimeMillis()): Long {
         val r = root ?: return 0
-        val files = r.walkTopDown().filter { it.isFile }.toMutableList()
+        val files = dataFiles(r).toMutableList()
         var freed = 0L
         // G12 X12-2: a fresh .tmp is a write in progress (deleting it lost that page); only stale ones go.
         val gone = clearedAt

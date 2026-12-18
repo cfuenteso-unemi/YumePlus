@@ -13,7 +13,8 @@ import android.os.StatFs
  * and a few busy Yumix sessions pushed out yesterday's images, so they downloaded again.
  */
 object ImageCacheSize {
-    fun bytes(c: Context): Long = runCatching { pick(StatFs(c.cacheDir.path).availableBytes) }.getOrDefault(MIN)
+    fun bytes(c: Context): Long = bytes(c.cacheDir)
+    fun bytes(directory: java.io.File): Long = runCatching { pick(StatFs(directory.path).availableBytes) }.getOrDefault(MIN)
     internal fun pick(free: Long): Long = (free / 50).coerceIn(MIN, MAX)
     private const val MIN = 64L * 1024 * 1024
     private const val MAX = 512L * 1024 * 1024

@@ -48,7 +48,7 @@ class GroupR31ExtensionsTest {
 
     @Test fun c_mediaMappings() {
         assertEquals(Media.MANGA, ExtensionShelf.jsMedia(0))
-        assertEquals(Media.ANIME, ExtensionShelf.jsMedia(1))
+        assertEquals(Media.STREAMING, ExtensionShelf.jsMedia(1))
         assertEquals(Media.NOVEL, ExtensionShelf.jsMedia(2))
         assertEquals(Provider.LNREADER, ExtensionShelf.novelProvider("unknown"))
         assertEquals(Media.ANIME, ExtensionShelf.mediaForVideoTypes(setOf(TvType.Anime, TvType.OVA)))

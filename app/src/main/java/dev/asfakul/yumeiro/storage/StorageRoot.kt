@@ -72,6 +72,17 @@ object StorageRoot {
         return File(root, segments.joinToString(File.separator)).apply { mkdirs() }
     }
 
+    internal const val CACHE_ASSETS = "assets"
+
+    /** Rebuildable disk caches that can live in the selected folder. */
+    fun cacheFile(context: Context, name: String): File {
+        requireSafeSegment(name)
+        val app = context.applicationContext
+        val root = folderFile(app, "cache/$CACHE_ASSETS")?.takeIf { it.isDirectory && it.canWrite() }
+            ?: app.cacheDir
+        return File(root, name)
+    }
+
     fun displayPath(context: Context): String? {
         val app = context.applicationContext
         val tree = storedTree(app) ?: return null

@@ -346,19 +346,34 @@ object TachiyomiExtensions {
 
     // region install
 
-    suspend fun install(context: Context, item: Available): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun install(
+        context: Context,
+        item: Available,
+        modeOverride: InstallMode? = null,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val tmp = File(context.cacheDir, "tachiyomi-${item.entry.pkg}.apk")
-            NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build()).execute().use { r ->
-                if (!r.isSuccessful) error("Download failed (HTTP ${r.code})")
-                tmp.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+            val installed = _state.value.installed.firstOrNull { it.pkg == item.entry.pkg }
+            val mode = modeOverride
+                ?: installed?.let { if (it.installedInAndroid) InstallMode.ANDROID else InstallMode.PRIVATE }
+                ?: installMode(context)
+            if (mode == InstallMode.ANDROID && !dev.asfakul.yumeiro.update.ApkInstaller.canInstallPackages(context)) {
+                throw InstallPermissionRequiredException()
             }
+            val tmp = File.createTempFile("tachiyomi-", ".apk", context.cacheDir)
             try {
-                val installed = _state.value.installed.firstOrNull { it.pkg == item.entry.pkg }
-                val mode = installed?.let { if (it.installedInAndroid) InstallMode.ANDROID else InstallMode.PRIVATE }
-                    ?: installMode(context)
+                NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build()).execute().use { r ->
+                    if (!r.isSuccessful) error("Download failed (HTTP ${r.code})")
+                    tmp.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+                }
+                val info = context.packageManager.getPackageArchiveInfo(tmp.absolutePath, FLAGS)
+                    ?: error("Not a valid APK")
+                require(info.packageName == item.entry.pkg && dev.asfakul.yumeiro.OsCompat.versionCode(info) == item.entry.code) {
+                    "The downloaded APK does not match the repository entry"
+                }
                 installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode)
-            } finally { tmp.delete() }
+            } finally {
+                tmp.delete()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -151,7 +151,7 @@ object EpgGuide {
 
     private fun file(context: Context, url: String): File {
         val h = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
-        return File(context.cacheDir, "epg_$h.json")
+        return dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "epg_$h.json")
     }
 
     /**

@@ -172,7 +172,7 @@ object Upcoming {
 
     // region cache + network (call off the main thread)
 
-    private fun cacheFile(context: Context, kind: Kind) = File(context.cacheDir, "upcoming_${kind.file}.json")
+    private fun cacheFile(context: Context, kind: Kind) = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "upcoming_${kind.file}.json")
 
     /** Cached list (any age) or null. */
     fun cached(context: Context, kind: Kind, today: LocalDate): List<Entry>? = runCatching {

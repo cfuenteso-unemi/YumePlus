@@ -438,6 +438,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     private fun notify(ctx: Context, entry: MangaLibrary.Entry, fresh: List<MangaChapter>) {
         val target = fresh.maxByOrNull { it.number } ?: return
+        val cover = MangaLibrary.get(entry.providerId, entry.url)?.cover?.takeIf { it.isNotBlank() }
+            ?: entry.cover
+        val headers = runCatching { SourceHub.manga(entry.providerId)?.coverHeaders().orEmpty() }
+            .getOrDefault(emptyMap())
         val names = fresh.sortedBy { it.number }.map {
             if (it.number < 0) it.name else "Cap. " + it.number.toString().removeSuffix(".0")
         }
@@ -451,9 +455,10 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 body = shown,
                 at = System.currentTimeMillis(),
                 link = NewsHistory.actionForEntry("m|${entry.key}|${target.url}"),
-                imageUrl = entry.cover,
+                imageUrl = cover,
             ),
             notificationId = 0x7000 + (entry.key.hashCode() and 0xfff),
+            imageHeaders = headers,
         )
     }
 }

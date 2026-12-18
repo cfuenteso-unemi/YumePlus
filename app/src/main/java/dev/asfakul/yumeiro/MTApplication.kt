@@ -180,7 +180,10 @@ class MTApplication : Application(), ImageLoaderFactory {
             add(VideoThumbnailFetcher.Factory(this@MTApplication))
         }
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (DeviceClass.lowEnd && !Edition.isTv) 0.15 else Edition.imageMemoryShare).build() }
-        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(dev.asfakul.yumeiro.cache.ImageCacheSize.bytes(this)).build() }
+        .diskCache {
+            val directory = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(this, "image_cache")
+            DiskCache.Builder().directory(directory).maxSizeBytes(dev.asfakul.yumeiro.cache.ImageCacheSize.bytes(directory.parentFile ?: cacheDir)).build()
+        }
         // TV: no crossfade (cheap TV GPUs drop frames while a rail scrolls) and 16-bit posters.
         // Round 13: the same on low-end phones (smooth scrolling over pretty fades).
         .crossfade(if (Edition.isTv || DeviceClass.lowEnd) 0 else 150)

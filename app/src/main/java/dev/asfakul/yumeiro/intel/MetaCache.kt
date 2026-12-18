@@ -277,7 +277,7 @@ object MetaCache {
 
     // region disk cache
 
-    private fun dir(c: Context) = File(c.applicationContext.cacheDir, "intel-meta")
+    private fun dir(c: Context) = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(c, "intel-meta")
     private fun fileOf(c: Context, key: String): File {
         val h = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
         return File(dir(c), "$h.json")

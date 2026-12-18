@@ -71,7 +71,11 @@ object ExtensionShelf {
         Media.NOVEL -> tr(R.string.ext_shelf_novel, "Novel")
     }
 
-    fun videoMedia(api: MainAPI): Media = mediaForVideoTypes(runCatching { api.supportedTypes }.getOrDefault(emptySet()))
+    fun videoMedia(api: MainAPI): Media = when (api) {
+        is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider,
+        is dev.asfakul.yumeiro.sources.local.LocalAnimeProvider -> Media.ANIME
+        else -> Media.STREAMING
+    }
 
     internal fun mediaForVideoTypes(types: Set<TvType>): Media {
         val animeTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
@@ -101,21 +105,16 @@ object ExtensionShelf {
     }
 
     /** Mangayomi item types: 0 manga, 1 anime / video, 2 novel. */
-    fun jsMedia(itemType: Int): Media = when (itemType) { 0 -> Media.MANGA; 1 -> Media.ANIME; else -> Media.NOVEL }
+    fun jsMedia(itemType: Int): Media = when (itemType) { 0 -> Media.MANGA; 1 -> Media.STREAMING; else -> Media.NOVEL }
 
-    fun soraMedia(k: SoraAdapter.Kind): Media = when (k) { SoraAdapter.Kind.MANGA -> Media.MANGA; SoraAdapter.Kind.NOVEL -> Media.NOVEL; else -> Media.ANIME }
+    fun soraMedia(k: SoraAdapter.Kind): Media = when (k) { SoraAdapter.Kind.MANGA -> Media.MANGA; SoraAdapter.Kind.NOVEL -> Media.NOVEL; else -> Media.STREAMING }
 
     /** Everything installed, from each manager's current state (no network). */
     fun rows(): List<Row> {
         val out = ArrayList<Row>()
-        val mediaByVideoName = runCatching {
-            (ExtensionManager.providers() + SourceHub.providers())
-                .distinctBy { it.name }
-                .associate { it.name to videoMedia(it) }
-        }.getOrDefault(emptyMap())
         runCatching {
             ExtensionManager.state.value.installed.forEach { e ->
-                out += Row("cs:" + e.key, e.name, "v" + e.version, Provider.CLOUDSTREAM, mediaByVideoName[e.name] ?: Media.STREAMING, e.iconUrl, e.language)
+                out += Row("cs:" + e.key, e.name, "v" + e.version, Provider.CLOUDSTREAM, Media.STREAMING, e.iconUrl, e.language)
             }
         }
         runCatching {
@@ -126,7 +125,7 @@ object ExtensionShelf {
         }
         runCatching {
             JsSources.state.value.installed.forEach { e ->
-                val media = if (e.itemType == 1) mediaByVideoName[e.name] ?: Media.ANIME else jsMedia(e.itemType)
+                val media = jsMedia(e.itemType)
                 out += Row("js:" + e.id, e.name, e.version, Provider.MANGAYOMI, media, e.iconUrl, e.lang)
             }
         }
@@ -136,7 +135,7 @@ object ExtensionShelf {
                 val media = if (p.ecosystem == SourceHub.Ecosystem.SORA && SoraAdapter.kind(p) != SoraAdapter.Kind.VIDEO) {
                     soraMedia(SoraAdapter.kind(p))
                 } else {
-                    mediaByVideoName[p.name] ?: Media.STREAMING
+                    Media.STREAMING
                 }
                 out += Row("eco:" + p.key, p.name, p.version, prov, media, null, p.lang)
             }
@@ -167,7 +166,7 @@ object ExtensionShelf {
     /** Every repository the user added, across providers ("All repos"). */
     fun repos(): List<Repo> {
         val out = ArrayList<Repo>()
-        runCatching { ExtensionManager.state.value.repos.forEach { out += Repo(it.url, it.name, Provider.CLOUDSTREAM, Media.ANIME) } }
+        runCatching { ExtensionManager.state.value.repos.forEach { out += Repo(it.url, it.name, Provider.CLOUDSTREAM, Media.STREAMING) } }
         runCatching {
             TachiyomiExtensions.state.value.repos.forEach {
                 val anime = it.kind == TachiyomiExtensions.Kind.ANIME
@@ -176,7 +175,7 @@ object ExtensionShelf {
         }
         runCatching { JsSources.state.value.repos.forEach { out += Repo(it, host(it), Provider.MANGAYOMI, null) } }
         runCatching {
-            EcosystemRegistry.state.value.repos.forEach { r -> providerOf(r.ecosystem)?.let { out += Repo(r.url, r.name.ifBlank { host(r.url) }, it, if (it == Provider.SORA) null else Media.ANIME) } }
+            EcosystemRegistry.state.value.repos.forEach { r -> providerOf(r.ecosystem)?.let { out += Repo(r.url, r.name.ifBlank { host(r.url) }, it, if (it == Provider.SORA) null else Media.STREAMING) } }
         }
         runCatching { NovelSources.state.value.repos.forEach { out += Repo(it, host(it), Provider.LNREADER, Media.NOVEL) } }
         return out.distinctBy { it.provider to it.url }.sortedWith(compareBy({ it.provider.ordinal }, { it.name.lowercase() }))

@@ -236,7 +236,7 @@ object AppNotifier {
             .setContentIntent(pi)
             .setAutoCancel(true)
             .setColor(0xFF8B5CF6.toInt())
-        if (largeIcon != null) b.setLargeIcon(largeIcon)
+        if (largeIcon != null) b.setLargeIcon(largeIcon).setOnlyAlertOnce(true)
         if (item.kind == Inbox.Kind.EPISODE) b.setGroup(EPISODE_GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
         if (NotifySettings.get(c, NotifySettings.Key.SOUND)) b.setSound(soundUri(c)) else b.setSilent(true)
         b.setPriority(when (item.kind) {

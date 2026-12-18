@@ -87,7 +87,7 @@ object LrcLib {
     internal fun cacheKey(artist: String, title: String, durationSec: Int) =
         "${artist.lowercase()}|${title.lowercase()}|$durationSec".hashCode().toUInt().toString(16)
 
-    private fun cacheFile(context: Context, key: String) = File(File(context.cacheDir, "lyrics_online"), "$key.lrc")
+    private fun cacheFile(context: Context, key: String) = File(dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "lyrics_online"), "$key.lrc")
 
     private fun request(client: OkHttpClient, path: String, params: Map<String, String>): String? {
         val url = (API + path).toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()

@@ -62,7 +62,7 @@ object UpcomingHub {
 
     // region R28 item 48: any filter combination (country, industry, language, genres, platform)
 
-    private fun queryFile(context: Context, key: String) = File(context.cacheDir, "upcoming_hubq_$key.json")
+    private fun queryFile(context: Context, key: String) = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "upcoming_hubq_$key.json")
 
     fun cachedQuery(context: Context, q: HubDiscover.Query, today: LocalDate): List<Upcoming.Entry>? = runCatching {
         val f = queryFile(context, UpcomingQuery.hubKey(q)).takeIf { it.isFile } ?: return null
@@ -92,7 +92,7 @@ object UpcomingHub {
     // endregion
 
     private fun cacheFile(context: Context, kind: Upcoming.Kind, country: String) =
-        File(context.cacheDir, "upcoming_hub_${kind.file}_${country.lowercase()}.json")
+        dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "upcoming_hub_${kind.file}_${country.lowercase()}.json")
 
     fun cached(context: Context, kind: Upcoming.Kind, country: String, today: LocalDate): List<Upcoming.Entry>? = runCatching {
         val f = cacheFile(context, kind, country).takeIf { it.isFile } ?: return null

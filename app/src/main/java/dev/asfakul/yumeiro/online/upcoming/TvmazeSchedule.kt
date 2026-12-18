@@ -123,7 +123,7 @@ object TvmazeSchedule {
 
     // region cache + network (call off the main thread)
 
-    private fun cacheFile(context: Context, country: String) = File(context.cacheDir, "upcoming_tvmaze_${country.lowercase()}.json")
+    private fun cacheFile(context: Context, country: String) = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "upcoming_tvmaze_${country.lowercase()}.json")
 
     fun cached(context: Context, country: String, today: LocalDate): List<Upcoming.Entry>? = runCatching {
         val f = cacheFile(context, country).takeIf { it.isFile } ?: return null

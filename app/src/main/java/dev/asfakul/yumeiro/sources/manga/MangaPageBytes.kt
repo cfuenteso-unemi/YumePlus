@@ -78,8 +78,11 @@ class MangaPageBytes(private val dir: File, private val maxBytes: Long) {
         /** 200 MB on disk (the system may clear the cache folder when space runs low). */
         const val MAX_BYTES = 200L * 1024 * 1024
         @Volatile private var shared: MangaPageBytes? = null
-        fun of(context: Context): MangaPageBytes = shared ?: synchronized(this) {
-            shared ?: MangaPageBytes(File(context.applicationContext.cacheDir, "manga_pages"), MAX_BYTES).also { shared = it }
+        fun of(context: Context): MangaPageBytes {
+            val dir = dev.asfakul.yumeiro.storage.StorageRoot.cacheFile(context, "manga_pages")
+            return shared?.takeIf { it.dir == dir } ?: synchronized(this) {
+                shared?.takeIf { it.dir == dir } ?: MangaPageBytes(dir, MAX_BYTES).also { shared = it }
+            }
         }
     }
 }

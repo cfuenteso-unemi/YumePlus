@@ -35,6 +35,7 @@ object ResetCenter {
     private val sourceDirs = listOf("extensions", "tachiyomi", "js", "stremio", "streams", "servers")
 
     /** Clears caches now; returns the bytes freed. */
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     suspend fun clearCache(context: Context): Long = withContext(Dispatchers.IO) {
         val c = context.applicationContext
         var freed = 0L
@@ -46,12 +47,34 @@ object ResetCenter {
             dev.asfakul.yumeiro.online.telegram.td.TgCache.clear(c, tgOpen, dev.asfakul.yumeiro.online.telegram.td.TgAccounts.inUse())
         }.getOrDefault(0L)
         // r48 item 15: the song cache is open while the app runs; it is emptied through its index.
+        val imageCache = coil.Coil.imageLoader(c).diskCache
+        val imageDir = imageCache?.directory?.toFile()
         val songs = File(c.cacheDir, "ym_song_cache")
         freed += runCatching { val before = sizeOf(songs); dev.asfakul.yumeiro.youtube.music.SongCache.clear(c); before - sizeOf(songs) }.getOrDefault(0L)
         listOfNotNull(c.cacheDir, c.externalCacheDir, c.codeCacheDir.takeIf { false }).forEach { root ->
-            root.listFiles()?.forEach { f -> if ((tgOpen != null && f == tg) || f == songs) return@forEach; freed += sizeOf(f); f.deleteRecursively() }
+            root.listFiles()?.forEach { file ->
+                if ((tgOpen != null && file == tg) || file == songs) return@forEach
+                val before = sizeOf(file)
+                if (file == imageDir) imageCache?.clear() else file.deleteRecursively()
+                freed += before - sizeOf(file)
+            }
         }
-        runCatching { dev.asfakul.yumeiro.cache.DataCache.clearMemory() }
+        val data = dev.asfakul.yumeiro.cache.DataCache
+        val dataBefore = data.bytesUsed()
+        data.clearAll()
+        freed += dataBefore - data.bytesUsed()
+        val storage = dev.asfakul.yumeiro.storage.StorageRoot
+        storage.folderFile(c, "cache/${storage.CACHE_ASSETS}")?.listFiles()?.forEach { file ->
+            val before = sizeOf(file)
+            if (file == imageDir) {
+                imageCache?.clear()
+            } else if (file.name in setOf("image_cache", "manga_pages", "intel-meta", "lyrics_online")
+                || file.name.startsWith("upcoming_") || file.name.startsWith("epg_")
+            ) {
+                file.deleteRecursively()
+            }
+            freed += before - sizeOf(file)
+        }
         runCatching { dev.asfakul.yumeiro.sources.manga.MangaTranslate.clear(c) } // F-11: in-memory page translations too
         freed
     }
@@ -67,7 +90,10 @@ object ResetCenter {
     fun sizeOf(f: File): Long = if (f.isFile) f.length() else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     suspend fun cacheBytes(context: Context): Long = withContext(Dispatchers.IO) {
-        listOfNotNull(context.cacheDir, context.externalCacheDir).sumOf { sizeOf(it) }
+        val storage = dev.asfakul.yumeiro.storage.StorageRoot
+        val persistent = storage.folderFile(context, "cache")
+        listOfNotNull(context.cacheDir, context.externalCacheDir, persistent).sumOf { sizeOf(it) } +
+            if (persistent == null) dev.asfakul.yumeiro.cache.DataCache.bytesUsed() else 0
     }
 
     /** Stages the data resets for the next launch. The caller makes a safety backup first, then restarts. */
