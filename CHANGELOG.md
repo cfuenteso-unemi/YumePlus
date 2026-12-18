@@ -5,6 +5,107 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.0: YTG Cloud, websites as sources, a new player
+
+Save episodes to your own Telegram as a cloud drive, add a website by its address and watch from it, and meet a
+redesigned player. Every fix below was checked in the real app on Android emulators (phone API 36, phone API 33
+low-RAM, Android TV API 34 and API 24) with a test that failed before the fix and passes after it. What still needs a
+real phone, a real TV or a real account is listed at the end and on [yumeiro.click/changelog](https://yumeiro.click/changelog).
+
+### New
+- YTG Cloud: Download › YTG Cloud saves an episode to your own Telegram (Saved Messages or a channel you own) instead
+  of your phone. Choose a folder and a file name template, optionally encrypt it on the phone first
+  (XChaCha20-Poly1305 with your passphrase), and files over 2 GB are split and joined again when you play. YTG Cloud
+  has Files (folders, rename, move, delete, play without downloading), Insights (space used, largest files,
+  duplicates) and Settings. Library marks cloud titles with a badge. It uses your own Telegram app id and the Telegram
+  sign-in already in Yumeiro.
+- Several Telegram accounts: Add more than one Telegram account and pick the default; the Telegram page and YTG Cloud
+  both use it.
+- Websites become sources: Type a website's address in Add anything (for example a movie site) and Yumeiro turns it
+  into a source: its latest titles and categories, search, title pages and playback in Yumeiro's player. Manga and
+  novel sites open in the Manga and Novels pages. Sites are managed like extensions (refresh, rename, content type,
+  sign in, pin to Yumeiro Space, remove). Sites that need a login or block automated visits may not work.
+- A new player look: Round glass buttons that stand on their own, a title pill with the source, resolution, codec and
+  audio badges, the elapsed time, the bar and the time left in one row, a lighter shade over the video and a
+  Screenshot button that saves to Pictures › Yumeiro. Only the look changed: every button does what it did before. On
+  TV the buttons are a little larger and grow when focused.
+- Speak subtitles (AI dub): Player › Subtitles › Speak subtitles reads each subtitle line aloud with your phone's
+  text-to-speech voice while the video plays quieter. It works with translated subtitles too. The voice quality
+  depends on the voices installed on your phone.
+- Clock, battery and read ahead: The player can show the time and your battery level, and Settings › Video player ›
+  Read ahead sets how far ahead streams are buffered.
+- Time subtitles by speech: Subtitles out of sync? Time them by speech lines them up with the dialogue, on the phone.
+- Find subtitles inside translation: Translate subtitles has its own online search, so you can find a subtitle in
+  another language and translate it without leaving the sheet.
+- Your downloader: Settings › Downloads › Download with: Yumeiro's own downloader or an external download manager you
+  already use. HLS streams now download several segments at once (Connections per download), in order.
+- Mihon and Aniyomi backup: Settings › Backup › Export for Mihon / Aniyomi saves your library as a .tachibk file.
+  Yumeiro's own backup also keeps chapter counts and covers of your own titles.
+- Refract and two-way tracking: Refract joins the trackers (with your personal key), and progress you make in a
+  tracker comes back into Yumeiro.
+- Your YouTube library: After Google sign-in, YouTube and YT Music show your liked videos, liked songs and every page
+  of your playlists, also for brand-channel accounts.
+- Reader: rotation and loading: The manga and novel readers can follow the phone, stay portrait or stay landscape.
+  Reader settings › Loading can load a whole chapter at once in original quality and get the next 5 to 10 chapters
+  ready.
+- Websites next to extensions: Websites you add have their own Websites section on the Extensions page, and Yumix ›
+  Show videos from has a Websites group where each site can be switched on or off. Their titles show in feeds, search
+  and Yumeiro Space, and backups keep them (without their cookies). Removing a site also clears its pin and default.
+- Network settings for hard sites: When a site blocks your network, Yumeiro can look it up over encrypted DNS
+  (Cloudflare, Quad9, Google or AdGuard) or go through your own HTTP or SOCKS5 proxy (Settings › Network). A site's
+  human check is shown to you once and its pass is reused; Yumeiro never solves checks by itself and ships no VPN
+  servers.
+- Modern encryption on older Android: On Android 7 to 9 (many TV boxes) Yumeiro now brings its own up-to-date
+  encryption (Conscrypt), so sites that only speak TLS 1.3 open there too. Settings › Network › Modern TLS engine can
+  switch it off.
+- Your own WireGuard: Settings › Network › Use WireGuard: paste or import a WireGuard config from your own server or
+  provider and Yumeiro's traffic goes through it. The config is stored encrypted on the phone and never shown again;
+  Android asks once before the tunnel starts. Yumeiro ships no servers of its own.
+- My titles and library search: My titles has All, Favourites and Watching, videos already in My titles can be hidden
+  from All videos, and the Library video tab and the Manga and Novels shelves have a search box.
+
+### Fixes
+- Up next and episode order: The up-next countdown stops when you tap Play now, and the next episode is the next one,
+  never one further on.
+- Seek bar and resume: The seek bar no longer sticks at the start while the video plays on, each episode keeps its own
+  position, and the next episode shows its own artwork while it loads.
+- Dub and the right title: A server list an extension had not finished is no longer used for the next episode (the
+  Hindi dub could vanish between episodes), and a same-named remake from another source is no longer played instead of
+  the title you chose.
+- Extensions that need more: Extensions that need a screen to start wait for it instead of failing, paged-only
+  searches work (XD Movies, Vega, HDhub4u and more), an extension's own security check window is kept for you instead
+  of being closed (XD Movies), and SkyStream script sources get real timers and parallel requests, so ScreenScape and
+  most TJ plugins load again. JioTV Plus links with several ClearKey pairs play, and extensions with a space in their
+  name (CNC Verse) are kept.
+- Android TV freezes: Site checks and Hikari now open at most two hidden pages at once, which removed the freezes we
+  could reproduce on Android TV.
+- Updates, history and notices: Background checks for new episodes and chapters also load the extensions that start
+  later, History records what you watched, and Tap to read / Tap to watch in a notification opens the title.
+- Small things: Yumix cards you switch off leave the bar and the page, the lit pill under the player lines up with the
+  bottom bar, dialog buttons have their own colours again, a downloaded episode is still found after its episode data
+  changed, and a missing source no longer tells you to update the app.
+- YTG Cloud uploads: Saving to YTG Cloud works with the Telegram library bundled in the app (every upload failed
+  before), and a file saved from this phone plays back from Telegram right away instead of stopping early.
+- Offline manga and saved videos: Saved manga pages show their picture at once when you turn the page, and jumps in a
+  saved video land on the nearest key frame without a long wait.
+- More websites play: Sites built on the DooPlay WordPress theme (for example mlfbd.best) list their servers only when
+  you tap them; Yumeiro now asks the site for each server itself, so their titles play. Picking one site in Show
+  videos from opens that site's own page.
+- Security: Script sources can no longer read or use the Google / YouTube session from the YouTube sign-in, novel
+  plugins can't reach devices on your own network, and website pages are size-limited.
+
+### Still being checked
+- Real devices and accounts: YTG Cloud with a real Telegram account (a live run signed in, saved in parts, saved
+  encrypted, renamed, copied, deleted and signed out; playing back from Telegram was fixed after that run and waits
+  for one more live check), several Telegram accounts, Star Sports from JioTV Plus on an Indian network, Speak
+  subtitles with real voices, Refract and tracker sync with real accounts, the YouTube library with a real Google
+  account, the new player and long sessions on a real Android TV, Time subtitles by speech on real films, the first
+  jump in a saved video on a real phone, and sites such as hamyra.xyz whose player asks for a human check on every
+  play. Downloads without sound could not be reproduced on six kinds of streams; if it happens to you, please send the
+  title and extension. CNC Verse shows in the CNC repository once the extension list is rebuilt after release.
+- mlfbd.best plays on the API 36 phone emulator but found no stream on the API 33 low-RAM emulator; it waits for a
+  check on a real low-RAM phone.
+
 ## v2.6.4: steadier pages, bigger player buttons, less memory held
 
 A stability release. Every change below was checked in the real app on Android emulators (phone API 36, phone API 33
