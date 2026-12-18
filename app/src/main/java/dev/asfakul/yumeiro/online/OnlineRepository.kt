@@ -897,7 +897,9 @@ object OnlineRepository {
      * with the wrong extension, and colliding list keys that could crash the results grid).
      */
     internal fun SearchResponse.toItem(owner: String = apiName, feed: Boolean = false): OnlineItem? {
-        val n = name.trim().ifBlank { return null }
+        // r60 (owner: CNC Verse's Netflix, Prime Video, Star Wars… "need setting up"): their home rows are poster-only
+        // cards with no title (CloudStream shows them). A blank title with a poster is kept; the title page names it.
+        val n = name.trim().ifBlank { if (posterUrl.isNullOrBlank() || url.isBlank()) return null else "" }
         if (AdultContent.dropNsfw(type == TvType.NSFW, feed, OnlineSettings.adult.value, OnlineSettings.adultPrivate.value)) return null
         return OnlineItem(
             name = n, url = url, api = owner.ifBlank { apiName }, posterUrl = posterUrl?.takeIf { it.isNotBlank() },

@@ -2130,7 +2130,12 @@ fun MTPlayerApp(
                 val ytNextItem = remember(ytNext) { ytNext?.let { n -> dev.asfakul.yumeiro.data.model.VideoItem(id = "yt:${n.id}", title = n.title, durationMs = n.durationSec.coerceAtLeast(0) * 1000L, uri = n.url, thumbnailUri = n.thumbnail, folderName = "YouTube") } }
                 val watchPage: (@Composable androidx.compose.foundation.layout.ColumnScope.(dev.asfakul.yumeiro.ui.screens.video.PlayerHandle) -> Unit)? = when {
                     online != null -> { handle ->
-                        dev.asfakul.yumeiro.ui.screens.online.OnlineWatchPanel(player = handle, onOpenItem = { item -> closePlayer(); openOnline(item) })
+                        dev.asfakul.yumeiro.ui.screens.online.OnlineWatchPanel(
+                            player = handle,
+                            // r60 (owner): a "More like this" card closed the stream. The stream now keeps playing in
+                            // the mini player and the card's title page opens (nothing starts until Play is pressed).
+                            onOpenItem = { item -> videoMinimized = true; navigateSub(Screen.OnlineTitle.route(item.api, item.url)) },
+                        )
                     }
                     isYt -> { _ ->
                         dev.asfakul.yumeiro.ui.screens.watch.YouTubeWatchPanel(

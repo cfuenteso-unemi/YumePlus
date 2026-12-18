@@ -56,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -651,6 +652,46 @@ private fun BoxScope.CompactResolve(state: OnlineSession.State, onClose: () -> U
 private enum class Sheet { SOURCES, SUBTITLES }
 
 /**
+ * r60 (owner): My List on the watch page's bar, beside Download, like the title page's corner button. Not in the
+ * list: a tap adds it (Planning) and asks for its categories. In the list: the segment is lit with a check and its
+ * status is the TalkBack state; a tap opens the statuses (Watching, Completed …) and Remove from My List.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.WatchMyListSegment(d: dev.asfakul.yumeiro.online.OnlineDetail) {
+    val context = LocalContext.current
+    val saved by dev.asfakul.yumeiro.online.OnlineBookmarks.items.collectAsState()
+    val b = saved.firstOrNull { it.api == d.api && it.url == d.url }?.takeIf { it.listed }
+    var menu by remember { mutableStateOf(false) }
+    var askCategories by remember { mutableStateOf(false) }
+    val toggle = {
+        val item = dev.asfakul.yumeiro.online.OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type)
+        val now = dev.asfakul.yumeiro.online.OnlineBookmarks.toggle(context, item, dev.asfakul.yumeiro.online.NewEpisodesWorker.episodeCount(d))
+        dev.asfakul.yumeiro.ui.components.AppMessages.show(context, if (now) tr(R.string.added_to_my_list, "Added to My List") else tr(R.string.removed_from_my_list, "Removed from My List"))
+        askCategories = now
+    }
+    if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
+    ) { askCategories = false }
+    WatchBarSegment(
+        Icons.Default.Add, if (b != null) tr(R.string.in_my_list, "In My List") else tr(R.string.my_list, "My List"), "online_watch_mylist",
+        active = b != null, activeIcon = Icons.Default.Check, stateText = b?.status?.label,
+    ) { if (b == null) toggle() else menu = true }
+    dev.asfakul.yumeiro.ui.components.YuMenu(menu, onDismissRequest = { menu = false }) {
+        dev.asfakul.yumeiro.online.OnlineBookmarks.Status.picks.forEach { st ->
+            dev.asfakul.yumeiro.ui.components.YuMenuItem(
+                text = { Text(st.label, fontWeight = if (b?.status == st) FontWeight.Bold else FontWeight.Normal) },
+                onClick = { dev.asfakul.yumeiro.online.OnlineBookmarks.setStatus(context, d.api, d.url, st); menu = false },
+                modifier = Modifier.testTag("online_watch_mylist_status"),
+            )
+        }
+        dev.asfakul.yumeiro.ui.components.YuMenuItem(
+            text = { Text(tr(R.string.remove_from_my_list, "Remove from My List")) },
+            onClick = { menu = false; toggle() }, modifier = Modifier.testTag("online_watch_mylist_remove"),
+        )
+    }
+}
+
+/**
  * Yumeiro watch details under the player: title, meta, Sub/Dub, sources & subtitles, synopsis,
  * genres, season tabs + episode list (current one highlighted), and "More like this".
  * A single movie / video shows its details and recommendations only.
@@ -720,6 +761,8 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                 if (canDownload) WatchBarSegment(
                     Icons.Default.Download, tr(R.string.download, "Download"), "online_watch_download",
                 ) { askDownloadCurrent(context, state) }
+                // r60 (owner): add the title to My List from the watch page; a title already there shows its status.
+                WatchMyListSegment(d)
                 // r32 item 21: once a rating is picked the Like segment stays filled (the picked rating's icon).
                 if (WatchTab.RATE in tabs) WatchBarSegment(
                     dev.asfakul.yumeiro.ui.icons.HugeIcons.ThumbsUp, tr(R.string.watch_like, "Like"), "online_watch_tab_rate",

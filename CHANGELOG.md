@@ -5,6 +5,29 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.1: CNC Verse, subtitles at the bottom, the mini player and My List
+
+A small update with fixes the owner reported after v2.7.0. Each was checked in the real app on an Android emulator
+(phone API 36) with a test that failed before the fix and passes after it.
+
+### Fixed
+- Extensions whose cards have a poster but no title (CNC Verse: Netflix, Prime Video, Hotstar, Disney, Marvel,
+  Star Wars and Pixar) showed empty pages, because Yumeiro dropped every card without a title. These cards now show
+  as poster-only cards, as in other CloudStream apps; cards with neither a title nor a poster are still skipped.
+- Subtitle style › Height from bottom at 0 still left a gap above the bottom. 0 now places the subtitles on the
+  bottom edge of the video.
+- On the player page, tapping a title in More like this closed the stream. The stream now goes to the mini player
+  and keeps playing while the title's page opens.
+
+### New
+- My List on the player page: the action bar (Details, Subtitles, Download, My List, Like, More) has a My List
+  button. It adds the title, then shows its status (Watching, Watch later, On hold, Completed or Dropped); tap it to change
+  the status or remove the title.
+
+### Needs a real phone
+- CNC Verse playback: its pages now load in Yumeiro, but its video links come from its own site, which refused the
+  test emulator (outside Bangladesh and India). Playback needs checking on a real phone.
+
 ## v2.7.0: YTG Cloud, websites as sources, a new player
 
 Save episodes to your own Telegram as a cloud drive, add a website by its address and watch from it, and meet a

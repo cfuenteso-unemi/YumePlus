@@ -36,6 +36,10 @@ data class SubtitleStyle(
     /** Keep colours / positions / sizes that come inside SRT / VTT / TTML files. */
     val keepFileStyling: Boolean = true,
 ) {
+    /** r60: bottom padding at rest: Media3's 8 % gap for the system style, the bottom edge for the user's own. */
+    val restingPadding: Float
+        @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class]) get() = if (followSystem) SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION else SubtitleStyleSettings.BOTTOM_EDGE_PADDING
+
     enum class TextColor(val label: String, val argb: Int) {
         WHITE("White", Color.WHITE),
         YELLOW("Yellow", 0xFFFFE14D.toInt()),
@@ -111,6 +115,13 @@ object SubtitleStyleSettings {
     const val CONTROLS_GAP = 0.02f
     /** Captions never climb above the middle of the picture, even on a very short docked player. */
     const val MAX_BOTTOM_PADDING = 0.6f
+    /**
+     * r60 (owner: "Height from bottom 0 still shows above the bottom"): bottom padding of the captions at rest with the
+     * user's own style, so height 0 is the bottom edge of the picture (just room for descenders). Before, Media3's 8 %
+     * stayed under every height. The system style keeps Media3's gap; see [SubtitleStyle.restingPadding].
+     */
+    const val BOTTOM_EDGE_PADDING = 0.01f
+
 
     /**
      * Bottom padding of the captions (fraction of the subtitle view's height).
@@ -121,7 +132,7 @@ object SubtitleStyleSettings {
      * when they hide, the captions drop back to the user's height. Pure, so it is unit-tested.
      */
     fun bottomPaddingFraction(s: SubtitleStyle, subtitleTopPx: Int, subtitleHeightPx: Int, obstructionTopPx: Int?): Float {
-        val base = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + if (s.followSystem) 0f else s.lift
+        val base = s.restingPadding + if (s.followSystem) 0f else s.lift
         if (obstructionTopPx == null || subtitleHeightPx <= 0) return base
         val overlapPx = subtitleTopPx + subtitleHeightPx - obstructionTopPx
         if (overlapPx <= 0) return base
@@ -168,8 +179,8 @@ object SubtitleStyleSettings {
             return
         }
         val loc = IntArray(2).also { sv.getLocationInWindow(it) }
-        // r48 #94: the user's height is a layer move (see layerShiftPx); the padding stays Media3's default.
-        val padding = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+        // r48 #94: the user's height is a layer move (see layerShiftPx); r60: it starts from the bottom edge.
+        val padding = s.restingPadding
         // loc[1] includes the current translation; measure from the layer's resting place.
         val shift = layerShiftPx(s, loc[1] - sv.translationY.toInt(), sv.height, obstructionTopPx)
         if (sv.getTag(dev.asfakul.yumeiro.R.id.subtitle_style_tag) != shift) {

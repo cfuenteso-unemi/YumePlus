@@ -23,7 +23,15 @@ class CaptionsAboveControlsTest {
     @Test fun controlsHiddenKeepsTheUsersHeight() {
         assertEquals(base, SubtitleStyleSettings.bottomPaddingFraction(SubtitleStyle(), top, h, null), 0f)
         val lifted = SubtitleStyle(followSystem = false, lift = 0.1f)
-        assertEquals(base + 0.1f, SubtitleStyleSettings.bottomPaddingFraction(lifted, top, h, null), 1e-6f)
+        assertEquals(SubtitleStyleSettings.BOTTOM_EDGE_PADDING + 0.1f, SubtitleStyleSettings.bottomPaddingFraction(lifted, top, h, null), 1e-6f)
+    }
+
+    @Test fun heightZeroSitsOnTheBottomEdge() {
+        // r60 (owner): "Height from bottom" 0 still showed the captions 8 % above the bottom.
+        val own = SubtitleStyle(followSystem = false, lift = 0f)
+        assertTrue("height 0 is at the bottom edge", own.restingPadding <= 0.01f)
+        assertTrue("height 0 is at the bottom edge", SubtitleStyleSettings.bottomPaddingFraction(own, top, h, null) <= 0.01f)
+        assertEquals("the system style keeps Media3's gap", base, SubtitleStyle().restingPadding, 0f)
     }
 
     @Test fun visibleSeekBarLiftsCaptionsAboveIt() {
@@ -37,7 +45,7 @@ class CaptionsAboveControlsTest {
 
     @Test fun aHigherUserLiftIsNeverLowered() {
         val high = SubtitleStyle(followSystem = false, lift = 0.30f)
-        assertEquals(base + 0.30f, SubtitleStyleSettings.bottomPaddingFraction(high, top, h, h - 100), 1e-6f)
+        assertEquals(SubtitleStyleSettings.BOTTOM_EDGE_PADDING + 0.30f, SubtitleStyleSettings.bottomPaddingFraction(high, top, h, h - 100), 1e-6f)
     }
 
     @Test fun controlsBelowThePictureChangeNothing() {

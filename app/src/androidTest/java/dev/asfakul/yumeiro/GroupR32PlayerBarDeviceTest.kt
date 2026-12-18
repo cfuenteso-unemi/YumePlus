@@ -82,7 +82,7 @@ class GroupR32PlayerBarDeviceTest {
     }
     private fun canReach(key: String) = runCatching { compose.onNodeWithTag("online_watch_panel", true).performScrollToKey(key); compose.waitForIdle(); true }.getOrDefault(false)
 
-    private val order = listOf("online_watch_tab_details", "online_watch_subtitles", "online_watch_download", "online_watch_tab_rate", "online_watch_more")
+    private val order = listOf("online_watch_tab_details", "online_watch_subtitles", "online_watch_download", "online_watch_mylist", "online_watch_tab_rate", "online_watch_more")
 
     @After fun clearRating() {
         runCatching { dev.asfakul.yumeiro.intel.TasteSignals.setFeedback(InstrumentationRegistry.getInstrumentation().targetContext,
@@ -95,10 +95,10 @@ class GroupR32PlayerBarDeviceTest {
         val bar = bounds("online_watch_tabs")
         val b = order.map { bounds(it) }
         log("R32PLAYER_A bar=$bar segs=$b density=$density")
-        assertTrue("the bar and all five segments are there · $b", bar != null && b.all { it != null })
+        assertTrue("the bar and all six segments (r60: My List after Download) are there · $b", bar != null && b.all { it != null })
         val r = b.map { it!! }
         val tol = 2f * density
-        assertTrue("left to right: Details, Subtitles, Download, Like, More · $r", r.zipWithNext().all { (x, y) -> x.right <= y.left + 1f })
+        assertTrue("left to right: Details, Subtitles, Download, My List, Like, More · $r", r.zipWithNext().all { (x, y) -> x.right <= y.left + 1f })
         // r44 N5: navigation-bar style: the open tab (Details) is the wide pill with its label, the rest share evenly.
         val rest = r.drop(1)
         assertTrue("the open tab is the wide one · ${r.map { it.width / density }}dp", r[0].width > rest.maxOf { it.width } * 1.5f)
