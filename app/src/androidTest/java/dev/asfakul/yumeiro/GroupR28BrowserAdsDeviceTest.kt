@@ -50,6 +50,9 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class GroupR28BrowserAdsDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     @get:Rule val compose = createComposeRule()
     private val inst get() = InstrumentationRegistry.getInstrumentation()
     private val ctx get() = inst.targetContext

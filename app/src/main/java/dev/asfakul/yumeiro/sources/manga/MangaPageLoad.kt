@@ -26,7 +26,12 @@ object MangaPageLoad {
 
     /** Most decodes that ran at the same time since [resetPeak] (for tests). */
     val peakDecodes: Int get() = peak.get()
-    fun resetPeak() = peak.set(0)
+    fun resetPeak() { peak.set(0); widest.set(0) }
+
+    private val widest = AtomicInteger(0)
+    /** r53 item 28: the widest page decoded since [resetPeak] (for tests: Original quality keeps the full width). */
+    val widestDecoded: Int get() = widest.get()
+    fun noteWidth(w: Int) { widest.accumulateAndGet(w) { a, b -> maxOf(a, b) } }
 
     suspend fun <T> decode(block: suspend () -> T): T = gate.withPermit {
         val now = active.incrementAndGet()

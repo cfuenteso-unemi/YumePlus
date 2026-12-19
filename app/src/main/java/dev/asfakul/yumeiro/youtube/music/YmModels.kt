@@ -107,6 +107,8 @@ data class YmPage(
     val chips: List<YmChip> = emptyList(),
     /** Loads more shelves (Home) or more rows of the last list (playlists, search). */
     val continuation: String? = null,
+    /** r54 item 19: YouTube answered with its signed-out "Sign in" placeholder (a library page without the account). */
+    val signInWall: Boolean = false,
 )
 
 /** A YouTube Music song as the player's [YtItem] (the existing YouTube playback path). */

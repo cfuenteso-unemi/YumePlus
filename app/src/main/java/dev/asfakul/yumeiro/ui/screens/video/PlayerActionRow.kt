@@ -1,15 +1,11 @@
 package dev.asfakul.yumeiro.ui.screens.video
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -50,8 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -181,26 +176,27 @@ fun VideoPlayerActionRow(
     modifier: Modifier = Modifier,
     /** r48 item 41: "Watch together" at the end of the More menu (null = not offered). */
     onTogetherClick: (() -> Unit)? = null,
+    /** r55 item 21: the right-hand cluster after More (Screenshot, Full screen), the way the reference splits the row. */
+    trailing: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
 ) {
     val order by VideoPrefs.controls.collectAsState()
     val hidden by VideoPrefs.hidden.collectAsState()
     val items = remember(order, hidden, qualityLabel != null, isPipSupported, rotationDegrees != 0, enhanceLabel != null, onOpenInClick != null) {
         PlayerActionRowPlan.items(order, hidden, qualityLabel != null, isPipSupported, rotationDegrees != 0, enhanceLabel != null, onOpenInClick != null)
     }
-    BoxWithConstraints(modifier.fillMaxWidth().testTag("video_action_row")) {
-        val full = maxWidth
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            Box(Modifier.widthIn(min = full), contentAlignment = Alignment.Center) {
-            // r42: AnymeX measured (MIT, studied, not copied): its compact player buttons are 36 dp tiles with a
-            // 20 dp icon, 3 dp apart, grouped in one rounded tray. Here the same visual size, a 44 dp touch height
-            // (Material's minimum minus the tray's own padding) and one glass tray with the liquid rim.
+    Box(modifier.fillMaxWidth().testTag("video_action_row")) {
+            // r55 item 21 (owner: "no double containers"): separate glass circles, no tray behind them. The row is two
+            // clusters: what you change while watching on the left, More / Screenshot / Full screen on the right.
+            // r56: only the left cluster scrolls sideways when a narrow portrait phone can't fit it; the right one
+            // stays put, so More and Full screen are always on screen (they used to scroll out of sight).
             Row(
-                Modifier.clip(ActionRowSize.TrayShape)
-                    .background(ActionRowSize.TrayFill, ActionRowSize.TrayShape)
-                    .border(BorderStroke(0.5.dp, ActionRowSize.TrayRim), ActionRowSize.TrayShape)
-                    .padding(horizontal = ActionRowSize.TrayPadH)
-                    .testTag("video_action_tray"),
-                horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
+                Modifier.fillMaxWidth().testTag("video_action_tray"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+            val leftScroll = rememberScrollState()
+            Row(
+                Modifier.weight(1f).scrollFade(leftScroll).horizontalScroll(leftScroll).testTag("video_action_left"),
+                horizontalArrangement = Arrangement.spacedBy(PlayerKit.ToolGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // r44 N14: Episodes and Next (online player) open the row, the way AnymeX starts its bottom bar with the playlist.
@@ -236,15 +232,22 @@ fun VideoPlayerActionRow(
                         PlayerActionRowPlan.Item.OPEN_IN -> ActionButton(i, Icons.AutoMirrored.Rounded.OpenInNew, tr(R.string.oi_open_in, "Open in…"), tr(R.string.oi_open_in, "Open in…"), onClick = { onOpenInClick?.invoke() })
                     }
                 }
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(
+                Modifier.testTag("video_action_right"),
+                horizontalArrangement = Arrangement.spacedBy(PlayerKit.ToolGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 val more = PlayerActionRowPlan.at(items, PlayerActionRowPlan.Place.MORE)
                 if (more.isNotEmpty() || onTogetherClick != null) ActionMore(more, sleepLabel, enhanceLabel, rotationDegrees, onTogetherClick, mapOf(
                     PlayerActionRowPlan.Item.INFO to onInfoClick, PlayerActionRowPlan.Item.ROTATE to onRotateClick,
                     PlayerActionRowPlan.Item.ROTATE_RESET to onRotateReset, PlayerActionRowPlan.Item.SLEEP to onSleepTimerClick,
                     PlayerActionRowPlan.Item.ANIME4K to onEnhanceClick, PlayerActionRowPlan.Item.OPEN_IN to { onOpenInClick?.invoke(); Unit },
                 ))
+                trailing()
             }
             }
-        }
     }
 }
 
@@ -315,20 +318,39 @@ private fun ActionButton(
 }
 
 /**
- * r41 item 53 + r42: the action row's sizes, from AnymeX's player (ControlButton compact: a 36 dp tile, a 20 dp icon,
- * 3 dp margins, so 42 dp from one button to the next; the tray: 8 dp sides, 16 dp corners). The touch slot is 42 x 44.
+ * r41 item 53 + r42 + r55 item 21: the action row's sizes. Each action is its own 40 dp glass circle with a 20 dp icon
+ * in a 48 x 48 touch slot (r52 A11Y-PLAYER-1: 48 dp minimum); there is no tray behind them.
  */
 object ActionRowSize {
-    // r52 A11Y-PLAYER-1 (AccessibilityDeviceTest, main v2.6.3, api36): at a 42 dp pitch 7 tools-row buttons were
-    // 42 dp wide touch targets (minimum 48 dp, G12 X8). The tile still draws 36 dp; only the touch slot is 48 dp.
-    // The row scrolls sideways when it doesn't fit, as it already did with Episodes/Next.
     val Width = 48.dp
-    val Height = 44.dp
-    val Tile = 36.dp
-    val Icon = 20.dp
-    val TileShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-    val TrayShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
-    val TrayPadH = 6.dp
-    val TrayFill = Color.White.copy(alpha = 0.07f)
-    val TrayRim = Color.White.copy(alpha = 0.14f)
+    val Height = 48.dp
+    val Tile = PlayerKit.Kind.COMPACT.tile
+    val Icon = PlayerKit.Kind.COMPACT.icon
 }
+
+/**
+ * r56 item 21: when the left cluster scrolls, its cut edge fades out (32 dp) instead of slicing a circle in half, so it
+ * reads as "more this way". Draw phase only (no recomposition while scrolling); off when everything fits.
+ */
+private fun Modifier.scrollFade(state: androidx.compose.foundation.ScrollState): Modifier = this
+    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val w = 32.dp.toPx().coerceAtMost(size.width / 2f)
+        val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+        val opaque = androidx.compose.ui.graphics.Color.Black
+        val clear = androidx.compose.ui.graphics.Color.Transparent
+        // In RTL the scroll's "forward" end is on the left.
+        val fadeRight = if (rtl) state.canScrollBackward else state.canScrollForward
+        val fadeLeft = if (rtl) state.canScrollForward else state.canScrollBackward
+        if (fadeRight) drawRect(
+            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(opaque, clear), startX = size.width - w, endX = size.width),
+            topLeft = androidx.compose.ui.geometry.Offset(size.width - w, 0f), size = androidx.compose.ui.geometry.Size(w, size.height),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
+        if (fadeLeft) drawRect(
+            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(clear, opaque), startX = 0f, endX = w),
+            size = androidx.compose.ui.geometry.Size(w, size.height),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
+    }

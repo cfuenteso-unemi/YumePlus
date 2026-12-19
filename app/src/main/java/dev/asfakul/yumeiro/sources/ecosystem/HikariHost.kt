@@ -20,6 +20,8 @@ import dev.asfakul.yumeiro.network.NetworkClient
 import dev.asfakul.yumeiro.online.web.SafeWebView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -88,10 +90,19 @@ object HikariHost {
     internal fun isWebUrl(url: String): Boolean = url.trim().let { it.startsWith("https://", true) || it.startsWith("http://", true) }
 
     /** The page's DOM after it ran its scripts, in an off-screen WebView; null on timeout. */
-    @SuppressLint("SetJavaScriptEnabled")
     suspend fun rendered(url: String, timeoutMs: Long): String? {
-        val ctx = app ?: return null
-        if (!isWebUrl(url)) return null
+        val ctx = app?.takeIf { isWebUrl(url) } ?: return null
+        return pages.withPermit { renderedNow(ctx, url, timeoutMs) }
+    }
+
+    /**
+     * r53 item 14 (same fix as BrowserCheck): a search across many Hikari sources asked for one off-screen WebView
+     * each, all built on the main thread together. At most 2 hidden pages run at once; the rest wait their turn.
+     */
+    private val pages = Semaphore(2)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun renderedNow(ctx: Context, url: String, timeoutMs: Long): String? {
         val main = Handler(Looper.getMainLooper())
         var view: WebView? = null
         return try {
@@ -133,7 +144,7 @@ object HikariHost {
     /** Requests the page makes that match [capture] (and [additional]), with their headers and cookies. */
     suspend fun capture(url: String, capture: Regex, additional: List<Regex>, timeoutMs: Long, script: String?): List<HikariWebViewResult> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            pages.withPermit { runCatching {
                 val resolver = WebViewResolver(interceptUrl = capture, additionalUrls = additional, script = script, timeout = timeoutMs.coerceIn(5_000, 60_000))
                 val (hit, extra) = resolver.resolveUsingWebView(url)
                 (listOfNotNull(hit) + extra).map { r ->
@@ -143,6 +154,6 @@ object HikariHost {
                     }
                     HikariWebViewResult(r.url.toString(), h)
                 }
-            }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList()) }
         }
 }

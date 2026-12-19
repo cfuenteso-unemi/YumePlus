@@ -43,8 +43,17 @@ object RegexWarmup {
 
     /** JVM names of the classes whose static initialiser compiles patterns. */
     val CLASSES: List<String> = listOf(
+        "dev.asfakul.yumeiro.online.web.CaptchaTokens", // r56 item 30 solveCaptcha site keys, WebView version
+        "dev.asfakul.yumeiro.ui.screens.video.PlayerScreenshot", // r55 item 21 screenshot file names
         "dev.asfakul.yumeiro.library.LocalLibrary", // r48 #91 episode numbers from file names
         "dev.asfakul.yumeiro.online.DrmLinks", // r52 Q1 DRM / torrent link kinds
+        "dev.asfakul.yumeiro.ui.screens.library.LibrarySearch", // r53 item 22 library search words
+        "dev.asfakul.yumeiro.cloud.CloudNaming", // r53 item 27 YTG Cloud file names
+        "dev.asfakul.yumeiro.cloud.CloudSplit", // r53 item 27 TDMP1 caption tags
+        "dev.asfakul.yumeiro.cloud.CloudArchive", // r55 item 27 manga / novel archive entry names
+        "dev.asfakul.yumeiro.cloud.CloudRestore", // r56 item 27 part names in captions read back
+        "dev.asfakul.yumeiro.online.download.CloudSave", // r53 item 27 season / episode for cloud names
+        "dev.asfakul.yumeiro.tracking.RefractApi", // r53 item 10 IMDb ids
         "dev.asfakul.yumeiro.library.LocalLibrary\$NaturalOrder",
         "dev.asfakul.yumeiro.library.LocalDetails", // r48 #91 AniList episode names, plain text
         "dev.asfakul.yumeiro.ui.screens.library.LocalTitlesUiKt", // r48 #91 poster file names
@@ -82,6 +91,7 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.sources.ecosystem.HikariRepoParser", // r28 item 19 Hikari repo
         "dev.asfakul.yumeiro.sources.ecosystem.ZangetsuAdapter", // r28 item 19 Zangetsu details
         "dev.asfakul.yumeiro.subtitles.translate.SubCues", // B20 S6 subtitle parsing
+        "dev.asfakul.yumeiro.subtitles.dub.DubPlan", // r54 item 8 spoken subtitle lines
         "dev.asfakul.yumeiro.sports.SportsScores",
         "dev.asfakul.yumeiro.tracking.Trakt",
         "dev.asfakul.yumeiro.ui.screens.stream.StreamLaunch",
@@ -179,6 +189,14 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.sources.stremio.StremioProviderKt",
         "dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProviderKt",
         "dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensionsKt",
+        "dev.asfakul.yumeiro.sources.websites.SiteCardsKt", // r54 item 33 website sources
+        "dev.asfakul.yumeiro.sources.websites.SiteDetailKt", // r54 item 33 website sources
+        "dev.asfakul.yumeiro.sources.websites.SiteLinksKt", // r54 item 33 website sources
+        "dev.asfakul.yumeiro.sources.websites.SiteDooPlayKt", // r59 item 33b DooPlay sites
+        "dev.asfakul.yumeiro.sources.websites.SiteProbeKt", // r54 item 33 website sources
+        "dev.asfakul.yumeiro.sources.websites.SitePagesKt", // r55 item 33 website sources (manga / novel pages)
+        "dev.asfakul.yumeiro.sources.websites.SitePagingKt", // r55 item 33 website sources (next-page links)
+        "dev.asfakul.yumeiro.sources.websites.SiteTraitsKt", // r55 item 33 website sources (content type, DRM)
         "dev.asfakul.yumeiro.stream.EpgGuide",
         "dev.asfakul.yumeiro.stream.AdFilterDataSource",
         "dev.asfakul.yumeiro.stream.HlsAdFilter",
@@ -205,6 +223,7 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.update.UpdateManifestClientKt",
         "dev.asfakul.yumeiro.update.UpdateManagerKt",
         "dev.asfakul.yumeiro.youtube.YouTubePlaybackKt",
+        "dev.asfakul.yumeiro.youtube.YtAccount",
         "dev.asfakul.yumeiro.youtube.YtCookiePaste",
         "dev.asfakul.yumeiro.youtube.YtDiscoveryKt",
         "dev.asfakul.yumeiro.youtube.YtWatchKt",

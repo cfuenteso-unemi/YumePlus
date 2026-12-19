@@ -41,6 +41,8 @@ class MTApplication : Application(), ImageLoaderFactory {
         dev.asfakul.yumeiro.online.telegram.td.TgAccounts.purgeLeftovers(this)
         // G12 X11-2: the first network request loads the user's DNS settings (not the defaults).
         dev.asfakul.yumeiro.network.NetworkSettings.attach(this)
+        // r58 item 33: Conscrypt first among the TLS providers (Android 7–9 by default) before any client is built.
+        dev.asfakul.yumeiro.network.ModernTls.install(this)
         // NBUG-13 (ADR-045): proxy settings load with the first request; WebView set-up only when it is on, at idle.
         dev.asfakul.yumeiro.network.AppProxy.attach(this)
         runCatching { dev.asfakul.yumeiro.network.AppProxy.applyWhenIdle(this) }

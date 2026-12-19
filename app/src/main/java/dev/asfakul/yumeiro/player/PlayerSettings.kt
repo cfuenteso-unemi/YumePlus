@@ -45,6 +45,19 @@ object PlayerSettings {
     /** Issue #91 (comment): off hides the device's own videos; the local library's titles stay. */
     private val _showDeviceVideos = MutableStateFlow(true)
     val showDeviceVideos: StateFlow<Boolean> = _showDeviceVideos.asStateFlow()
+    /** r53 item 28: videos that are an episode of one of My titles stay out of Videos → All videos (reached through the title). */
+    private val _hideTitledVideos = MutableStateFlow(true)
+    val hideTitledVideos: StateFlow<Boolean> = _hideTitledVideos.asStateFlow()
+    /** r52 Q14: the time and the battery level in the player's top bar (off by default). */
+    private val _showClock = MutableStateFlow(false)
+    val showClock: StateFlow<Boolean> = _showClock.asStateFlow()
+    private val _showBattery = MutableStateFlow(false)
+    val showBattery: StateFlow<Boolean> = _showBattery.asStateFlow()
+    /** r52 Q15: how much of a stream may load ahead, in MB (0 = Auto, sized from the phone's memory). */
+    private val _readAheadMb = MutableStateFlow(0)
+    val readAheadMb: StateFlow<Int> = _readAheadMb.asStateFlow()
+    /** Read-ahead choices offered in Settings › Player (0 = Auto). */
+    val READ_AHEAD_CHOICES = listOf(0, 32, 64, 128, 256)
     @Volatile private var loaded = false
 
     fun init(context: Context) {
@@ -59,6 +72,10 @@ object PlayerSettings {
         _resizeMode.value = resizeModeFrom(p.getInt(KEY_RESIZE, androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT))
         _startFullscreen.value = p.getBoolean("start_fullscreen", false)
         _showDeviceVideos.value = p.getBoolean("show_device_videos", true)
+        _hideTitledVideos.value = p.getBoolean("hide_titled_videos", true)
+        _showClock.value = p.getBoolean("show_clock", false)
+        _showBattery.value = p.getBoolean("show_battery", false)
+        _readAheadMb.value = p.getInt("read_ahead_mb", 0).coerceAtLeast(0)
         loaded = true
     }
 
@@ -93,5 +110,9 @@ object PlayerSettings {
     }
     fun setStartFullscreen(c: Context, v: Boolean) { _startFullscreen.value = v; put(c, "start_fullscreen", v) }
     fun setShowDeviceVideos(c: Context, v: Boolean) { _showDeviceVideos.value = v; put(c, "show_device_videos", v) }
+    fun setHideTitledVideos(c: Context, v: Boolean) { _hideTitledVideos.value = v; put(c, "hide_titled_videos", v) }
+    fun setShowClock(c: Context, v: Boolean) { _showClock.value = v; put(c, "show_clock", v) }
+    fun setShowBattery(c: Context, v: Boolean) { _showBattery.value = v; put(c, "show_battery", v) }
+    fun setReadAheadMb(c: Context, v: Int) { val mb = v.coerceAtLeast(0); _readAheadMb.value = mb; put(c, "read_ahead_mb", mb) }
     fun setResizeMode(c: Context, v: Int) { val m = resizeModeFrom(v); _resizeMode.value = m; put(c, KEY_RESIZE, m) }
 }

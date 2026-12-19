@@ -109,6 +109,11 @@ object Anticipator {
                 }
             }
         }
+        // r53 item 1 (Signal ep 11 Hindi dub, ep 12 original only): an own extension still listing servers when the
+        // window closed gave a partial list (often the original audio only) that then played as if complete, and a
+        // merely slow one sent the episode to another source. Neither is prepared: the episode gathers every server
+        // itself when it starts.
+        if (!ownDone) return Outcome.Failed("own extension timed out")
         val ownPlayable = ownLinks.values.filter { !it.audioOnly }
         if (ownPlayable.isNotEmpty()) {
             val alive = probe(order(ownPlayable, t.preferName), src)
@@ -142,7 +147,7 @@ object Anticipator {
             if (alive.isNotEmpty()) return Outcome.Ready(Prepared(t.key, alive, subs.values.toList(), matched.toList(), ownHad = false, at = now()))
             return Outcome.Failed("every prepared link was dead")
         }
-        return if (ownDone && ownClean && searched && ownLinks.isEmpty()) Outcome.Miss else Outcome.Failed(if (!ownDone) "own extension timed out" else if (!ownClean) "own extension failed" else "nothing playable yet")
+        return if (ownClean && searched && ownLinks.isEmpty()) Outcome.Miss else Outcome.Failed(if (!ownClean) "own extension failed" else "nothing playable yet")
     }
 
     /** The same server as the episode playing comes first (Stremio's binge-group idea), the rest keep their order. */

@@ -124,6 +124,11 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
         dev.asfakul.yumeiro.ui.theme.PosterTheme.load(this)
         // r44 N7: Settings → YouTube (download codec, audio rate / format) apply from the first download.
         dev.asfakul.yumeiro.youtube.YtPrefs.init(this)
+        // r58 item 33: a WireGuard tunnel the user left on comes back while Yumeiro is in front (Android lets a VPN
+        // service start only then). Off by default: one prefs read, nothing else.
+        if (savedInstanceState == null) lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { dev.asfakul.yumeiro.network.YuWireGuard.restoreIfOn(this@MainActivity) }
+        }
         lifecycleScope.launch {
             dev.asfakul.yumeiro.player.HeatGuard.level.collect { dev.asfakul.yumeiro.ui.motion.FluidMotion.onHeatChanged() }
         }
@@ -218,7 +223,10 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
             }
             // A notice with a deep link opens its target straight away (validated again here: the
             // intent could come from an old notification). Anything else lands in the inbox.
-            val link = dev.asfakul.yumeiro.notify.FcmPlan.safeLink(intent.getStringExtra(dev.asfakul.yumeiro.notify.AppNotifier.EXTRA_LINK))
+            // r53 item 23: a title link (resolved against this profile's own library) or a checked https/action link.
+            val raw = intent.getStringExtra(dev.asfakul.yumeiro.notify.AppNotifier.EXTRA_LINK)
+            val link = raw?.takeIf { dev.asfakul.yumeiro.notify.TitleLinks.isTitleLink(it) }
+                ?: dev.asfakul.yumeiro.notify.FcmPlan.safeLink(raw)
             val pages = dev.asfakul.yumeiro.ui.screens.extras.AppPages
             when {
                 link == null || link == "inbox" -> pages.open(dev.asfakul.yumeiro.ui.screens.extras.AppPages.Page.INBOX)
@@ -239,7 +247,9 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
         val incomingName = incoming?.takeIf { it.scheme == "content" }?.let { u ->
             runCatching { contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
         }
-        if (incoming != null && dev.asfakul.yumeiro.ui.screens.sources.UniversalAddInbox.offer(incoming, incomingName)) return
+        // r54: the same private-storage guard as IncomingMedia (another app must not hand us our own files).
+        if (incoming != null && !IncomingMedia.pointsIntoPrivateStorage(this, incoming) &&
+            dev.asfakul.yumeiro.ui.screens.sources.UniversalAddInbox.offer(incoming, incomingName)) return
         IncomingMedia.handle(this, intent)
     }
 }

@@ -68,7 +68,8 @@ class R42GlassAndPlayerSizesTest {
      * 48 dp wide (accessibility minimum, AccessibilityDeviceTest), not AnymeX's 42 dp pitch; the tile look is unchanged.
      */
     @Test fun d_playerRowAtAnymexMeasures() {
-        assertEquals(36.dp, ActionRowSize.Tile)
+        // r55 item 21 (D55-i21): the tile is a 40 dp glass circle now (owner-approved redesign).
+        assertEquals(40.dp, ActionRowSize.Tile)
         assertEquals(20.dp, ActionRowSize.Icon)
         assertEquals(48.dp, ActionRowSize.Width)
         assertFalse(src("ui/screens/video/VideoPlayerControls.kt").contains("slot = 42.dp"))
@@ -79,22 +80,23 @@ class R42GlassAndPlayerSizesTest {
 
     /** AnymeX's ControlButton sizes (compact / normal / primary), its play button and info chips. */
     @Test fun e_playerKitAtAnymexMeasures() {
-        assertEquals(36.dp, PlayerKit.Kind.COMPACT.tile); assertEquals(20.dp, PlayerKit.Kind.COMPACT.icon); assertEquals(12.dp, PlayerKit.Kind.COMPACT.radius)
-        assertEquals(44.dp, PlayerKit.Kind.NORMAL.tile); assertEquals(24.dp, PlayerKit.Kind.NORMAL.icon); assertEquals(16.dp, PlayerKit.Kind.NORMAL.radius)
-        assertEquals(48.dp, PlayerKit.Kind.PRIMARY.tile); assertEquals(26.dp, PlayerKit.Kind.PRIMARY.icon); assertEquals(18.dp, PlayerKit.Kind.PRIMARY.radius)
+        // r55 item 21 (D55-i21): every kind is a circle (corner = half the tile).
+        assertEquals(40.dp, PlayerKit.Kind.COMPACT.tile); assertEquals(20.dp, PlayerKit.Kind.COMPACT.icon); assertEquals(20.dp, PlayerKit.Kind.COMPACT.radius)
+        assertEquals(44.dp, PlayerKit.Kind.NORMAL.tile); assertEquals(24.dp, PlayerKit.Kind.NORMAL.icon); assertEquals(22.dp, PlayerKit.Kind.NORMAL.radius)
+        assertEquals(44.dp, PlayerKit.Kind.PRIMARY.tile); assertEquals(24.dp, PlayerKit.Kind.PRIMARY.icon); assertEquals(22.dp, PlayerKit.Kind.PRIMARY.radius)
         assertEquals(80.dp, PlayerKit.PlaySize); assertEquals(42.dp, PlayerKit.PlayIcon); assertEquals(32.dp, PlayerKit.CenterGap)
         assertEquals(12f, PlayerKit.ChipText.value); assertEquals(14f, PlayerKit.TitleText.value)
         val controls = src("ui/screens/video/VideoPlayerControls.kt")
         assertTrue(controls.contains("kind = PlayerKit.Kind.PRIMARY"))
         assertTrue(controls.contains("Icons.AutoMirrored.Rounded.ArrowBackIos"))
-        assertTrue(controls.contains(".padding(horizontal = 16.dp, vertical = 8.dp)"))
     }
 
     /** No dot under an active action: its tint already says it is on. */
     @Test fun f_noActiveDot() {
         val row = src("ui/screens/video/PlayerActionRow.kt")
         assertFalse(row.contains("if (active) Box("))
-        assertFalse(src("ui/screens/video/PlayerKit.kt").contains("CircleShape"))
+        // r55 item 21: the player's controls are circles now (they were rounded squares, no circle, in r42).
+        assertTrue(src("ui/screens/video/PlayerKit.kt").contains("CircleShape"))
     }
 
     /** The online / stream tools are compact icon tiles at the end of the top bar, not labelled pills under it. */

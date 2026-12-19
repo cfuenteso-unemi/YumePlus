@@ -6,9 +6,12 @@
 package dev.asfakul.yumeiro.youtube.music
 
 import android.content.Context
+import dev.asfakul.yumeiro.R
+import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.network.NetworkClient
 import dev.asfakul.yumeiro.youtube.YtAccount
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -42,6 +45,23 @@ object YtMusicApi {
     const val MOODS = "FEmusic_moods_and_genres"
     const val NEW_RELEASES = "FEmusic_new_releases_albums"
 
+    /** r54 item 19: the signed-in user's playlists (YouTube Music Library → Playlists) and their liked songs. */
+    const val LIBRARY = "FEmusic_liked_playlists"
+    const val LIKED_MUSIC = "VLLM"
+    private val ACCOUNT_PAGES = setOf(LIBRARY, LIKED_MUSIC, "FEmusic_liked_videos")
+    private const val MAX_GRID_PAGES = 10
+
+    /**
+     * r54 item 19: pages and "load more" tokens that belong to the account: the library pages, the playlists listed
+     * in them (a private playlist is empty without the account) and their continuations. Only these carry the
+     * account in [YtAccount.Mode.WHEN_BLOCKED]; everything else stays anonymous. Memory only, cleared with [invalidate].
+     */
+    private val accountIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val accountTokens: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    internal fun usesAccount(browseId: String): Boolean =
+        YtAccount.state.value.signedIn && (browseId in ACCOUNT_PAGES || browseId in accountIds)
+
     /** Search result types, with YouTube Music's own filter parameters. */
     enum class Filter(val label: String, val params: String?) {
         ALL("All", null),
@@ -62,13 +82,57 @@ object YtMusicApi {
     private data class Cached(val at: Long, val page: YmPage)
     private val cache = ConcurrentHashMap<String, Cached>()
 
-    suspend fun browse(context: Context, target: YmBrowse, force: Boolean = false): YmPage =
-        cached("b:${target.browseId}:${target.params}", force) {
+    suspend fun browse(context: Context, target: YmBrowse, force: Boolean = false): YmPage {
+        if (target.browseId == LIBRARY) return library(context, force)
+        return cached("b:${target.browseId}:${target.params}", force) {
             post(context, "browse", body {
                 put("browseId", target.browseId)
                 target.params?.let { put("params", it) }
-            }, saveAs = savedKey(target))
+            }, saveAs = savedKey(target), account = usesAccount(target.browseId))
         }
+    }
+
+    /**
+     * r54 item 19: Music → Library: the account's liked songs (first rows, "More" opens them all) and every playlist
+     * in its library (all grid pages). Both requests carry the account.
+     */
+    suspend fun library(context: Context, force: Boolean = false): YmPage = cached("lib", force) {
+        kotlinx.coroutines.coroutineScope {
+            val liked = async { runCatching { post(context, "browse", body { put("browseId", LIKED_MUSIC) }, account = true) }.getOrNull() }
+            val lists = post(context, "browse", body { put("browseId", LIBRARY) }, account = true)
+            val more = ArrayList<YmShelf>()
+            var token = lists.continuation
+            repeat(MAX_GRID_PAGES) {
+                val t = token?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: return@repeat
+                val next = runCatching { post(context, "browse", body { put("continuation", t) }, account = true) }.getOrNull()
+                more += next?.shelves.orEmpty()
+                token = next?.continuation
+            }
+            libraryPage(liked.await(), lists, more)
+        }
+    }
+
+    /** r54 item 19: the Library page from its two answers (pure, unit-tested on recorded shapes). */
+    internal fun libraryPage(liked: YmPage?, lists: YmPage, more: List<YmShelf> = emptyList()): YmPage {
+        val songs = liked?.shelves.orEmpty().flatMap { it.items }.filterIsInstance<YmItem.Song>()
+        val playlists = (lists.shelves + more).flatMap { it.items }.filterIsInstance<YmItem.Collection>().distinctBy { it.key }
+        val shelves = listOfNotNull(
+            songs.takeIf { it.isNotEmpty() }?.let {
+                YmShelf(tr(R.string.liked_songs, "Liked songs"), items = it.take(20), style = YmShelf.Style.LIST, more = YmBrowse(LIKED_MUSIC))
+            },
+            playlists.takeIf { it.isNotEmpty() }?.let { YmShelf(tr(R.string.playlists, "Playlists"), items = it, style = YmShelf.Style.CAROUSEL) },
+        )
+        return YmPage(shelves = shelves, signInWall = lists.signInWall && shelves.isEmpty())
+    }
+
+    /** r54 item 19: what an account page links to (its playlists, its next page) needs the account too. */
+    internal fun rememberAccountPage(page: YmPage) {
+        page.continuation?.let(accountTokens::add)
+        page.shelves.forEach { sh ->
+            sh.more?.let { accountIds += it.browseId }
+            sh.items.forEach { if (it is YmItem.Collection && it.kind == YmItem.Collection.Kind.PLAYLIST) accountIds += it.browse.browseId }
+        }
+    }
 
     /**
      * FE-7b (docs/FEED-ENGINE-2.1.md): Home / Explore (and their chips) as last answered, saved on the phone and
@@ -107,7 +171,8 @@ object YtMusicApi {
     /** The next shelves (Home) or rows (playlist, search) after [token]. */
     suspend fun more(context: Context, endpoint: String = "browse", token: String): YmPage =
         cached("c:$endpoint:$token", false) {
-            post(context, endpoint, body { put("continuation", java.net.URLDecoder.decode(token, "UTF-8")) })
+            post(context, endpoint, body { put("continuation", java.net.URLDecoder.decode(token, "UTF-8")) },
+                account = YtAccount.state.value.signedIn && token in accountTokens)
         }
 
     suspend fun search(context: Context, query: String, filter: Filter): YmPage =
@@ -125,6 +190,7 @@ object YtMusicApi {
      */
     fun invalidate() {
         cache.clear(); visitor = null
+        accountIds.clear(); accountTokens.clear()
         // FE-7b: saved Home pages of the previous account state are never shown again.
         savedAfter = System.currentTimeMillis()
         runCatching { dev.asfakul.yumeiro.cache.DataCache.dropNamespace(SAVED_NS) }
@@ -169,16 +235,28 @@ object YtMusicApi {
         extra()
     }
 
-    private suspend fun post(context: Context, endpoint: String, body: kotlinx.serialization.json.JsonObject, saveAs: String? = null): YmPage =
+    private val clientHeaders = mapOf(
+        "User-Agent" to UA, "Origin" to "https://music.youtube.com", "Referer" to "https://music.youtube.com/",
+        "X-YouTube-Client-Name" to "67", "X-YouTube-Client-Version" to CLIENT_VERSION,
+    )
+
+    /** r54 item 19: an account page goes through [dev.asfakul.yumeiro.youtube.YtAccountHttp] (account, own client, no visitor id). */
+    private suspend fun postAccount(context: Context, endpoint: String, body: kotlinx.serialization.json.JsonObject): YmPage =
+        withContext(Dispatchers.IO) {
+            val text = dev.asfakul.yumeiro.youtube.YtAccountHttp.post(context, "$BASE$endpoint?prettyPrint=false", body.toString(), clientHeaders)
+            if (!text.trimStart().startsWith("{")) throw IOException("YouTube Music is busy right now")
+            YmParser.parse(text).also(::rememberAccountPage)
+        }
+
+    private suspend fun post(context: Context, endpoint: String, body: kotlinx.serialization.json.JsonObject, saveAs: String? = null, account: Boolean = false): YmPage =
+        if (account) postAccount(context, endpoint, body) else postShared(context, endpoint, body, saveAs)
+
+    private suspend fun postShared(context: Context, endpoint: String, body: kotlinx.serialization.json.JsonObject, saveAs: String?): YmPage =
         withContext(Dispatchers.IO) {
             val url = "$BASE$endpoint?prettyPrint=false"
             val req = Request.Builder().url(url)
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .header("User-Agent", UA)
-                .header("Origin", "https://music.youtube.com")
-                .header("Referer", "https://music.youtube.com/")
-                .header("X-YouTube-Client-Name", "67")
-                .header("X-YouTube-Client-Version", CLIENT_VERSION)
+                .apply { clientHeaders.forEach { (k, v) -> header(k, v) } }
                 .apply { visitor?.let { header("X-Goog-Visitor-Id", it) } }
                 .apply { YtAccount.headersFor(url).forEach { (k, v) -> header(k, v) } }
                 .build()

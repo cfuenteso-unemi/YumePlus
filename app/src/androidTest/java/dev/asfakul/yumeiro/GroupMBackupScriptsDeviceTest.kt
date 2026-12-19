@@ -35,6 +35,9 @@ import java.util.zip.ZipInputStream
  */
 @RunWith(AndroidJUnit4::class)
 class GroupMBackupScriptsDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     private val ctx: Context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
     private lateinit var server: MockWebServer
     private val codeHits = AtomicInteger()

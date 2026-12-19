@@ -38,4 +38,6 @@ Third-party code included in this repository:
     License text: licenses/Hugeicons-MIT.txt
   - Libraries used at runtime (not vendored): quickjs-kt (Apache-2.0, https://github.com/dokar3/quickjs-kt),
     smbj (Apache-2.0, https://github.com/hierynomus/smbj), NanoHTTPD (BSD-3-Clause),
-    RxJava 1 (Apache-2.0), Injekt (MIT, https://github.com/mihonapp/injekt), Jsoup (MIT), OkHttp (Apache-2.0).
+    RxJava 1 (Apache-2.0), Injekt (MIT, https://github.com/mihonapp/injekt), Jsoup (MIT), OkHttp (Apache-2.0),
+    Conscrypt (Apache-2.0, https://github.com/google/conscrypt), WireGuard Android tunnel library
+    (Apache-2.0, https://git.zx2c4.com/wireguard-android). "WireGuard" is a registered trademark of Jason A. Donenfeld.

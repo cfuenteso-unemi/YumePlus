@@ -30,10 +30,11 @@ object MangaPagePlan {
 
     private fun out(px: Int, sample: Int) = (px + sample - 1) / sample
 
-    fun plan(srcWidth: Int, srcHeight: Int, budgetBytes: Long): Plan {
+    /** [maxWidth]: [MAX_WIDTH], or no limit for "Original quality" (r53 item 28; the memory budget still holds). */
+    fun plan(srcWidth: Int, srcHeight: Int, budgetBytes: Long, maxWidth: Int = MAX_WIDTH): Plan {
         require(srcWidth > 0 && srcHeight > 0) { "This page isn't an image" }
         var sample = 1
-        while (srcWidth / sample > MAX_WIDTH) sample *= 2
+        while (srcWidth / sample > maxWidth) sample *= 2
         while (out(srcWidth, sample).toLong() * out(srcHeight, sample) * 4 > budgetBytes && sample < 256) sample *= 2
         val outH = out(srcHeight, sample)
         val bands = if (outH <= STRIP_HEIGHT) listOf(Band(0, srcHeight)) else {

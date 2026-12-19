@@ -130,6 +130,7 @@ object SkyStreamAdapter : RuntimeAdapter {
      */
     override fun buildAll(context: Context, plugin: EcosystemRegistry.Installed, dir: File, nameOf: (String) -> String): List<MainAPI> {
         val sky = File(dir, SkyStreamRepoParser.SKY_FILE)
+        runCatching { dev.asfakul.yumeiro.online.web.BrowserCheck.ensure(context) } // solveCaptcha needs it
         val pkg = readPackage(sky)
         return subManifests(pkg.manifest).map { (label, m) ->
             SkyStreamProvider(context.applicationContext, plugin, sky, nameOf(label?.let { "${plugin.name} · $it" } ?: plugin.name), m)

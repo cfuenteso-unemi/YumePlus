@@ -29,7 +29,7 @@ class GroupR31SettingsTest {
             "Profile & feel" to listOf(Category.PROFILES, Category.WHOS_WATCHING, Category.STATS, Category.APPEARANCE, Category.LANGUAGE, Category.NAVIGATION, Category.PRIVACY),
             "Providers & extensions" to listOf(Category.EXTENSIONS, Category.EXTENSION_MARKET, Category.SOURCES, Category.ADDONS, Category.SOURCE_STATUS, Category.TELEGRAM, Category.WEBSITES, Category.NETWORK),
             "Video & music" to listOf(Category.PLAYER, Category.VIDEO_QUALITY, Category.SUBTITLES, Category.MUSIC),
-            "Download & library" to listOf(Category.DOWNLOADS, Category.LIBRARY, Category.BACKUP),
+            "Download & library" to listOf(Category.DOWNLOADS, Category.LIBRARY, Category.YTG_CLOUD, Category.BACKUP),
             "Account & social" to listOf(Category.TRACKING, Category.AI, Category.YOUTUBE, Category.TOGETHER, Category.NOTIFICATIONS),
             "About & developer" to listOf(Category.BACKGROUND, Category.UPDATES, Category.SETUP, Category.GUIDE, Category.CRASHES, Category.ABOUT),
         )

@@ -78,6 +78,7 @@ import dev.asfakul.yumeiro.youtube.YtPlaylists
 import dev.asfakul.yumeiro.youtube.YtSubs
 import dev.asfakul.yumeiro.youtube.YtUserPlaylist
 import dev.asfakul.yumeiro.youtube.YtWatch
+import kotlinx.coroutines.launch
 
 /** r36 B7 (#74-7): Subscribe / Subscribed pill for a channel (local follow, per profile). */
 @Composable
@@ -157,9 +158,24 @@ internal fun YtSubsPane(onOpenChannel: (url: String, name: String) -> Unit, onPl
     }
 }
 
-/** r36 B7: the Playlists chip: the user's playlists; one opens in place with Play all, remove, rename and delete. */
+/**
+ * r36 B7: the Playlists chip: the user's playlists; one opens in place with Play all, remove, rename and delete.
+ * r54 item 19: the signed-in account's own playlists (Liked videos first) sit above the ones kept on the phone.
+ */
 @Composable
 internal fun YtPlaylistsPane(onPlay: (YtItem, List<YtItem>) -> Unit) {
+    val context = LocalContext.current
+    val account by dev.asfakul.yumeiro.youtube.YtAccount.state.collectAsState()
+    val accountLists by dev.asfakul.yumeiro.youtube.YtAccountLibrary.playlists.collectAsState()
+    var openAccount by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(account.signedIn) { dev.asfakul.yumeiro.youtube.YtAccountLibrary.loadPlaylists(context) }
+    val opened = accountLists.firstOrNull { it.id == openAccount }
+    if (opened != null) YtAccountPlaylistPane(opened, onBack = { openAccount = null }, onPlay = onPlay)
+    else YtLocalPlaylistsPane(accountLists, onOpenAccount = { openAccount = it }, onPlay = onPlay)
+}
+
+@Composable
+private fun YtLocalPlaylistsPane(accountLists: List<dev.asfakul.yumeiro.youtube.YtAccountPlaylist>, onOpenAccount: (String) -> Unit, onPlay: (YtItem, List<YtItem>) -> Unit) {
     val context = LocalContext.current
     val lists by YtPlaylists.items.collectAsState()
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -208,7 +224,7 @@ internal fun YtPlaylistsPane(onPlay: (YtItem, List<YtItem>) -> Unit) {
         }
     } else {
         LazyColumn(Modifier.fillMaxSize().testTag("youtube_playlists"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(bottom = 160.dp))) {
-            item("pls_new") { YtPlaylistRow(null, stringResource(R.string.new_playlist), null, Modifier.testTag("youtube_playlist_new")) { creating = true } }
+            accountPlaylistRows(accountLists, onOpenAccount) { creating = true }
             if (lists.isEmpty()) item("pls_empty") { YtProblem(tr(R.string.yt_playlists_empty, "Make a playlist here or tap Save under a video."), null) }
             itemsIndexed(lists, key = { _, p -> "pl_" + p.id }) { i, p ->
                 YtPlaylistRow(p.items.firstOrNull()?.thumbnail, p.name, tr(R.string.yt_videos_count, "%1\$d videos", p.items.size), Modifier.testTag("youtube_playlist_$i")) { openId = p.id }
@@ -217,6 +233,83 @@ internal fun YtPlaylistsPane(onPlay: (YtItem, List<YtItem>) -> Unit) {
     }
     if (creating) YtNameDialog(stringResource(R.string.new_playlist), "", onDismiss = { creating = false }) { n -> creating = false; YtPlaylists.create(context, n)?.let { openId = it.id } }
     renaming?.let { p -> YtNameDialog(stringResource(R.string.rename), p.name, onDismiss = { renaming = null }) { n -> renaming = null; YtPlaylists.rename(context, p.id, n) } }
+}
+
+/**
+ * r54 item 19: the account's playlists as rows (same look as the phone's own) above "New playlist". r55: one lazy item
+ * per row (an account can have hundreds now that every page is read), without keys on purpose: a list keeps its first
+ * row by key, so keyed rows arriving above a laid-out list would stay above the screen; index keys keep the top.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.accountPlaylistRows(
+    lists: List<dev.asfakul.yumeiro.youtube.YtAccountPlaylist>,
+    onOpen: (String) -> Unit,
+    onNew: () -> Unit,
+) {
+    items(lists.size, contentType = { "account_playlist" }) { i ->
+        val p = lists[i]
+        YtPlaylistRow(p.thumbnail, p.title, p.count ?: tr(R.string.playlist, "Playlist"), Modifier.testTag("youtube_account_playlist_$i")) { onOpen(p.id) }
+    }
+    item(contentType = "new_playlist") {
+        YtPlaylistRow(null, stringResource(R.string.new_playlist), null, Modifier.testTag("youtube_playlist_new"), onClick = onNew)
+    }
+}
+
+/**
+ * r54 item 19: one playlist of the YouTube account, opened in place like the phone's own playlists (same header,
+ * Play all and video cards), read-only, with the next pages as the list scrolls.
+ */
+@Composable
+private fun YtAccountPlaylistPane(p: dev.asfakul.yumeiro.youtube.YtAccountPlaylist, onBack: () -> Unit, onPlay: (YtItem, List<YtItem>) -> Unit) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var page by remember(p.id) { mutableStateOf<dev.asfakul.yumeiro.youtube.YtAccountVideos?>(null) }
+    var error by remember(p.id) { mutableStateOf<String?>(null) }
+    var more by remember(p.id) { mutableStateOf(false) }
+    var attempt by remember(p.id) { mutableStateOf(0) }
+    LaunchedEffect(p.id, attempt) {
+        error = null
+        runCatching { dev.asfakul.yumeiro.youtube.YtAccountLibrary.videos(context, p.id) }.onSuccess { page = it }.onFailure { error = friendly(it) }
+    }
+    val items = page?.items.orEmpty()
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    YtEndlessTrigger(listState, page?.next != null && !more) {
+        val cur = page ?: return@YtEndlessTrigger
+        val token = cur.next ?: return@YtEndlessTrigger
+        more = true
+        scope.launch {
+            runCatching { dev.asfakul.yumeiro.youtube.YtAccountLibrary.videos(context, p.id, token) }
+                .onSuccess { n -> page = cur.copy(items = (cur.items + n.items).distinctBy { it.id }, next = n.next) }
+            more = false
+        }
+    }
+    fun play(item: YtItem) { YtWatch.playFrom(p.title, items); onPlay(item, items) }
+    BackHandler { onBack() }
+    LazyColumn(Modifier.fillMaxSize().testTag("youtube_account_playlist"), state = listState, contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(bottom = 160.dp))) {
+        item("apl_head") {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("youtube_playlist_back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = TextPrimary) }
+                Column(Modifier.weight(1f)) {
+                    Text(p.title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    (p.count ?: items.takeIf { it.isNotEmpty() }?.let { tr(R.string.yt_videos_count, "%1\$d videos", it.size) })?.let { Text(it, color = TextTertiary, fontSize = 12.sp) }
+                }
+            }
+            if (items.isNotEmpty()) Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                YtChip(stringResource(R.string.play_all), true, leading = Icons.Default.PlayArrow, modifier = Modifier.testTag("youtube_playlist_play_all")) { play(items.first()) }
+            }
+        }
+        val e = error
+        val pg = page
+        when {
+            e != null -> item("apl_err") { YtProblem(e) { attempt++ } }
+            pg == null -> item("apl_loading") { YtLoadingMore() }
+            pg.refused -> item("apl_refused") { YtProblem(tr(R.string.tt_sign_in_again, "%1\$s sign-in expired. Sign in again", "YouTube"), null) }
+            items.isEmpty() -> item("apl_empty") { YtProblem(tr(R.string.nothing_here_right_now, "Nothing here right now."), null) }
+        }
+        itemsIndexed(items, key = { _, v -> "apv_" + v.id }) { i, item ->
+            Box(Modifier.testTag("youtube_account_video_$i")) { YtVideoCard(item, wide = true) { play(item) } }
+        }
+        if (more) item("apl_more") { YtLoadingMore() }
+    }
 }
 
 @Composable

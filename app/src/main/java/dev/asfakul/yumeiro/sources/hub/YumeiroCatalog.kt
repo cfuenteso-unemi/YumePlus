@@ -5,8 +5,6 @@
  */
 package dev.asfakul.yumeiro.sources.hub
 
-import dev.asfakul.yumeiro.online.searchFirstPage
-
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
 import com.lagradost.cloudstream3.AnimeLoadResponse
@@ -37,6 +35,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import dev.asfakul.yumeiro.BuildConfig
 import dev.asfakul.yumeiro.FeatureFlags
 import dev.asfakul.yumeiro.online.SearchRanker
+import dev.asfakul.yumeiro.online.searchFirstPage
 import dev.asfakul.yumeiro.sources.SourceHub
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

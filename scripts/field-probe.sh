@@ -5,7 +5,7 @@
 # No test harness, no debug build: this is the user's path. Runs inside reactivecircus/android-emulator-runner.
 #
 # Env: NEW_APK (required), OLD_APK (optional: install + first run of the old one first = update scenario),
-#      STEPS (scenario, ';'-separated: skip | tour | wait N | tap TEXT | xy X Y | find TEXT | field [N] | type TEXT | top | dismiss | rec NAME | recpull NAME | back | home | shot NAME | gesturenav | buttonnav | swipeback | edgeback | anim N | quick X Y | rec NAME SECS | seal | tgphone | tgcode [MIN] | tgpass [MIN] | secret K [MIN] (sealed only) | key N | paste TEXT | sh CMD),
+#      STEPS (scenario, ';'-separated: skip | tour | wait N | tap TEXT | xy X Y | find TEXT | field [N] | type TEXT | top | dismiss | rec NAME | recpull NAME | back | home | shot NAME | gesturenav | buttonnav | swipeback | edgeback | anim N | quick X Y | rec NAME SECS | seal | tgphone | tgcode [MIN] | secret K [MIN] (sealed only) | key N | paste TEXT | sh CMD),
 #      NET (none | edge | umts | lte), OUT (default probe).
 set -u
 P=dev.asfakul.yumeiro
@@ -175,8 +175,8 @@ PY
         a=${s#anim }; adb shell settings put global animator_duration_scale "$a" > /dev/null 2>&1; note "animator_duration_scale=$a" ;;
       seal) note "sealed run" ;;
       tgphone) adb shell input text "$TG_TEST_PHONE"; note "typed the test phone (hidden)" ;;
-      tgcode*|tgpass*) # tgcode [MIN] / tgpass [MIN]: wait for the code / 2-step password the agent sends, then type it
-        k=c; w="Code sent"; [ "${s%% *}" = tgpass ] && { k=p; w="Two-step verification"; }; m=30; case "$s" in *" "*) m=${s#* } ;; esac
+      tgcode*) # tgcode [MIN]: wait for the login code the agent sends, then type it (r57 SEC4: no 2-step password relay)
+        k=c; w="Code sent"; m=30; case "$s" in *" "*) m=${s#* } ;; esac
         sleep 3; if ! on_screen "$w"; then note "no [$w] screen, $k skipped"; signal success "no $k asked"; continue; fi
         signal pending "waiting for $k"; v=$(secret_in "$k" "$m") && { adb shell input text "$(printf '%q' "$v")"; note "typed $k (hidden)"; signal success "got $k"; } || { note "no $k in $m min"; signal failure "no $k"; } ;;
       secret\ *) # secret K [MIN]: sealed runs only; wait for a value of kind K the agent sends (probe-send-secret.sh K), type it

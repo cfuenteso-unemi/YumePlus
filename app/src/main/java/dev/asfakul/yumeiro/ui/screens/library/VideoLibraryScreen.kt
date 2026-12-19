@@ -126,7 +126,7 @@ fun VideoLibraryContent(
     var query by rememberSaveable { mutableStateOf("") }
     var downloadedOnly by rememberSaveable { mutableStateOf(false) }
     val profileId by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
-    remember(profileId) { MyListOrderPrefs.init(context); true }
+    remember(profileId) { MyListOrderPrefs.init(context); dev.asfakul.yumeiro.cloud.CloudIndex.init(context); true }
     val order by MyListOrderPrefs.choice.collectAsState()
     val downloadedBy = remember(downloads) { LibraryShelves.downloadedAll(downloads).associate { it.key to it.episodes } }
     val watchedAt = remember(historyAll) { historyAll.groupBy { it.key }.mapValues { (_, e) -> e.maxOf { it.updatedAt } } }
@@ -226,11 +226,11 @@ fun VideoLibraryContent(
         if (bookmarks.isEmpty()) item("mlempty", span = { GridItemSpan(maxLineSpan) }) {
             EmptyCard(Icons.Outlined.BookmarkBorder, tr(R.string.nothing_saved_yet, "Nothing saved yet"), tr(R.string.tap_my_list_on_any_movie, "Tap My List on any movie or show to keep it here — new episodes of saved shows are announced."), tr(R.string.browse_online, "Browse online"), onBrowseOnline)
         }
-        if (bookmarks.size >= SEARCH_FROM) item("mlsearch", span = { GridItemSpan(maxLineSpan) }) {
+        if (everything.size >= LibrarySearch.FROM) item("mlsearch", span = { GridItemSpan(maxLineSpan) }) {
             dev.asfakul.yumeiro.ui.components.YuSearchField(query, { query = it }, tr(R.string.lib_search_my_list, "Search My List"), "library_mylist_search",
                 Modifier.padding(bottom = 4.dp))
         }
-        if (bookmarks.isNotEmpty() && shown.isEmpty()) item("mlnone", span = { GridItemSpan(maxLineSpan) }) {
+        if (everything.isNotEmpty() && shown.isEmpty()) item("mlnone", span = { GridItemSpan(maxLineSpan) }) {
             Text(tr(R.string.lib_no_match, "Nothing in My List matches"), color = TextTertiary, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).testTag("library_mylist_none"), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
@@ -241,8 +241,6 @@ fun VideoLibraryContent(
     }
 }
 
-/** r36 N1: the My List search field shows from this many saved titles. */
-private const val SEARCH_FROM = 6
 
 @Composable
 private fun DeviceCard(v: VideoItem, onClick: () -> Unit) {
@@ -274,6 +272,13 @@ private fun BookmarkCard(b: OnlineBookmarks.Bookmark, downloaded: Int, onClick: 
                 if (b.newEpisodes == 1) tr(R.string.new_ep, "NEW EP") else "+${b.newEpisodes} EPS", color = dev.asfakul.yumeiro.ui.theme.OnAccent, fontSize = 9.sp, fontWeight = FontWeight.Black,
                 modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(yuRound(6)).background(SpotifyGreen).padding(horizontal = 6.dp, vertical = 2.dp),
             )
+            // r53 item 27 (10): saved in YTG Cloud (plays from Telegram, needs internet).
+            val cloud = dev.asfakul.yumeiro.cloud.CloudIndex.data.collectAsState().value.entries.count { it.titleKey == b.key }
+            if (cloud > 0) Text(
+                "☁ $cloud", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(yuRound(6)).background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp).testTag("library_bookmark_cloud"),
+            )
             // r36 N1: Aniyomi-style downloaded badge.
             if (downloaded > 0) Text(
                 "↓ $downloaded", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black,
@@ -287,6 +292,13 @@ private fun BookmarkCard(b: OnlineBookmarks.Bookmark, downloaded: Int, onClick: 
                     }
                 }
                 dev.asfakul.yumeiro.ui.components.YuMenu(menu, onDismissRequest = { menu = false }) {
+                    if (cloud > 0) {
+                        val online = dev.asfakul.yumeiro.network.Connectivity.isOnline(context)
+                        dev.asfakul.yumeiro.ui.components.YuMenuItem(
+                            text = { Text(if (online) tr(R.string.cloud_play_from, "Play from cloud") else tr(R.string.cloud_play_from, "Play from cloud") + " · " + tr(R.string.cloud_needs_internet, "Needs internet")) },
+                            onClick = { menu = false; dev.asfakul.yumeiro.cloud.CloudNav.openTitle(b.key, b.name) },
+                        )
+                    }
                     OnlineBookmarks.Status.picks.forEach { s ->
                         dev.asfakul.yumeiro.ui.components.YuMenuItem(text = { Text((if (s == b.status) "✓ " else "") + s.label) }, onClick = { OnlineBookmarks.setStatus(context, b.api, b.url, s); menu = false })
                     }

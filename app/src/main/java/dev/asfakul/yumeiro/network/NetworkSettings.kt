@@ -34,6 +34,9 @@ enum class DnsProvider(
         "https://dns.quad9.net/dns-query", "dns.quad9.net"),
     GOOGLE("Google", "8.8.8.8", listOf("8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844"),
         "https://dns.google/dns-query", "dns.google"),
+    // r57 network parity (owner directive 22:39): the fourth resolver the reference apps offer.
+    ADGUARD("AdGuard", "94.140.14.14", listOf("94.140.14.14", "94.140.15.15", "2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff"),
+        "https://dns.adguard-dns.com/dns-query", "dns.adguard-dns.com"),
 }
 
 /** How the alternative resolver is reached. Encrypted transports hide lookups from the network. */

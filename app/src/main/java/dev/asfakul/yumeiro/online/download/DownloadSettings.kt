@@ -75,7 +75,20 @@ object DownloadSettings {
         _downloader.value = p.getString("downloader", null).orEmpty()
         tsRemux = p.getBoolean("dl_ts_remux", true)
         hlsParallel = p.getBoolean("dl_hls_parallel", true)
+        _connections.value = p.getInt("connections", 0).takeIf { it in CONNECTION_CHOICES } ?: 0
     }
+
+    private val _connections = MutableStateFlow(0)
+    /** r52 Q17: connections per download (direct files: ranges, HLS: segments at once); 0 = Auto (4, 2 on low-end). */
+    val connections: StateFlow<Int> = _connections.asStateFlow()
+    val CONNECTION_CHOICES = listOf(0, 2, 4, 6, 8)
+    fun setConnections(context: Context, n: Int) {
+        init(context); _connections.value = n.takeIf { it in CONNECTION_CHOICES } ?: 0
+        prefs?.edit()?.putInt("connections", _connections.value)?.apply()
+    }
+
+    /** The connections a download uses: the setting, or Auto. Pure apart from the setting. */
+    fun connectionsFor(lowEnd: Boolean, chosen: Int = connections.value): Int = if (chosen > 0) chosen else if (lowEnd) 2 else 4
 
     fun setAutoDeleteDays(context: Context, days: Int) { init(context); _autoDeleteDays.value = days; prefs?.edit()?.putInt("auto_delete_days", days)?.apply() }
     fun setQuality(context: Context, height: Int) { init(context); _quality.value = height; prefs?.edit()?.putInt("quality", height)?.apply() }

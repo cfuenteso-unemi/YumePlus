@@ -125,6 +125,8 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
         var retryPending = false
         val found = try {
             // forkbycarl: starts the Aniyomi / Mihon bridges and waits for them (before, only CloudStream plugins loaded here).
+            // 2.7.x: where Android allows it, the held-back plugins are loaded first with a short foreground job.
+            loadHeldPlugins(ctx, watch)
             dev.asfakul.yumeiro.fork.SourceReady.await(ctx) { watch.any { ExtensionManager.provider(it.api) == null } }
             val results = kotlinx.coroutines.coroutineScope {
             watch.map { b ->
@@ -202,6 +204,7 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             retryPending = pending.get() && runAttemptCount < 2 && !isStopped && !manual
             results
         } finally {
+            BackgroundLoad.checkInForeground = false
             log(dev.asfakul.yumeiro.fork.UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, watch.size, ok.get(), errors.get(), skipped.get(), withNews.get()) +
                 (if (isStopped) " · detenida: " + dev.asfakul.yumeiro.fork.UpdateLog.stopReason(runCatching { stopReason }.getOrDefault(-1)) else "") + (if (dev.asfakul.yumeiro.fork.UpdateProgress.cancelRequested) " · cancelada" else "") +
                 (if (retryPending) " · se reintentará cuando carguen las fuentes" else ""))
@@ -237,6 +240,21 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
             selection.episodes,
             maxHeight = dev.asfakul.yumeiro.online.download.DownloadSettings.quality.value,
         )
+    }
+
+    /**
+     * r53 item 15 (original 2.7.x): in a process with no screen, plugins that build WebViews are held back, so their
+     * followed titles were never checked. The check becomes a short foreground job and loads them first. When Android
+     * refuses, those titles keep waiting for [checkDeferred] (forkbycarl), which runs once they load.
+     */
+    private suspend fun loadHeldPlugins(ctx: Context, watch: List<OnlineBookmarks.Bookmark>) {
+        if (BackgroundLoad.waiting.isEmpty() || watch.all { ExtensionManager.provider(it.api) != null }) return
+        val fg = runCatching { setForeground(getForegroundInfo()) }
+            .onFailure { Log.i(TAG, "held plugins wait: no foreground (${it.javaClass.simpleName})") }.isSuccess
+        if (!fg) return
+        BackgroundLoad.checkInForeground = true
+        runCatching { ExtensionManager.loadHeldNow(ctx) }.onFailure { Log.w(TAG, "held plugins", it) }
+        Log.i(TAG, "held plugins loaded; still waiting=${BackgroundLoad.waiting.size}")
     }
 
     private fun notify(ctx: Context, found: List<Pair<OnlineBookmarks.Bookmark, Int>>) {

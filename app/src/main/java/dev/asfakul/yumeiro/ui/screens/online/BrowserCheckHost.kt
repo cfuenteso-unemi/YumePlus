@@ -192,7 +192,7 @@ fun BrowserCheckHost() {
                                     CookieManager.getInstance().flush()
                                     BrowserCheck.onPageLoaded(url ?: p.url)
                                     // "Sorry, you have been blocked" is a firewall answer, not a captcha.
-                                    if (p.manual) return
+                                    if (p.manual || p.html != null) return
                                     view?.evaluateJavascript(BrowserCheck.IS_BLOCK_JS) { r ->
                                         if (r != "true") return@evaluateJavascript
                                         if (!triedRoot) { triedRoot = true; view.loadUrl(root) }
@@ -201,7 +201,25 @@ fun BrowserCheckHost() {
                                 }
                             }
                             openInPage = { u -> main.loadUrl(u) }
-                            loadUrl(p.url)
+                            val widget = p.html
+                            if (widget == null) loadUrl(p.url)
+                            else {
+                                // r56: a SkyStream plugin's Turnstile check, for the site's address; its token is read
+                                // from the page every half second (no JS bridge).
+                                loadDataWithBaseURL(p.url, widget, "text/html", "utf-8", null)
+                                val tick = object : Runnable {
+                                    override fun run() {
+                                        if (p.done.isCompleted) return
+                                        runCatching {
+                                            main.evaluateJavascript(dev.asfakul.yumeiro.online.web.CaptchaTokens.STATE_JS) { r ->
+                                                dev.asfakul.yumeiro.online.web.CaptchaTokens.read(r)?.token?.let(BrowserCheck::deliverToken)
+                                            }
+                                        }
+                                        main.postDelayed(this, 500)
+                                    }
+                                }
+                                main.postDelayed(tick, 500)
+                            }
                         }
                         page
                     },

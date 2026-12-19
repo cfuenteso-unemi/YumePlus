@@ -141,10 +141,13 @@ object OtherSources {
     }
 
     /** The search result that is the same title as [name] / [year] / [series], or null. Same cleaned name only. */
-    fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? =
-        picks(name, year, series, items).firstOrNull()
+    fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? = picks(name, year, series, items).firstOrNull()
 
-    private fun picks(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): List<OnlineItem> {
+    /**
+     * r53 item 9: every search result that may be the same title, best first (the same year first). Search results
+     * often carry no year, so a same-named remake passes here; [sameRelease] checks the loaded page.
+     */
+    fun picks(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): List<OnlineItem> {
         val want = TitleDedupe.compute(name, null)
         val wantYear = year ?: want.year
         val ok = items.filter { i ->
@@ -158,14 +161,21 @@ object OtherSources {
         return ok.sortedByDescending { wantYear != null && TitleDedupe.compute(it.name, null).year == wantYear }
     }
 
-    private fun sameRelease(wanted: OnlineDetail, found: OnlineDetail, anime: Boolean): Boolean {
-        val wantedYear = wanted.year
-        val foundYear = found.year
-        if (wantedYear != null && foundYear != null && kotlin.math.abs(wantedYear - foundYear) > 1) return false
+    /**
+     * r53 item 9 (\"Signal\" 2016 played the 2018 remake behind the 2016 poster): the loaded page of another source's
+     * match is the same release when both years are known and at most a year apart (sites differ on air vs release
+     * year), and a series is not a movie. Unknown stays allowed. Pure.
+     */
+    fun sameRelease(want: OnlineDetail, other: OnlineDetail, aniyomi: Boolean = false): Boolean {
+        val wy = want.year
+        val oy = other.year
+        val yearOk = wy == null || oy == null || kotlin.math.abs(wy - oy) <= 1
+        val ws = kindSeries(want.kind)
+        val os = kindSeries(other.kind)
         // Aniyomi can represent a film as a one-episode series. dataFor checks its playable structure.
-        return anime || wanted.kind !in setOf(OnlineKind.MOVIE, OnlineKind.SERIES) ||
-            found.kind !in setOf(OnlineKind.MOVIE, OnlineKind.SERIES) || wanted.kind == found.kind
+        return yearOk && (aniyomi || ws == null || os == null || ws == os)
     }
+    private fun kindSeries(k: OnlineKind): Boolean? = when (k) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> null }
 
     /**
      * The other title's version for the playing [want] version (\"Sub\", \"Dub\", or \"\"): the same name, else the
@@ -248,7 +258,7 @@ object OtherSources {
                     val expectedSeries = if (anime && series == false) null else series
                     val first = (picks(detail.name, detail.year, expectedSeries, update.items) +
                         if (anime) knownNames.flatMap { picks(it, detail.year, expectedSeries, update.items) } else emptyList())
-                        .distinctBy { it.url }.take(3)
+                        .distinctBy { it.url }.take(MAX_TRIES)
                     val animeAliases = if (first.isEmpty() && anime) {
                         aliases ?: async {
                             try {
@@ -275,7 +285,7 @@ object OtherSources {
                             first.isNotEmpty() -> first
                             match != null -> listOf(match)
                             update.items.size >= FULL_PAGE -> retries.withPermit {
-                                picks(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2)).take(3)
+                                picks(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2)).take(MAX_TRIES)
                             }
                             else -> emptyList()
                         }
@@ -343,6 +353,9 @@ object OtherSources {
         media.optJSONArray("synonyms")?.let { a -> for (i in 0 until minOf(a.length(), 3)) a.optString(i).takeIf { it.isNotBlank() }?.let { out += it } }
         out
     }
+
+    /** r53 item 9: same-named results loaded per source before giving up (a remake listed first). */
+    private const val MAX_TRIES = 3
 
     /** A search page this size or larger may have more on the next page. */
     private const val FULL_PAGE = 20

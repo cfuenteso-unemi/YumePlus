@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,7 +52,10 @@ class PlayerTopBarAlignTest {
     private fun check(widthDp: Int) {
         show(widthDp)
         val host = rule.onNodeWithTag("bar_host").getUnclippedBoundsInRoot()
-        val title = rule.onNodeWithTag("video_player_title", true).getUnclippedBoundsInRoot()
+        // r55 item 21: the title sits in a glass pill (its text has the pill's own end padding); the visible edge
+        // next to the buttons is the pill's.
+        val pill = rule.onAllNodesWithTag("video_player_title_pill", true).fetchSemanticsNodes().isNotEmpty()
+        val title = rule.onNodeWithTag(if (pill) "video_player_title_pill" else "video_player_title", true).getUnclippedBoundsInRoot()
         val quality = rule.onNodeWithTag("video_quality_btn", true).getUnclippedBoundsInRoot()
         val more = rule.onNodeWithTag("video_more_btn", true).getUnclippedBoundsInRoot()
         val gap: Dp = quality.left - title.right

@@ -60,9 +60,16 @@ object Backup {
     /** Shared preferences that must stay on this device. */
     internal val excludedPrefs = setOf(
         "mt_updater", "online_secrets", "privacy", "WebViewChromiumPrefs", "fcm_push", "push_wake",
-        "mt_oauth_guard", "yt_account", "site_logins", dev.asfakul.yumeiro.network.AppProxy.SECRET_PREFS, "yumeiro_tv_mode", BackupMeta.PREFS,
+        "mt_oauth_guard", "yt_account", "site_logins", "telegram_account", dev.asfakul.yumeiro.network.AppProxy.SECRET_PREFS,
+        // r58 item 33: the WireGuard config holds a private key; it stays on this device.
+        dev.asfakul.yumeiro.network.YuWireGuard.SECRET_PREFS, "yumeiro_tv_mode", BackupMeta.PREFS,
     )
-    private val excludedPrefPrefixes = listOf("com.google.", "androidx.", "WebView", "org.chromium", "_")
+    // r55 item 27: sealed Telegram / YTG Cloud secrets (api hash, TDLib database keys, cloud passphrases). They only open
+    // with this phone's Keystore key, and the TDLib database itself is never backed up, so they have no place in a zip.
+    private val excludedPrefPrefixes = listOf(
+        "com.google.", "androidx.", "WebView", "org.chromium", "_",
+        "telegram_keys", "telegram_account@", dev.asfakul.yumeiro.cloud.CloudSettings.SECRET_PREFS,
+    )
     internal fun prefIncluded(name: String) = name !in excludedPrefs && excludedPrefPrefixes.none { name.startsWith(it) }
 
     // R17 (G9): which section a preference belongs to is decided per value by [PrefSections].
@@ -70,7 +77,8 @@ object Backup {
     /** Top-level files that are device-specific. */
     private val excludedFiles = setOf("online_downloads.json", dev.asfakul.yumeiro.player.LastPlayed.QUEUE_FILE) // G6-QP: device URIs, refills on play
     /** Folders under filesDir that hold user data. */
-    internal val dataDirs = listOf("streams", "servers", "manga", "novel", "stremio", "js", "lyrics", "extensions", "tachiyomi", "profiles", "scripts", "intel")
+    internal val dataDirs = listOf("streams", "servers", "manga", "novel", "stremio", "js", "lyrics", "extensions", "tachiyomi", "profiles", "scripts", "intel",
+        "reading", "local_covers", "websites")
     private const val PHOTO = "backdrop_photo.jpg"
     private const val SCRIPT_LIST = "scripts/registry.json"
 
@@ -91,6 +99,9 @@ object Backup {
         return when {
             isCode(name) -> Section.EXTENSION_FILES
             top == "manga" || top == "novel" || top == "lyrics" -> Section.LIBRARY // B20-A1: novels were never backed up
+            // r53 item 3 (lossless): saved titles' chapter counts (new-chapter alerts) and the covers picked for the
+            // phone's own titles were never in a backup.
+            top == "reading" || top == "local_covers" -> Section.LIBRARY
             top == "intel" -> if (rel.endsWith(".json")) Section.LIBRARY else null // B20: taste, picks, AI context, chats
             top == "profiles" -> if (rel.endsWith(".json")) Section.LIBRARY else null // PR-1: each profile's lists
             top == "tachiyomi" && rel.startsWith("tachiyomi/memo/") -> Section.LIBRARY

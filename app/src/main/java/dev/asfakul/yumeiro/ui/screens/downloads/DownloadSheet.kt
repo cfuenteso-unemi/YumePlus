@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -206,20 +207,28 @@ internal fun DownloadSheetContent(
         // Middle part scrolls on its own so the Download button never leaves the screen.
         Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(top = 14.dp)) {
             // 2. Keep as: one segmented switch + one line.
+            // r53 item 27: a third target, YTG Cloud.
+            val cloudPick by CloudPick.state.collectAsState()
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("download_keep_switch")) {
                 SegmentedButton(
-                    selected = !keep, onClick = { onKeep(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    selected = !keep && !cloudPick.on, onClick = { CloudPick.update { copy(on = false) }; onKeep(false) }, shape = SegmentedButtonDefaults.itemShape(0, 3),
                     icon = { Icon(Icons.Default.Schedule, null, Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("download_mode_offline"),
-                ) { Text(stringResource(R.string.offline_copy), maxLines = 1) }
+                ) { Text(stringResource(R.string.offline), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 SegmentedButton(
-                    selected = keep, onClick = { onKeep(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    selected = keep && !cloudPick.on, onClick = { CloudPick.update { copy(on = false) }; onKeep(true) }, shape = SegmentedButtonDefaults.itemShape(1, 3),
                     icon = { Icon(Icons.Default.PushPin, null, Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("download_mode_permanent"),
-                ) { Text(stringResource(R.string.permanent), maxLines = 1) }
+                ) { Text(stringResource(R.string.permanent), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                SegmentedButton(
+                    selected = cloudPick.on, onClick = { CloudPick.update { copy(on = true) } }, shape = SegmentedButtonDefaults.itemShape(2, 3),
+                    icon = { Icon(Icons.Default.Cloud, null, Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("download_mode_cloud"),
+                ) { Text(stringResource(R.string.ytg_cloud), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
-            Text(DownloadSheet.keepNote(keep, days), color = p.textSecondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp).testTag("download_keep_note"))
-            AnimatedVisibility(!keep) {
+            if (cloudPick.on) CloudTargetFields()
+            else Text(DownloadSheet.keepNote(keep, days), color = p.textSecondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp).testTag("download_keep_note"))
+            AnimatedVisibility(!keep && !cloudPick.on) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp).testTag("download_timer"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DownloadSettings.AUTO_DELETE_CHOICES.forEach { d ->
                         FilterChip(selected = d == days, onClick = { DownloadSettings.setAutoDeleteDays(context, d) },

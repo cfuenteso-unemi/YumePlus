@@ -211,6 +211,8 @@ fun TsukiDialog(
                 }
                 if (text != null) {
                     CompositionLocalProvider(LocalContentColor provides if (textContentColor.isSpecified()) textContentColor else p.textSecondary) {
+                        // r54: the colour comes from LocalContentColor only. Put into the style, it overrode the content colour of every
+                        // button inside a dialog body (grey labels on accent buttons, e.g. Subtitles › Load from file).
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp)) {
                             Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(bottom = 16.dp)) { text() }
                         }

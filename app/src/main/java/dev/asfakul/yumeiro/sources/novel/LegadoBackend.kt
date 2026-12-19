@@ -22,6 +22,13 @@ import java.nio.charset.Charset
 class LegadoBackend(private val context: Context, private val id: String, private val src: LegadoSource) : NovelBackend {
     override val hasPopular: Boolean get() = src.explore.isNotEmpty()
 
+    /** r55 SEC (SRC-2 sweep): a source's rules never reach the user's own network (router, NAS, loopback servers). */
+    private val http by lazy {
+        OnlineRuntime.init(context)
+        OnlineRuntime.extensionClient(context).newBuilder().addNetworkInterceptor(dev.asfakul.yumeiro.network.PublicOnly)
+            .addNetworkInterceptor(dev.asfakul.yumeiro.network.AccountCookies.Strip).build() // r56 SEC3: no Google session
+    }
+
     private suspend fun fetch(r: LegadoRequest): Pair<String, String> = withContext(Dispatchers.IO) {
         val b = Request.Builder().url(r.url)
         (src.headers + r.headers).forEach { (k, v) -> runCatching { b.header(k, v) } }
@@ -31,7 +38,7 @@ class LegadoBackend(private val context: Context, private val id: String, privat
             b.post(body.toByteArray(r.charset?.let { runCatching { Charset.forName(it) }.getOrNull() } ?: Charsets.UTF_8).toRequestBody(type.toMediaTypeOrNull()))
         }
         OnlineRuntime.init(context)
-        OnlineRuntime.extensionClient(context).newCall(b.build()).execute().use { res ->
+        http.newCall(b.build()).execute().use { res ->
             if (!res.isSuccessful) error("${src.name} answered HTTP ${res.code}")
             val bytes = res.body.bytes()
             val cs = r.charset ?: res.body.contentType()?.charset()?.name() ?: sniff(bytes)

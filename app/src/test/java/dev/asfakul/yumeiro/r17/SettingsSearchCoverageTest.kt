@@ -32,7 +32,11 @@ class SettingsSearchCoverageTest {
             // PC-1: player controls moved here from Video quality.
             "Previous and next video", "Rewind and forward buttons", "Seek step", "Fullscreen button",
             // r48 #91: open in full screen, hide the phone's own videos.
-            "Start videos in full screen", "Show device videos")
+            "Start videos in full screen", "Show device videos",
+            // r53 item 28: device videos already in My titles stay out of All videos.
+            "Hide videos that are in My titles",
+            // r52 Q14/Q15: clock and battery in the player, stream read-ahead.
+            "Show the time in the player", "Show the battery in the player", "Stream read-ahead")
         put(Category.VIDEO_QUALITY, "Default quality", "Default audio", "Default speed", "Resume playback", "Video decoder", "Video renderer",
             "Anime4K enhancement", "Anime4K preset", "Default player", "Torrent streaming",
             // B23: the Anticipation Engine.
@@ -40,14 +44,16 @@ class SettingsSearchCoverageTest {
         put(Category.SUBTITLES, "Captions on by default", "Subtitle style", "Subtitle search language", "Skip intros & outros", "Skip automatically")
         put(Category.MUSIC, "Audio quality", "Equalizer & sound effects", "Find lyrics online")
         put(Category.DOWNLOADS, "Ask before each download", "Permanent by default", "Save YouTube and link downloads to phone", "Show tips on the Downloads page",
-            "Hide the Private entry")
+            "Hide the Private entry", "Connections per download")
         put(Category.LIBRARY, "Rescan this device")
+        // r53 item 27: YTG Cloud.
+        put(Category.YTG_CLOUD, "Default destination", "File name template", "Parallel chunks")
         put(Category.TRACKING, "Scrobble what I play", "Tracking V2")
         put(Category.NOTIFICATIONS, "Show notifications", "New episodes", "New extensions", "New stream playlists",
             "Yumeiro news", "Service alerts", "Suggestions", "Yumeiro chime", "Instant alerts", "In-app reminders",
             "Send a test notification", "Reliable alerts (UnifiedPush)")
         put(Category.BACKGROUND, "Background checks", "Wi-Fi only")
-        put(Category.NETWORK, "Get around blocked sites automatically", "Only when system DNS fails", "Automatic DNS fallback")
+        put(Category.NETWORK, "Get around blocked sites automatically", "Only when system DNS fails", "Automatic DNS fallback", "Modern TLS engine", "Use WireGuard")
         put(Category.PRIVACY, "Incognito", "Lock Yumeiro", "Hide content in recents", "Clear watch history",
             "Clear 18+ history", "Clear listening history", "Clear search history", "Clear notifications",
             "Clear cache", "All app permissions")

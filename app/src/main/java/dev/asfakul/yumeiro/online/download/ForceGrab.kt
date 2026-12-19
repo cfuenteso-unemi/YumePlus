@@ -53,7 +53,7 @@ object ForceGrab {
     /** Files smaller than this use one connection (no gain, more requests). */
     const val SEGMENT_FROM = 16L * 1024 * 1024
 
-    fun connections(lowEnd: Boolean) = if (lowEnd) 2 else 4
+    fun connections(lowEnd: Boolean) = DownloadSettings.connectionsFor(lowEnd)
 
     /** Chunk ranges (inclusive) for a file of [total] bytes. Pure. */
     fun chunks(total: Long, size: Long = CHUNK): List<LongRange> =

@@ -240,12 +240,12 @@ fun androidx.compose.foundation.layout.BoxScope.StreamPlayerOverlay(controlsVisi
         val density = androidx.compose.ui.platform.LocalDensity.current
         androidx.compose.runtime.DisposableEffect(Unit) { onDispose { dev.asfakul.yumeiro.ui.screens.video.PlayerTopReserve.width.value = 0.dp } }
         dev.asfakul.yumeiro.ui.screens.video.PlayerTray(
-            Modifier.statusBarsPadding().padding(top = 12.dp, end = 16.dp).testTag("stream_player_bar")
+            Modifier.statusBarsPadding().padding(top = 10.dp, end = 16.dp).testTag("stream_player_bar")
                 .then(Modifier.onSizeChangedDp(density) { dev.asfakul.yumeiro.ui.screens.video.PlayerTopReserve.width.value = it }),
         ) {
             dev.asfakul.yumeiro.ui.screens.video.PlayerTile(Icons.Default.Download, tr(R.string.download, "Download"), {
                 StreamWatch.save(context, base, currentUrl)
-            }, "stream_watch_download", slot = 42.dp, slotHeight = 44.dp)
+            }, "stream_watch_download", slot = dev.asfakul.yumeiro.ui.screens.video.ActionRowSize.Width, slotHeight = dev.asfakul.yumeiro.ui.screens.video.ActionRowSize.Height)
         }
     }
 }

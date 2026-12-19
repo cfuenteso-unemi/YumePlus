@@ -28,7 +28,7 @@ class GroupR31ProvidersTest {
 
     @Test fun b_videoProvidersInTheWrittenOrder() {
         assertEquals(
-            listOf(Entry.CLOUDSTREAM, Entry.ANIYOMI, Entry.SORA, Entry.MANGAYOMI, Entry.STREMIO, Entry.NUVIO, Entry.VEGA, Entry.LEGACY, Entry.SERVERS),
+            listOf(Entry.CLOUDSTREAM, Entry.ANIYOMI, Entry.SORA, Entry.MANGAYOMI, Entry.STREMIO, Entry.NUVIO, Entry.VEGA, Entry.LEGACY, Entry.SERVERS, Entry.WEBSITES), // r54 item 33 adds Websites
             section(Section.VIDEO),
         )
     }

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material3.Checkbox
@@ -114,6 +115,11 @@ object DownloadPrompt {
         /** OWN-11: show the popup even with "Ask before download" off (a YouTube video: Video or Audio only). */
         val alwaysAsk: Boolean = false,
         /**
+         * r53 D53-19: the download app picked in Settings saves Offline / Permanent picks (null when it reached it,
+         * else why not, and Yumeiro's downloader takes over). YTG Cloud always uses Yumeiro's downloader.
+         */
+        val handOff: (() -> String?)? = null,
+        /**
          * OWN-18: finds the size for the picked quality (max height, <= 0 = best) when [sizeBytes] is not known.
          * Blocking network allowed: the popup runs it off the main thread with a timeout.
          */
@@ -135,6 +141,7 @@ object DownloadPrompt {
 
     fun ask(context: Context, request: Request) {
         DownloadSettings.init(context)
+        CloudPick.reset(context)
         if (shows(DownloadSettings.askFirst.value, request, hosts)) _current.value = request
         else run(context, request, request.defaultKeep)
     }
@@ -142,17 +149,48 @@ object DownloadPrompt {
     internal fun dismiss() { _current.value = null }
 
     internal fun run(context: Context, r: Request, keep: Boolean, maxHeight: Int = -1, tracks: dev.asfakul.yumeiro.online.download.DownloadTracks.Pick? = null) {
+        // r53 item 27: YTG Cloud needs a signed-in Telegram (and a passphrase when it asks); the popup stays open.
+        val problem = CloudPick.problem(context)
+        if (problem != null) { AppMessages.error(context, problem); return }
         _current.value = null
+        val cloud = CloudPick.target()
+        if (cloud == null && r.handOff != null && handedOff(context, r.handOff)) return
+        startHere(context, r, Go(keep, maxHeight, tracks ?: dev.asfakul.yumeiro.online.download.DownloadTracks.Pick(maxHeight = maxHeight)), cloud)
+    }
+
+    /** How a download starts here: where it is kept, the height cap and the tracks picked. */
+    private class Go(val keep: Boolean, val maxHeight: Int, val tracks: dev.asfakul.yumeiro.online.download.DownloadTracks.Pick)
+
+    /** Starts [r] with Yumeiro's own downloader ([cloud] = YTG Cloud target, null for Offline / Permanent). */
+    private fun startHere(context: Context, r: Request, go: Go, cloud: dev.asfakul.yumeiro.cloud.CloudTarget?) {
         val pick = r.startAt
         val with = r.startWith
-        val err = when {
-            with != null -> with(keep, tracks ?: dev.asfakul.yumeiro.online.download.DownloadTracks.Pick(maxHeight = maxHeight))
-            pick != null -> pick(keep, maxHeight)
-            else -> r.start(keep)
+        val before = if (cloud != null) dev.asfakul.yumeiro.online.download.OnlineDownloads.items.value.mapTo(HashSet()) { it.id } else emptySet()
+        val err = dev.asfakul.yumeiro.cloud.CloudTarget.during(cloud) {
+            when {
+                with != null -> with(go.keep, go.tracks)
+                pick != null -> pick(go.keep, go.maxHeight)
+                else -> r.start(go.keep)
+            }
         }
         if (err != null) { AppMessages.error(context, err); return }
-        val mode = if (keep) tr(R.string.permanent, "Permanent") else tr(R.string.offline, "Offline")
+        if (cloud != null) CloudPick.passphraseFor()?.let { pass -> cloudPassphrase(before, pass) }
+        val mode = if (cloud != null) tr(R.string.ytg_cloud, "YTG Cloud") else if (go.keep) tr(R.string.permanent, "Permanent") else tr(R.string.offline, "Offline")
         AppMessages.show(context, "Downloading ${r.what} · $mode", AppMessages.Kind.SUCCESS, tr(R.string.view_downloads, "View downloads")) { DownloadsNav.open() }
+    }
+
+    private fun handedOff(context: Context, handOff: () -> String?): Boolean {
+        val err = handOff() ?: return true.also {
+            AppMessages.success(context, tr(R.string.sent_to, "Sent to %1\$s", dev.asfakul.yumeiro.online.download.ExternalDownloader.label(DownloadSettings.downloader.value)))
+        }
+        AppMessages.show(context, tr(R.string.using_yumeiros_downloader_instead, "%1\$s. Using Yumeiro's downloader instead", err))
+        return false
+    }
+
+    /** ASK encryption: each new cloud download keeps this passphrase, sealed, until its upload is done. */
+    private fun cloudPassphrase(before: Set<String>, pass: String) {
+        dev.asfakul.yumeiro.online.download.OnlineDownloads.items.value.filter { it.cloud != null && it.id !in before }
+            .forEach { dev.asfakul.yumeiro.cloud.CloudJobs.putPassphrase(it.id, pass) }
     }
 
     fun sizeText(b: Long): String = when {
@@ -287,6 +325,7 @@ internal fun DownloadConfirmBody(req: DownloadPrompt.Request, keep: Boolean, onK
     val phonePath by rememberStoragePath(context, req.folder)
     val yt = req.type == DownloadPrompt.Type.YT_VIDEO || req.type == DownloadPrompt.Type.YT_AUDIO
     val audio = req.type == DownloadPrompt.Type.YT_AUDIO
+    val cloudPick by CloudPick.state.collectAsState()
     Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
         Text(req.title, color = TextSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
@@ -313,22 +352,29 @@ internal fun DownloadConfirmBody(req: DownloadPrompt.Request, keep: Boolean, onK
         Text(stringResource(R.string.keep_as), color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         Spacer(Modifier.height(6.dp))
         KeepOption(
-            selected = !keep, icon = Icons.Default.Schedule, title = tr(R.string.offline_copy, "Offline copy"),
+            selected = !keep && !cloudPick.on, icon = Icons.Default.Schedule, title = tr(R.string.offline_copy, "Offline copy"),
             body = if (days > 0) tr(R.string.deleted_automatically_after_it_finishes_good, "Deleted automatically %1\$s after it finishes. Good for watch-once episodes.", DownloadSettings.autoDeleteLabel(days))
             else tr(R.string.auto_delete_is_off_so_it, "Auto-delete is off, so it stays until you delete it. Pick a timer below."),
             tag = "download_mode_offline",
-        ) { onKeep(false) }
-        if (!keep) FlowRow(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ) { CloudPick.update { copy(on = false) }; onKeep(false) }
+        if (!keep && !cloudPick.on) FlowRow(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DownloadSettings.AUTO_DELETE_CHOICES.forEach { d ->
                 FilterChip(selected = d == days, onClick = { DownloadSettings.setAutoDeleteDays(context, d) },
                     label = { Text(if (d == 0) tr(R.string.never, "Never") else DownloadSettings.autoDeleteLabel(d), fontSize = 12.sp) })
             }
         }
         KeepOption(
-            selected = keep, icon = Icons.Default.PushPin, title = tr(R.string.permanent, "Permanent"),
+            selected = keep && !cloudPick.on, icon = Icons.Default.PushPin, title = tr(R.string.permanent, "Permanent"),
             body = tr(R.string.kept_forever_the_timer_never_touches, "Kept forever, the timer never touches it. You can switch any time in Downloads."),
             tag = "download_mode_permanent",
-        ) { onKeep(true) }
+        ) { CloudPick.update { copy(on = false) }; onKeep(true) }
+        // r53 item 27: the third target.
+        KeepOption(
+            selected = cloudPick.on, icon = Icons.Default.Cloud, title = tr(R.string.ytg_cloud, "YTG Cloud"),
+            body = tr(R.string.ytg_cloud_summary, "Save downloads to your own Telegram and play them from there"),
+            tag = "download_mode_cloud",
+        ) { CloudPick.update { copy(on = true) } }
+        androidx.compose.animation.AnimatedVisibility(cloudPick.on) { CloudTargetFields() }
 
         // Tips
         Spacer(Modifier.height(12.dp))

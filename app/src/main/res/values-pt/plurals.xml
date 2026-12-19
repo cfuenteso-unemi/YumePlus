@@ -61,4 +61,9 @@
         <item quantity="other">%1$d fontes</item>
         <item quantity="many">%1$d fontes</item>
     </plurals>
+    <plurals name="cloud_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="many">%1$d itens</item>
+        <item quantity="other">%1$d itens</item>
+    </plurals>
 </resources>

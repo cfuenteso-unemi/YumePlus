@@ -126,8 +126,8 @@ test("send: token is minted once and cached; v1 endpoint and body shape", async 
   const r2 = await send(sa, msg, false, 1100, fake);
   assert.equal(r1.outcome, "ok");
   assert.equal(r2.name, "projects/demo-proj/messages/123");
-  assert.equal(calls.filter((x) => x.url.includes("oauth2")).length, 1, "token cached");
-  const sendCall = calls.find((x) => x.url.includes("fcm.googleapis.com"))!;
+  assert.equal(calls.filter((x) => new URL(x.url).host === "oauth2.googleapis.com").length, 1, "token cached");
+  const sendCall = calls.find((x) => new URL(x.url).host === "fcm.googleapis.com")!;
   assert.equal(sendCall.url, "https://fcm.googleapis.com/v1/projects/demo-proj/messages:send");
   assert.equal((sendCall.init.headers as Record<string, string>).authorization, "Bearer ya29.test");
   assert.deepEqual(JSON.parse(String(sendCall.init.body)), { validate_only: true, message: msg });

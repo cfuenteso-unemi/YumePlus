@@ -423,6 +423,9 @@ dependencies {
   implementation(libs.okhttp.dnsoverhttps)
   implementation(libs.okhttp.brotli)
   implementation(libs.okhttp.zstd)
+  // r58 item 33: Conscrypt (TLS 1.3 and current ciphers on Android 7–9) and the user's own WireGuard config.
+  implementation(libs.conscrypt.android)
+  implementation(libs.wireguard.tunnel)
 
   // Online: runs CloudStream-compatible extensions (MainAPI providers / extractors).
   implementation(libs.cloudstream.library)
@@ -551,3 +554,8 @@ configurations.matching { (it.name.startsWith("mobile") || it.name.startsWith("d
   }
 }
 
+// r58 item 33: the JVM unit tests (Robolectric) bring their own desktop Conscrypt; the Android build of Conscrypt
+// would replace its classes there and fail to load its Android-only native library (CI 50220627625).
+configurations.configureEach {
+  if (name.endsWith("UnitTestRuntimeClasspath")) exclude(group = "org.conscrypt", module = "conscrypt-android")
+}

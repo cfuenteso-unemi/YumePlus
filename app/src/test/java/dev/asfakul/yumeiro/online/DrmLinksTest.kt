@@ -87,4 +87,23 @@ class DrmLinksTest {
         assertEquals("1 source skipped: 1 too slow to answer.", SkipReport.summary(mapOf(SkipKind.TIMEOUT to 1)))
         assertNull(SkipReport.summary(emptyMap()))
     }
+
+    /** r53 item 7: several ClearKey pairs packed into one link the way CloudStream's JSON template allows. */
+    @Test fun packedClearKeyPairsAreAllKept() {
+        val kid2 = "00112233445566778899aabbccddeeff"; val key2 = "ffeeddccbbaa99887766554433221100"
+        val drm = DrmLinks.of(
+            uuid = "e2719d58-a985-b3c9-781a-b030af78d30e",
+            keys = DrmLinks.Keys(
+                kid = "p-YcNz4hkDPCEJH6YHvzuA",
+                key = "ABEiM0RVZneImaq7zN3u_w\",\"kid\":\"ABEiM0RVZneImaq7zN3u_w\"},{\"kty\":\"oct\",\"k\":\"dqbGXF6nYgRr10mi5jLMuw",
+                kty = "oct",
+            ),
+            licenseUrl = null, params = emptyMap(),
+        )
+        assertEquals(DrmScheme.CLEARKEY, drm?.scheme)
+        assertEquals("$kid2:$kid2,$kidHex:$keyHex", drm?.clearKeys)
+        // Garbage that isn't a key set stays skipped.
+        assertNull(DrmLinks.of("e2719d58-a985-b3c9-781a-b030af78d30e", "x\"}]}", "y", null, emptyMap()))
+        assertNull(DrmLinks.packedPairs("oct", "short", "short"))
+    }
 }

@@ -44,9 +44,23 @@ class GroupR31SpaceTest {
 
     @Test fun a_defaultsAreTheFifteenInSpecOrder() {
         val ids = SpacePrefs.current(ctx).map { it.id }
-        assertEquals(listOf("yumix", "ytmusic", "youtube", "live", "assistant", "telegram", "reddit",
+        assertEquals(listOf("yumix", "ytmusic", "youtube", "live", "assistant", "telegram", "cloud", "reddit",
             "websites", "manga", "novels", "extensions", "settings", "device_videos", "audio"), ids)
-        assertEquals(14, ids.size) // item 37 (r39): the Downloads tool is gone
+        assertEquals(15, ids.size) // item 37 (r39): the Downloads tool is gone; r53: YTG Cloud joins
+    }
+
+    @Test fun a2_ytgCloudJoinsAnArrangedSpaceOnceAndARemovalSticks() {
+        // Someone who arranged Space before r53 gets YTG Cloud once, next to Telegram.
+        ctx.getSharedPreferences("yumeiro_space", 0).edit().putString("tools", "youtube,telegram,audio").commit()
+        SpacePrefs.forgetCache()
+        assertEquals(listOf(Shortcut.YOUTUBE, Shortcut.TELEGRAM, Shortcut.CLOUD, Shortcut.AUDIO), SpacePrefs.current(ctx))
+        SpacePrefs.remove(ctx, Shortcut.CLOUD)
+        SpacePrefs.forgetCache()
+        assertFalse(Shortcut.CLOUD in SpacePrefs.current(ctx))
+        assertTrue(Shortcut.CLOUD in SpacePrefs.addable(ctx))
+        // No Telegram tool: it goes last.
+        assertEquals(listOf(Shortcut.AUDIO, Shortcut.CLOUD), SpacePrefs.withNewTools(listOf(Shortcut.AUDIO), emptySet()))
+        assertEquals(listOf(Shortcut.AUDIO), SpacePrefs.withNewTools(listOf(Shortcut.AUDIO), setOf("cloud")))
     }
 
     @Test fun b_parseDropsUnknownAndRepeats() {
@@ -81,9 +95,9 @@ class GroupR31SpaceTest {
         rule.onNodeWithTag("space_title", true).assertExists()
         val tiles = SpacePrefs.DEFAULTS.map { rule.onNodeWithTag("space_tile_" + it.id, true).getUnclippedBoundsInRoot() }
         val add = rule.onNodeWithTag("space_add_tool", true).getUnclippedBoundsInRoot()
-        val all = tiles + add // 15 cells (item 37, r39: no Downloads tool): rows of 5, 5, 5
+        val all = tiles + add // 16 cells (r53: YTG Cloud): rows of 5, 5, 5, 1
         val rows = all.chunked(SPACE_COLUMNS)
-        assertEquals(3, rows.size)
+        assertEquals(4, rows.size)
         rows.forEach { row -> row.forEach { assertTrue("row not level", abs(it.top.value - row[0].top.value) < 1f) } }
         rows.zipWithNext().forEach { (a, b) -> assertTrue("rows overlap", b[0].top >= a[0].bottom) }
         val gridLeft = rows[0].first().left; val gridRight = rows[0].last().right
@@ -106,6 +120,6 @@ class GroupR31SpaceTest {
         assertFalse(Shortcut.TELEGRAM in SpacePrefs.current(ctx))
         rule.onNodeWithTag("space_add_telegram", true).performScrollTo().performClick(); rule.waitForIdle()
         assertEquals(Shortcut.TELEGRAM, SpacePrefs.current(ctx).last())
-        assertEquals(14, SpacePrefs.current(ctx).size)
+        assertEquals(15, SpacePrefs.current(ctx).size)
     }
 }

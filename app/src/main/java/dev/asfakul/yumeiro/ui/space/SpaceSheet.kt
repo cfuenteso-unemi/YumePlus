@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -79,9 +80,11 @@ const val SPACE_COLUMNS = 5
  * keeps its place because the tool opens on top of it (or in the Yumix slot) and Back returns to it.
  */
 @Composable
-fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit) {
+fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit, onOpenRoute: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val tools by SpacePrefs.tools(ctx).collectAsState()
+    // r55 item 33: websites pinned from Sources › Websites sit after the tools, with their own icon and name.
+    val sites by dev.asfakul.yumeiro.sources.websites.WebsiteSources.sites.collectAsState()
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -111,6 +114,14 @@ fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit) {
                         ToolTile(s.label, s.item.selectedIcon, ToolLooks.of(s.id), "space_tile_${s.id}", Modifier.width(tileW)) {
                             // Open at once and slide the sheet away over it (no wait for the hide animation).
                             onOpen(s)
+                            scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                        }
+                    }
+                    sites.filter { it.pinned }.forEach { site ->
+                        val host = dev.asfakul.yumeiro.sources.websites.SiteText.host(site.base).orEmpty()
+                        SiteTile(site, host, tileW) {
+                            val route = siteRoute(ctx, site) ?: return@SiteTile
+                            onOpenRoute(route)
                             scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
                         }
                     }

@@ -63,6 +63,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -147,6 +149,15 @@ fun VideoScreen(
         tr(R.string.my_titles, "My titles"),
     )
 
+    // r53 item 28: videos already in one of My titles stay out of All videos (Settings → Video).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.library.LocalLibrary.init(context) } }
+    val hideTitled by dev.asfakul.yumeiro.player.PlayerSettings.hideTitledVideos.collectAsState()
+    val storedTitles by dev.asfakul.yumeiro.library.LocalLibrary.titles.collectAsState()
+    val titled = remember(storedTitles, allVideos) {
+        dev.asfakul.yumeiro.library.LocalTitleShelf.inTitles(dev.asfakul.yumeiro.library.LocalLibrary.withAuto(storedTitles, allVideos), allVideos)
+    }
+    val allTabVideos = remember(videos, titled, hideTitled) { dev.asfakul.yumeiro.library.LocalTitleShelf.visible(videos, titled, hideTitled) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     // Intercept back button if viewing folder detail
@@ -213,7 +224,7 @@ fun VideoScreen(
                 }
             } else {
                 val countText = when (activeTab) {
-                    0 -> "${videos.size} offline videos"
+                    0 -> "${allTabVideos.size} offline videos"
                     1 -> "${folders.size} folders"
                     2 -> "${continueWatching.size} in progress"
                     3 -> "${recentlyWatched.size} watched recently"
@@ -380,14 +391,22 @@ fun VideoScreen(
                             onButtonClick = onRescanClick,
                             modifier = Modifier.fillMaxSize()
                         )
+                    } else if (allTabVideos.isEmpty()) {
+                        EmptyMediaView(
+                            title = tr(R.string.all_videos_in_titles, "All your videos are in My titles"),
+                            subtitle = tr(R.string.hide_titled_videos_desc, "Videos you grouped into a title stay out of All videos. Open them from the title"),
+                            buttonText = tr(R.string.my_titles, "My titles"),
+                            onButtonClick = { onTabChange(5) },
+                            modifier = Modifier.fillMaxSize().testTag("all_videos_in_titles")
+                        )
                     } else {
                         val showContinue = continueWatching.isNotEmpty() && searchQuery.isBlank()
                         // Continue Watching is the first item of the list/grid so it scrolls away
                         // with the content instead of staying pinned.
                         VideoListOrGrid(
-                            videos = videos,
+                            videos = allTabVideos,
                             isGridView = isGridView,
-                            onVideoClick = { onVideoClick(it, videos) },
+                            onVideoClick = { onVideoClick(it, allTabVideos) },
                             onToggleFavorite = onToggleFavorite,
                             onOptionsClick = onOptionsClick,
                             header = if (!showContinue) null else {

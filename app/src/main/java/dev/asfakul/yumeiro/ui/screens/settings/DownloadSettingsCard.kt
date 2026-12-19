@@ -92,6 +92,7 @@ fun DownloadSettingsCard() {
         FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (1..3).forEach { n -> FilterChip(selected = n == parallel, onClick = { DownloadSettings.setParallel(context, n) }, label = { Text("$n") }) }
         }
+        DownloadSpeedSection()
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         SettingsToggleRow(tr(R.string.save_youtube_and_link_downloads_to, "Save YouTube and link downloads to phone"), "Videos go to Movies/Yumeiro and music to Music/Yumeiro, visible in the gallery and other apps", toPhone,
             { DownloadSettings.setSaveYouTubeToPhone(context, it) }, "setting_yt_to_phone")

@@ -22,7 +22,7 @@ object SpacePrefs {
     /** §5 defaults, in this order. */
     val DEFAULTS: List<Shortcut> = listOf(
         Shortcut.YUMIX, Shortcut.YTMUSIC, Shortcut.YOUTUBE, Shortcut.LIVE,
-        Shortcut.ASSISTANT, Shortcut.TELEGRAM, Shortcut.REDDIT, Shortcut.WEBSITES, Shortcut.MANGA,
+        Shortcut.ASSISTANT, Shortcut.TELEGRAM, Shortcut.CLOUD, Shortcut.REDDIT, Shortcut.WEBSITES, Shortcut.MANGA,
         Shortcut.NOVELS, Shortcut.EXTENSIONS, Shortcut.SETTINGS, Shortcut.DEVICE_VIDEOS, Shortcut.AUDIO,
     )
 
@@ -62,12 +62,38 @@ object SpacePrefs {
         return raw.split(',').mapNotNull { Shortcut.of(it.trim()) }.distinct()
     }
 
-    private fun load(context: Context): List<Shortcut> =
-        parse(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
+    /**
+     * r53: tools that joined the defaults after people had arranged their Space. Each goes in once, next to its
+     * neighbour from [DEFAULTS]; a later removal sticks because it is remembered as seen.
+     */
+    private val ADDED_LATER: List<Shortcut> = listOf(Shortcut.CLOUD)
+    private const val SEEN = "seen_new"
+
+    /** [list] with each not-yet-seen later tool put after the default tool before it. Pure. */
+    internal fun withNewTools(list: List<Shortcut>, seen: Set<String>): List<Shortcut> {
+        val out = list.toMutableList()
+        ADDED_LATER.filter { it.id !in seen && it !in out }.forEach { s ->
+            val before = DEFAULTS.getOrNull(DEFAULTS.indexOf(s) - 1)
+            val at = out.indexOf(before)
+            if (at >= 0) out.add(at + 1, s) else out.add(s)
+        }
+        return out
+    }
+
+    private fun load(context: Context): List<Shortcut> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY, null)
+        val seen = prefs.getStringSet(SEEN, emptySet()).orEmpty()
+        if (raw == null || ADDED_LATER.all { it.id in seen }) return parse(raw)
+        val list = withNewTools(parse(raw), seen)
+        prefs.edit().putString(KEY, list.joinToString(",") { it.id }).putStringSet(SEEN, ADDED_LATER.mapTo(HashSet()) { it.id }).apply()
+        return list
+    }
 
     private fun save(context: Context, list: List<Shortcut>) {
         val clean = list.distinct()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, clean.joinToString(",") { it.id }).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, clean.joinToString(",") { it.id })
+            .putStringSet(SEEN, ADDED_LATER.mapTo(HashSet()) { it.id }).apply()
         _tools.value = clean
     }
 }

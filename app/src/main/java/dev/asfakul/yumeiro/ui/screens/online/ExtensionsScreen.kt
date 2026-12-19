@@ -137,6 +137,7 @@ fun ExtensionsScreen(
     var checking by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
+    var showWebsiteDialog by remember { mutableStateOf(false) }
     var showAnyDialog by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<InstalledExtension?>(null) }
     var sourceSettingsTarget by remember { mutableStateOf<ShelfSourceSettings?>(null) }
@@ -165,7 +166,9 @@ fun ExtensionsScreen(
     val jsState by dev.asfakul.yumeiro.sources.js.JsSources.state.collectAsState()
     val novelState by dev.asfakul.yumeiro.sources.novel.NovelSources.state.collectAsState()
     val stremio by dev.asfakul.yumeiro.sources.stremio.StremioAddons.addons.collectAsState()
-    val shelfRows = remember(engine.installed, tachi.installed, jsState.installed, scripts.installed, novelState.installed, stremio) { ExtensionShelf.rows() }
+    // r56 item 33: added websites are shelf rows too, so the shelf follows them (an added site shows at once).
+    val websites by dev.asfakul.yumeiro.sources.websites.WebsiteSources.sites.collectAsState()
+    val shelfRows = remember(engine.installed, tachi.installed, jsState.installed, scripts.installed, novelState.installed, stremio, websites) { ExtensionShelf.rows() }
     val otherRows = remember(shelfRows, media, providers, query) {
         ExtensionShelf.page(shelfRows, media, providers, query).filter { it.provider != ExtensionShelf.Provider.CLOUDSTREAM }
     }
@@ -645,7 +648,7 @@ fun ExtensionsScreen(
                         }
                     }
                 }
-                val installedRows = if (status == "updates") emptyList() else otherRows.filterNot { it.key in shelfUpdates }
+                val installedRows = if (status == "updates") emptyList() else otherRows.filter { it.provider != ExtensionShelf.Provider.WEBSITE }.filterNot { it.key in shelfUpdates }
                 items(pendingRows + installedRows, key = { it.key }) { r ->
                     val offer = shelfUpdates[r.key]
                     if (r == installedRows.firstOrNull() && pendingRows.isNotEmpty()) {
@@ -668,6 +671,12 @@ fun ExtensionsScreen(
                         },
                     )
                 }
+                // r57 item 33b (original 2.7.x): added websites have their own "Websites" section, managed like an extension.
+                val siteRows = otherRows.filter { it.provider == ExtensionShelf.Provider.WEBSITE }
+                if (siteRows.isNotEmpty()) item("websites_header") {
+                    Text(stringResource(R.string.websites), color = TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).testTag("extensions_websites"))
+                }
+                items(siteRows, key = { it.key }) { r -> ShelfRowCard(row = r, onOpen = { openRow(r) }, compact = embedded) }
                 if (!embedded) item("all_repos") {
                     Surface(shape = yuRound(18), color = GlassFill, onClick = { reposOpen = true }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("extensions_all_repos")) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -711,6 +720,7 @@ fun ExtensionsScreen(
         onDismiss = { toolsOpen = false }, filterCount = (if (status != "all") 1 else 0) + providers.size,
         onSearch = { searchOpen = true }, onFilter = { showFilters = true }, onProviders = onOpenSources, onAllRepos = { reposOpen = true },
         onAddAny = { showAnyDialog = true }, onAddRepo = { showRepoDialog = true }, onAddFile = { picker.launch(arrayOf("*/*")) }, onAddLink = { showLinkDialog = true },
+        onAddWebsite = { showWebsiteDialog = true },
     )
     if (showAnyDialog) dev.asfakul.yumeiro.ui.screens.sources.UniversalAddDialog(onDismiss = { showAnyDialog = false; afterChange() },
         onServer = { AppMessages.show(context, it.message); onOpenSources() })
@@ -727,6 +737,20 @@ fun ExtensionsScreen(
                     else { AppMessages.success(context, other?.message ?: tr(R.string.added, "Added")); afterChange() }
                 }
                 .onFailure { if (it is dev.asfakul.yumeiro.online.ExtensionReview.Declined) { done(null); showRepoDialog = false } else done(OnlineErrors.friendly(it)) }
+        }
+    }
+    // r55 item 33: a website (movies, shows, manga or novels) added by its address, next to Add repository.
+    if (showWebsiteDialog) InputDialog(
+        title = tr(R.string.ws_add, "Add a website"), label = tr(R.string.ws_add_hint, "The website's address, for example example.com"), hint = "https://…",
+        confirm = tr(R.string.add, "Add"), onDismiss = { showWebsiteDialog = false },
+    ) { text, done ->
+        scope.launch {
+            dev.asfakul.yumeiro.sources.websites.WebsiteSources.add(context, text)
+                .onSuccess {
+                    AppMessages.success(context, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.shown))
+                    OnlineRepository.clearCaches(); done(null); showWebsiteDialog = false; afterChange()
+                }
+                .onFailure { done(OnlineErrors.friendly(it)) }
         }
     }
     if (showLinkDialog) InputDialog(

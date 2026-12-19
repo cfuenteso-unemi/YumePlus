@@ -1263,6 +1263,9 @@ fun PageStreamFinderDialog(
                                             dev.asfakul.yumeiro.online.web.PopupPolicy.Decision.CAPTURE -> {
                                                 // Filter off, a script window from a tap: a hidden helper learns where it goes, then this page opens it.
                                                 val helper = WebView(v.context)
+                                                // r54: like every other WebView here (Android 7-10 default file access to on).
+                                                helper.settings.allowFileAccess = false
+                                                helper.settings.allowContentAccess = false
                                                 helper.webViewClient = object : android.webkit.WebViewClient() {
                                                     override fun shouldOverrideUrlLoading(h: WebView?, r: WebResourceRequest?): Boolean {
                                                         r?.url?.toString()?.takeIf { it.startsWith("http") }?.let { dev.asfakul.yumeiro.online.web.SafeWebView.loadUrl(v, it, emptyMap()) }

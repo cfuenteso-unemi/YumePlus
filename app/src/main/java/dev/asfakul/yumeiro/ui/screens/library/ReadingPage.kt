@@ -226,3 +226,18 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     }
     }
 }
+
+/** The Novels shelf when nothing is saved: a hint and the way to novel sources. */
+@Composable
+private fun NovelShelfEmpty(onOpenSources: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(yuRound(20)).background(GlassFill).padding(18.dp).testTag("reading_novels_empty")) {
+        Text(tr(R.string.nothing_on_your_shelf_yet, "Nothing on your shelf yet"), color = TextPrimary, fontWeight = FontWeight.Bold)
+        Text(tr(R.string.tap_the_bookmark_on_a_novel, "Tap the bookmark on a novel to keep it here."), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(
+            tr(R.string.open_novel_sources, "Open novel sources"), color = OnAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.clip(yuRound(20)).background(SpotifyGreen).clickable(role = Role.Button, onClick = onOpenSources)
+                .padding(horizontal = 16.dp, vertical = 8.dp).testTag("reading_novels_sources"),
+        )
+    }
+}

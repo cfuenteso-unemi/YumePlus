@@ -38,34 +38,57 @@ import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import androidx.compose.runtime.ReadOnlyComposable
 
 /**
- * r42: one button language for the full-screen player, measured from AnymeX's player (MIT, studied, not copied):
- * its ControlButton comes in three sizes. Compact is a 36 dp tile with a 20 dp icon and 12 dp corners (action row,
- * top-bar tools). Normal is 44 / 24 / 16 (previous, next, seek). Primary is 48 / 26 / 18 (Back). Every tile has a faint
- * fill and a 0.5 dp rim, and an active tile shows only by its tint (no dot under it). Press: a short spring to 0.92.
+ * r42: one button language for the full-screen player (sizes first measured from AnymeX, MIT, studied, not copied).
+ * r55 item 21 (owner: "too boxy, double boxes; individual circular controls, rounded translucent glass"): every control
+ * is a circle of the same glass (D53-11): a dark wash, a light frost and a thin rim. No tray is drawn behind a group of
+ * buttons any more, so there is never a box in a box. Compact (tools, action row) is a 40 dp circle with a 20 dp icon
+ * in a 48 dp touch slot; Normal / Primary (Back) 44 / 24; Round (centre) 52 / 26. On TV every circle is 1.2x (10 ft).
+ * Press: a short spring to 0.92. Focus (TV, keyboard): a 2 dp white ring and a spring to 1.08.
  */
 object PlayerKit {
     enum class Kind(val tile: Dp, val icon: Dp, val radius: Dp) {
-        COMPACT(36.dp, 20.dp, 12.dp),
-        NORMAL(44.dp, 24.dp, 16.dp),
-        PRIMARY(48.dp, 26.dp, 18.dp),
+        COMPACT(40.dp, 20.dp, 20.dp),
+        NORMAL(44.dp, 24.dp, 22.dp),
+        PRIMARY(44.dp, 24.dp, 22.dp),
+        /** r53 item 21: the centre buttons (previous, rewind, forward, next) are round glass: corner = half the tile. */
+        ROUND(52.dp, 26.dp, 26.dp),
     }
 
-    val Rim = 0.5.dp
-    val TileFill = Color.White.copy(alpha = 0.06f)
-    val TileRim = Color.White.copy(alpha = 0.12f)
-    val ActiveFill: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.18f)
-    val ActiveRim: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.35f)
-    val PrimaryFill: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.10f)
-    val PrimaryRim: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.24f)
-    const val PressScale = 0.92f
+    /** r55 item 21: the TV edition draws the player's circles and labels this much bigger (read from the sofa). */
+    const val TV_SCALE = 1.2f
+    fun scale(tv: Boolean): Float = if (tv) TV_SCALE else 1f
 
-    /** AnymeX's info chips under the title: 12 sp w600 in the accent on 15 % of it, 8 dp corners, 8 / 2 padding. */
+    /** Every control is a circle. */
+    val Shape = androidx.compose.foundation.shape.CircleShape
+
+    /**
+     * r53 item 21: the round glass (D53-11). A dark wash under a light frost keeps the button readable on bright and dark
+     * frames alike; the rim catches the light. r55: shared by every control.
+     */
+    val GlassScrim = Color.Black.copy(alpha = 0.28f)
+    val GlassFill = Color.White.copy(alpha = 0.14f)
+    val GlassRim = Color.White.copy(alpha = 0.24f)
+    val FocusFill = Color.White.copy(alpha = 0.26f)
+
+    val Rim = 0.5.dp
+    val ActiveFill: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.22f)
+    val ActiveRim: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.45f)
+    const val PRESS_SCALE = 0.92f
+    const val FOCUS_SCALE = 1.08f
+
+    /**
+     * Yumeiro's info chips under the title (r42): 12 sp w600 in the accent on 15 % of it, 8 dp corners, 8 / 2 padding.
+     * r55 item 21 keeps this look for the media chips (1080p, HEVC, 10-bit, HDR10, AAC 5.1): Yumeiro text chips, no logos.
+     */
     val ChipShape = RoundedCornerShape(8.dp)
     val ChipFill: Color @Composable @ReadOnlyComposable get() = SpotifyGreen.copy(alpha = 0.15f)
     val ChipText: TextUnit = 12.sp
+    /** r56: a dark wash under the chip's accent tint, so the accent text keeps its contrast on a bright frame too. */
+    val ChipWash = Color.Black.copy(alpha = 0.45f)
 
-    /** The top bar's title: AnymeX titleSmall, 14 sp w600. */
+    /** The title pill: 44 dp high, fully round; the title 14 sp w600. */
     val TitleText: TextUnit = 14.sp
+    val TitlePillHeight = 44.dp
 
     /** The play / pause button: an 80 dp target with a 42 dp icon; 32 dp between the centre buttons. */
     val PlaySize = 80.dp
@@ -73,11 +96,16 @@ object PlayerKit {
     val CenterGap = 32.dp
     val CenterGapWithSeek = 20.dp
 
-    /** The tray that groups compact tiles: 16 dp corners, a faint fill and rim. */
-    val TrayShape = RoundedCornerShape(16.dp)
-    val TrayFill = Color.White.copy(alpha = 0.07f)
-    val TrayRim = Color.White.copy(alpha = 0.14f)
+    /** r55 item 21: the gap between two separate circles (no tray behind them). */
+    val ToolGap = 4.dp
 }
+
+/** r55 item 21: the glass every player control and the title pill are drawn with (no blur: alpha layers, cheap). */
+internal fun Modifier.playerGlass(shape: androidx.compose.ui.graphics.Shape, focused: Boolean = false, fill: Color = PlayerKit.GlassFill, rim: Color = PlayerKit.GlassRim): Modifier =
+    this.clip(shape)
+        .background(PlayerKit.GlassScrim)
+        .background(if (focused) PlayerKit.FocusFill else fill)
+        .border(BorderStroke(if (focused) 2.dp else PlayerKit.Rim, if (focused) Color.White else rim), shape)
 
 /**
  * Undoes the app-wide text scale (UiScale.TEXT_FACTOR) inside the player so its labels read at AnymeX's sizes.
@@ -110,12 +138,15 @@ internal fun PlayerTile(
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) PlayerKit.PressScale else 1f, spring(dampingRatio = 0.6f, stiffness = 700f), label = "tile")
+    val scale by animateFloatAsState(
+        when { pressed -> PlayerKit.PRESS_SCALE; focused -> PlayerKit.FOCUS_SCALE; else -> 1f },
+        spring(dampingRatio = 0.6f, stiffness = 700f), label = "tile",
+    )
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val shape = RoundedCornerShape(kind.radius)
-    val primary = kind == PlayerKit.Kind.PRIMARY
-    val fill = when { active -> PlayerKit.ActiveFill; primary -> PlayerKit.PrimaryFill; else -> PlayerKit.TileFill }
-    val rim = when { focused -> Color.White; active -> PlayerKit.ActiveRim; primary -> PlayerKit.PrimaryRim; else -> PlayerKit.TileRim }
+    val k = PlayerKit.scale(dev.asfakul.yumeiro.Edition.isTv)
+    val tile = kind.tile * k
+    val fill = if (active) PlayerKit.ActiveFill else PlayerKit.GlassFill
+    val rim = if (active) PlayerKit.ActiveRim else PlayerKit.GlassRim
     val tint = iconTint ?: when {
         active -> SpotifyGreen
         !enabledLook -> Color.White.copy(alpha = 0.4f)
@@ -123,7 +154,7 @@ internal fun PlayerTile(
     }
     Box(
         modifier
-            .size(width = slot, height = slotHeight)
+            .size(width = maxOf(slot * k, tile), height = maxOf(slotHeight * k, tile))
             .combinedClickable(
                 interactionSource = source,
                 indication = null,
@@ -137,41 +168,41 @@ internal fun PlayerTile(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(kind.tile)
+            Modifier.size(tile)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(shape)
-                .background(if (pressed) fill.copy(alpha = (fill.alpha + 0.10f).coerceAtMost(1f)) else fill)
-                .border(BorderStroke(if (focused) 2.dp else PlayerKit.Rim, rim), shape)
+                .playerGlass(PlayerKit.Shape, focused, if (pressed) fill.copy(alpha = (fill.alpha + 0.10f).coerceAtMost(1f)) else fill, rim)
                 .testTag("${tag}_tile"),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(kind.icon))
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(kind.icon * k))
         }
     }
 }
 
-/** AnymeX's info chip (series, episode, quality) under the player title. */
+/** Yumeiro's info chip (r42) under the player title: media facts, clock, battery. Same look on every theme's accent. */
 @Composable
 internal fun PlayerInfoChip(text: String, tag: String, modifier: Modifier = Modifier) {
     Text(
         text,
         color = SpotifyGreen,
-        fontSize = playerSp(PlayerKit.ChipText),
+        fontSize = playerSp(PlayerKit.ChipText) * PlayerKit.scale(dev.asfakul.yumeiro.Edition.isTv),
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        modifier = modifier.clip(PlayerKit.ChipShape).background(PlayerKit.ChipFill)
+        modifier = modifier.clip(PlayerKit.ChipShape).background(PlayerKit.ChipWash).background(PlayerKit.ChipFill)
             .padding(horizontal = 8.dp, vertical = 2.dp).testTag(tag),
     )
 }
 
-/** AnymeX groups the compact tiles in a glass tray. */
+/**
+ * r55 item 21: a group of player circles. It used to be a glass tray around the tiles (a box in a box); now it only
+ * spaces the separate circles.
+ */
 @Composable
 internal fun PlayerTray(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     androidx.compose.foundation.layout.Row(
-        modifier.clip(PlayerKit.TrayShape).background(PlayerKit.TrayFill)
-            .border(BorderStroke(PlayerKit.Rim, PlayerKit.TrayRim), PlayerKit.TrayShape)
-            .padding(horizontal = 6.dp, vertical = 0.dp),
+        modifier,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(PlayerKit.ToolGap),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )

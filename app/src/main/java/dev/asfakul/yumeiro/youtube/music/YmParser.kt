@@ -36,18 +36,10 @@ object YmParser {
         var chips = emptyList<YmChip>()
         var continuation: String? = null
         var header: YmHeader? = root["header"].obj?.let(::header)
+        var signInWall = false
 
         // Continuations (Home's next shelves, a playlist's next songs, search's next page).
-        root["continuationContents"].obj?.let { cc ->
-            cc["sectionListContinuation"].obj?.let { s ->
-                s["contents"].arr?.forEach { shelf(it.obj)?.let(shelves::add) }
-                continuation = nextContinuation(s)
-            }
-            (cc["musicShelfContinuation"].obj ?: cc["musicPlaylistShelfContinuation"].obj)?.let { s ->
-                shelves += YmShelf("", items = items(s["contents"].arr), style = YmShelf.Style.LIST)
-                continuation = nextContinuation(s) ?: continuationItem(s["contents"].arr)
-            }
-        }
+        root["continuationContents"].obj?.let { cc -> continuation = continued(cc, shelves) }
         root["onResponseReceivedActions"].arr?.forEach { a ->
             a.obj?.get("appendContinuationItemsAction").obj?.get("continuationItems").arr?.let { list ->
                 shelves += YmShelf("", items = items(list), style = YmShelf.Style.LIST)
@@ -73,6 +65,13 @@ object YmParser {
                 o["musicResponsiveHeaderRenderer"].obj?.let { header = responsiveHeader(it); return@forEach }
                 o["musicEditablePlaylistDetailHeaderRenderer"].obj?.get("header").obj?.get("musicResponsiveHeaderRenderer").obj
                     ?.let { header = responsiveHeader(it); return@forEach }
+                // r54 item 19: library pages put their grid / song shelf (or the signed-out placeholder) in an itemSectionRenderer.
+                o["itemSectionRenderer"].obj?.let(::section)?.let { (found, next, wall) ->
+                    shelves += found
+                    if (continuation == null) continuation = next
+                    signInWall = signInWall || wall
+                    return@forEach
+                }
                 // Newer "All" search: each result row in its own itemSectionRenderer. Group them.
                 o["itemSectionRenderer"].obj?.let { sec ->
                     val rows = items(sec["contents"].arr)
@@ -84,11 +83,47 @@ object YmParser {
                 }
                 shelf(o)?.let(shelves::add)
                 if (continuation == null) o["musicPlaylistShelfRenderer"].obj?.let { continuation = continuationItem(it["contents"].arr) ?: nextContinuation(it) }
-                if (continuation == null) o["musicShelfRenderer"].obj?.let { continuation = nextContinuation(it) }
+                if (continuation == null) (o["musicShelfRenderer"].obj ?: o["gridRenderer"].obj)?.let { continuation = nextContinuation(it) }
             }
             if (continuation == null) continuation = nextContinuation(sl)
         }
-        return YmPage(header, shelves.filter { it.items.isNotEmpty() }, chips, continuation)
+        return YmPage(header, shelves.filter { it.items.isNotEmpty() }, chips, continuation, signInWall)
+    }
+
+    /** The shelves of a `continuationContents` answer, added to [shelves]; the next token. */
+    private fun continued(cc: JsonObject, shelves: MutableList<YmShelf>): String? {
+        var continuation: String? = null
+        cc["sectionListContinuation"].obj?.let { s ->
+            s["contents"].arr?.forEach { shelf(it.obj)?.let(shelves::add) }
+            continuation = nextContinuation(s)
+        }
+        (cc["musicShelfContinuation"].obj ?: cc["musicPlaylistShelfContinuation"].obj)?.let { s ->
+            shelves += YmShelf("", items = items(s["contents"].arr), style = YmShelf.Style.LIST)
+            continuation = nextContinuation(s) ?: continuationItem(s["contents"].arr)
+        }
+        // r54 item 19: the next playlists of the library grid.
+        cc["gridContinuation"].obj?.let { g ->
+            shelves += YmShelf("", items = items(g["items"].arr), style = YmShelf.Style.CAROUSEL)
+            continuation = nextContinuation(g)
+        }
+        return continuation
+    }
+
+    /**
+     * r54 item 19: an itemSectionRenderer that holds whole shelves (the library's playlist grid, its song shelf) or
+     * YouTube's signed-out placeholder ("Looking for what you've liked?" with a Sign in button). Shelves, their
+     * continuation, and whether it was the placeholder; null when it holds plain rows (search) instead.
+     */
+    private fun section(sec: JsonObject): Triple<List<YmShelf>, String?, Boolean>? {
+        val parts = sec["contents"].arr.orEmpty().mapNotNull { it.obj }
+        val wall = parts.any { it["messageRenderer"].obj?.get("button").obj?.get("buttonRenderer").obj?.get("navigationEndpoint").obj?.containsKey("signInEndpoint") == true }
+        val holders = parts.filter { it.containsKey("gridRenderer") || it.containsKey("musicShelfRenderer") || it.containsKey("musicPlaylistShelfRenderer") }
+        if (holders.isEmpty() && !wall) return null
+        val next = holders.firstNotNullOfOrNull { h ->
+            (h["gridRenderer"].obj ?: h["musicShelfRenderer"].obj)?.let(::nextContinuation)
+                ?: h["musicPlaylistShelfRenderer"].obj?.let { continuationItem(it["contents"].arr) ?: nextContinuation(it) }
+        }
+        return Triple(holders.mapNotNull(::shelf), next, wall)
     }
 
     // ---- shelves ---------------------------------------------------------------------------

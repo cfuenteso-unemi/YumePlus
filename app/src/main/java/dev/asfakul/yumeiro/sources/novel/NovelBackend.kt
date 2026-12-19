@@ -28,6 +28,8 @@ object NovelBackends {
     const val LEGADO = "legado"
     const val SORA = "sora"
     const val MANGAYOMI = "mangayomi"
+    /** r55 item 33: a novel website added by its address (sources/websites). */
+    const val WEBSITE = "website"
 
     private val tag = Regex("<\\s*(p|div|br|h[1-6]|article|section|span|img)\\b", RegexOption.IGNORE_CASE)
 

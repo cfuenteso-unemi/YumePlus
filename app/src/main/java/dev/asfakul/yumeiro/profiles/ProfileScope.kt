@@ -43,6 +43,8 @@ object ProfileScope {
     // NOVEL-1: LNReader novel plugins, same rules.
     const val NOVEL_REPOS = "novel_repo"
     const val NOVEL_PLUGINS = "novel_ext"
+    // Item 33 (r54): websites added as sources, same rules.
+    const val WEBSITES = "web_src"
     private const val FILE = "profile_scope.json"
 
     /** Pure ownership table of one store. Owners per key; [init] = the first-use seed has run. */

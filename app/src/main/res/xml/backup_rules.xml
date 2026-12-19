@@ -4,4 +4,8 @@
     <exclude domain="sharedpref" path="mt_updater.xml" />
     <!-- Account tokens (AniList / MyAnimeList) and API keys never leave the device. -->
     <exclude domain="sharedpref" path="online_secrets.xml" />
+    <!-- r54: the proxy password and the WebView cookie store (site and Google sign-ins) never leave the device. -->
+    <exclude domain="sharedpref" path="mt_proxy_secret.xml" />
+    <exclude domain="sharedpref" path="mt_wireguard_secret.xml" />
+    <exclude domain="root" path="app_webview/" />
 </full-backup-content>

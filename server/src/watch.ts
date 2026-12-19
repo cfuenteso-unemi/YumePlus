@@ -34,7 +34,19 @@ export function isCode(c: string): boolean {
   return true;
 }
 
-export function newCode(rand: (n: number) => number = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n): string {
+/**
+ * A uniform random integer in [0, n). Plain `x % n` favoured the first letters of the alphabet (CodeQL #144); values
+ * from the incomplete last block of 2^32 are drawn again (rejection sampling), so every letter is equally likely.
+ */
+export function uniform(n: number, next: () => number = () => crypto.getRandomValues(new Uint32Array(1))[0]): number {
+  const limit = 0x1_0000_0000 - (0x1_0000_0000 % n);
+  for (;;) {
+    const x = next();
+    if (x < limit) return x % n;
+  }
+}
+
+export function newCode(rand: (n: number) => number = (n) => uniform(n)): string {
   let s = "";
   for (let i = 0; i < CODE_LENGTH; i++) s += CODE_ALPHABET[rand(CODE_ALPHABET.length)];
   return s;

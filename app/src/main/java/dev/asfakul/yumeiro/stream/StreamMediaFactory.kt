@@ -57,6 +57,14 @@ object StreamMediaFactory {
         it.startsWith("http://") || it.startsWith("https://") || it.startsWith("rtsp://") || it.startsWith("rtmp://") || it.startsWith("magnet:")
     }
 
+    /**
+     * r58 item 28a ("a downloaded video still loads when I seek"): a saved file jumps to the key frame nearest the
+     * chosen spot, as VLC and MX Player do by default, instead of decoding every frame from the key frame before it
+     * (r58 runs: 450–820 ms of spinner per jump on a 10 s-GOP 720p file). Streams keep exact seeking.
+     */
+    fun seekParametersFor(uri: String): androidx.media3.exoplayer.SeekParameters =
+        if (isNetworkUri(uri)) androidx.media3.exoplayer.SeekParameters.DEFAULT else androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
+
     /** Network streams start once this much is buffered: a quick first frame. */
     const val START_AFTER_MS = 1_500
     /**
@@ -87,16 +95,35 @@ object StreamMediaFactory {
      * load again" cycle on a good network. Now it keeps loading whenever there is room under the memory budget
      * (size wins over time, so 1080p/4K never grows past it). Local files read at disk speed: 15-30 s is plenty.
      */
-    fun loadControl(memoryClassMb: Int, network: Boolean): DefaultLoadControl = DefaultLoadControl.Builder()
+    fun loadControl(memoryClassMb: Int, network: Boolean, readAheadMb: Int = 0): DefaultLoadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
             /* minBufferMs = */ if (network) STREAM_AHEAD_MS else LOCAL_MIN_MS,
             /* maxBufferMs = */ if (network) STREAM_AHEAD_MS else LOCAL_MAX_MS,
             /* bufferForPlaybackMs = */ if (network) START_AFTER_MS else 500,
             /* bufferForPlaybackAfterRebufferMs = */ if (network) RESUME_AFTER_REBUFFER_MS else 1_000,
         )
-        .setTargetBufferBytes(if (network) streamBudgetBytes(memoryClassMb) else bufferBudgetBytes(memoryClassMb))
+        .setTargetBufferBytes(
+            (if (network) readAheadBytes(memoryClassMb, readAheadMb) else bufferBudgetBytes(memoryClassMb)).also { lastTargetBytes = it.toLong() },
+        )
         .setPrioritizeTimeOverSizeThresholds(false)
         .build()
+
+    /**
+     * r52 Q15: a network stream's memory budget with the read-ahead chosen in Settings › Player. 0 (Auto) keeps
+     * [streamBudgetBytes]; a chosen size is used up to half the heap (more risks running out of memory), never under 24 MB.
+     */
+    fun readAheadBytes(memoryClassMb: Int, chosenMb: Int): Int =
+        if (chosenMb <= 0) streamBudgetBytes(memoryClassMb) else minOf(chosenMb, memoryClassMb / 2).coerceAtLeast(24) * 1024 * 1024
+
+    /** Read-ahead each player was built with: one built before the setting changed isn't reused ([keepsReadAhead]). */
+    private val readAheadOf: MutableMap<ExoPlayer, Int> = Collections.synchronizedMap(WeakHashMap())
+
+    fun keepsReadAhead(player: ExoPlayer): Boolean =
+        dev.asfakul.yumeiro.player.PlayerSettings.readAheadMb.value.let { now -> (readAheadOf[player] ?: now) == now }
+
+    /** The buffer size the last player was given (device tests read it). */
+    @Volatile var lastTargetBytes: Long = 0
+        private set
 
     const val LOCAL_MIN_MS = 15_000
     const val LOCAL_MAX_MS = 30_000
@@ -121,6 +148,30 @@ object StreamMediaFactory {
     /** A4K-3: how many times an effect list was set (each one rebuilds or re-registers the graph). */
     val effectSets = java.util.concurrent.atomic.AtomicInteger()
 
+    /** ClearKey / key-request-parameter licences from the stream's request; anything else uses the default provider. */
+    private fun drmProvider(http: RequestAwareHttpFactory, uriNow: () -> String): DrmSessionManagerProvider {
+        val defaultDrm = DefaultDrmSessionManagerProvider().apply { setDrmHttpDataSourceFactory(http) }
+        return DrmSessionManagerProvider { item ->
+            val request = StreamRepository.requestFor(uriNow())
+            if (request != null && request.drmScheme == DrmScheme.CLEARKEY && !request.clearKeys.isNullOrBlank()) {
+                DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .setKeyRequestParameters(request.drmKeyRequestParameters.takeIf { it.isNotEmpty() })
+                    .build(LocalMediaDrmCallback(clearKeyJson(request.clearKeys).toByteArray()))
+            } else if (request != null && request.licenseWithKeyParams()) {
+                // Q1 (r52): a source that asks for key-request parameters (CloudStream keyRequestParameters) gets them.
+                val uuid = if (request.drmScheme == DrmScheme.WIDEVINE) C.WIDEVINE_UUID else C.CLEARKEY_UUID
+                DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .setMultiSession(request.drmScheme == DrmScheme.WIDEVINE)
+                    .setKeyRequestParameters(request.drmKeyRequestParameters)
+                    .build(androidx.media3.exoplayer.drm.HttpMediaDrmCallback(request.drmLicenseUrl.orEmpty(), http).apply {
+                        request.requestHeaders().forEach { (k, v) -> setKeyRequestProperty(k, v) }
+                    })
+            } else defaultDrm.get(item)
+        }
+    }
+
     /**
      * [uriNow] is the key of the video the player is playing now (headers, DRM): a player reused by
      * [dev.asfakul.yumeiro.player.PlaybackSession] for the next video looks up that video's request.
@@ -134,7 +185,6 @@ object StreamMediaFactory {
         // HLS playlists pass through the ad-break filter (the mid-stream "black screen" ads).
         val adFilter = AdFilterDataSource.Factory(DefaultDataSource.Factory(appContext, http))
         val dataSourceFactory: DataSource.Factory = SafeSubtitleDataSource.Factory(adFilter)
-        val defaultDrm = DefaultDrmSessionManagerProvider().apply { setDrmHttpDataSourceFactory(http) }
         // Progressive files without a seek index (MP3/AAC/AMR streams, some TS) used to be
         // "unseekable": duration showed --:-- and every jump restarted the file at 0:00. Constant
         // bitrate seeking estimates both from the byte length, so those sources skip like any other.
@@ -147,25 +197,7 @@ object StreamMediaFactory {
             .setLoadErrorHandlingPolicy(dev.asfakul.yumeiro.player.StreamLoadErrorPolicy())
             .setLiveMinSpeed(0.97f)
             .setLiveMaxSpeed(1.03f)
-            .setDrmSessionManagerProvider(DrmSessionManagerProvider { item ->
-                val request = StreamRepository.requestFor(uriNow())
-                if (request != null && request.drmScheme == DrmScheme.CLEARKEY && !request.clearKeys.isNullOrBlank()) {
-                    DefaultDrmSessionManager.Builder()
-                        .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
-                        .setKeyRequestParameters(request.drmKeyRequestParameters.takeIf { it.isNotEmpty() })
-                        .build(LocalMediaDrmCallback(clearKeyJson(request.clearKeys).toByteArray()))
-                } else if (request != null && request.licenseWithKeyParams()) {
-                    // Q1 (r52): a source that asks for key-request parameters (CloudStream keyRequestParameters) gets them.
-                    val uuid = if (request.drmScheme == DrmScheme.WIDEVINE) C.WIDEVINE_UUID else C.CLEARKEY_UUID
-                    DefaultDrmSessionManager.Builder()
-                        .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
-                        .setMultiSession(request.drmScheme == DrmScheme.WIDEVINE)
-                        .setKeyRequestParameters(request.drmKeyRequestParameters)
-                        .build(androidx.media3.exoplayer.drm.HttpMediaDrmCallback(request.drmLicenseUrl.orEmpty(), http).apply {
-                            request.requestHeaders().forEach { (k, v) -> setKeyRequestProperty(k, v) }
-                        })
-                } else defaultDrm.get(item)
-            })
+            .setDrmSessionManagerProvider(drmProvider(http, uriNow))
         val trackSelector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
@@ -196,8 +228,10 @@ object StreamMediaFactory {
         // video + audio for a 50 s buffer) on any phone; with a 512 MB heap and a big sample that was the OOM. The
         // player can be reused for the next video (PlaybackSession), so the cap can't depend on this first uri.
         val memoryClass = (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.memoryClass ?: 192
-        builder.setLoadControl(StarvationSafeLoadControl(loadControl(memoryClass, network = isNetworkUri(uri))))
-        return builder.build().also { factories[it] = msf; adFilters[it] = adFilter }
+        dev.asfakul.yumeiro.player.PlayerSettings.init(appContext)
+        builder.setLoadControl(StarvationSafeLoadControl(loadControl(memoryClass, isNetworkUri(uri), dev.asfakul.yumeiro.player.PlayerSettings.readAheadMb.value)))
+        val readAhead = dev.asfakul.yumeiro.player.PlayerSettings.readAheadMb.value
+        return builder.build().also { factories[it] = msf; adFilters[it] = adFilter; readAheadOf[it] = readAhead }
     }
 
     /**
@@ -212,6 +246,7 @@ object StreamMediaFactory {
         startPositionMs: Long = C.TIME_UNSET,
     ) {
         val item = buildMediaItem(uri, subtitles, title)
+        player.setSeekParameters(seekParametersFor(uri))
         val audio = StreamRepository.requestFor(uri)?.audioTracks.orEmpty()
         // Separate audio files must stay in step with the video: no per-playlist ad cutting.
         adFilters[player]?.disabled = audio.isNotEmpty()

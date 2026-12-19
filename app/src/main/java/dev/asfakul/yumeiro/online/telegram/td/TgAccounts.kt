@@ -60,7 +60,7 @@ object TgAccounts {
     private const val HINT_PREFS = "telegram_account_hint"
     /** TG-PAGE-1: last state TDLib reported for [Profiles.currentId]: signed in or not. A hint for the page only. */
     fun signedInHint(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).getBoolean(safe(Profiles.currentId(context.applicationContext)), false)
+        context.applicationContext.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).getBoolean(safe(TgAccountSlots.currentKey(context)), false)
     private fun setSignedInHint(context: Context, profile: String, on: Boolean) {
         context.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).edit().putBoolean(safe(profile), on).apply()
         if (!on) context.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE).edit().remove(safe(profile) + ".name").remove(safe(profile) + ".photo").apply()
@@ -72,14 +72,14 @@ object TgAccounts {
     /** Read off the main thread (SharedPreferences). Null until the account page has read the user once. */
     fun meHint(context: Context): MeHint? {
         val app = context.applicationContext
-        val key = safe(Profiles.currentId(app))
+        val key = safe(TgAccountSlots.currentKey(app))
         val prefs = app.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE)
         val name = prefs.getString("$key.name", null)?.takeIf { it.isNotBlank() } ?: return null
         return MeHint(name, prefs.getString("$key.photo", null)?.takeIf { File(it).isFile })
     }
     fun rememberMe(context: Context, name: String, photoPath: String?) {
         val app = context.applicationContext
-        val key = safe(Profiles.currentId(app))
+        val key = safe(TgAccountSlots.currentKey(app))
         app.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE).edit().putString("$key.name", name).putString("$key.photo", photoPath).apply()
     }
 
@@ -103,7 +103,10 @@ object TgAccounts {
         lock.withLock { if (sessionProfile == profile) { session?.close(); session = null; sessionProfile = null } }
         val app = context.applicationContext
         val name = safe(profile)
-        listOf(name, "$name-test").forEach { d -> File(app.noBackupFilesDir, "tg/$d").deleteRecursively(); File(app.cacheDir, "tg/$d").deleteRecursively() }
+        // r53: every account slot of the profile ("name", "name__a…", and their "-test" twins).
+        listOf(app.noBackupFilesDir, app.cacheDir).forEach { root ->
+            File(root, "tg").listFiles()?.filter { it.name == name || it.name.startsWith(name + "__") || it.name == "$name-test" }?.forEach { it.deleteRecursively() }
+        }
         app.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).edit().remove(name).apply()
         app.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE).edit().remove("$name.name").remove("$name.photo").apply()
     }
@@ -114,7 +117,8 @@ object TgAccounts {
         appContext = app
         if (!TdEngine.ensure(app, NetworkClient.get(app))) return@withContext null
         lock.withLock {
-            val profile = Profiles.currentId(app)
+            // r53: the default account of the open profile (the primary keeps the profile's own key).
+            val profile = TgAccountSlots.currentKey(app)
             session?.let { if (sessionProfile == profile && !it.client.closed) return@withLock it }
             session?.close()
             session = null
@@ -155,6 +159,60 @@ object TgAccounts {
         }
     }
 
+    /** r53: makes [slot] the default account (Telegram tab and YTG Cloud); the old one stays signed in on disk. */
+    suspend fun switchTo(context: Context, slot: String) {
+        closeAll()
+        TgAccountSlots.setActive(context, slot)
+    }
+
+    /** r53: a new, empty account slot made the default; the Telegram sign-in page then signs it in by phone number. */
+    suspend fun addAccount(context: Context): String {
+        val slot = TgAccountSlots.newSlot(context)
+        switchTo(context, slot)
+        return slot
+    }
+
+    /**
+     * r53: after a sign-out, an extra account's slot is removed with its local data, and the next signed-in account
+     * (if any) becomes the default. The primary slot stays (signed out), as before multi-account.
+     */
+    suspend fun afterSignOut(context: Context) = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val slot = TgAccountSlots.active(app)
+        val profile = Profiles.currentId(app)
+        if (slot != TgAccountSlots.PRIMARY) {
+            closeAll()
+            val key = safe(TgAccountSlots.key(profile, slot))
+            listOf(key, "$key-test").forEach { d -> File(app.noBackupFilesDir, "tg/$d").deleteRecursively(); File(app.cacheDir, "tg/$d").deleteRecursively() }
+            app.getSharedPreferences(Profiles.prefsName(app, "telegram_account"), Context.MODE_PRIVATE).edit().remove("db_key_$slot").remove("db_key_test_$slot").apply()
+            app.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
+            TgAccountSlots.drop(app, slot)
+        }
+        val next = TgAccountSlots.ids(app).firstOrNull { it != slot && hintFor(app, TgAccountSlots.key(profile, it)) }
+        if (next != null) switchTo(app, next) else TgAccountSlots.setActive(app, TgAccountSlots.PRIMARY)
+    }
+
+    /** r53: "Add another account" left without signing in: the empty slot goes and the last account is default again. */
+    suspend fun dropUnusedDefault(context: Context) {
+        if (TgAccountSlots.active(context) != TgAccountSlots.PRIMARY && !withContext(Dispatchers.IO) { signedInHint(context) }) afterSignOut(context)
+    }
+
+    /** r53: the accounts of the open profile for the pickers (Telegram user sheet, YTG Cloud settings). */
+    data class Account(val slot: String, val name: String?, val signedIn: Boolean, val isDefault: Boolean)
+
+    fun accounts(context: Context): List<Account> {
+        val app = context.applicationContext
+        val profile = Profiles.currentId(app)
+        val active = TgAccountSlots.active(app)
+        val me = app.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE)
+        return TgAccountSlots.ids(app).map { slot ->
+            val key = safe(TgAccountSlots.key(profile, slot))
+            Account(slot, me.getString("$key.name", null)?.takeIf { it.isNotBlank() }, hintFor(app, key), slot == active)
+        }.filter { it.signedIn || it.isDefault }
+    }
+
+    private fun hintFor(app: Context, key: String) = app.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).getBoolean(safe(key), false)
+
     /** Closes TDLib for the open session (profile switch, low memory); the account stays signed in on disk. */
     suspend fun closeAll() = lock.withLock { session?.close(); session = null; sessionProfile = null }
 
@@ -164,7 +222,7 @@ object TgAccounts {
      */
     private fun databaseKey(context: Context, profile: String): ByteArray? {
         val prefs = context.getSharedPreferences(Profiles.prefsName(context, "telegram_account"), Context.MODE_PRIVATE)
-        val name = if (useTestDc) "db_key_test" else "db_key"
+        val name = keyName(profile)
         prefs.getString(name, null)?.let { sealed ->
             SecretBox.open(sealed)?.let { b64 -> return java.util.Base64.getDecoder().decode(b64) }
             File(context.noBackupFilesDir, "tg/" + safe(profile) + if (useTestDc) "-test" else "").deleteRecursively()
@@ -175,9 +233,35 @@ object TgAccounts {
         return key
     }
 
+    private fun keyName(profile: String) = (if (useTestDc) "db_key_test" else "db_key") + TgAccountSlots.slotOf(profile).let { if (it.isEmpty()) "" else "_$it" }
+
+    /**
+     * r54 device tests (YTG Cloud on a real account): puts a signed-in TDLib database ([binlog] + its [key]) in place
+     * for the open account, sealed like one made here. Nothing is logged.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal suspend fun installDatabase(context: Context, binlog: ByteArray, key: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        closeAll()
+        val app = context.applicationContext
+        val profile = TgAccountSlots.currentKey(app)
+        val sealed = SecretBox.seal(java.util.Base64.getEncoder().encodeToString(key)) ?: return@withContext false
+        app.getSharedPreferences(Profiles.prefsName(app, "telegram_account"), Context.MODE_PRIVATE).edit().putString(keyName(profile), sealed).commit()
+        val db = databaseDir(app, profile).apply { deleteRecursively(); mkdirs() }
+        File(db, "td.binlog").writeBytes(binlog)
+        true
+    }
+
+    /** The open account's database key (r54 device tests export it, sealed, with the td.binlog). */
+    @androidx.annotation.VisibleForTesting
+    internal fun currentDatabaseKey(context: Context): ByteArray? = databaseKey(context.applicationContext, TgAccountSlots.currentKey(context))
+
+    /** The open account's TDLib database folder (r54 device tests read its td.binlog after a sign-in). */
+    internal fun databaseDir(context: Context, profile: String = TgAccountSlots.currentKey(context)): File =
+        File(context.applicationContext.noBackupFilesDir, "tg/" + safe(profile) + (if (useTestDc) "-test" else "") + "/db")
+
     /** TDLib's files folder for the open profile: streamed videos, pictures, thumbnails (r31 §11 TgCache). */
     fun filesDirFor(context: Context): File =
-        File(context.applicationContext.cacheDir, "tg/" + safe(Profiles.currentId(context)) + if (useTestDc) "-test" else "")
+        File(context.applicationContext.cacheDir, "tg/" + safe(TgAccountSlots.currentKey(context)) + if (useTestDc) "-test" else "")
 
     /** The open TDLib client, if Telegram runs now (null: not started this run, or closed). */
     fun openClient(): TdClient? = session?.client?.takeIf { !it.closed }

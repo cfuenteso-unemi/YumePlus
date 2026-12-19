@@ -55,6 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @RunWith(AndroidJUnit4::class)
 class RetryActionsDeviceTest {
+    // Fixtures are served from MockWebServer on 127.0.0.1, which plugin / script requests otherwise refuse.
+    init { dev.asfakul.yumeiro.network.PublicOnly.allowLoopbackForTests = true }
+
     @get:Rule val compose = createComposeRule()
     private val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var server: MockWebServer

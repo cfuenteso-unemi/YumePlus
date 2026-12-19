@@ -54,6 +54,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Add
@@ -166,6 +167,22 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
                 .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
                 .testTag("online_player_resolving"),
         ) {
+            // r53 item 13 (owner: "switching episode in the player shows only the number and title, no banner"): the
+            // episode's still (else the show's banner, else its poster) fills the layer behind the status, fetched with
+            // the source's image headers — the same picture the up-next card uses.
+            val ep = state.episode
+            val art = remember(ep?.data, ep?.posterUrl, state.detail.url) { OnlineSession.upNextArt(ep?.posterUrl, state.detail.backgroundUrl, state.detail.posterUrl) }
+            val model = remember(art, state.detail.posterHeaders) {
+                val h = state.detail.posterHeaders
+                if (art == null || h.isEmpty()) art else coil.request.ImageRequest.Builder(context).data(art).apply { h.forEach { (k, v) -> runCatching { addHeader(k, v) } } }.build()
+            }
+            if (model != null) {
+                coil.compose.AsyncImage(
+                    model = model, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.matchParentSize().testTag("online_switch_art"),
+                )
+                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.62f)))
+            }
             // The floating mini player is too small for the status card: a spinner is enough there.
             if (maxWidth >= 260.dp) CompactResolve(state, onClose = onClosePlayer)
             else dev.asfakul.yumeiro.ui.components.YuLoader(Modifier.align(Alignment.Center), size = 40.dp, color = SpotifyGreen)
@@ -218,7 +235,7 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
         onDispose { dev.asfakul.yumeiro.ui.screens.video.PlayerSubtitleHooks.searchOnline.value = null }
     }
     AnimatedVisibility(visible = barShown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopEnd)) {
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars.union(androidx.compose.foundation.layout.WindowInsets.displayCutout)).padding(top = 12.dp, end = 16.dp)) { // r48 items 6/13: clear of the notch
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars.union(androidx.compose.foundation.layout.WindowInsets.displayCutout)).padding(top = 10.dp, end = 16.dp)) { // r48 items 6/13: clear of the notch
         dev.asfakul.yumeiro.ui.screens.video.PlayerTray(
             Modifier.widthIn(max = maxWidth * 0.5f).horizontalScroll(rememberScrollState()).testTag("online_player_bar")
                 .onSizeChanged { dev.asfakul.yumeiro.ui.screens.video.PlayerTopReserve.width.value = with(density) { it.width.toDp() } },
@@ -353,7 +370,7 @@ private fun PlayerMoreChip(actions: List<PlayerAction>) {
 /** r42: one of the online player's top tools: AnymeX's compact tile (36 dp, 20 dp icon); the label is its name. */
 @Composable
 private fun PlayerBarTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tag: String, onClick: () -> Unit) {
-    dev.asfakul.yumeiro.ui.screens.video.PlayerTile(icon, label, onClick, tag, slot = 42.dp, slotHeight = 44.dp)
+    dev.asfakul.yumeiro.ui.screens.video.PlayerTile(icon, label, onClick, tag, slot = dev.asfakul.yumeiro.ui.screens.video.ActionRowSize.Width, slotHeight = dev.asfakul.yumeiro.ui.screens.video.ActionRowSize.Height)
 }
 
 @Composable
@@ -794,6 +811,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                 if (canDownload) WatchBarSegment(
                     Icons.Default.Download, tr(R.string.download, "Download"), "online_watch_download",
                 ) { askDownloadCurrent(context, state) }
+                // r60 (owner): add the title to My List from the watch page; a title already there shows its status.
                 WatchMyListSegment(d)
                 // r32 item 21: once a rating is picked the Like segment stays filled (the picked rating's icon).
                 if (WatchTab.RATE in tabs) WatchBarSegment(
@@ -1389,6 +1407,7 @@ internal fun TranslateSubtitlesCard(positionMs: () -> Long, subject: (() -> dev.
                     colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = SpotifyGreen))
             }
         }
+        SpeakSubtitlesRow()
         when (val st = status) {
             is dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate.Status.Finding -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(8.dp))
@@ -1407,6 +1426,7 @@ internal fun TranslateSubtitlesCard(positionMs: () -> Long, subject: (() -> dev.
                 Text(st.message, color = ErrorColor, fontSize = 12.sp, modifier = Modifier.testTag("subtitle_translate_error"))
             else -> {}
         }
+        TranslateSearchButton(enabled = !busy)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) dev.asfakul.yumeiro.ui.components.GlassOutlinedButton(onClick = { tl.cancel() }, modifier = Modifier.testTag("subtitle_translate_stop")) { Text(stringResource(R.string.stop), color = ink) }
             else androidx.compose.material3.Button(
@@ -1415,6 +1435,52 @@ internal fun TranslateSubtitlesCard(positionMs: () -> Long, subject: (() -> dev.
                 modifier = Modifier.testTag("subtitle_translate_start"),
             ) { Text(if (status is dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate.Status.Ready) tr(R.string.make_another, "Make another") else tr(R.string.translate, "Translate")) }
         }
+    }
+}
+
+/**
+ * r54 item 8 (D54-dub): "Speak subtitles", the same switch row as the style above. The line under it says what the
+ * dub does now (getting the voice ready, speaking in a language, or why it can't).
+ */
+@Composable
+private fun SpeakSubtitlesRow() {
+    val ink = LocalPanelInk.current
+    val context = LocalContext.current
+    val dub = dev.asfakul.yumeiro.subtitles.dub.SubtitleDub
+    val on by dub.on.collectAsState()
+    val st by dub.status.collectAsState()
+    LaunchedEffect(Unit) { dub.load(context) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(yuRound(10))
+        .clickable(role = androidx.compose.ui.semantics.Role.Switch) { dub.setEnabled(context, !on) }
+        .padding(horizontal = 4.dp).testTag("subtitle_dub"), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.dub_speak_subtitles), color = ink, fontSize = 12.sp)
+            val line = when (val s = st) {
+                is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Preparing -> stringResource(R.string.dub_preparing)
+                is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Speaking -> stringResource(R.string.dub_speaking, s.language)
+                is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Unavailable -> s.message
+                else -> if (on) "" else stringResource(R.string.dub_summary)
+            }
+            if (line.isNotEmpty()) Text(line, color = if (st is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Unavailable) ErrorColor else ink.copy(alpha = 0.6f),
+                fontSize = 11.sp, modifier = Modifier.testTag("subtitle_dub_status"))
+        }
+        androidx.compose.material3.Switch(on, null, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = SpotifyGreen),
+            modifier = Modifier.testTag("subtitle_dub_switch"))
+    }
+}
+
+/**
+ * r53 item 24: searches the subtitle sites from inside the translation (regular player). The English file picked there
+ * is loaded and becomes the translation's source ([dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate.reuseSaved]).
+ */
+@Composable
+private fun TranslateSearchButton(enabled: Boolean) {
+    val search = dev.asfakul.yumeiro.ui.screens.video.PlayerSubtitleHooks.translateSearch.value ?: return
+    val ink = LocalPanelInk.current
+    dev.asfakul.yumeiro.ui.components.GlassOutlinedButton(onClick = { search() }, enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("subtitle_translate_search")) {
+        Icon(Icons.Default.Search, null, tint = ink, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.search_subtitles_online), color = ink, fontSize = 13.sp)
     }
 }
 
@@ -1564,7 +1630,10 @@ internal fun askDownloadCurrent(context: android.content.Context, state: OnlineS
     if (choice == dev.asfakul.yumeiro.online.download.ExternalDownloader.IN_APP && PlayerDownload.wantsSheet(state.episodes)) {
         PlayerDownload.open.value = true; return
     }
-    if (choice != dev.asfakul.yumeiro.online.download.ExternalDownloader.IN_APP) {
+    // r53 D53-19: with YTG Cloud ready the popup asks first; Offline / Permanent still go to the picked app.
+    val external = choice != dev.asfakul.yumeiro.online.download.ExternalDownloader.IN_APP
+    val cloudReady = external && dev.asfakul.yumeiro.online.telegram.td.TgAccounts.signedInHint(context)
+    if (external && !cloudReady) {
         val err = dev.asfakul.yumeiro.online.download.OnlineDownloads.sendCurrentToExternal(context)
         if (err == null) { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.sent_to, "Sent to %1\$s", dev.asfakul.yumeiro.online.download.ExternalDownloader.label(choice))); return }
         dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.using_yumeiros_downloader_instead, "%1\$s. Using Yumeiro's downloader instead", err))
@@ -1575,6 +1644,8 @@ internal fun askDownloadCurrent(context: android.content.Context, state: OnlineS
         folder = if (state.episode != null) dev.asfakul.yumeiro.online.download.DownloadNaming.seriesFolder(state.detail.name, state.api, state.version) else dev.asfakul.yumeiro.online.download.DownloadGroups.LOOSE,
         quality = state.link?.qualityLabel?.ifBlank { null } ?: tr(R.string.current_source, "Current source"),
         defaultKeep = s.keepByDefault.value,
+        alwaysAsk = cloudReady,
+        handOff = if (cloudReady) { { dev.asfakul.yumeiro.online.download.OnlineDownloads.sendCurrentToExternal(context) } } else null,
         // OWN-18: size, sub / dub, format and source of what is playing.
         facts = downloadFacts(state.version, state.link),
         sizeFor = state.link?.let { link -> { h -> dev.asfakul.yumeiro.online.download.DownloadSize.probe(

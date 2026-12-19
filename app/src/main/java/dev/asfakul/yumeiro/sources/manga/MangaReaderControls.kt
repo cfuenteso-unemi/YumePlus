@@ -127,6 +127,14 @@ object MangaReaderPrefs {
         val dim: Int = 0,
         val grayscale: Boolean = false,
         val invert: Boolean = false,
+        /** r53 item 16: follow the phone, or hold portrait / landscape while reading. */
+        val rotation: dev.asfakul.yumeiro.ui.components.ReaderRotation = dev.asfakul.yumeiro.ui.components.ReaderRotation.FOLLOW,
+        /** r53 item 28: download every page of the chapter when it opens (not only the next few). */
+        val loadAll: Boolean = false,
+        /** r53 item 28: pages at their full width (not narrowed to [MangaPagePlan.MAX_WIDTH]); still under the draw limit. */
+        val originalQuality: Boolean = false,
+        /** r53 item 28: chapters after this one downloaded in the background while reading: 0 (off) or 5–10. */
+        val preloadChapters: Int = 0,
     )
 
     /** r44: the 4x5 colour matrix for [grayscale] / [invert], or null when the page keeps its own colours. Pure. */
@@ -180,6 +188,12 @@ object MangaReaderPrefs {
     /** Forgets this title's own mode (it follows the default again). */
     fun clearMode(c: Context, providerId: String, mangaUrl: String) { prefs(c).edit().remove(titleKey(providerId, mangaUrl)).apply() }
 
+    /** r53 item 28: the chapter preload choices (0 = off). */
+    val PRELOAD_CHOICES = listOf(0, 5, 6, 7, 8, 9, 10)
+
+    /** Pure: a saved or picked count as one of [PRELOAD_CHOICES] (anything else is off). */
+    fun preloadCount(n: Int): Int = if (n in PRELOAD_CHOICES) n else 0
+
     fun settings(c: Context): Settings {
         val p = prefs(c)
         return Settings(
@@ -195,6 +209,9 @@ object MangaReaderPrefs {
             dim = p.getInt("dim", 0).coerceIn(0, 80),
             grayscale = p.getBoolean("grayscale", false),
             invert = p.getBoolean("invert", false),
+            rotation = dev.asfakul.yumeiro.ui.components.ReaderRotation.of(p.getString("rotation", null)),
+            loadAll = p.getBoolean("load_all", false), originalQuality = p.getBoolean("original_quality", false),
+            preloadChapters = preloadCount(p.getInt("preload_chapters", 0)),
         )
     }
 
@@ -202,6 +219,7 @@ object MangaReaderPrefs {
         prefs(c).edit().putBoolean("tap_zones", s.tapZones).putBoolean("volume_keys", s.volumeKeys).putBoolean("keep_on", s.keepScreenOn).putBoolean("cutout", s.cutout)
             .putBoolean("page_number", s.pageNumber).putString("background", s.background.key).putBoolean("webtoon_gap", s.webtoonGap).putBoolean("webtoon_fit_width", s.webtoonFitWidth)
             .putInt("auto_speed", s.autoSpeed.coerceIn(1, 10)).putInt("dim", s.dim.coerceIn(0, 80))
-            .putBoolean("grayscale", s.grayscale).putBoolean("invert", s.invert).apply()
+            .putBoolean("grayscale", s.grayscale).putBoolean("invert", s.invert).putString("rotation", s.rotation.key)
+            .putBoolean("load_all", s.loadAll).putBoolean("original_quality", s.originalQuality).putInt("preload_chapters", preloadCount(s.preloadChapters)).apply()
     }
 }

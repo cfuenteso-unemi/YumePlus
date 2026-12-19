@@ -12,17 +12,28 @@ package dev.asfakul.yumeiro.sources.manga
  */
 object MangaChapterNav {
     fun neighbours(chapters: List<MangaChapter>, currentUrl: String): Pair<MangaChapter?, MangaChapter?> {
+        val reading = readingOrder(chapters)
+        val i = reading.indexOfFirst { it.url == currentUrl }
+        if (i < 0) return null to null
+        return reading.getOrNull(i - 1) to reading.getOrNull(i + 1)
+    }
+
+    /** r53 item 28: the [n] chapters after [currentUrl], in reading order (empty when it is not in the list). */
+    fun after(chapters: List<MangaChapter>, currentUrl: String, n: Int): List<MangaChapter> {
+        val reading = readingOrder(chapters)
+        val i = reading.indexOfFirst { it.url == currentUrl }
+        return if (i < 0 || n <= 0) emptyList() else reading.drop(i + 1).take(n)
+    }
+
+    private fun readingOrder(chapters: List<MangaChapter>): List<MangaChapter> {
         val list = chapters.distinctBy { it.url }
-        if (list.none { it.url == currentUrl }) return null to null
         val numbered = list.isNotEmpty() && list.all { it.number >= 0f } && list.map { it.number }.distinct().size == list.size
         // MANGA-ORDER-1: without the source's numbers, numbers read from the names decide when every chapter has one.
         val named = !numbered && list.map { MangaChapterOrder.numberOf(it) }.let { n -> n.all { it >= 0f } && n.distinct().size == n.size }
-        val reading = when {
+        return when {
             numbered -> list.sortedBy { it.number }
             named -> MangaChapterOrder.readingOrder(list)
             else -> list.reversed()
         }
-        val i = reading.indexOfFirst { it.url == currentUrl }
-        return reading.getOrNull(i - 1) to reading.getOrNull(i + 1)
     }
 }

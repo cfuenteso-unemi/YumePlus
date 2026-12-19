@@ -50,6 +50,8 @@ object NetworkClient {
                 .addInterceptor(AutoBypassInterceptor)
                 // r48 item 30: failed / refused / very slow requests go to the diagnostics log (host only).
                 .addInterceptor(dev.asfakul.yumeiro.diagnostics.DiagNetwork)
+                // r57 SEC4-1: cookies the app added for one site never follow a redirect to another (before the jar).
+                .addNetworkInterceptor(CrossHostCookies)
                 .addNetworkInterceptor(cookies)
                 .build()
                 .also { client = it }

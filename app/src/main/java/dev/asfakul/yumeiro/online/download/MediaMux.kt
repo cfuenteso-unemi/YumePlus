@@ -11,11 +11,16 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.MediaMuxerCompat
+import androidx.media3.muxer.SeekableMuxerOutput
+import androidx.media3.muxer.WebmMuxer
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -34,6 +39,20 @@ import java.nio.ByteBuffer
 object MediaMux {
     /** True when this device needs Media3's reader and writer for an MP4 join (ADR-022). */
     fun useMedia3(sdk: Int = Build.VERSION.SDK_INT, webm: Boolean): Boolean = !webm && sdk < Build.VERSION_CODES.P
+
+    /**
+     * r56 item 4: the platform MP4 writer refuses Opus and Vorbis ("Unsupported mime 'audio/opus'"), so a DASH
+     * stream with H.264 video and only Opus audio never finished. Media3's MP4 writer takes them. Pure.
+     */
+    fun mp4NeedsMedia3Writer(audioMimes: List<String?>): Boolean =
+        audioMimes.any { it == MimeTypes.AUDIO_OPUS || it == MimeTypes.AUDIO_VORBIS }
+
+    /**
+     * r56 item 4: the platform WebM writer takes Opus from Android 8 (TV api24: "Track (audio/opus) … is not
+     * supported", the VP9 + Opus download never finished). Below that Media3's WebM writer joins it. Pure.
+     */
+    fun webmTakes(audioMimes: List<String?>, sdk: Int = Build.VERSION.SDK_INT): Boolean =
+        sdk >= Build.VERSION_CODES.O || audioMimes.none { it == MimeTypes.AUDIO_OPUS }
 
     /** The few MediaExtractor calls the join needs, so both readers can drive it. */
     private interface Reader {
@@ -102,6 +121,32 @@ object MediaMux {
         override fun release() = m.release()
     }
 
+    /**
+     * r56 item 4: Media3's WebM writer (Opus on Android 7, where the platform one refuses it); writes Cues. It numbers
+     * one video and one audio track and needs a language on each, so extra audio languages are left out here.
+     */
+    private class Media3WebmWriter(path: String) : Writer {
+        private val m = WebmMuxer.Builder(SeekableMuxerOutput.of(path)).build()
+        private var closed = false
+        private var audio = false
+        override fun addTrack(format: MediaFormat): Int {
+            val f = MediaFormatUtil.createFormatFromMediaFormat(format)
+            if (MimeTypes.isAudio(f.sampleMimeType)) {
+                if (audio) return -1
+                audio = true
+            }
+            return m.addTrack(if (f.language == null) f.buildUpon().setLanguage(C.LANGUAGE_UNDETERMINED).build() else f)
+        }
+        override fun start() = Unit
+        override fun write(track: Int, buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+            if (track < 0) return
+            val flags = if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) C.BUFFER_FLAG_KEY_FRAME else 0
+            m.writeSampleData(track, buffer, androidx.media3.muxer.BufferInfo(info.presentationTimeUs, info.size, flags))
+        }
+        override fun stop() { closed = true; m.close() }
+        override fun release() { if (!closed) { closed = true; m.close() } }
+    }
+
     fun merge(video: File, audio: File, out: File, webm: Boolean, onProgress: (Float) -> Unit = {}) =
         mergeAll(video, listOf(Audio(audio)), out, webm, onProgress)
 
@@ -110,6 +155,16 @@ object MediaMux {
 
     /** Most audio tracks one download keeps (dub + sub + a few more; each is small next to the video). */
     const val MAX_AUDIO = 4
+
+    /**
+     * r57: a join that failed (a track the writer refuses, a file with no audio / video track, a broken sample). The
+     * same files fail the same way every time, so the download stops at once with this message instead of being
+     * retried as a network error ("Network error — Couldn't join…", ~4 min of "downloading"). The cause chain is
+     * kept, so a full disk is still told apart ([DiskFull.isDiskFull]).
+     */
+    class JoinFailed(detail: String, cause: Throwable? = null) : IOException(
+        if (detail.startsWith("Couldn't join")) detail else "Couldn't join video and audio: $detail", cause,
+    )
 
     /**
      * r37 item 22: joins a video-only file and every audio file in [audios] into one file with one track each, so
@@ -135,11 +190,16 @@ object MediaMux {
             }
         } catch (t: Throwable) {
             sources.forEach { runCatching { it.first.release() } }
-            throw t
+            throw if (t is kotlinx.coroutines.CancellationException) t else JoinFailed(t.message ?: t.javaClass.simpleName, t)
         }
         var muxer: Writer? = null
         try {
-            val w: Writer = if (media3) Media3Writer(out.absolutePath) else PlatformWriter(out.absolutePath, webm)
+            val audioMimes = sources.drop(1).map { it.second.getString(MediaFormat.KEY_MIME) }
+            val w: Writer = when {
+                webm && !webmTakes(audioMimes) -> Media3WebmWriter(out.absolutePath)
+                media3 || (!webm && mp4NeedsMedia3Writer(audioMimes)) -> Media3Writer(out.absolutePath)
+                else -> PlatformWriter(out.absolutePath, webm)
+            }
             muxer = w
             val ids = sources.map { (_, format) -> w.addTrack(format) }
             val durationUs = sources.maxOf { (_, f) -> if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L }
@@ -173,7 +233,7 @@ object MediaMux {
             w.stop()
         } catch (t: Throwable) {
             out.delete()
-            throw if (t is IOException) t else IOException("Couldn't join video and audio: ${t.message}", t)
+            throw if (t is kotlinx.coroutines.CancellationException) t else JoinFailed(t.message ?: t.javaClass.simpleName, t)
         } finally {
             muxer?.let { m -> runCatching { m.release() } }
             sources.forEach { runCatching { it.first.release() } }
