@@ -33,7 +33,7 @@ object TitleTrack {
     /** Trackers that make sense for this kind of title: films and series trackers only for video. */
     fun services(manga: Boolean): List<Service> =
         if (manga) listOf(Service.ANILIST, Service.MAL, Service.KITSU)
-        else listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.SIMKL, Service.TRAKT)
+        else listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.SIMKL, Service.TRAKT, Service.REFRACT)
 
     fun signedIn(s: Service): Boolean = when (s) {
         Service.ANILIST -> AniList.signedIn
@@ -41,6 +41,7 @@ object TitleTrack {
         Service.KITSU -> Kitsu.signedIn
         Service.SIMKL -> Simkl.signedIn
         Service.TRAKT -> Trakt.signedIn
+        Service.REFRACT -> Refract.signedIn
     }
 
     /** The statuses a tracker can hold. Trakt has no list statuses: only the watchlist and the history. */
@@ -50,7 +51,7 @@ object TitleTrack {
     }
 
     /** True when progress can't go down on this tracker (history-based). */
-    fun forwardOnly(s: Service): Boolean = s == Service.SIMKL || s == Service.TRAKT
+    fun forwardOnly(s: Service): Boolean = s == Service.SIMKL || s == Service.TRAKT || s == Service.REFRACT
 
     /** A search hit or a linked entry. [type] is Simkl/Trakt's "show" or "movie" (empty elsewhere). */
     data class Link(
@@ -184,6 +185,7 @@ object TitleTrack {
                 parseTraktSearch(JSONArray(call(client, traktReq(url.toString(), null).build())))
             }
             Service.MAL -> emptyList() // MyAnimeList's own sheet searches
+            Service.REFRACT -> if (manga) emptyList() else RefractWrite.search(client, q)
         }
     }
 
@@ -315,6 +317,7 @@ object TitleTrack {
                     .post(historyBody("trakt", link.id.toLong(), link.type, eps).toString().toRequestBody(JSON)).build())
             }
             Service.MAL -> Unit // MyAnimeList's own sheet saves
+            Service.REFRACT -> RefractWrite.save(client, link.id, status, progress, before)
         }
         TrackerLists.forget()
     }

@@ -5566,7 +5566,11 @@
     <string name="fx_none">Không có tựa đã lưu nào từ tiện ích Mihon hoặc Aniyomi</string>
     <string name="fx_failed">Không ghi được tệp đó</string>
     <string name="rf_title">Khóa cá nhân Refract</string>
-    <string name="rf_hint">Trong ứng dụng Refract, mở Integrations → Access and connected apps, tạo khóa có Profile read, Library read và History write rồi dán vào đây.</string>
+    <string name="rf_library">Thư viện</string>
+    <string name="rf_watchlist">Danh sách xem</string>
+    <string name="rf_lists">Danh sách</string>
+    <string name="rf_scope_missing">Khóa Refract của bạn không làm được việc này. Hãy tạo khóa mới trong Refract với %1$s, rồi thêm vào Cài đặt › Theo dõi.</string>
+    <string name="rf_hint">Trong ứng dụng Refract, mở Integrations → Access and connected apps, tạo khóa có Profile read, Library read/write, Lists read và History read/write rồi dán vào đây.</string>
     <string name="rf_how">Cách tạo khóa</string>
     <string name="rf_label">Khóa (rfk_…)</string>
     <string name="rf_rejected">Refract không chấp nhận khóa này. Hãy tạo khóa mới trong ứng dụng Refract rồi dán lại.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Liên kết Refract</string>
     <string name="rf_guide_intro">Refract là trình theo dõi miễn phí cho phim, chương trình và anime. Với khóa của bạn, các tập và phim bạn xem ở đây được thêm vào lịch sử Refract.</string>
     <string name="rf_step1">Cài Refract và đăng nhập, hoặc tạo tài khoản miễn phí.</string>
-    <string name="rf_step2">Trong Refract mở Integrations → Access and connected apps và tạo khóa. Chọn Profile read, Library read và History write.</string>
+    <string name="rf_step2">Trong Refract mở Integrations → Access and connected apps và tạo khóa. Chọn Profile read, Library read/write, Lists read và History read/write.</string>
     <string name="rf_step3">Nhấn Đăng nhập trên thẻ Refract ở đây, dán khóa rồi nhấn Kiểm tra và lưu. Yumeiro hỏi Refract xem khóa có hoạt động không trước khi lưu.</string>
     <string name="rf_tip1">Khóa chỉ hiện một lần trong Refract, được lưu mã hóa trên thiết bị này và chỉ gửi tới Refract. Thu hồi trong Refract bất cứ lúc nào.</string>
     <string name="rd_rotation">Xoay màn hình</string>

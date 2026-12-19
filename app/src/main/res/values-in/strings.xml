@@ -5566,7 +5566,11 @@
     <string name="fx_none">Tidak ada judul tersimpan dari ekstensi Mihon atau Aniyomi</string>
     <string name="fx_failed">Tidak bisa menulis file itu</string>
     <string name="rf_title">Kunci pribadi Refract</string>
-    <string name="rf_hint">Di aplikasi Refract buka Integrations → Access and connected apps, buat kunci dengan Profile read, Library read dan History write, lalu tempel di sini.</string>
+    <string name="rf_library">Pustaka</string>
+    <string name="rf_watchlist">Daftar tonton</string>
+    <string name="rf_lists">Daftar</string>
+    <string name="rf_scope_missing">Kunci Refract Anda tidak bisa melakukan ini. Buat kunci baru di Refract dengan %1$s, lalu tambahkan di Setelan › Pelacakan.</string>
+    <string name="rf_hint">Di aplikasi Refract buka Integrations → Access and connected apps, buat kunci dengan Profile read, Library read/write, Lists read dan History read/write, lalu tempel di sini.</string>
     <string name="rf_how">Cara membuat kunci</string>
     <string name="rf_label">Kunci (rfk_…)</string>
     <string name="rf_rejected">Refract tidak menerima kunci ini. Buat kunci baru di aplikasi Refract lalu tempel lagi.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Tautkan Refract</string>
     <string name="rf_guide_intro">Refract adalah pelacak gratis untuk film, serial, dan anime. Dengan kunci sendiri, episode dan film yang kamu tonton di sini ditambahkan ke riwayat Refract-mu.</string>
     <string name="rf_step1">Pasang Refract dan masuk, atau buat akun gratis.</string>
-    <string name="rf_step2">Di Refract buka Integrations → Access and connected apps lalu buat kunci. Centang Profile read, Library read dan History write.</string>
+    <string name="rf_step2">Di Refract buka Integrations → Access and connected apps lalu buat kunci. Centang Profile read, Library read/write, Lists read dan History read/write.</string>
     <string name="rf_step3">Ketuk Masuk di kartu Refract di sini, tempel kunci, lalu ketuk Periksa dan simpan. Yumeiro menanyakan ke Refract apakah kunci berfungsi sebelum menyimpannya.</string>
     <string name="rf_tip1">Kunci hanya ditampilkan sekali di Refract, disimpan terenkripsi di perangkat ini, dan hanya dikirim ke Refract. Cabut kapan saja di Refract.</string>
     <string name="rd_rotation">Rotasi</string>

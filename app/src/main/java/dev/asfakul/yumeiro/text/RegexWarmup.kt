@@ -43,6 +43,7 @@ object RegexWarmup {
 
     /** JVM names of the classes whose static initialiser compiles patterns. */
     val CLASSES: List<String> = listOf(
+        "dev.asfakul.yumeiro.tracking.RefractParse", // r61 Refract poster IMDb ids
         "dev.asfakul.yumeiro.online.web.CaptchaTokens", // r56 item 30 solveCaptcha site keys, WebView version
         "dev.asfakul.yumeiro.ui.screens.video.PlayerScreenshot", // r55 item 21 screenshot file names
         "dev.asfakul.yumeiro.library.LocalLibrary", // r48 #91 episode numbers from file names

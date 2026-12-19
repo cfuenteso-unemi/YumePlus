@@ -30,7 +30,7 @@ class R55Item29Test {
 
     @Test fun aPauseOrABlockStillClosesIt() {
         assertTrue(VerificationPolicy.closesExtensionChecks(site(VerificationCenter.State.PAUSED, now + 60_000), now))
-        assertTrue(VerificationPolicy.closesExtensionChecks(site(VerificationCenter.State.BLOCKED, now + 60_000), now))
+        assertFalse("r61: Yumeiro's own block verdict leaves the extension's check to run", VerificationPolicy.closesExtensionChecks(site(VerificationCenter.State.BLOCKED, now + 60_000), now))
         assertFalse(VerificationPolicy.closesExtensionChecks(site(VerificationCenter.State.PAUSED, now - 1), now))
         assertFalse(VerificationPolicy.closesExtensionChecks(null, now))
     }

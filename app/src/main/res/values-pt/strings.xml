@@ -5566,7 +5566,11 @@
     <string name="fx_none">Nenhum título salvo vem de uma extensão do Mihon ou do Aniyomi</string>
     <string name="fx_failed">Não foi possível gravar o arquivo</string>
     <string name="rf_title">Chave pessoal do Refract</string>
-    <string name="rf_hint">No app Refract abra Integrations → Access and connected apps, crie uma chave com Profile read, Library read e History write e cole aqui.</string>
+    <string name="rf_library">Biblioteca</string>
+    <string name="rf_watchlist">Para ver</string>
+    <string name="rf_lists">Listas</string>
+    <string name="rf_scope_missing">A sua chave Refract não permite isto. Crie uma chave nova no Refract com %1$s e adicione-a em Definições › Acompanhamento.</string>
+    <string name="rf_hint">No app Refract abra Integrations → Access and connected apps, crie uma chave com Profile read, Library read/write, Lists read e History read/write e cole aqui.</string>
     <string name="rf_how">Como criar uma chave</string>
     <string name="rf_label">Chave (rfk_…)</string>
     <string name="rf_rejected">O Refract não aceitou esta chave. Crie uma nova no app Refract e cole novamente.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Vincular Refract</string>
     <string name="rf_guide_intro">O Refract é um rastreador gratuito de filmes, séries e animes. Com a sua chave, os episódios e filmes que assistir aqui entram no seu histórico do Refract.</string>
     <string name="rf_step1">Instale o Refract e entre, ou crie uma conta gratuita.</string>
-    <string name="rf_step2">No Refract abra Integrations → Access and connected apps e crie uma chave. Marque Profile read, Library read e History write.</string>
+    <string name="rf_step2">No Refract abra Integrations → Access and connected apps e crie uma chave. Marque Profile read, Library read/write, Lists read e History read/write.</string>
     <string name="rf_step3">Toque em Entrar no cartão do Refract aqui, cole a chave e toque em Verificar e salvar. O Yumeiro pergunta ao Refract se a chave funciona antes de salvá-la.</string>
     <string name="rf_tip1">A chave aparece uma única vez no Refract, fica guardada criptografada neste aparelho e só é enviada ao Refract. Revogue-a no Refract quando quiser.</string>
     <string name="rd_rotation">Rotação</string>

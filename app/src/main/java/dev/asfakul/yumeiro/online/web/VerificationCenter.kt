@@ -231,9 +231,15 @@ object VerificationPolicy {
 
     fun mayAsk(s: VerificationCenter.Site?, now: Long): Boolean = s == null || !holding(s, now)
 
-    /** r55 item 29 (pure): a paused or blocked site closes extension check windows; a FAILED hold does not. */
+    /**
+     * r55 item 29 / r61 (pure): only a site the user paused closes extension check windows at once. A FAILED or BLOCKED
+     * hold comes from Yumeiro's own silent WebView, which is not the extension's: CI 50432799956 closed AnimePahe's own
+     * "Quick security check" because Yumeiro's WebView had judged animepahe.pw a firewall block, so its home came back
+     * empty. CloudStream lets the extension's window run; a window whose own page is a block still closes at once
+     * ([ExtensionCheckWindows] reads it while it is hidden).
+     */
     fun closesExtensionChecks(s: VerificationCenter.Site?, now: Long): Boolean =
-        s != null && holding(s, now) && s.state != VerificationCenter.State.FAILED
+        s != null && holding(s, now) && s.state == VerificationCenter.State.PAUSED
 
     /** Worth saving: a new state, label or count, or a hold moved by a minute or more. */
     fun changed(before: VerificationCenter.Site?, after: VerificationCenter.Site): Boolean =

@@ -5566,7 +5566,11 @@
     <string name="fx_none">Kein gespeicherter Titel stammt aus einer Mihon- oder Aniyomi-Erweiterung</string>
     <string name="fx_failed">Diese Datei konnte nicht geschrieben werden</string>
     <string name="rf_title">Persönlicher Refract-Schlüssel</string>
-    <string name="rf_hint">Öffne in der Refract-App Integrations → Access and connected apps, erstelle einen Schlüssel mit Profile read, Library read und History write und füge ihn hier ein.</string>
+    <string name="rf_library">Bibliothek</string>
+    <string name="rf_watchlist">Merkliste</string>
+    <string name="rf_lists">Listen</string>
+    <string name="rf_scope_missing">Dein Refract-Schlüssel darf das nicht. Erstelle in Refract einen neuen Schlüssel mit %1$s und füge ihn unter Einstellungen › Tracking hinzu.</string>
+    <string name="rf_hint">Öffne in der Refract-App Integrations → Access and connected apps, erstelle einen Schlüssel mit Profile read, Library read/write, Lists read und History read/write und füge ihn hier ein.</string>
     <string name="rf_how">So erstellst du einen Schlüssel</string>
     <string name="rf_label">Schlüssel (rfk_…)</string>
     <string name="rf_rejected">Refract hat diesen Schlüssel nicht akzeptiert. Erstelle in der Refract-App einen neuen und füge ihn erneut ein.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract verknüpfen</string>
     <string name="rf_guide_intro">Refract ist ein kostenloser Tracker für Filme, Serien und Anime. Mit deinem eigenen Schlüssel landen hier gesehene Folgen und Filme in deinem Refract-Verlauf.</string>
     <string name="rf_step1">Installiere Refract und melde dich an oder erstelle ein kostenloses Konto.</string>
-    <string name="rf_step2">Öffne in Refract Integrations → Access and connected apps und erstelle einen Schlüssel. Hake Profile read, Library read und History write an.</string>
+    <string name="rf_step2">Öffne in Refract Integrations → Access and connected apps und erstelle einen Schlüssel. Hake Profile read, Library read/write, Lists read und History read/write an.</string>
     <string name="rf_step3">Tippe hier auf der Refract-Karte auf Anmelden, füge den Schlüssel ein und tippe auf Prüfen und speichern. Yumeiro fragt Refract vor dem Speichern, ob der Schlüssel funktioniert.</string>
     <string name="rf_tip1">Der Schlüssel wird in Refract nur einmal angezeigt, verschlüsselt auf diesem Gerät gespeichert und nur an Refract gesendet. Du kannst ihn jederzeit in Refract widerrufen.</string>
     <string name="rd_rotation">Drehung</string>

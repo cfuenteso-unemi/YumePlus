@@ -5566,7 +5566,11 @@
     <string name="fx_none">ไม่มีเรื่องที่บันทึกไว้จากส่วนขยายของ Mihon หรือ Aniyomi</string>
     <string name="fx_failed">เขียนไฟล์นั้นไม่ได้</string>
     <string name="rf_title">คีย์ส่วนตัว Refract</string>
-    <string name="rf_hint">ในแอป Refract เปิด Integrations → Access and connected apps สร้างคีย์ที่มี Profile read, Library read และ History write แล้ววางที่นี่</string>
+    <string name="rf_library">คลังของฉัน</string>
+    <string name="rf_watchlist">รายการที่จะดู</string>
+    <string name="rf_lists">รายการ</string>
+    <string name="rf_scope_missing">คีย์ Refract ของคุณทำสิ่งนี้ไม่ได้ สร้างคีย์ใหม่ใน Refract ที่มี %1$s แล้วเพิ่มในการตั้งค่า › การติดตาม</string>
+    <string name="rf_hint">ในแอป Refract เปิด Integrations → Access and connected apps สร้างคีย์ที่มี Profile read, Library read/write, Lists read และ History read/write แล้ววางที่นี่</string>
     <string name="rf_how">วิธีสร้างคีย์</string>
     <string name="rf_label">คีย์ (rfk_…)</string>
     <string name="rf_rejected">Refract ไม่ยอมรับคีย์นี้ สร้างคีย์ใหม่ในแอป Refract แล้ววางอีกครั้ง</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">เชื่อมต่อ Refract</string>
     <string name="rf_guide_intro">Refract เป็นตัวติดตามภาพยนตร์ ซีรีส์ และอนิเมะแบบฟรี เมื่อใช้คีย์ของคุณเอง ตอนและภาพยนตร์ที่ดูที่นี่จะถูกเพิ่มในประวัติ Refract ของคุณ</string>
     <string name="rf_step1">ติดตั้ง Refract แล้วลงชื่อเข้าใช้ หรือสร้างบัญชีฟรี</string>
-    <string name="rf_step2">ใน Refract เปิด Integrations → Access and connected apps แล้วสร้างคีย์ เลือก Profile read, Library read และ History write</string>
+    <string name="rf_step2">ใน Refract เปิด Integrations → Access and connected apps แล้วสร้างคีย์ เลือก Profile read, Library read/write, Lists read และ History read/write</string>
     <string name="rf_step3">แตะลงชื่อเข้าใช้บนการ์ด Refract ที่นี่ วางคีย์ แล้วแตะตรวจสอบและบันทึก Yumeiro จะถาม Refract ว่าคีย์ใช้ได้หรือไม่ก่อนบันทึก</string>
     <string name="rf_tip1">คีย์จะแสดงใน Refract เพียงครั้งเดียว ถูกเก็บแบบเข้ารหัสบนอุปกรณ์นี้ และส่งไปที่ Refract เท่านั้น เพิกถอนได้ใน Refract ทุกเมื่อ</string>
     <string name="rd_rotation">การหมุน</string>

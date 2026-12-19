@@ -20,7 +20,7 @@ import org.json.JSONObject
  */
 object TrackerLists {
     enum class Service(val label: String, val manga: Boolean) {
-        ANILIST("AniList", true), MAL("MyAnimeList", true), SIMKL("Simkl", false), TRAKT("Trakt", false), KITSU("Kitsu", true)
+        ANILIST("AniList", true), MAL("MyAnimeList", true), SIMKL("Simkl", false), TRAKT("Trakt", false), KITSU("Kitsu", true), REFRACT("Refract", false)
     }
 
     /** What a list holds: anime and manga for the anime trackers, films and series for Simkl/Trakt. */
@@ -53,6 +53,7 @@ object TrackerLists {
         if (Simkl.signedIn) add(Service.SIMKL)
         if (Trakt.signedIn) add(Service.TRAKT)
         if (Kitsu.signedIn) add(Service.KITSU)
+        if (Refract.signedIn) add(Service.REFRACT)
     }
 
     class ListError(val code: Int) : java.io.IOException("tracker list HTTP $code")
@@ -75,6 +76,7 @@ object TrackerLists {
             Service.SIMKL -> simkl(context, client)
             Service.TRAKT -> trakt(context, client)
             Service.KITSU -> kitsu(context, client, m)
+            Service.REFRACT -> RefractLists.library(client)
         }
         cache["$service/$manga"] = System.currentTimeMillis() to list
         return list

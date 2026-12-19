@@ -5566,7 +5566,11 @@
     <string name="fx_none">Mihon または Aniyomi の拡張機能から保存した作品はありません</string>
     <string name="fx_failed">そのファイルに書き込めませんでした</string>
     <string name="rf_title">Refract 個人キー</string>
-    <string name="rf_hint">Refract アプリで Integrations → Access and connected apps を開き、Profile read, Library read と History write を付けたキーを作成して、ここに貼り付けてください。</string>
+    <string name="rf_library">ライブラリ</string>
+    <string name="rf_watchlist">ウォッチリスト</string>
+    <string name="rf_lists">リスト</string>
+    <string name="rf_scope_missing">この Refract キーではこの操作ができません。Refract で %1$s を付けた新しいキーを作成し、設定 › トラッキングで追加してください。</string>
+    <string name="rf_hint">Refract アプリで Integrations → Access and connected apps を開き、Profile read, Library read/write, Lists read と History read/write を付けたキーを作成して、ここに貼り付けてください。</string>
     <string name="rf_how">キーの作り方</string>
     <string name="rf_label">キー (rfk_…)</string>
     <string name="rf_rejected">Refract がこのキーを受け付けませんでした。Refract アプリで新しいキーを作成し、もう一度貼り付けてください。</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract を連携</string>
     <string name="rf_guide_intro">Refract は映画・ドラマ・アニメの無料トラッカーです。自分のキーを使うと、ここで視聴したエピソードと映画が Refract の履歴に追加されます。</string>
     <string name="rf_step1">Refract をインストールしてサインインするか、無料アカウントを作成します。</string>
-    <string name="rf_step2">Refract で Integrations → Access and connected apps を開いてキーを作成します。Profile read, Library read と History write にチェックを入れます。</string>
+    <string name="rf_step2">Refract で Integrations → Access and connected apps を開いてキーを作成します。Profile read, Library read/write, Lists read と History read/write にチェックを入れます。</string>
     <string name="rf_step3">ここの Refract カードでサインインをタップし、キーを貼り付けて確認して保存をタップします。保存前に Yumeiro が Refract にキーが使えるか確認します。</string>
     <string name="rf_tip1">キーは Refract で一度だけ表示され、この端末に暗号化して保存され、Refract にのみ送信されます。Refract でいつでも取り消せます。</string>
     <string name="rd_rotation">画面の向き</string>

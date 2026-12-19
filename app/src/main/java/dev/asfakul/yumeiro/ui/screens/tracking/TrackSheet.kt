@@ -97,9 +97,10 @@ internal fun trackerTone(s: Service): Color = when (s) {
     Service.KITSU -> Color(0xFFFD755C)
     Service.SIMKL -> Color(0xFF3D9BE9)
     Service.TRAKT -> Color(0xFFED1C24)
+    Service.REFRACT -> Color(0xFF8B6CF6)
 }
 
-private fun mark(s: Service) = when (s) { Service.ANILIST -> "AL"; Service.MAL -> "MAL"; Service.KITSU -> "K"; Service.SIMKL -> "S"; Service.TRAKT -> "T" }
+private fun mark(s: Service) = when (s) { Service.ANILIST -> "AL"; Service.MAL -> "MAL"; Service.KITSU -> "K"; Service.SIMKL -> "S"; Service.TRAKT -> "T"; Service.REFRACT -> "R" }
 
 /** Saves outlive the sheet: closing it mid-save must not cancel the write (the r44 ExtensionJobs lesson). */
 private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

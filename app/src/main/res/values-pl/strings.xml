@@ -5566,7 +5566,11 @@
     <string name="fx_none">Żaden zapisany tytuł nie pochodzi z rozszerzenia Mihon ani Aniyomi</string>
     <string name="fx_failed">Nie udało się zapisać pliku</string>
     <string name="rf_title">Osobisty klucz Refract</string>
-    <string name="rf_hint">W aplikacji Refract otwórz Integrations → Access and connected apps, utwórz klucz z Profile read, Library read i History write i wklej go tutaj.</string>
+    <string name="rf_library">Biblioteka</string>
+    <string name="rf_watchlist">Do obejrzenia</string>
+    <string name="rf_lists">Listy</string>
+    <string name="rf_scope_missing">Twój klucz Refract na to nie pozwala. Utwórz w Refract nowy klucz z %1$s i dodaj go w Ustawienia › Śledzenie.</string>
+    <string name="rf_hint">W aplikacji Refract otwórz Integrations → Access and connected apps, utwórz klucz z Profile read, Library read/write, Lists read i History read/write i wklej go tutaj.</string>
     <string name="rf_how">Jak utworzyć klucz</string>
     <string name="rf_label">Klucz (rfk_…)</string>
     <string name="rf_rejected">Refract nie zaakceptował tego klucza. Utwórz nowy w aplikacji Refract i wklej go ponownie.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Połącz Refract</string>
     <string name="rf_guide_intro">Refract to darmowy tracker filmów, seriali i anime. Z własnym kluczem obejrzane tu odcinki i filmy trafiają do Twojej historii w Refract.</string>
     <string name="rf_step1">Zainstaluj Refract i zaloguj się albo utwórz darmowe konto.</string>
-    <string name="rf_step2">W Refract otwórz Integrations → Access and connected apps i utwórz klucz. Zaznacz Profile read, Library read i History write.</string>
+    <string name="rf_step2">W Refract otwórz Integrations → Access and connected apps i utwórz klucz. Zaznacz Profile read, Library read/write, Lists read i History read/write.</string>
     <string name="rf_step3">Stuknij Zaloguj na karcie Refract tutaj, wklej klucz i stuknij Sprawdź i zapisz. Yumeiro pyta Refract, czy klucz działa, zanim go zapisze.</string>
     <string name="rf_tip1">Klucz jest pokazywany w Refract tylko raz, przechowywany zaszyfrowany na tym urządzeniu i wysyłany tylko do Refract. Możesz go w każdej chwili unieważnić w Refract.</string>
     <string name="rd_rotation">Obrót</string>

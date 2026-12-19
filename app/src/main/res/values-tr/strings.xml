@@ -5566,7 +5566,11 @@
     <string name="fx_none">Mihon veya Aniyomi uzantısından kaydedilmiş başlık yok</string>
     <string name="fx_failed">Dosya yazılamadı</string>
     <string name="rf_title">Refract kişisel anahtarı</string>
-    <string name="rf_hint">Refract uygulamasında Integrations → Access and connected apps bölümünü açın, Profile read, Library read ve History write ile bir anahtar oluşturup buraya yapıştırın.</string>
+    <string name="rf_library">Kitaplık</string>
+    <string name="rf_watchlist">İzleme listesi</string>
+    <string name="rf_lists">Listeler</string>
+    <string name="rf_scope_missing">Refract anahtarınız buna izin vermiyor. Refract\'te %1$s ile yeni bir anahtar oluşturun ve Ayarlar › Takip bölümüne ekleyin.</string>
+    <string name="rf_hint">Refract uygulamasında Integrations → Access and connected apps bölümünü açın, Profile read, Library read/write, Lists read ve History read/write ile bir anahtar oluşturup buraya yapıştırın.</string>
     <string name="rf_how">Anahtar nasıl oluşturulur</string>
     <string name="rf_label">Anahtar (rfk_…)</string>
     <string name="rf_rejected">Refract bu anahtarı kabul etmedi. Refract uygulamasında yeni bir anahtar oluşturup tekrar yapıştırın.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract\'ı bağla</string>
     <string name="rf_guide_intro">Refract filmler, diziler ve anime için ücretsiz bir takipçidir. Kendi anahtarınızla burada izlediğiniz bölümler ve filmler Refract geçmişinize eklenir.</string>
     <string name="rf_step1">Refract\'ı yükleyip giriş yapın veya ücretsiz bir hesap oluşturun.</string>
-    <string name="rf_step2">Refract\'ta Integrations → Access and connected apps bölümünü açıp bir anahtar oluşturun. Profile read, Library read ve History write\'ı işaretleyin.</string>
+    <string name="rf_step2">Refract\'ta Integrations → Access and connected apps bölümünü açıp bir anahtar oluşturun. Profile read, Library read/write, Lists read ve History read/write\'ı işaretleyin.</string>
     <string name="rf_step3">Buradaki Refract kartında Giriş yap\'a dokunun, anahtarı yapıştırıp Kontrol et ve kaydet\'e dokunun. Yumeiro kaydetmeden önce anahtarın çalışıp çalışmadığını Refract\'a sorar.</string>
     <string name="rf_tip1">Anahtar Refract\'ta yalnızca bir kez gösterilir, bu cihazda şifreli saklanır ve yalnızca Refract\'a gönderilir. İstediğiniz zaman Refract\'tan iptal edin.</string>
     <string name="rd_rotation">Döndürme</string>

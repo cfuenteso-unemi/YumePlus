@@ -244,7 +244,18 @@ object OnlineRepository {
     private const val HOME_TIMEOUT_MS = 25_000L
     /** One home row call's limit; also the budget for asking more batches (FE-2b). Changed only by tests. */
     @androidx.annotation.VisibleForTesting @Volatile internal var homeTimeoutMs = HOME_TIMEOUT_MS
-    private const val SEARCH_TIMEOUT = 25_000L
+    /**
+     * r61 (owner message 15, PixarM "The server took too long to answer"): one home row's own limit, CloudStream's
+     * APIRepository rule: the extension's `getMainPageTimeoutMs` within 5 s..8 min, else 2 min. CNC Verse Mobile's
+     * PixarM answers its home in ~45 s (CI 50432799956); 25 s gave up on it. Rows still land one by one ([homeBatch]),
+     * and [homeTimeoutMs] still bounds asking further batches (FE-2b), so a dead site does not get three slow rounds.
+     */
+    internal const val HOME_ROW_TIMEOUT = 120_000L
+    /** r61: CloudStream's search default (`searchTimeoutMs`, else 2 min); fast measured sites still get less (FE-S4). */
+    private const val SEARCH_TIMEOUT = 120_000L
+    internal fun homeRowLimit(api: MainAPI): Long =
+        if (homeTimeoutMs != HOME_TIMEOUT_MS) homeTimeoutMs else budgetMs(runCatching { api.getMainPageTimeoutMs }.getOrNull(), HOME_ROW_TIMEOUT)
+    private fun searchLimit(api: MainAPI): Long = budgetMs(runCatching { api.searchTimeoutMs }.getOrNull(), SEARCH_TIMEOUT)
     /** R35b item 7: a title page's default budget when the extension declares none (CloudStream's own default). */
     internal const val LOAD_TIMEOUT = 120_000L
     /**
@@ -423,7 +434,7 @@ object OnlineRepository {
                 async {
                     parallel.withPermit {
                         runCatching {
-                            ExtensionCall.bounded(homeTimeoutMs) { api.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages)) }
+                            ExtensionCall.bounded(homeRowLimit(api)) { api.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages)) }
                         }.onFailure { Log.w(TAG, "home ${api.name}/${page.name}", it); if (it !is kotlinx.coroutines.CancellationException || it is kotlinx.coroutines.TimeoutCancellationException) failures?.add(it) }.getOrNull()?.let { pageRows(api, page, it) }
                     }?.also { rows ->
                         if (onRows != null && rows.isNotEmpty()) {
@@ -473,7 +484,7 @@ object OnlineRepository {
         val req = api.mainPage.firstOrNull { it.name == pageName && it.data == pageData } ?: api.mainPage.firstOrNull { it.data == pageData }
         // FE-2c: the next page under the finger goes before background feed rows.
         val resp = withContext(PriorityGate.Lane(PriorityGate.VISIBLE)) { parallel.withPermit {
-            ExtensionCall.bounded(homeTimeoutMs) { api.getMainPage(page, MainPageRequest(pageName, pageData, req?.horizontalImages ?: false)) }
+            ExtensionCall.bounded(homeRowLimit(api)) { api.getMainPage(page, MainPageRequest(pageName, pageData, req?.horizontalImages ?: false)) }
         } } ?: return@withContext OnlinePage(emptyList(), false)
         val items = resp.items.flatMap { r -> r.list.mapNotNull { it.toItem(api.name, feed = true) } }.distinctBy { it.url }
         OnlinePage(items, resp.hasNext && items.isNotEmpty())
@@ -507,7 +518,7 @@ object OnlineRepository {
                     val started = System.currentTimeMillis()
                     runCatching {
                         // FE-S4: measured sites get a timeout from their own speed; Retry and unknown sites the full 25 s.
-                        val limit = if (speed && adaptive) ExtensionSpeed.searchTimeoutMs(ExtensionSpeed.stat(searchKey(api.name)), retry, started, SEARCH_TIMEOUT) else SEARCH_TIMEOUT
+                        val limit = if (speed && adaptive) ExtensionSpeed.searchTimeoutMs(ExtensionSpeed.stat(searchKey(api.name)), retry, started, searchLimit(api)) else searchLimit(api)
                         withContext(ProviderBase(runCatching { api.mainUrl }.getOrDefault(""))) { ExtensionCall.bounded(limit) { searchOne(api, q) } }
                     }.fold(
                         { if (speed) ExtensionSpeed.record(searchKey(api.name), System.currentTimeMillis() - started, ok = true)
@@ -600,7 +611,7 @@ object OnlineRepository {
     suspend fun searchPage(api: MainAPI, q: String, page: Int): List<OnlineItem> = withContext(Dispatchers.IO) {
         runCatching {
             withContext(ProviderBase(runCatching { api.mainUrl }.getOrDefault(""))) {
-                ExtensionCall.bounded(SEARCH_TIMEOUT) { api.search(q, page)?.items }
+                ExtensionCall.bounded(searchLimit(api)) { api.search(q, page)?.items }
             }.orEmpty().mapNotNull { runCatching { it.toItem(api.name) }.getOrNull() }.distinctBy { it.url }
         }.getOrElse { if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it; emptyList() }
     }

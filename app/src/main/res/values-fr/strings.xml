@@ -5566,7 +5566,11 @@
     <string name="fx_none">Aucun titre enregistré ne vient d’une extension Mihon ou Aniyomi</string>
     <string name="fx_failed">Impossible d’écrire ce fichier</string>
     <string name="rf_title">Clé personnelle Refract</string>
-    <string name="rf_hint">Dans l’app Refract, ouvrez Integrations → Access and connected apps, créez une clé avec Profile read, Library read et History write, puis collez-la ici.</string>
+    <string name="rf_library">Bibliothèque</string>
+    <string name="rf_watchlist">À regarder</string>
+    <string name="rf_lists">Listes</string>
+    <string name="rf_scope_missing">Votre clé Refract ne permet pas cela. Créez une nouvelle clé dans Refract avec %1$s, puis ajoutez-la dans Réglages › Suivi.</string>
+    <string name="rf_hint">Dans l’app Refract, ouvrez Integrations → Access and connected apps, créez une clé avec Profile read, Library read/write, Lists read et History read/write, puis collez-la ici.</string>
     <string name="rf_how">Comment créer une clé</string>
     <string name="rf_label">Clé (rfk_…)</string>
     <string name="rf_rejected">Refract n’a pas accepté cette clé. Créez-en une nouvelle dans l’app Refract et collez-la à nouveau.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Lier Refract</string>
     <string name="rf_guide_intro">Refract est un tracker gratuit de films, séries et animes. Avec votre propre clé, les épisodes et films regardés ici sont ajoutés à votre historique Refract.</string>
     <string name="rf_step1">Installez Refract et connectez-vous, ou créez un compte gratuit.</string>
-    <string name="rf_step2">Dans Refract, ouvrez Integrations → Access and connected apps et créez une clé. Cochez Profile read, Library read et History write.</string>
+    <string name="rf_step2">Dans Refract, ouvrez Integrations → Access and connected apps et créez une clé. Cochez Profile read, Library read/write, Lists read et History read/write.</string>
     <string name="rf_step3">Touchez Se connecter sur la carte Refract ici, collez la clé et touchez Vérifier et enregistrer. Yumeiro demande à Refract si la clé fonctionne avant de l’enregistrer.</string>
     <string name="rf_tip1">La clé n’est affichée qu’une fois dans Refract, elle est stockée chiffrée sur cet appareil et envoyée uniquement à Refract. Révoquez-la dans Refract à tout moment.</string>
     <string name="rd_rotation">Rotation</string>

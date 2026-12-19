@@ -5566,7 +5566,11 @@
     <string name="fx_none">Ningún título guardado viene de una extensión de Mihon o Aniyomi</string>
     <string name="fx_failed">No se pudo escribir ese archivo</string>
     <string name="rf_title">Clave personal de Refract</string>
-    <string name="rf_hint">En la app de Refract abre Integrations → Access and connected apps, crea una clave con Profile read, Library read y History write y pégala aquí.</string>
+    <string name="rf_library">Biblioteca</string>
+    <string name="rf_watchlist">Por ver</string>
+    <string name="rf_lists">Listas</string>
+    <string name="rf_scope_missing">Tu clave de Refract no permite esto. Crea una clave nueva en Refract con %1$s y añádela en Ajustes › Seguimiento.</string>
+    <string name="rf_hint">En la app de Refract abre Integrations → Access and connected apps, crea una clave con Profile read, Library read/write, Lists read y History read/write y pégala aquí.</string>
     <string name="rf_how">Cómo crear una clave</string>
     <string name="rf_label">Clave (rfk_…)</string>
     <string name="rf_rejected">Refract no aceptó esta clave. Crea una nueva en la app de Refract y pégala de nuevo.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Vincular Refract</string>
     <string name="rf_guide_intro">Refract es un tracker gratuito de películas, series y anime. Con tu propia clave, los episodios y películas que veas aquí se añaden a tu historial de Refract.</string>
     <string name="rf_step1">Instala Refract e inicia sesión, o crea una cuenta gratuita.</string>
-    <string name="rf_step2">En Refract abre Integrations → Access and connected apps y crea una clave. Marca Profile read, Library read y History write.</string>
+    <string name="rf_step2">En Refract abre Integrations → Access and connected apps y crea una clave. Marca Profile read, Library read/write, Lists read y History read/write.</string>
     <string name="rf_step3">Toca Iniciar sesión en la tarjeta de Refract aquí, pega la clave y toca Comprobar y guardar. Yumeiro pregunta a Refract si la clave funciona antes de guardarla.</string>
     <string name="rf_tip1">La clave se muestra una sola vez en Refract, se guarda cifrada en este dispositivo y solo se envía a Refract. Revócala en Refract cuando quieras.</string>
     <string name="rd_rotation">Rotación</string>

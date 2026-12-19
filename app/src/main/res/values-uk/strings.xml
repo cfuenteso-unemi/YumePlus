@@ -5566,7 +5566,11 @@
     <string name="fx_none">Немає збережених тайтлів із розширень Mihon або Aniyomi</string>
     <string name="fx_failed">Не вдалося записати файл</string>
     <string name="rf_title">Особистий ключ Refract</string>
-    <string name="rf_hint">У застосунку Refract відкрийте Integrations → Access and connected apps, створіть ключ із Profile read, Library read і History write та вставте його сюди.</string>
+    <string name="rf_library">Бібліотека</string>
+    <string name="rf_watchlist">Буду дивитися</string>
+    <string name="rf_lists">Списки</string>
+    <string name="rf_scope_missing">Ваш ключ Refract не дозволяє цього. Створіть у Refract новий ключ із %1$s і додайте його в Налаштування › Відстеження.</string>
+    <string name="rf_hint">У застосунку Refract відкрийте Integrations → Access and connected apps, створіть ключ із Profile read, Library read/write, Lists read і History read/write та вставте його сюди.</string>
     <string name="rf_how">Як створити ключ</string>
     <string name="rf_label">Ключ (rfk_…)</string>
     <string name="rf_rejected">Refract не прийняв цей ключ. Створіть новий у застосунку Refract і вставте його знову.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Під’єднати Refract</string>
     <string name="rf_guide_intro">Refract — безкоштовний трекер фільмів, серіалів і аніме. З вашим ключем серії й фільми, переглянуті тут, додаються до історії Refract.</string>
     <string name="rf_step1">Установіть Refract і увійдіть або створіть безкоштовний обліковий запис.</string>
-    <string name="rf_step2">У Refract відкрийте Integrations → Access and connected apps і створіть ключ. Позначте Profile read, Library read і History write.</string>
+    <string name="rf_step2">У Refract відкрийте Integrations → Access and connected apps і створіть ключ. Позначте Profile read, Library read/write, Lists read і History read/write.</string>
     <string name="rf_step3">Торкніться «Увійти» на картці Refract тут, вставте ключ і торкніться «Перевірити й зберегти». Перед збереженням Yumeiro запитує Refract, чи працює ключ.</string>
     <string name="rf_tip1">Ключ показується в Refract лише раз, зберігається на цьому пристрої зашифрованим і надсилається тільки в Refract. Відкличте його в Refract будь-коли.</string>
     <string name="rd_rotation">Поворот</string>

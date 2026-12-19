@@ -5566,7 +5566,11 @@
     <string name="fx_none">Nessun titolo salvato proviene da un’estensione di Mihon o Aniyomi</string>
     <string name="fx_failed">Impossibile scrivere il file</string>
     <string name="rf_title">Chiave personale Refract</string>
-    <string name="rf_hint">Nell’app Refract apri Integrations → Access and connected apps, crea una chiave con Profile read, Library read e History write e incollala qui.</string>
+    <string name="rf_library">Libreria</string>
+    <string name="rf_watchlist">Da guardare</string>
+    <string name="rf_lists">Liste</string>
+    <string name="rf_scope_missing">La tua chiave Refract non lo consente. Crea una nuova chiave in Refract con %1$s, poi aggiungila in Impostazioni › Tracciamento.</string>
+    <string name="rf_hint">Nell’app Refract apri Integrations → Access and connected apps, crea una chiave con Profile read, Library read/write, Lists read e History read/write e incollala qui.</string>
     <string name="rf_how">Come creare una chiave</string>
     <string name="rf_label">Chiave (rfk_…)</string>
     <string name="rf_rejected">Refract non ha accettato questa chiave. Creane una nuova nell’app Refract e incollala di nuovo.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Collega Refract</string>
     <string name="rf_guide_intro">Refract è un tracker gratuito per film, serie e anime. Con la tua chiave, gli episodi e i film che guardi qui vengono aggiunti alla tua cronologia Refract.</string>
     <string name="rf_step1">Installa Refract e accedi, oppure crea un account gratuito.</string>
-    <string name="rf_step2">In Refract apri Integrations → Access and connected apps e crea una chiave. Spunta Profile read, Library read e History write.</string>
+    <string name="rf_step2">In Refract apri Integrations → Access and connected apps e crea una chiave. Spunta Profile read, Library read/write, Lists read e History read/write.</string>
     <string name="rf_step3">Tocca Accedi sulla scheda Refract qui, incolla la chiave e tocca Verifica e salva. Yumeiro chiede a Refract se la chiave funziona prima di salvarla.</string>
     <string name="rf_tip1">La chiave viene mostrata una sola volta in Refract, è salvata cifrata su questo dispositivo e inviata solo a Refract. Revocala in Refract quando vuoi.</string>
     <string name="rd_rotation">Rotazione</string>

@@ -5566,7 +5566,11 @@
     <string name="fx_none">कोई सेव किया गया टाइटल Mihon या Aniyomi एक्सटेंशन से नहीं है</string>
     <string name="fx_failed">वह फ़ाइल लिखी नहीं जा सकी</string>
     <string name="rf_title">Refract निजी कुंजी</string>
-    <string name="rf_hint">Refract ऐप में Integrations → Access and connected apps खोलें, Profile read, Library read और History write के साथ एक कुंजी बनाएं और यहां पेस्ट करें।</string>
+    <string name="rf_library">लाइब्रेरी</string>
+    <string name="rf_watchlist">वॉचलिस्ट</string>
+    <string name="rf_lists">सूचियाँ</string>
+    <string name="rf_scope_missing">आपकी Refract कुंजी यह नहीं कर सकती। Refract में %1$s के साथ नई कुंजी बनाएँ, फिर उसे सेटिंग्स › ट्रैकिंग में जोड़ें।</string>
+    <string name="rf_hint">Refract ऐप में Integrations → Access and connected apps खोलें, Profile read, Library read/write, Lists read और History read/write के साथ एक कुंजी बनाएं और यहां पेस्ट करें।</string>
     <string name="rf_how">कुंजी कैसे बनाएं</string>
     <string name="rf_label">कुंजी (rfk_…)</string>
     <string name="rf_rejected">Refract ने यह कुंजी स्वीकार नहीं की। Refract ऐप में नई कुंजी बनाएं और फिर से पेस्ट करें।</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract जोड़ें</string>
     <string name="rf_guide_intro">Refract फ़िल्मों, शो और एनीमे का मुफ़्त ट्रैकर है। अपनी कुंजी से, यहां देखे गए एपिसोड और फ़िल्में आपके Refract इतिहास में जुड़ जाते हैं।</string>
     <string name="rf_step1">Refract इंस्टॉल करें और साइन इन करें, या मुफ़्त खाता बनाएं।</string>
-    <string name="rf_step2">Refract में Integrations → Access and connected apps खोलें और कुंजी बनाएं। Profile read, Library read और History write चुनें।</string>
+    <string name="rf_step2">Refract में Integrations → Access and connected apps खोलें और कुंजी बनाएं। Profile read, Library read/write, Lists read और History read/write चुनें।</string>
     <string name="rf_step3">यहां Refract कार्ड पर साइन इन टैप करें, कुंजी पेस्ट करें और जांचें और सेव करें टैप करें। सेव करने से पहले Yumeiro Refract से पूछता है कि कुंजी काम करती है या नहीं।</string>
     <string name="rf_tip1">कुंजी Refract में एक बार दिखती है, इस डिवाइस पर एन्क्रिप्ट होकर रहती है और सिर्फ़ Refract को भेजी जाती है। इसे कभी भी Refract में रद्द करें।</string>
     <string name="rd_rotation">घुमाव</string>

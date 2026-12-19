@@ -5566,7 +5566,11 @@
     <string name="fx_none">هیچ عنوان ذخیره‌شده‌ای از افزونهٔ Mihon یا Aniyomi نیست</string>
     <string name="fx_failed">نوشتن این فایل ممکن نشد</string>
     <string name="rf_title">کلید شخصی Refract</string>
-    <string name="rf_hint">در برنامهٔ Refract بخش Integrations ← Access and connected apps را باز کنید، یک کلید با Profile read, Library read و History write بسازید و اینجا بچسبانید.</string>
+    <string name="rf_library">کتابخانه</string>
+    <string name="rf_watchlist">فهرست تماشا</string>
+    <string name="rf_lists">فهرست‌ها</string>
+    <string name="rf_scope_missing">کلید Refract شما اجازهٔ این کار را ندارد. در Refract کلید تازه‌ای با %1$s بسازید و آن را در تنظیمات › ردیابی اضافه کنید.</string>
+    <string name="rf_hint">در برنامهٔ Refract بخش Integrations ← Access and connected apps را باز کنید، یک کلید با Profile read, Library read/write, Lists read و History read/write بسازید و اینجا بچسبانید.</string>
     <string name="rf_how">چگونه کلید بسازیم</string>
     <string name="rf_label">کلید (rfk_…)</string>
     <string name="rf_rejected">Refract این کلید را نپذیرفت. در برنامهٔ Refract یک کلید جدید بسازید و دوباره بچسبانید.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">اتصال Refract</string>
     <string name="rf_guide_intro">Refract ردیاب رایگان فیلم، سریال و انیمه است. با کلید خودتان، قسمت‌ها و فیلم‌هایی که اینجا می‌بینید به تاریخچهٔ Refract شما اضافه می‌شوند.</string>
     <string name="rf_step1">Refract را نصب کنید و وارد شوید، یا یک حساب رایگان بسازید.</string>
-    <string name="rf_step2">در Refract بخش Integrations ← Access and connected apps را باز کنید و یک کلید بسازید. Profile read, Library read و History write را تیک بزنید.</string>
+    <string name="rf_step2">در Refract بخش Integrations ← Access and connected apps را باز کنید و یک کلید بسازید. Profile read, Library read/write, Lists read و History read/write را تیک بزنید.</string>
     <string name="rf_step3">روی ورود در کارت Refract اینجا بزنید، کلید را بچسبانید و بررسی و ذخیره را بزنید. Yumeiro پیش از ذخیره از Refract می‌پرسد که کلید کار می‌کند یا نه.</string>
     <string name="rf_tip1">کلید فقط یک بار در Refract نشان داده می‌شود، رمزگذاری‌شده روی این دستگاه ذخیره می‌شود و فقط به Refract فرستاده می‌شود. هر زمان در Refract لغوش کنید.</string>
     <string name="rd_rotation">چرخش</string>

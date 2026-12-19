@@ -195,7 +195,7 @@ private fun RefractKeyDialog(onDismiss: () -> Unit, onLinked: (String) -> Unit) 
         title = { Text(tr(R.string.rf_title, "Refract personal key")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr(R.string.rf_hint, "In the Refract app open Integrations → Access and connected apps, create a key with Profile read, Library read and History write, and paste it here."), color = TextSecondary, fontSize = 13.sp)
+                Text(tr(R.string.rf_hint, "In the Refract app open Integrations → Access and connected apps, create a key with Profile read, Library read and write, Lists read and History read and write, and paste it here."), color = TextSecondary, fontSize = 13.sp)
                 TextButton(onClick = { dev.asfakul.yumeiro.ui.screens.extras.Links.open(context, dev.asfakul.yumeiro.tracking.Refract.KEY_PAGE) },
                     modifier = Modifier.testTag("refract_key_page")) { Text(tr(R.string.rf_how, "How to create a key"), color = SpotifyGreen, fontSize = 13.sp) }
                 OutlinedTextField(key, { key = it; error = null }, singleLine = true, enabled = !busy, label = { Text(tr(R.string.rf_label, "Key (rfk_…)")) },

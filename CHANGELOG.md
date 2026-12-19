@@ -5,6 +5,32 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.7.2: Refract lists in the app, and slow sites and security checks work like other CloudStream apps
+
+Refract now shows your data, and fixes for extensions that loaded in other CloudStream apps but not in Yumeiro. Each was checked in the real app on an
+Android emulator (phone API 36) with a test that failed before the fix and passes after it.
+
+### Added
+- Refract shows your data, not only "Connected". Library › Tracking has a Refract tab with your Library (by status),
+  your Watchlist and your custom Lists, read from Refract's API with your personal key. Smart lists are left out
+  because Refract's API does not serve them yet.
+- Stream details › Tracker has a Refract row. It finds the title in your Refract library (or by name), shows its
+  status, and lets you change it. New episodes and finished films go to your Refract history.
+- A Refract key without a needed permission now says which one to add. New keys need Profile read, Library read and
+  write, Lists read, and History read and write.
+
+### Fixed
+- Slow extension homes (CNC Verse Mobile's PixarM answers in about 45 s) failed with "The server took too long to
+  answer", because Yumeiro gave each home row 25 s. Home rows and searches now get CloudStream's own time: what the
+  extension asks for (5 s to 8 min), else 2 minutes. Rows still appear one by one as they arrive.
+- An extension's own security check (AnimePahe's Cloudflare check) was closed by Yumeiro when Yumeiro's own background
+  check had judged the site blocked, so the extension never got its pass and its home came back empty. The extension's
+  check now runs as it does in CloudStream; only a check whose own page is a firewall block, or a site you paused,
+  is closed.
+- An empty home from an extension with settings said "needs setting up" even when the site was behind a browser
+  check, a firewall or an error. It now shows that reason and its fix; "needs setting up" is kept for sites that
+  answered but showed nothing.
+
 ## v2.7.1: CNC Verse, subtitles at the bottom, the mini player and My List
 
 A small update with fixes the owner reported after v2.7.0. Each was checked in the real app on an Android emulator

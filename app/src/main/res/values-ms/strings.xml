@@ -5566,7 +5566,11 @@
     <string name="fx_none">Tiada tajuk tersimpan daripada sambungan Mihon atau Aniyomi</string>
     <string name="fx_failed">Tidak dapat menulis fail itu</string>
     <string name="rf_title">Kunci peribadi Refract</string>
-    <string name="rf_hint">Dalam aplikasi Refract buka Integrations → Access and connected apps, cipta kunci dengan Profile read, Library read dan History write, kemudian tampal di sini.</string>
+    <string name="rf_library">Pustaka</string>
+    <string name="rf_watchlist">Senarai tontonan</string>
+    <string name="rf_lists">Senarai</string>
+    <string name="rf_scope_missing">Kunci Refract anda tidak boleh melakukan ini. Cipta kunci baharu dalam Refract dengan %1$s, kemudian tambahkannya dalam Tetapan › Penjejakan.</string>
+    <string name="rf_hint">Dalam aplikasi Refract buka Integrations → Access and connected apps, cipta kunci dengan Profile read, Library read/write, Lists read dan History read/write, kemudian tampal di sini.</string>
     <string name="rf_how">Cara mencipta kunci</string>
     <string name="rf_label">Kunci (rfk_…)</string>
     <string name="rf_rejected">Refract tidak menerima kunci ini. Cipta kunci baharu dalam aplikasi Refract dan tampal semula.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Pautkan Refract</string>
     <string name="rf_guide_intro">Refract ialah penjejak percuma untuk filem, rancangan dan anime. Dengan kunci anda sendiri, episod dan filem yang anda tonton di sini ditambah ke sejarah Refract anda.</string>
     <string name="rf_step1">Pasang Refract dan log masuk, atau cipta akaun percuma.</string>
-    <string name="rf_step2">Dalam Refract buka Integrations → Access and connected apps dan cipta kunci. Tandakan Profile read, Library read dan History write.</string>
+    <string name="rf_step2">Dalam Refract buka Integrations → Access and connected apps dan cipta kunci. Tandakan Profile read, Library read/write, Lists read dan History read/write.</string>
     <string name="rf_step3">Ketik Log masuk pada kad Refract di sini, tampal kunci dan ketik Semak dan simpan. Yumeiro bertanya kepada Refract sama ada kunci berfungsi sebelum menyimpannya.</string>
     <string name="rf_tip1">Kunci dipaparkan sekali sahaja dalam Refract, disimpan secara disulitkan pada peranti ini dan hanya dihantar ke Refract. Batalkan dalam Refract bila-bila masa.</string>
     <string name="rd_rotation">Putaran</string>

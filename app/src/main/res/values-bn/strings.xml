@@ -5566,7 +5566,11 @@
     <string name="fx_none">Mihon বা Aniyomi এক্সটেনশনের কোনো সেভ করা টাইটেল নেই</string>
     <string name="fx_failed">ফাইলটি লেখা যায়নি</string>
     <string name="rf_title">Refract ব্যক্তিগত কী</string>
-    <string name="rf_hint">Refract অ্যাপে Integrations → Access and connected apps খুলুন, Profile read, Library read ও History write দিয়ে একটি কী তৈরি করুন, তারপর এখানে পেস্ট করুন।</string>
+    <string name="rf_library">লাইব্রেরি</string>
+    <string name="rf_watchlist">ওয়াচলিস্ট</string>
+    <string name="rf_lists">তালিকা</string>
+    <string name="rf_scope_missing">আপনার Refract কী এটি করতে পারে না। Refract-এ %1$s সহ একটি নতুন কী তৈরি করুন, তারপর সেটিংস › ট্র্যাকিং-এ যোগ করুন।</string>
+    <string name="rf_hint">Refract অ্যাপে Integrations → Access and connected apps খুলুন, Profile read, Library read/write, Lists read ও History read/write দিয়ে একটি কী তৈরি করুন, তারপর এখানে পেস্ট করুন।</string>
     <string name="rf_how">কীভাবে কী তৈরি করবেন</string>
     <string name="rf_label">কী (rfk_…)</string>
     <string name="rf_rejected">Refract এই কী গ্রহণ করেনি। Refract অ্যাপে নতুন একটি তৈরি করে আবার পেস্ট করুন।</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract যুক্ত করুন</string>
     <string name="rf_guide_intro">Refract ফিল্ম, শো ও অ্যানিমের একটি ফ্রি ট্র্যাকার। নিজের কী দিয়ে, এখানে দেখা এপিসোড ও ফিল্ম আপনার Refract ইতিহাসে যোগ হয়।</string>
     <string name="rf_step1">Refract ইনস্টল করে সাইন ইন করুন, অথবা একটি ফ্রি অ্যাকাউন্ট খুলুন।</string>
-    <string name="rf_step2">Refract-এ Integrations → Access and connected apps খুলে একটি কী তৈরি করুন। Profile read, Library read ও History write টিক দিন।</string>
+    <string name="rf_step2">Refract-এ Integrations → Access and connected apps খুলে একটি কী তৈরি করুন। Profile read, Library read/write, Lists read ও History read/write টিক দিন।</string>
     <string name="rf_step3">এখানে Refract কার্ডে সাইন ইন ট্যাপ করুন, কী পেস্ট করে যাচাই করে সেভ করুন ট্যাপ করুন। সেভের আগে Yumeiro Refract-কে জিজ্ঞেস করে কী কাজ করে কিনা।</string>
     <string name="rf_tip1">কী Refract-এ একবারই দেখানো হয়, এই ডিভাইসে এনক্রিপ্ট করে রাখা হয় এবং শুধু Refract-এ পাঠানো হয়। যেকোনো সময় Refract-এ বাতিল করুন।</string>
     <string name="rd_rotation">ঘোরানো</string>

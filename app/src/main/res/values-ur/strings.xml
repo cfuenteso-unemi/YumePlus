@@ -5566,7 +5566,11 @@
     <string name="fx_none">Mihon یا Aniyomi ایکسٹینشن سے کوئی محفوظ ٹائٹل نہیں</string>
     <string name="fx_failed">وہ فائل لکھی نہیں جا سکی</string>
     <string name="rf_title">Refract ذاتی کلید</string>
-    <string name="rf_hint">Refract ایپ میں Integrations ← Access and connected apps کھولیں، Profile read, Library read اور History write کے ساتھ ایک کلید بنائیں اور یہاں پیسٹ کریں۔</string>
+    <string name="rf_library">لائبریری</string>
+    <string name="rf_watchlist">واچ لسٹ</string>
+    <string name="rf_lists">فہرستیں</string>
+    <string name="rf_scope_missing">آپ کی Refract کلید یہ نہیں کر سکتی۔ Refract میں %1$s کے ساتھ نئی کلید بنائیں، پھر اسے ترتیبات › ٹریکنگ میں شامل کریں۔</string>
+    <string name="rf_hint">Refract ایپ میں Integrations ← Access and connected apps کھولیں، Profile read, Library read/write, Lists read اور History read/write کے ساتھ ایک کلید بنائیں اور یہاں پیسٹ کریں۔</string>
     <string name="rf_how">کلید کیسے بنائیں</string>
     <string name="rf_label">کلید (rfk_…)</string>
     <string name="rf_rejected">Refract نے یہ کلید قبول نہیں کی۔ Refract ایپ میں نئی کلید بنائیں اور دوبارہ پیسٹ کریں۔</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract منسلک کریں</string>
     <string name="rf_guide_intro">Refract فلموں، شوز اور اینیمے کا مفت ٹریکر ہے۔ اپنی کلید سے، یہاں دیکھی گئی اقساط اور فلمیں آپ کی Refract ہسٹری میں شامل ہو جاتی ہیں۔</string>
     <string name="rf_step1">Refract انسٹال کر کے سائن ان کریں، یا مفت اکاؤنٹ بنائیں۔</string>
-    <string name="rf_step2">Refract میں Integrations ← Access and connected apps کھولیں اور کلید بنائیں۔ Profile read, Library read اور History write منتخب کریں۔</string>
+    <string name="rf_step2">Refract میں Integrations ← Access and connected apps کھولیں اور کلید بنائیں۔ Profile read, Library read/write, Lists read اور History read/write منتخب کریں۔</string>
     <string name="rf_step3">یہاں Refract کارڈ پر سائن اِن پر ٹیپ کریں، کلید پیسٹ کریں اور چیک کر کے محفوظ کریں پر ٹیپ کریں۔ محفوظ کرنے سے پہلے Yumeiro، Refract سے پوچھتا ہے کہ کلید کام کرتی ہے یا نہیں۔</string>
     <string name="rf_tip1">کلید Refract میں صرف ایک بار دکھائی جاتی ہے، اس آلے پر خفیہ شکل میں محفوظ رہتی ہے اور صرف Refract کو بھیجی جاتی ہے۔ اسے کسی بھی وقت Refract میں منسوخ کریں۔</string>
     <string name="rd_rotation">گھماؤ</string>

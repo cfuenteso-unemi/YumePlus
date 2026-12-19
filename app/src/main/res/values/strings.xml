@@ -4932,7 +4932,7 @@
     <string name="tl_paused">Paused</string>
     <string name="tl_dropped">Dropped</string>
     <string name="tl_repeating">Again</string>
-    <string name="tl_sign_in_message">Sign in to AniList, MyAnimeList, Simkl, Trakt or Kitsu to see your lists here.</string>
+    <string name="tl_sign_in_message">Sign in to AniList, MyAnimeList, Simkl, Trakt, Kitsu or Refract to see your lists here.</string>
     <string name="tl_empty">Nothing in this list yet</string>
     <string name="tl_error">Couldn\'t load this list</string>
     <string name="tl_subtitle">Your lists from your trackers</string>
@@ -5571,7 +5571,11 @@
     <string name="fx_none">No saved title comes from a Mihon or Aniyomi extension</string>
     <string name="fx_failed">Couldn\'t write that file</string>
     <string name="rf_title">Refract personal key</string>
-    <string name="rf_hint">In the Refract app open Integrations → Access and connected apps, create a key with Profile read, Library read and History write, and paste it here.</string>
+    <string name="rf_library">Library</string>
+    <string name="rf_watchlist">Watchlist</string>
+    <string name="rf_lists">Lists</string>
+    <string name="rf_scope_missing">Your Refract key can\'t do this. Make a new key in Refract with %1$s, then add it in Settings › Tracking.</string>
+    <string name="rf_hint">In the Refract app open Integrations → Access and connected apps, create a key with Profile read, Library read and write, Lists read and History read and write, and paste it here.</string>
     <string name="rf_how">How to create a key</string>
     <string name="rf_label">Key (rfk_…)</string>
     <string name="rf_rejected">Refract didn\'t accept this key. Create a new one in the Refract app and paste it again.</string>
@@ -5579,7 +5583,7 @@
     <string name="rf_guide_title">Link Refract</string>
     <string name="rf_guide_intro">Refract is a free tracker for films, shows and anime. With your own key, the episodes and films you watch here are added to your Refract history.</string>
     <string name="rf_step1">Install Refract and sign in, or create a free account.</string>
-    <string name="rf_step2">In Refract open Integrations → Access and connected apps and create a key. Tick Profile read, Library read and History write.</string>
+    <string name="rf_step2">In Refract open Integrations → Access and connected apps and create a key. Tick Profile read, Library read/write, Lists read and History read/write.</string>
     <string name="rf_step3">Tap Sign in on the Refract card here, paste the key and tap Check and save. Yumeiro asks Refract whether the key works before saving it.</string>
     <string name="rf_tip1">The key is shown once in Refract, is stored encrypted on this device and only sent to Refract. Revoke it in Refract at any time.</string>
     <string name="rd_rotation">Rotation</string>

@@ -34,6 +34,14 @@ object ExtensionSetup {
         return SETUP_WORDS.any { it in e } || "unauthorized" in e || "401" in e
     }
 
+    /**
+     * r61 (owner message 15, AnimePahe "needs setting up"): an empty home is put down to missing setup only when the
+     * site itself answered normally ([EmptyHome.Kind.NOTHING_PARSED]) or was not checked. A site behind a browser
+     * check, a firewall, an error or no answer shows that reason instead: CloudStream's AnimePahe needs no setup.
+     * Pure → unit-tested.
+     */
+    fun setupIsTheReason(diagnosis: EmptyHome.Kind?): Boolean = diagnosis == null || diagnosis == EmptyHome.Kind.NOTHING_PARSED
+
     fun hasSettings(api: MainAPI): Boolean = openerFor(api) != null
 
     private fun openerFor(api: MainAPI): ((Context) -> Unit)? {

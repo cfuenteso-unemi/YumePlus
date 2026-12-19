@@ -5566,7 +5566,11 @@
     <string name="fx_none">Geen opgeslagen titel komt uit een Mihon- of Aniyomi-extensie</string>
     <string name="fx_failed">Kon dat bestand niet schrijven</string>
     <string name="rf_title">Persoonlijke Refract-sleutel</string>
-    <string name="rf_hint">Open in de Refract-app Integrations → Access and connected apps, maak een sleutel met Profile read, Library read en History write en plak die hier.</string>
+    <string name="rf_library">Bibliotheek</string>
+    <string name="rf_watchlist">Kijklijst</string>
+    <string name="rf_lists">Lijsten</string>
+    <string name="rf_scope_missing">Je Refract-sleutel mag dit niet. Maak in Refract een nieuwe sleutel met %1$s en voeg die toe via Instellingen › Tracking.</string>
+    <string name="rf_hint">Open in de Refract-app Integrations → Access and connected apps, maak een sleutel met Profile read, Library read/write, Lists read en History read/write en plak die hier.</string>
     <string name="rf_how">Zo maak je een sleutel</string>
     <string name="rf_label">Sleutel (rfk_…)</string>
     <string name="rf_rejected">Refract accepteerde deze sleutel niet. Maak een nieuwe in de Refract-app en plak die opnieuw.</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">Refract koppelen</string>
     <string name="rf_guide_intro">Refract is een gratis tracker voor films, series en anime. Met je eigen sleutel komen afleveringen en films die je hier kijkt in je Refract-geschiedenis.</string>
     <string name="rf_step1">Installeer Refract en log in, of maak een gratis account.</string>
-    <string name="rf_step2">Open in Refract Integrations → Access and connected apps en maak een sleutel. Vink Profile read, Library read en History write aan.</string>
+    <string name="rf_step2">Open in Refract Integrations → Access and connected apps en maak een sleutel. Vink Profile read, Library read/write, Lists read en History read/write aan.</string>
     <string name="rf_step3">Tik hier op de Refract-kaart op Inloggen, plak de sleutel en tik op Controleren en opslaan. Yumeiro vraagt Refract of de sleutel werkt voordat hij wordt opgeslagen.</string>
     <string name="rf_tip1">De sleutel wordt één keer getoond in Refract, versleuteld op dit apparaat bewaard en alleen naar Refract gestuurd. Trek hem op elk moment in via Refract.</string>
     <string name="rd_rotation">Draaien</string>

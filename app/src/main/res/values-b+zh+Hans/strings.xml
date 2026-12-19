@@ -5566,7 +5566,11 @@
     <string name="fx_none">没有来自 Mihon 或 Aniyomi 扩展的已保存作品</string>
     <string name="fx_failed">无法写入该文件</string>
     <string name="rf_title">Refract 个人密钥</string>
-    <string name="rf_hint">在 Refract 应用中打开 Integrations → Access and connected apps，创建一个带有 Profile read, Library read 和 History write 的密钥，然后粘贴到这里。</string>
+    <string name="rf_library">媒体库</string>
+    <string name="rf_watchlist">待看清单</string>
+    <string name="rf_lists">列表</string>
+    <string name="rf_scope_missing">你的 Refract 密钥无法执行此操作。请在 Refract 中创建带有 %1$s 的新密钥，然后在“设置 › 追踪”中添加。</string>
+    <string name="rf_hint">在 Refract 应用中打开 Integrations → Access and connected apps，创建一个带有 Profile read, Library read/write, Lists read 和 History read/write 的密钥，然后粘贴到这里。</string>
     <string name="rf_how">如何创建密钥</string>
     <string name="rf_label">密钥 (rfk_…)</string>
     <string name="rf_rejected">Refract 不接受此密钥。请在 Refract 应用中创建新密钥并重新粘贴。</string>
@@ -5574,7 +5578,7 @@
     <string name="rf_guide_title">关联 Refract</string>
     <string name="rf_guide_intro">Refract 是一款免费的电影、剧集和动画追踪工具。使用你自己的密钥，你在这里观看的剧集和电影会加入你的 Refract 历史。</string>
     <string name="rf_step1">安装 Refract 并登录，或创建免费账号。</string>
-    <string name="rf_step2">在 Refract 中打开 Integrations → Access and connected apps 并创建密钥。勾选 Profile read, Library read 和 History write。</string>
+    <string name="rf_step2">在 Refract 中打开 Integrations → Access and connected apps 并创建密钥。勾选 Profile read, Library read/write, Lists read 和 History read/write。</string>
     <string name="rf_step3">点按此处 Refract 卡片上的登录，粘贴密钥并点按检查并保存。Yumeiro 会在保存前向 Refract 确认密钥可用。</string>
     <string name="rf_tip1">密钥在 Refract 中只显示一次，加密保存在此设备上，只发送给 Refract。可随时在 Refract 中撤销。</string>
     <string name="rd_rotation">屏幕方向</string>
