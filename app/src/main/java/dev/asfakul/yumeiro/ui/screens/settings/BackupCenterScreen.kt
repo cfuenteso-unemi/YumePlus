@@ -143,9 +143,9 @@ fun BackupScreen(onBack: () -> Unit) {
     val tachibkCreate = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) work(tr(R.string.backing_up, "Backing up")) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                    dev.asfakul.yumeiro.backup.TachiyomiBackupExport.export(context, out)
-                }
+                val output = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: error(tr(R.string.fx_failed, "Couldn't write that file"))
+                output.use { dev.asfakul.yumeiro.backup.TachiyomiBackupExport.export(context, it) }
             }
             AppMessages.success(context, "Respaldo .tachibk guardado correctamente")
         }
@@ -168,7 +168,7 @@ fun BackupScreen(onBack: () -> Unit) {
     val tachiFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         if (uri != null) work(tr(R.string.fx_title, "Export for Mihon / Aniyomi")) {
             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { dev.asfakul.yumeiro.backup.TachiExport.export(context, it) } }.getOrNull()
+                context.contentResolver.openOutputStream(uri, "wt")?.use { dev.asfakul.yumeiro.backup.TachiExport.export(context, it) }
             }
             when {
                 r == null -> AppMessages.error(context, tr(R.string.fx_failed, "Couldn't write that file"))
@@ -234,11 +234,21 @@ fun BackupScreen(onBack: () -> Unit) {
                 )
             }
 
-            Block("Exportación nativa para Mihon y Aniyomi", "Guarda obras de fuentes compatibles con sus identificadores originales. Usa la exportación de YumePlus para conservar también los títulos migrables de Streaming.") {
+            Block(tr(R.string.fx_title, "Export for Mihon / Aniyomi"), tr(R.string.fx_hint, "Saved manga and anime from Mihon and Aniyomi extensions, with read chapters, as a .tachibk file. Titles from other sources stay out.")) {
                 OutlinedButton(
-                    onClick = { tachiFile.launch(dev.asfakul.yumeiro.backup.TachiExport.suggestedName()) },
+                    onClick = { tachiFile.launch(dev.asfakul.yumeiro.backup.TachiExport.suggestedName().replaceFirst("yumeiro-", "yumeplus-")) },
                     enabled = busy == null, shape = yuRound(20), modifier = Modifier.fillMaxWidth().testTag("export_tachibk"),
                 ) { Text(tr(R.string.fx_save, "Save a .tachibk file"), maxLines = 1) }
+
+                SettingsDivider()
+                Text(
+                    "Incluye también títulos de Streaming para migrarlos manualmente desde Chimahon.",
+                    color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp),
+                )
+                OutlinedButton(
+                    onClick = { tachibkCreate.launch("yumeplus-migrable.tachibk") },
+                    enabled = busy == null, shape = yuRound(20), modifier = Modifier.fillMaxWidth().testTag("backup_export_tachibk"),
+                ) { Text("Exportar con títulos migrables") }
             }
 
             // Make a backup
@@ -309,8 +319,6 @@ fun BackupScreen(onBack: () -> Unit) {
                         modifier = Modifier.testTag("backup_find")) { Text(stringResource(R.string.find_my_backups)) }
                     OutlinedButton(onClick = { file.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, shape = yuRound(20),
                         modifier = Modifier.testTag("backup_pick_file")) { Text(stringResource(R.string.open_a_file)) }
-                    OutlinedButton(onClick = { runCatching { tachibkCreate.launch("yumeiro_backup.tachibk") } }, shape = yuRound(20),
-                        modifier = Modifier.testTag("backup_export_tachibk")) { Text("Exportar .tachibk") }
                 }
             }
 

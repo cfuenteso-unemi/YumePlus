@@ -300,7 +300,7 @@ object OtherSources {
         }
     }
 
-    /** Try same-named results until the matching release and episode are found. */
+    /** Try same-named results until the matching release yields a playable video. */
     private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, candidates: List<OnlineItem>, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore) {
         for (candidate in candidates) {
             val other = loads.withPermit {
@@ -316,14 +316,29 @@ object OtherSources {
             } ?: continue
             if (!sameRelease(detail, other, isAniyomi(api))) continue
             val data = dataFor(other, version, episode) ?: continue
-            send(Hit.Matched(apiName, candidate.name, candidate.url))
             val shared = audioUnknownFor(version, other.versions)
+            var playable = false
+            val pendingMedia = mutableListOf<LinkEvent>()
             extractions.withPermit {
-                OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
+                OnlineRepository.links(api, data).collect { event ->
+                    if (!playable && event is LinkEvent.Link && !event.link.audioOnly) {
+                        playable = true
+                        send(Hit.Matched(apiName, candidate.name, candidate.url))
+                        pendingMedia.forEach { send(Hit.Event(apiName, it, shared)) }
+                        pendingMedia.clear()
+                    }
+                    when {
+                        playable || event is LinkEvent.Skipped -> send(Hit.Event(apiName, event, shared))
+                        event is LinkEvent.Subtitle || event is LinkEvent.Link -> {
+                            pendingMedia.add(event)
+                        }
+                        else -> Unit
+                    }
+                }
             }
-            return
+            if (playable) return
         }
-        Log.i(TAG, "$apiName: no matching release with this episode")
+        Log.i(TAG, "$apiName: no playable video for this release and episode")
     }
 
     private const val ALT_QUERIES = 3
