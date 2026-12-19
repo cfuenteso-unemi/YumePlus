@@ -194,7 +194,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
     private fun hasVideoUrl(url: String): Boolean = url.isNotBlank() && !url.equals("null", ignoreCase = true)
 
     private suspend fun <T> tryServer(call: suspend () -> T): T? = try {
-        ExtensionCall.bounded(12_000L, call)
+        ExtensionCall.bounded(25_000L, call)
     } catch (timeout: TimeoutCancellationException) {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         android.util.Log.w("AniyomiProvider", "$name: tiempo de espera del servidor agotado")
