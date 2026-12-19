@@ -76,6 +76,7 @@ object StorageRoot {
         folderFile(context, "downloads/$media/$profile")?.takeIf { it.isDirectory && it.canWrite() }
 
     internal const val CACHE_ASSETS = "assets"
+    internal const val CACHE_VIDEO = "video"
 
     /** Rebuildable disk caches that can live in the selected folder. */
     fun cacheFile(context: Context, name: String): File {

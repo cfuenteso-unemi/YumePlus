@@ -51,9 +51,12 @@ object ResetCenter {
         val imageDir = imageCache?.directory?.toFile()
         val songs = File(c.cacheDir, "ym_song_cache")
         freed += runCatching { val before = sizeOf(songs); dev.asfakul.yumeiro.youtube.music.SongCache.clear(c); before - sizeOf(songs) }.getOrDefault(0L)
+        val videoCache = dev.asfakul.yumeiro.stream.VideoDiskCache
+        freed += videoCache.clear(c)
+        val videoDir = File(c.cacheDir, videoCache.PRIVATE_DIR)
         listOfNotNull(c.cacheDir, c.externalCacheDir, c.codeCacheDir.takeIf { false }).forEach { root ->
             root.listFiles()?.forEach { file ->
-                if ((tgOpen != null && file == tg) || file == songs) return@forEach
+                if ((tgOpen != null && file == tg) || file == songs || file == videoDir) return@forEach
                 val before = sizeOf(file)
                 if (file == imageDir) imageCache?.clear() else file.deleteRecursively()
                 freed += before - sizeOf(file)
@@ -62,6 +65,7 @@ object ResetCenter {
         val data = dev.asfakul.yumeiro.cache.DataCache
         val dataBefore = data.bytesUsed()
         data.clearAll()
+        dev.asfakul.yumeiro.sources.tachiyomi.AniyomiPlaybackPreferences.clearRecent()
         freed += dataBefore - data.bytesUsed()
         val storage = dev.asfakul.yumeiro.storage.StorageRoot
         storage.folderFile(c, "cache/${storage.CACHE_ASSETS}")?.listFiles()?.forEach { file ->

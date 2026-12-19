@@ -8,6 +8,7 @@ package dev.asfakul.yumeiro.stream
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -16,6 +17,10 @@ import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
@@ -33,6 +38,9 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import dev.asfakul.yumeiro.storage.StorageRoot
+import java.io.File
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.WeakHashMap
 import org.json.JSONArray
@@ -66,20 +74,19 @@ object StreamMediaFactory {
         if (isNetworkUri(uri)) androidx.media3.exoplayer.SeekParameters.DEFAULT else androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
 
     /** Network streams start once this much is buffered: a quick first frame. */
-    const val START_AFTER_MS = 1_500
+    const val START_AFTER_MS = 750
     /**
      * B15: after a stall, wait for this much before playing again. 3 s refilled just enough to stall again on a
-     * jittery link (play, stall, play: the "stutter"); 5 s rides out typical jitter (VyseTV's player waits 5 s too).
+     * jittery link. Four seconds give playback more room to recover while keeping the stall short.
      */
-    const val RESUME_AFTER_REBUFFER_MS = 5_000
+    const val RESUME_AFTER_REBUFFER_MS = 4_000
 
     /** Local-file buffer budget for a heap of [memoryClassMb]: ~1/6 of it, kept between 16 and 64 MB. */
     fun bufferBudgetBytes(memoryClassMb: Int): Int = (memoryClassMb / 6).coerceIn(16, 64) * 1024 * 1024
 
     /**
      * r37 item 23: memory budget of a network stream. ~1/5 of the heap, 24-128 MB: a 4 GB phone (256 MB heap) keeps
-     * ~51 MB, a flagship (512 MB) ~102 MB, low-RAM phones and TV sticks (128-192 MB) 25-38 MB. Memory only: nothing
-     * of a stream is ever written to storage (no disk cache on the player's data sources).
+     * ~51 MB, a flagship (512 MB) ~102 MB, low-RAM phones and TV sticks (128-192 MB) 25-38 MB.
      */
     fun streamBudgetBytes(memoryClassMb: Int): Int = (memoryClassMb / 5).coerceIn(24, 128) * 1024 * 1024
 
@@ -183,7 +190,10 @@ object StreamMediaFactory {
         // player was created still gets its Referer / Cookie / token headers.
         val http = RequestAwareHttpFactory(appContext, defaultUa) { StreamRepository.requestFor(uriNow()) }
         // HLS playlists pass through the ad-break filter (the mid-stream "black screen" ads).
-        val adFilter = AdFilterDataSource.Factory(DefaultDataSource.Factory(appContext, http))
+        val upstream = DefaultDataSource.Factory(appContext, http)
+        val adFilter = AdFilterDataSource.Factory {
+            VideoCacheDataSource(appContext, upstream) { StreamRepository.requestFor(uriNow()) }
+        }
         val dataSourceFactory: DataSource.Factory = SafeSubtitleDataSource.Factory(adFilter)
         // Progressive files without a seek index (MP3/AAC/AMR streams, some TS) used to be
         // "unseekable": duration showed --:-- and every jump restarted the file at 0:00. Constant
@@ -333,6 +343,119 @@ object StreamMediaFactory {
         val clean = hex.replace("-", "")
         val bytes = ByteArray(clean.length / 2) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
         return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal object VideoDiskCache {
+    private const val TAG = "VideoDiskCache"
+    internal const val PRIVATE_DIR = "ym_video_cache"
+    private const val MAX_BYTES = 256L * 1024 * 1024
+    private val openCaches = mutableMapOf<File, SimpleCache>()
+
+    private fun customDir(context: Context): File? =
+        runCatching { StorageRoot.folderFile(context, "cache/${StorageRoot.CACHE_VIDEO}") }
+            .getOrNull()?.takeIf { it.isDirectory && it.canWrite() }
+
+    @Synchronized
+    fun get(context: Context): SimpleCache? {
+        val fallback = File(context.cacheDir, PRIVATE_DIR)
+        return customDir(context)?.let { open(context, it) } ?: open(context, fallback)
+    }
+
+    private fun open(context: Context, dir: File): SimpleCache? {
+        openCaches[dir]?.let { return it }
+        return runCatching {
+            val cache = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_BYTES), StandaloneDatabaseProvider(context))
+            try {
+                cache.checkInitialization()
+            } catch (error: Exception) {
+                cache.release()
+                throw error
+            }
+            cache.also { openCaches[dir] = it }
+        }.onFailure { Log.w(TAG, "Couldn't open video cache", it) }.getOrNull()
+    }
+
+    @Synchronized
+    fun clear(context: Context): Long {
+        val folders = openCaches.keys + listOfNotNull(File(context.cacheDir, PRIVATE_DIR), customDir(context))
+        return folders.sumOf { dir ->
+            val cache = openCaches[dir]
+            if (cache != null) {
+                val before = cache.cacheSpace
+                cache.keys.forEach { cache.removeResource(it) }
+                (before - cache.cacheSpace).coerceAtLeast(0L)
+            } else if (dir.isDirectory) {
+                val before = dir.walkTopDown().filter(File::isFile).sumOf(File::length)
+                SimpleCache.delete(dir, StandaloneDatabaseProvider(context))
+                before - dir.walkTopDown().filter(File::isFile).sumOf(File::length)
+            } else {
+                0L
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class VideoCacheDataSource(
+    private val context: Context,
+    private val upstream: DataSource.Factory,
+    private val request: () -> StreamRequest?,
+) : DataSource {
+    private val listeners = mutableListOf<TransferListener>()
+    private var delegate: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        listeners += transferListener
+        delegate?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val path = dataSpec.uri.lastPathSegment.orEmpty()
+        val extension = path.substringAfterLast('.', "").lowercase()
+        // Playlists, live segments and local files must always use their normal upstream.
+        val useCache = dataSpec.uri.scheme in setOf("http", "https") &&
+            !isLoopbackUrl(dataSpec.uri.toString()) && dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET &&
+            extension in videoExtensions
+        val cache = if (useCache) VideoDiskCache.get(context) else null
+        val source = if (cache == null) upstream.createDataSource() else CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setCacheKeyFactory { spec ->
+                val stream = request()
+                val headers = stream?.requestHeaders().orEmpty() + stream?.headersFor(spec.uri.toString()).orEmpty() +
+                    spec.httpRequestHeaders
+                val identity = buildString {
+                    appendLine(spec.key ?: spec.uri.toString())
+                    appendLine(stream?.userAgent.orEmpty())
+                    headers.toSortedMap().forEach { (name, value) -> appendLine("$name: $value") }
+                }
+                MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+            }
+            .createDataSource()
+        delegate = source
+        listeners.forEach(source::addTransferListener)
+        return source.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        checkNotNull(delegate).read(buffer, offset, length)
+
+    override fun getUri(): Uri? = delegate?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders.orEmpty()
+
+    override fun close() {
+        val source = delegate
+        delegate = null
+        source?.close()
+    }
+
+    private companion object {
+        val videoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi")
     }
 }
 

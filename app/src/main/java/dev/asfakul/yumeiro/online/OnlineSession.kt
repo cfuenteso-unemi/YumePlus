@@ -24,8 +24,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import dev.asfakul.yumeiro.sources.tachiyomi.AniyomiPlaybackPreferences
+import dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
@@ -443,8 +446,6 @@ object OnlineSession {
      */
     private fun startPrepared(app: Context, s: State, resumeMs: Long?): Boolean {
         val e = s.episode ?: return false
-        // Prepared links omit the extension's playback preference.
-        if (ExtensionManager.provider(s.api) is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider) return false
         val p = runCatching { dev.asfakul.yumeiro.online.anticipation.Anticipator.take(s.api, s.detail.url, s.version, e.data) }.getOrNull() ?: return false
         if (p.links.none { !it.audioOnly }) return false
         // forkbycarl PLAY-1: a background preparation with no link from the title's own extension (a WebView plugin is
@@ -457,20 +458,50 @@ object OnlineSession {
         job?.cancel() // the previous episode's gathering, if still running
         dev.asfakul.yumeiro.player.StartTimeline.mark("prepared", "${p.links.size} links")
         // r48 item 39: the chosen audio first among the prepared links too.
-        val seeded = s.copy(links = OnlineRepository.audioFirst(p.links, AudioLanguages.preferred.value ?: defaultAudioKey(), s.version), subtitles = p.subtitles, others = p.others, linksDone = true, linkIndex = 0, offer = null)
+        val sorted = OnlineRepository.audioFirst(p.links, AudioLanguages.preferred.value ?: defaultAudioKey(), s.version)
         val via = p.via
+        fun sourceOf(link: OnlineLink) = link.via ?: via ?: s.api
+        val sources = sorted.map(::sourceOf).distinct()
+            .filter { ExtensionManager.provider(it) is AniyomiProvider }.toSet()
+        if (sources.isEmpty()) {
+            playPrepared(app, s, sorted, p.subtitles, p.others, via, resumeMs)
+        } else {
+            job = scope.launch {
+                val ranked = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    val (own, alternatives) = sorted.partition { it.via == null }
+                    fun preferred(link: OnlineLink): Boolean {
+                        val source = sourceOf(link)
+                        return !link.audioOnly && source in sources && AniyomiPlaybackPreferences.wasPreferred(source, link.url)
+                    }
+                    own.sortedByDescending(::preferred) + alternatives.sortedByDescending(::preferred)
+                }
+                if (_state.value == s) playPrepared(app, s, ranked, p.subtitles, p.others, via, resumeMs)
+            }
+        }
+        return true
+    }
+
+    private fun playPrepared(
+        app: Context,
+        s: State,
+        links: List<OnlineLink>,
+        subtitles: List<OnlineSubtitle>,
+        others: List<String>,
+        via: String?,
+        resumeMs: Long?,
+    ) {
+        val seeded = s.copy(links = links, subtitles = subtitles, others = others, linksDone = true, linkIndex = 0, offer = null)
         if (via != null && dev.asfakul.yumeiro.online.anticipation.AnticipationPrefs.askBeforeAlternative.value) {
             Log.i(TAG, "prepared alternative from $via for ${s.title}: asking first")
             _state.value = seeded.copy(phase = Phase.RESOLVING, offer = Offer(via, s.api))
-            return true
+            return
         }
         _state.value = seeded
-        Log.i(TAG, "prepared ${s.title}: ${p.links.size} links${via?.let { " from $it" }.orEmpty()}")
+        Log.i(TAG, "prepared ${s.title}: ${links.size} links${via?.let { " from $it" }.orEmpty()}")
         if (via != null) dev.asfakul.yumeiro.ui.components.AppMessages.show(app, app.getString(dev.asfakul.yumeiro.R.string.an_playing_from, via, s.api))
         playCurrent(app, 0, resumeMs)
         OtherSources.init(app)
         if (OtherSources.mode.value == OtherSources.Mode.PARALLEL) searchOtherSources(app)
-        return true
     }
 
     /** B23 offer: "Play alternative". */
@@ -511,7 +542,7 @@ object OnlineSession {
         }
         // Aniyomi may finish its hoster and legacy lookups after the fast retry window.
         // Let it retry once within the session budget before reporting an empty result.
-        val retry = provider is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider ||
+        val retry = provider is AniyomiProvider ||
             System.currentTimeMillis() - begun <= OWN_RETRY_WITHIN_MS
         if (got || !retry) {
             firstDone?.let { emit(it) }
@@ -526,13 +557,23 @@ object OnlineSession {
     private const val OWN_RETRY_WITHIN_MS = 20_000L
     private const val OWN_RETRY_DELAY_MS = 1_500L
 
-    private suspend fun ensureSourceRegistries(context: Context) {
+    private suspend fun ensureSourceRegistries(context: Context, onRegistryReady: () -> Unit) {
         dev.asfakul.yumeiro.sources.Bridges.start(context)
+        onRegistryReady()
         kotlinx.coroutines.supervisorScope {
             listOf(
-                async(Dispatchers.IO) { loadRegistry("CloudStream") { ExtensionManager.ensureLoaded(context) } },
-                async(Dispatchers.IO) { loadRegistry("Mihon/Aniyomi") { dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.ensureLoaded(context) } },
-                async(Dispatchers.IO) { loadRegistry("ecosystem") { dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.ensureReady(context) } },
+                async(Dispatchers.IO) {
+                    loadRegistry("CloudStream") { ExtensionManager.ensureLoaded(context) }
+                    onRegistryReady()
+                },
+                async(Dispatchers.IO) {
+                    loadRegistry("Mihon/Aniyomi") { dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.ensureLoaded(context) }
+                    onRegistryReady()
+                },
+                async(Dispatchers.IO) {
+                    loadRegistry("ecosystem") { dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.ensureReady(context) }
+                    onRegistryReady()
+                },
             ).awaitAll()
         }
     }
@@ -553,18 +594,27 @@ object OnlineSession {
         val data = start.data ?: return
         _state.update { it?.copy(pendingHosters = emptyMap()) }
         job = scope.launch(gather) {
-            try {
-                ensureSourceRegistries(context)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "source registry warm-up failed; using providers loaded so far", e)
+            val ownProvider = CompletableDeferred<com.lagradost.cloudstream3.MainAPI?>()
+            fun findOwnProvider() {
+                if (!ownProvider.isCompleted) ExtensionManager.provider(start.api)?.let { ownProvider.complete(it) }
+            }
+            findOwnProvider()
+            val registries = launch {
+                try {
+                    ensureSourceRegistries(context, ::findOwnProvider)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "source registry warm-up failed; using providers loaded so far", e)
+                }
+                findOwnProvider()
+                // Only declare a provider missing after each registry has had a chance to load it.
+                ownProvider.complete(null)
             }
             AudioLanguages.init(context)
             OtherSources.init(context)
             ServerMemory.ensureLoaded(context)
-            // R28 item 3: a title whose own extension is gone (removed, turned off) is still looked for everywhere else.
-            val provider = ExtensionManager.provider(start.api)
+            val provider = ownProvider.await()
             // r37 item 24: opened from one extension picked in "Show videos from": its own sources first and alone.
             val focused = focusedOn(start.api, dev.asfakul.yumeiro.ui.screens.online.YumixPick.selected.value, provider != null)
             revealed = !focused || keepPlaying; startedOutside = false; fallbackResume = resumeMs
@@ -594,14 +644,11 @@ object OnlineSession {
             val mode = OtherSources.mode.value
             val need = CompletableDeferred<Boolean>()
             if (mode == OtherSources.Mode.PARALLEL || start.refreshed || provider == null || keepPlaying) need.complete(true)
-            val others = if (mode == OtherSources.Mode.OFF) emptyList() else OtherSources.candidates(
-                start.api, OtherSources.seriesOf(start.detail.type) ?: (start.episode != null).takeIf { it },
-                AdultContent.isAdult(start.detail.api, start.detail.type),
-                ExtensionManager.providers(), { it is dev.asfakul.yumeiro.sources.lookup.StreamLookupProvider },
-                cap = Int.MAX_VALUE, animeCap = Int.MAX_VALUE,
-            )
-            // forkbycarl SRC-1: Aniyomi sources are listed after the streaming ones, never ahead of them.
-            val aniNames = others.filter { OtherSources.isAniyomi(it) }.map { it.name }.toHashSet()
+            var mayHaveOtherCandidates = mode != OtherSources.Mode.OFF
+            // forkbycarl SRC-1: Aniyomi sources are listed after the streaming ones.
+            val aniNames = mutableSetOf<String>()
+            fun isAniyomiSource(name: String): Boolean =
+                name in aniNames || ExtensionManager.provider(name)?.let { OtherSources.isAniyomi(it) } == true
             // Extensions can emit dozens of links/subtitles in a burst. They are gathered silently
             // here and handed to the UI in staggered batches, never one recomposition per link.
             var lastPublish = 0L
@@ -625,7 +672,7 @@ object OnlineSession {
                 val (own, other) = links.values.partition { it.via == null }
                 val ownSorted = OnlineRepository.sortLinks(own, audio, v, h, start.api)
                     .sortedByDescending(::preferred)
-                val (otherAni, otherStream) = other.partition { l -> l.via?.let { n -> n in aniNames } == true }
+                val (otherAni, otherStream) = other.partition { it.via?.let(::isAniyomiSource) == true }
                 val otherSorted = OnlineRepository.sortLinks(otherStream, audio, v, h) + OnlineRepository.sortLinks(otherAni, audio, v, h)
                     .sortedByDescending(::preferred)
                 // r37 item 24: until revealed, a focused title lists only its own extension's sources.
@@ -658,7 +705,7 @@ object OnlineSession {
                     // Starts on the first link that has a picture (an audio-only link waits for the burst).
                     // r48 item 39: with Dub (or a language) chosen, a start on only other-audio links waits up to
                     // AUDIO_WAIT_MS for a fitting one from the same extension (Sub links often arrive first).
-                    ownPlayable && provider is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider &&
+                    ownPlayable && provider is AniyomiProvider &&
                         !ownDone && (preferences.hasPending(start.api) || now - firstOwnAt < AUDIO_WAIT_MS) ->
                         links.values.any { it.via == null && preferred(it) }
                     ownPlayable -> now - firstOwnAt >= GATHER_MS && (ownDone || now - firstOwnAt >= AUDIO_WAIT_MS ||
@@ -695,7 +742,22 @@ object OnlineSession {
             // F-05-N (ADR-057): stream-only add-ons (Nuvio scrapers) join with their own links when on.
             val ownFlow = if (provider == null || keepPlaying) kotlinx.coroutines.flow.emptyFlow() else StreamAddons.withAddons(context, start.detail, start.episode, ownLinks(provider, data))
                 .map { OtherSources.Hit.Event("", it) }.catch { e -> Log.w(TAG, "ownFlow error: ${e.message}") }
-            val sweep = OtherSources.sweep(start.detail, start.version, start.episode, others, need).catch { e -> Log.w(TAG, "sweep error: ${e.message}") }
+            val sweep = flow {
+                if (mode == OtherSources.Mode.OFF || !need.await()) {
+                    mayHaveOtherCandidates = false
+                    return@flow
+                }
+                registries.join()
+                val others = OtherSources.candidates(
+                    start.api, OtherSources.seriesOf(start.detail.type) ?: (start.episode != null).takeIf { it },
+                    AdultContent.isAdult(start.detail.api, start.detail.type),
+                    ExtensionManager.providers(), { it is dev.asfakul.yumeiro.sources.lookup.StreamLookupProvider },
+                    cap = Int.MAX_VALUE, animeCap = Int.MAX_VALUE,
+                )
+                mayHaveOtherCandidates = others.isNotEmpty()
+                others.filter { OtherSources.isAniyomi(it) }.forEach { aniNames += it.name }
+                emitAll(OtherSources.sweep(start.detail, start.version, start.episode, others, need))
+            }.catch { e -> Log.w(TAG, "sweep error: ${e.message}") }
             // R28 item 3: still no picture after MarketProbe.AFTER_MS → extensions that aren't installed are asked too.
             val market = MarketProbe.sweep(context, start.detail, start.version, start.episode, AdultContent.isAdult(start.detail.api, start.detail.type), begun,
                 anyPlayable = { started || links.values.any { !it.audioOnly } },
@@ -707,7 +769,7 @@ object OnlineSession {
                     // extensions for more mirrors (each one is more network, parsing and battery).
                     // forkbycarl PLAY-1: the title's own extension is always heard to the end; only the extra mirrors stop.
                     val enough = GatherCap.enough(started, links.values.count { !it.audioOnly }, subs.size, System.currentTimeMillis() - firstAt)
-                    others.isNotEmpty() || !ownDone || !enough
+                    mayHaveOtherCandidates || !ownDone || !enough
                 }.collect { hit ->
                     val via = hit.api.ifEmpty { null }
                     if (hit is OtherSources.Hit.Matched) { matched += hit.api; return@collect }
@@ -718,7 +780,15 @@ object OnlineSession {
                             if (via == null && firstOwnAt == 0L) firstOwnAt = now
                             val unknown = ev.link.audioUnknown || hit.audioUnknown
                             val link = if (via == null && !unknown) ev.link else ev.link.copy(via = via ?: ev.link.via, audioUnknown = unknown)
-                            links.putIfAbsent(linkKey(link), link)
+                            val key = linkKey(link)
+                            val source = key.first
+                            val fromAniyomi = if (via == null) provider is AniyomiProvider else isAniyomiSource(via)
+                            if (fromAniyomi && !link.audioOnly && key !in links && !preferences.hasResult(source, link.url) &&
+                                kotlinx.coroutines.withContext(Dispatchers.IO) { AniyomiPlaybackPreferences.wasPreferred(source, link.url) }
+                            ) {
+                                preferences.record(source, link.url, preferred = true)
+                            }
+                            links.putIfAbsent(key, link)
                             if (via != null && !ev.link.audioOnly) probeApis[via]?.let { p -> offerInstall(data, p, via) }
                             if (started) publish(false) else startIfReady(false)
                         }

@@ -122,11 +122,14 @@ object DataCache {
         }
     }
 
+    private fun isManagedCacheFolder(file: File): Boolean =
+        file.name == StorageRoot.CACHE_ASSETS || file.name == StorageRoot.CACHE_VIDEO
+
     private fun copyMissing(source: File, target: File) {
         if (!source.exists() || source.canonicalFile == target.canonicalFile) return
         if (source.isDirectory) {
             check(target.isDirectory || target.mkdirs()) { "No se pudo crear ${target.absolutePath}." }
-            source.listFiles()?.filterNot { it.name == StorageRoot.CACHE_ASSETS }
+            source.listFiles()?.filterNot(::isManagedCacheFolder)
                 ?.forEach { child -> copyMissing(child, File(target, child.name)) }
                 ?: error("No se pudo leer ${source.absolutePath}.")
         } else if (!target.exists()) {
@@ -199,7 +202,7 @@ object DataCache {
     /** Deletes everything now, on the calling thread. For background callers and tests; the UI uses [invalidateAll]. */
     fun clearAll() {
         clearMemory()
-        root?.listFiles()?.filterNot { it.name == StorageRoot.CACHE_ASSETS }?.forEach { it.deleteRecursively() }
+        root?.listFiles()?.filterNot(::isManagedCacheFolder)?.forEach { it.deleteRecursively() }
     }
 
     /**
@@ -226,7 +229,7 @@ object DataCache {
     internal fun awaitClearForTests() { clearer.submit {}.get(30, java.util.concurrent.TimeUnit.SECONDS) }
 
     private fun dataFiles(root: File) = root.walkTopDown()
-        .onEnter { it == root || it.name != StorageRoot.CACHE_ASSETS }
+        .onEnter { it == root || !isManagedCacheFolder(it) }
         .filter { it.isFile }
 
     fun bytesUsed(): Long = root?.let { dataFiles(it).sumOf(File::length) } ?: 0

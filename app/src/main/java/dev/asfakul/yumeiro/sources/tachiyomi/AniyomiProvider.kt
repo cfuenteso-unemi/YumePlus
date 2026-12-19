@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import dev.asfakul.yumeiro.cache.DataCache
 import dev.asfakul.yumeiro.online.ExtensionCall
 import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
 import kotlinx.coroutines.TimeoutCancellationException
@@ -48,9 +49,29 @@ private val RX_ANIYOMIPROVIDER_1 = Regex("""(\d{3,4})[pP]""")
 /** Resolved preferences shared by the extension callbacks and one playback search. */
 internal class AniyomiPlaybackPreferences :
     kotlin.coroutines.AbstractCoroutineContextElement(Key) {
-    companion object Key : kotlin.coroutines.CoroutineContext.Key<AniyomiPlaybackPreferences>
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<AniyomiPlaybackPreferences> {
+        private const val CACHE_NAMESPACE = "aniyomi_preferred"
+        private val recent = android.util.LruCache<Pair<String, String>, Long>(512)
 
-    private val links = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<String, String>>()
+        private fun cacheKey(source: String, url: String): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest("$source\n$url".toByteArray()).joinToString("") { "%02x".format(it) }
+
+        fun wasPreferred(source: String, url: String): Boolean {
+            val savedAt = recent.get(source to url)
+            return (savedAt != null && System.currentTimeMillis() - savedAt in 0..DataCache.Settings.freshMs) ||
+                DataCache.read(CACHE_NAMESPACE, cacheKey(source, url)) == "1"
+        }
+
+        fun savePreferred(source: String, url: String) {
+            recent.put(source to url, System.currentTimeMillis())
+            DataCache.write(CACHE_NAMESPACE, cacheKey(source, url), "1")
+        }
+
+        fun clearRecent() = recent.evictAll()
+    }
+
+    private val links = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Boolean>()
 
     private val pending = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
@@ -64,11 +85,13 @@ internal class AniyomiPlaybackPreferences :
 
     fun hasPending(source: String): Boolean = pending.containsKey(source)
 
-    fun record(source: String, url: String) {
-        links.add(source to url)
+    fun record(source: String, url: String, preferred: Boolean) {
+        links.merge(source to url, preferred) { old, new -> old || new }
     }
 
-    fun contains(source: String, url: String): Boolean = source to url in links
+    fun hasResult(source: String, url: String): Boolean = links.containsKey(source to url)
+
+    fun contains(source: String, url: String): Boolean = links[source to url] == true
 }
 
 
@@ -171,7 +194,9 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                 val url = video.videoUrl.takeIf(::hasVideoUrl)
                     ?: tryServer { api?.getVideoUrl(video) }?.takeIf(::hasVideoUrl)
                     ?: return
-                if (raw.preferred || video.preferred) preferences?.record(name, url)
+                val preferred = raw.preferred || video.preferred
+                preferences?.record(name, url, preferred)
+                if (preferred) AniyomiPlaybackPreferences.savePreferred(name, url)
                 send(video to url)
                 delivered.set(true)
             }
