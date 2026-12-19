@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -194,6 +195,9 @@ object Anticipator {
             // Profile isolation: nothing prepared for one profile is offered in another.
             launch { dev.asfakul.yumeiro.profiles.Profiles.currentFlow.drop(1).collect { clear(); touched = null } }
             while (true) {
+                // r63 item 8 (idle): no session and nothing left to clear -> sleep until the next playback
+                // instead of waking every 2 s for the rest of the process's life.
+                if (lastSeen == 0L && OnlineSession.state.value == null) OnlineSession.state.first { it != null }
                 delay(AnticipationPolicy.TICK_MS)
                 try { tick(c) } catch (e: CancellationException) { throw e } catch (e: Throwable) { Log.w(TAG, "tick", e) }
             }
@@ -208,7 +212,18 @@ object Anticipator {
         val key = episodeKey(api, url, version, data)
         val mem = prepared.remove(key)?.takeIf { AnticipationPolicy.fresh(it.at, now) }
         val kept = app?.let { c -> runCatching { NextVault.take(c, key, now) }.getOrNull() }
-        return mem ?: kept
+        return unexpired(mem ?: kept, now)
+    }
+
+    /**
+     * r62 item 3: the prepared links whose signature ran out (see [dev.asfakul.yumeiro.stream.SignedUrl]) are
+     * dropped; none left = null, so the episode asks its source again for fresh links instead of playing a 403.
+     */
+    internal fun unexpired(p: Prepared?, now: Long): Prepared? {
+        p ?: return null
+        val live = p.links.filterNot { dev.asfakul.yumeiro.stream.SignedUrl.expired(it.url, now) }
+        if (live.size < p.links.size) Log.i("Anticipator", "${p.links.size - live.size} of ${p.links.size} prepared links expired")
+        return if (live.isEmpty()) null else p.copy(links = live)
     }
 
     /** Peek without taking (UI: "ready" marks). */

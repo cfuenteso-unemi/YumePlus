@@ -5,10 +5,12 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
-## v2.7.2: Refract lists in the app, and slow sites and security checks work like other CloudStream apps
+## v2.7.2: no more app closing during playback, websites checked when you add them, upload to YTG Cloud, manga translation, and Refract lists
 
-Refract now shows your data, and fixes for extensions that loaded in other CloudStream apps but not in Yumeiro. Each was checked in the real app on an
-Android emulator (phone API 36) with a test that failed before the fix and passes after it.
+The fixes for the app closing during playback, plus websites checked when you add them, profiles that are fully
+separate, manga translation, upload to YTG Cloud, and Refract lists. Each fix was checked in the real app on Android
+emulators (phone API 36, a low-memory API 33 phone, and Android TV where it applies), with a test that failed before the
+fix and passes after it. What needs a real phone or a real account is listed for manual testing.
 
 ### Added
 - Refract shows your data, not only "Connected". Library › Tracking has a Refract tab with your Library (by status),
@@ -30,6 +32,52 @@ Android emulator (phone API 36) with a test that failed before the fix and passe
 - An empty home from an extension with settings said "needs setting up" even when the site was behind a browser
   check, a firewall or an error. It now shows that reason and its fix; "needs setting up" is kept for sites that
   answered but showed nothing.
+
+### Stability
+- The app no longer closes by itself during long playback. A web page drawing under the full-screen player, and a
+  crashed page renderer that took the whole app with it, were the causes. Pages stop drawing while the player covers
+  them, a renderer crash only reloads its page, and memory is freed early when it runs high.
+- When Android ends the app, the next start says why (for example "killed for memory"), and the crash report
+  includes it.
+- Bug report: Share now saves one structured file (problem, what you were doing, app and device, recent log, memory)
+  and shares that file.
+- An idle app stays quiet: the next-episode helper sleeps until something plays again.
+
+### Websites as sources
+- Adding a website checks it first: it must open, list titles, search, open a title page and show a player. You get a
+  pass or a fail with the reason (sign-in wall, copy-protected player, human check, unreachable). One engine reads every
+  site; no site has its own code.
+- HTTP 403 fixes: every playlist, segment, key and subtitle request carries the site's headers, the site's Referer and
+  Origin are never dropped, and expired signed links are fetched again instead of failing.
+- Faster: a site's link hosts are tried at the same time instead of one after another.
+
+### YouTube downloads
+- Audio-only choices show their size.
+- AV1 is offered on Android 10 and newer, and the size updates when you change the codec or the audio track. Sizes
+  that are estimates say "about".
+
+### Profiles
+- Each profile is fully its own: tracker sign-ins, extension on/off and auto-update switches, watch history and
+  lists. Profiles that existed before this update start signed out of trackers once.
+- The main profile can be reset but not deleted.
+- "Show videos from" lists every installed extension on every profile (it showed 5 on some profiles).
+
+### Manga translation
+- Translate pages offline with Google ML Kit, or online with Google, Gemini or Groq (your own free key). Only the text
+  found on the page is sent, never the image.
+- OCR speed and accuracy, reading order, and text style (font, size, colour, fill) with a live preview; switch between
+  the original and the translation; translate a page or chapter again without reloading it.
+
+### YTG Cloud and Telegram
+- YTG Cloud has "Upload from device": any file up to your account's limit (2 GB, 4 GB with Premium), with progress and
+  cancel.
+- Telegram opens at the top of the page, not halfway down at Continue watching.
+- A broken Telegram library no longer spins the CPU, and a damaged cloud part no longer closes the app.
+
+### Library and notifications
+- Offline videos start and seek faster. You can hide episodes in a title, and My titles has category tabs.
+- New-episode notices come once per episode, whatever the time zone. New episodes can download automatically (off by
+  default; Wi-Fi only and a free-space floor).
 
 ## v2.7.1: CNC Verse, subtitles at the bottom, the mini player and My List
 

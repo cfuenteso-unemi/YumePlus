@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.asfakul.yumeiro.sources.SourceHub
@@ -117,9 +118,11 @@ class MangaTranslateDeviceTest {
         FirstRun.shot("tl_on")
         log("TL_B on boxes=$texts")
         assertTrue("translations not shown over the page: $texts", texts.any { greeting(it) })
-        compose.onNodeWithTag("reader_translate").performClick()
-        compose.onNodeWithTag("tl_switch").performClick()
-        compose.onNodeWithTag("tl_done").performClick()
+        // r62: semantic clicks (touch injection failed on the low-RAM image while the page was translating, run 50464976309).
+        compose.onNodeWithTag("reader_translate").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("tl_switch").fetchSemanticsNode() }.isSuccess }
+        compose.onNodeWithTag("tl_switch").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithTag("tl_done").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitUntil(10_000) { boxes().isEmpty() }
         FirstRun.shot("tl_off")
         log("TL_B off boxes=${boxes().size}")

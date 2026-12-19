@@ -25,13 +25,13 @@ class GroupR44YtFormatsTest {
         val choices = YtDownloadOptions.build(videos, audios, 34)
         val o = YtOneSheet.offer(choices, music = false)
         assertEquals(mapOf("H.264" to "H.264 + AAC", "VP9" to "VP9 + Opus", "AV1" to "AV1 + AAC"), o.codecLabels)
-        assertTrue(o.audios.toString(), o.audios.containsAll(listOf("Audio only · Opus · 160 kbps", "Audio only · AAC · 129 kbps")))
+        assertTrue(o.audios.toString(), o.audios.containsAll(listOf("Audio only · Opus · 160 kbps · <1 MB", "Audio only · AAC · 129 kbps · <1 MB")))
         assertTrue("a codec row even for one codec", YtOneSheet.offer(YtDownloadOptions.build(videos.take(1), audios, 34), false).hasChoices)
     }
 
     @Test fun pickedAudioOnlyStillResolves() {
         val choices = YtDownloadOptions.build(videos, audios, 34)
-        val c = YtOneSheet.choose(choices, false, dev.asfakul.yumeiro.online.download.DownloadTracks.Pick(audio = "Audio only · Opus · 160 kbps"))
+        val c = YtOneSheet.choose(choices, false, dev.asfakul.yumeiro.online.download.DownloadTracks.Pick(audio = "Audio only · Opus · 160 kbps · <1 MB"))
         assertEquals(251, c?.audioItag); assertTrue(c!!.audioOnly)
     }
 

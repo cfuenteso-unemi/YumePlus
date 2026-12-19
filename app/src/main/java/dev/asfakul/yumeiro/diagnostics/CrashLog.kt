@@ -118,20 +118,18 @@ object CrashLog {
     private val SCRUB_SECRET = Regex("""(?i)(token|key|secret|password|auth)=([^\s&]+)""")
 
     /**
-     * Pure. Which exit records are problems worth a report. A low-memory kill while the app was
-     * on screen, playing or downloading (foreground service) or visible (picture-in-picture) is ours
-     * to fix: "Out of memory". FINAL-50: a low-memory kill of a cached or background process is
-     * Android reclaiming memory from an app nobody was using; it is not a crash and is no longer
-     * written as one (1.9.0 put it in the crash list and Downloads as "Closed to free memory", and
-     * the owner read it as the app crashing). It stays visible in the memory trail of the next report.
+     * Pure. Which exit records are problems worth a report: see [ExitReasons.kind] (r62: every exit while the app
+     * was on screen, playing or visible, not only ANR / native / low memory). FINAL-50 still holds: a low-memory kill
+     * of a cached or background process is Android reclaiming memory from an app nobody was using, not a crash.
      */
-    internal fun exitKind(reason: Int, importance: Int): String? = when (reason) {
-        ApplicationExitInfo.REASON_ANR -> "Freeze"
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> tr(R.string.native_crash, "Native crash")
-        ApplicationExitInfo.REASON_LOW_MEMORY ->
-            if (importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) tr(R.string.out_of_memory, "Out of memory") else null
-        else -> null
-    }
+    internal fun exitKind(reason: Int, importance: Int, status: Int = 0, handlerWrote: Boolean = false): String? =
+        ExitReasons.kind(reason, importance, status, handlerWrote)?.let { k ->
+            when (k) {
+                "Native crash" -> tr(R.string.native_crash, "Native crash")
+                "Out of memory" -> tr(R.string.out_of_memory, "Out of memory")
+                else -> k
+            }
+        }
 
     internal fun importanceName(i: Int): String = when {
         i <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "foreground (on screen)"
@@ -143,7 +141,19 @@ object CrashLog {
 
     private fun stamp(t: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).apply { timeZone = TimeZone.getDefault() }.format(Date(t))
 
-    /** Native crashes and freezes (ANR) from Android's records, once each. */
+    /** r61: exits whose report gets the last memory / thread samples (a native crash too: 2.7.1's came at PSS 1012 MB). */
+    private val TRAIL_REASONS = setOf(
+        ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_CRASH_NATIVE,
+        // r62: the silent deaths too (a low-memory killer kill shows as SIGNALED on some builds).
+        ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_OTHER, ApplicationExitInfo.REASON_UNKNOWN,
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE, ApplicationExitInfo.REASON_CRASH,
+    )
+
+    /**
+     * Android's exit records since the last start, once each: a report for every problem ([exitKind]) and, r62, a
+     * diagnostics line "previous process ended: …" for the newest exit of the main process, so the log itself shows
+     * every death (the Pixel 6a 12:50 death left no trace in 2.7.1).
+     */
     private fun importExitReasons(context: Context) {
         if (Build.VERSION.SDK_INT < 30) return
         val am = context.getSystemService(ActivityManager::class.java) ?: return
@@ -152,17 +162,23 @@ object CrashLog {
         var newest = seen
         val d = dir ?: return
         val trail = MemoryWatch.previousTrail(context)
-        am.getHistoricalProcessExitReasons(context.packageName, 0, 10).filter { it.timestamp > seen }.forEach { e ->
+        val written = (d.listFiles { f -> f.name.endsWith(".txt") } ?: emptyArray()).map { it.lastModified() }
+        val fresh = am.getHistoricalProcessExitReasons(context.packageName, 0, 16).filter { it.timestamp > seen }
+        fresh.filter { it.processName == context.packageName }.maxByOrNull { it.timestamp }?.let { e ->
+            runCatching { DiagLog.log(DiagLog.Cat.LIFECYCLE, "previous process", ExitReasons.previousLine(ExitReasons.of(e))) }
+        }
+        fresh.forEach { e ->
             newest = maxOf(newest, e.timestamp)
-            val kind = exitKind(e.reason, e.importance) ?: return@forEach // Kotlin crashes are written by the handler; normal exits are not problems
-            val trace = runCatching { e.traceInputStream?.bufferedReader()?.use { it.readText().take(120_000) } }.getOrNull()
+            val x = ExitReasons.of(e)
+            val kind = exitKind(e.reason, e.importance, e.status, ExitReasons.handlerWrote(written, e.timestamp)) ?: return@forEach
+            val trace = runCatching { e.traceInputStream?.use { TombstoneText.traceText(it.readBytes()) } }.getOrNull()
             // R15: how big the process was and whether the user was looking at it — a background
             // kill to free memory is normal Android behaviour, a foreground one is our bug.
-            val facts = "Importance at exit: ${importanceName(e.importance)} · PSS ${e.pss / 1024} MB · RSS ${e.rss / 1024} MB · status ${e.status}"
-            val body = (e.description ?: kind) + "\n" + facts + "\n\n" + (trace ?: tr(R.string.android_kept_no_trace_for_this, "Android kept no trace for this one.")) +
+            val body = ExitReasons.reportHead(x, kind) + "\n" + "Android's record: " + e.toString() + "\n\n" +
+                (trace ?: tr(R.string.android_kept_no_trace_for_this, "Android kept no trace for this one.")) +
                 // FREEZE-4: freezes get the trail too (it holds the "draws home=…" counts before the freeze).
-                (if (trail != null && (e.reason == ApplicationExitInfo.REASON_LOW_MEMORY || e.reason == ApplicationExitInfo.REASON_ANR)) tr(R.string.last_memory_thread_samples_before_the, "\n\n--- Last memory / thread samples before the kill ---\n%1\$s", trail) else "")
-            write(d, kind, "process ${e.processName} · ${e.description.orEmpty()}", null, body, e.timestamp)
+                (if (trail != null && e.reason in TRAIL_REASONS) tr(R.string.last_memory_thread_samples_before_the, "\n\n--- Last memory / thread samples before the kill ---\n%1\$s", trail) else "")
+            write(d, kind, "process ${e.processName} · ${ExitReasons.name(e.reason)} · ${e.description.orEmpty()}", null, body, e.timestamp)
         }
         if (newest > seen) prefs.edit().putLong("last_exit", newest).apply()
     }

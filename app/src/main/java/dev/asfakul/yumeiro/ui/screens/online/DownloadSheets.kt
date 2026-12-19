@@ -389,6 +389,12 @@ fun YouTubeDownloadSheet(item: YtItem, onDismiss: () -> Unit) {
     }
 }
 
+/** The YouTube download chips for an audio-only or a video pick; the codec / audio rate from Settings → YouTube last. */
+private fun ytFacts(audioOnly: Boolean): List<String> = listOfNotNull(
+    "YouTube", if (audioOnly) tr(R.string.audio_only, "Audio only") else tr(R.string.video_audio, "Video + audio"),
+    dev.asfakul.yumeiro.youtube.YtPrefs.downloadSummary(),
+)
+
 /** DL-ONE: a YouTube video or song in the shared download popup: Quality = video heights, Audio track = audio only. */
 internal fun askYouTubeInSharedPopup(context: android.content.Context, item: YtItem, choices: List<dev.asfakul.yumeiro.online.download.YtDownloadOptions.Choice>) {
     val one = dev.asfakul.yumeiro.online.download.YtOneSheet
@@ -402,10 +408,15 @@ internal fun askYouTubeInSharedPopup(context: android.content.Context, item: YtI
         offer = one.offer(choices, item.music),
         alwaysAsk = one.alwaysAsk(choices, item.music),
         // OWN-18: the size follows the picked quality.
-        sizeFor = { h -> one.choose(choices, item.music, dev.asfakul.yumeiro.online.download.DownloadTracks.Pick(maxHeight = h))?.sizeBytes?.takeIf { it > 0 }
-            ?.let { dev.asfakul.yumeiro.online.download.DownloadSize.Size(it, exact = true) } },
+        // r62 items 5, 6: and the picked codec and audio: [describe] gives the exact choice's size (≈ when worked out
+        // from the bitrate); [sizeFor] stays for callers that only know the height.
+        // r63: the chips follow the pick too ("Audio only" once an audio choice is picked).
+        describe = { pick ->
+            one.pickInfo(choices, item.music, pick)?.let { d -> d.copy(facts = ytFacts(one.choose(choices, item.music, pick)?.audioOnly ?: best.audioOnly)) }
+        },
+        sizeFor = { h -> one.pickInfo(choices, item.music, dev.asfakul.yumeiro.online.download.DownloadTracks.Pick(maxHeight = h))?.size },
         // r34 item 27: the codec / audio rate from Settings → YouTube is shown while choosing.
-        facts = listOfNotNull("YouTube", if (best.audioOnly) tr(R.string.audio_only, "Audio only") else tr(R.string.video_audio, "Video + audio"), dev.asfakul.yumeiro.youtube.YtPrefs.downloadSummary()),
+        facts = ytFacts(best.audioOnly),
         startWith = { keep, pick ->
             val c = one.choose(choices, item.music, pick)
             if (c == null) tr(R.string.no_downloadable_formats_for_this_video, "No downloadable formats for this video")

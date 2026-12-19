@@ -33,6 +33,9 @@ object CloudStream {
         override fun release(position: Long) = parts.forEach { it.release(position) }
     }
 
+    /** r62: a TDENC2 chunk that failed its check (wrong key, or the part was changed, moved or cut). */
+    class BadChunk(cause: java.security.GeneralSecurityException) : IOException("YTG Cloud part doesn't open", cause)
+
     /** A TDENC2 file ([enc]) read as its plain bytes. One chunk is kept, so reads in a row cost one decrypt. */
     class Decrypt(private val enc: ByteSource, private val key: ByteArray, private val header: CloudCrypt.Header, override val mimeType: String) : ByteSource {
         override val length: Long = CloudCrypt.plainSize(enc.length)
@@ -62,7 +65,14 @@ object CloudStream {
                 if (n <= 0) throw IOException("YTG Cloud part ended early")
                 got += n
             }
-            cached = CloudCrypt.openChunk(key, header, index, sealed, index == chunks - 1)
+            // r62 crash: a chunk that doesn't open (wrong key, a changed or mixed-up part) threw a GeneralSecurityException
+            // on the loopback server's thread, which only catches IOException: the app closed. It is an IOException now
+            // (the player shows its error); [BadChunk.cause] still tells a wrong passphrase apart.
+            cached = try {
+                CloudCrypt.openChunk(key, header, index, sealed, index == chunks - 1)
+            } catch (e: java.security.GeneralSecurityException) {
+                throw BadChunk(e)
+            }
             cachedIndex = index
             return cached
         }

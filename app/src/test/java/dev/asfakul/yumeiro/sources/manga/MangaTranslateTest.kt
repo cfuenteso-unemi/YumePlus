@@ -29,7 +29,7 @@ class MangaTranslateTest {
 
     private class Fake : MangaTlEngine {
         var ocrCalls = 0; var closed = 0
-        override fun ocr(bitmap: Bitmap, src: MangaTlPlan.Src): List<MangaTlPlan.Box> {
+        override fun ocr(bitmap: Bitmap, src: MangaTlPlan.Src, quality: MangaTranslate.Quality): List<MangaTlPlan.Box> {
             ocrCalls++; scripts += src
             // TL-3: the extra read across a strip seam is the only bitmap SEAM_BAND * 2 tall.
             return if (bitmap.height == MangaTlPlan.SEAM_BAND * 2) band else boxes

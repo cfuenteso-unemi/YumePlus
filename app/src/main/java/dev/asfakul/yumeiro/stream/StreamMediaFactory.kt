@@ -172,19 +172,35 @@ object StreamMediaFactory {
         }
     }
 
+    /** r62 item 3: the one data source chain of a player (see [mediaChain]). */
+    internal class MediaChain(val http: RequestAwareHttpFactory, val adFilter: AdFilterDataSource.Factory, val factory: DataSource.Factory)
+
     /**
-     * [uriNow] is the key of the video the player is playing now (headers, DRM): a player reused by
-     * [dev.asfakul.yumeiro.player.PlaybackSession] for the next video looks up that video's request.
+     * The data sources every request of a player goes through: the HLS / DASH manifest, its media playlists,
+     * segments, AES keys, init sections, subtitles and DRM licences all open through [RequestAwareHttpFactory],
+     * which adds the playing video's Referer / Origin / User-Agent / Cookie / headers on each connection
+     * (r62 item 3: unit-tested on manifest + segment + key, see WebsiteStreamHeadersTest).
      */
-    fun createPlayer(context: Context, uri: String, uriNow: () -> String = { uri }): ExoPlayer {
-        val appContext = context.applicationContext
+    internal fun mediaChain(appContext: Context, uriNow: () -> String): MediaChain {
         val defaultUa = Util.getUserAgent(appContext, "Yumeiro")
         // Headers are looked up on every connection so a stream resolved (or refreshed) after the
         // player was created still gets its Referer / Cookie / token headers.
         val http = RequestAwareHttpFactory(appContext, defaultUa) { StreamRepository.requestFor(uriNow()) }
         // HLS playlists pass through the ad-break filter (the mid-stream "black screen" ads).
         val adFilter = AdFilterDataSource.Factory(DefaultDataSource.Factory(appContext, http))
-        val dataSourceFactory: DataSource.Factory = SafeSubtitleDataSource.Factory(adFilter)
+        return MediaChain(http, adFilter, SafeSubtitleDataSource.Factory(adFilter))
+    }
+
+    /**
+     * [uriNow] is the key of the video the player is playing now (headers, DRM): a player reused by
+     * [dev.asfakul.yumeiro.player.PlaybackSession] for the next video looks up that video's request.
+     */
+    fun createPlayer(context: Context, uri: String, uriNow: () -> String = { uri }): ExoPlayer {
+        val appContext = context.applicationContext
+        val chain = mediaChain(appContext, uriNow)
+        val http = chain.http
+        val adFilter = chain.adFilter
+        val dataSourceFactory: DataSource.Factory = chain.factory
         // Progressive files without a seek index (MP3/AAC/AMR streams, some TS) used to be
         // "unseekable": duration showed --:-- and every jump restarted the file at 0:00. Constant
         // bitrate seeking estimates both from the byte length, so those sources skip like any other.

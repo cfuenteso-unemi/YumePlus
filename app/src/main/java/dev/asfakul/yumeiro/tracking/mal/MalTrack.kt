@@ -33,7 +33,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -98,7 +97,8 @@ object MalTrack {
     }
 
     // ---- storage ----
-    private fun file(app: Context) = File(app.filesDir, "mal_links.json")
+    // r63 item 7: the profile's own (main profile: the plain path, so nothing moves on update).
+    private fun file(app: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(app, "mal_links.json")
 
     fun ensureLoaded(context: Context) {
         if (loaded) return

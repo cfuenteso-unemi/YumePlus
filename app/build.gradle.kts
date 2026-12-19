@@ -367,6 +367,7 @@ dependencies {
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
+  implementation(libs.androidx.compose.ui.text.google.fonts) // r62 manga lane: translated text fonts
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.haze)
@@ -470,6 +471,8 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
   testImplementation(libs.okhttp.mockwebserver)
+  // r62 ext: SkyStream runtime script (sky_runtime.js) checked on Rhino in unit tests.
+  testImplementation(libs.rhino)
 
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)

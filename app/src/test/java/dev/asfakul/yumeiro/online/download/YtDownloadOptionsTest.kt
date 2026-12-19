@@ -47,9 +47,11 @@ class YtDownloadOptionsTest {
         assertTrue(a.all { it.videoItag == -1 })
     }
 
-    @Test fun av1NeedsAndroid14() {
+    @Test fun av1NeedsAndroid10() {
         val av1 = videos.first { it.itag == 399 }
-        assertFalse(YtDownloadOptions.muxable(av1, 33))
+        assertFalse(YtDownloadOptions.muxable(av1, 28))
+        assertTrue(YtDownloadOptions.muxable(av1, 29))
+        assertTrue(YtDownloadOptions.muxable(av1, 33))
         assertTrue(YtDownloadOptions.muxable(av1, 34))
         assertTrue(YtDownloadOptions.muxable(videos.first { it.itag == 248 }, 28))
     }

@@ -141,6 +141,9 @@ object ExtensionManager {
     private var removedDefaults = mutableSetOf<String>()
     /** r44 N17: the last update check of each profile (by profile id). */
     private var syncedBy: MutableMap<String, Long> = mutableMapOf()
+    /** r63 item 7: other profiles' on/off and auto-update switches ([ExtensionProfileFlags]), and the main profile's. */
+    private var flagsBy: MutableMap<String, Map<String, ExtensionProfileFlags.Flags>> = mutableMapOf()
+    private var baseFlags: Map<String, ExtensionProfileFlags.Flags> = emptyMap()
     @Volatile private var started = false
 
     private fun dir(context: Context) = File(context.filesDir, "extensions").apply { mkdirs() }
@@ -1164,27 +1167,56 @@ object ExtensionManager {
         syncedBy = o.optJSONObject("lastSyncBy")?.let { j -> j.keys().asSequence().associateWith { j.optLong(it) } }.orEmpty().toMutableMap()
         val me = runCatching { dev.asfakul.yumeiro.profiles.Profiles.currentId(context) }.getOrDefault(dev.asfakul.yumeiro.profiles.Profiles.DEFAULT)
         val mySync = syncedBy[me] ?: if (me == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) o.optLong("lastSync") else 0L
-        _state.update { it.copy(installed = mine, repos = myRepos, lastSync = mySync) }
+        flagsBy = ExtensionProfileFlags.parse(o.optJSONObject("flagsBy"))
+        baseFlags = ExtensionProfileFlags.of(installed)
+        val myView = if (me == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) mine else ExtensionProfileFlags.applyTo(mine, flagsBy[me])
+        _state.update { it.copy(installed = myView, repos = myRepos, lastSync = mySync) }
         // F-19-EXT: entries of a removed profile were dropped; write so they do not come back as "no record".
         if (mine.size + others.size < installed.distinctBy { e -> e.key }.size || myRepos.size + theirRepos.size < repos.size) writeState(context)
     }
 
     private fun writeState(context: Context) {
         val s = _state.value
+        val me = runCatching { dev.asfakul.yumeiro.profiles.Profiles.currentId(context) }.getOrDefault(dev.asfakul.yumeiro.profiles.Profiles.DEFAULT)
+        // r63 item 7: another profile's switches go to flagsBy; the shared list keeps the main profile's.
+        val mineOut = if (me == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) s.installed
+        else { flagsBy[me] = ExtensionProfileFlags.of(s.installed); ExtensionProfileFlags.withBase(s.installed, baseFlags) }
+        if (me == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) baseFlags = ExtensionProfileFlags.of(s.installed) + baseFlags.filterKeys { k -> s.installed.none { it.key == k } }
+        val live = runCatching { dev.asfakul.yumeiro.profiles.Profiles.all(context).map { it.id }.toSet() }.getOrNull()
+        if (live != null) flagsBy.keys.retainAll(live)
         val o = JSONObject()
             .put("version", STATE_VERSION)
-            .put("installed", JSONArray().apply { (s.installed + otherInstalled.filter { o -> s.installed.none { it.key == o.key } }).forEach { put(it.toJson()) } })
+            .put("installed", JSONArray().apply { (mineOut + otherInstalled.filter { o -> s.installed.none { it.key == o.key } }).forEach { put(it.toJson()) } })
+            .put("flagsBy", ExtensionProfileFlags.toJson(flagsBy))
             .put("repos", JSONArray().apply { (s.repos + otherRepos.filter { o -> s.repos.none { it.url == o.url } }).forEach { put(JSONObject().put("url", it.url).put("name", it.name).put("addedAt", it.addedAt)) } })
             .put("removedDefaults", JSONArray(removedDefaults.toList()))
             .put("lastSync", s.lastSync)
             .put("lastSyncBy", JSONObject().apply {
-                val me = runCatching { dev.asfakul.yumeiro.profiles.Profiles.currentId(context) }.getOrDefault(dev.asfakul.yumeiro.profiles.Profiles.DEFAULT)
                 (syncedBy + (me to s.lastSync)).forEach { (k, v) -> put(k, v) }
             })
-        val f = stateFile(context)
+        writeStateFile(context, o)
+    }
+
+    private val stateFileLock = Any()
+    private fun writeStateFile(context: Context, o: JSONObject) = synchronized(stateFileLock) { writeAtomic(stateFile(context), o) }
+    private fun writeAtomic(f: File, o: JSONObject) {
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+    }
+
+    /**
+     * r63 item 7: profile [id] is deleted or reset: its own extension switches go (a reset profile sees the main
+     * profile's again, as a new clone does). The reset runs at start before the engine loads, so the file is edited too.
+     */
+    fun forgetProfileFlags(context: Context, id: String) {
+        if (id == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) return
+        flagsBy.remove(id)
+        val f = stateFile(context)
+        synchronized(stateFileLock) {
+            val o = runCatching { if (f.isFile) JSONObject(f.readText()) else null }.getOrNull() ?: return
+            if (o.optJSONObject("flagsBy")?.remove(id) != null) writeAtomic(f, o)
+        }
     }
 
     internal fun sha256(bytes: ByteArray): String =
@@ -1195,7 +1227,7 @@ object ExtensionManager {
         synchronized(plugins) { plugins.keys.toList().forEach { unloadInternal(it) } }
         removedDefaults.clear()
         started = false
-        otherInstalled = emptyList(); otherRepos = emptyList(); syncedBy = mutableMapOf()
+        otherInstalled = emptyList(); otherRepos = emptyList(); syncedBy = mutableMapOf(); flagsBy = mutableMapOf(); baseFlags = emptyMap()
         dev.asfakul.yumeiro.profiles.ProfileScope.resetMemoryForTests()
         _state.value = Snapshot()
     }

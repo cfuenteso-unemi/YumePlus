@@ -32,8 +32,8 @@ import java.io.File
 class SubtitleTranslateTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
 
-    @Before fun setUp() { Profiles.resetForTests(ctx); SubtitleTemp.root(ctx).deleteRecursively() }
-    @After fun tearDown() { SubtitleTemp.root(ctx).deleteRecursively(); Profiles.resetForTests(ctx) }
+    @Before fun setUp() { SubtitleTemp.awaitIdleForTests(); Profiles.resetForTests(ctx); SubtitleTemp.root(ctx).deleteRecursively() }
+    @After fun tearDown() { SubtitleTemp.awaitIdleForTests(); SubtitleTemp.root(ctx).deleteRecursively(); Profiles.resetForTests(ctx) }
 
     private val srt = "1\n00:00:01,000 --> 00:00:02,500\n<i>Hello there.</i>\n\n2\n00:00:03,000 --> 00:00:04,000\n- Hi.\n- Hello &amp; bye.\n"
     private val vtt = "WEBVTT\n\nNOTE made by hand\n\n00:01.000 --> 00:02.000 align:start\nI wanted to tell you\n\n00:02.500 --> 00:04.000\nthat I'm leaving.\n\n00:09.000 --> 00:10.000\nWhy?\n"

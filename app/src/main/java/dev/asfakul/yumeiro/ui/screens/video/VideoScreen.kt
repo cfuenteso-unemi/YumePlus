@@ -157,7 +157,9 @@ fun VideoScreen(
     val titled = remember(storedTitles, allVideos) {
         dev.asfakul.yumeiro.library.LocalTitleShelf.inTitles(dev.asfakul.yumeiro.library.LocalLibrary.withAuto(storedTitles, allVideos), allVideos)
     }
-    val allTabVideos = remember(videos, titled, hideTitled) { dev.asfakul.yumeiro.library.LocalTitleShelf.visible(videos, titled, hideTitled) }
+    // r62 item 28: a video hidden in its title stays out of All videos too (whatever the setting).
+    val hiddenInTitles = remember(storedTitles) { dev.asfakul.yumeiro.library.LocalTitleShelf.hiddenIn(storedTitles) }
+    val allTabVideos = remember(videos, titled, hideTitled, hiddenInTitles) { dev.asfakul.yumeiro.library.LocalTitleShelf.visible(videos, titled, hideTitled, hiddenInTitles) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     // Intercept back button if viewing folder detail

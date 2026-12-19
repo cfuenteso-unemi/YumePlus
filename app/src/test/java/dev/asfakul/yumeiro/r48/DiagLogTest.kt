@@ -57,6 +57,7 @@ class DiagLogTest {
         DiagLog.clear(ctx)
         val dir = File(ctx.filesDir, "diag").apply { mkdirs() }
         Thread.sleep(200)
+        DiagLog.forgetInstall() // the app (or an earlier test) already installed this same file in this JVM
         File(dir, "events.jsonl").writeText(DiagLog.encode(DiagLog.Event(1L, DiagLog.Cat.FREEZE, "main thread", "not responding for 3000 ms")) + "\nbroken\n")
         DiagLog.install(ctx)
         val until = System.currentTimeMillis() + 5_000

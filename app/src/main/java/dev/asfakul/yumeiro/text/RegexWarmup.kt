@@ -43,6 +43,8 @@ object RegexWarmup {
 
     /** JVM names of the classes whose static initialiser compiles patterns. */
     val CLASSES: List<String> = listOf(
+        "dev.asfakul.yumeiro.online.OnlineSettings", // r63 item 7 per-profile tracker sign-in names
+        "dev.asfakul.yumeiro.profiles.ProfilePrefs", // r62 item 7 extension settings file names
         "dev.asfakul.yumeiro.tracking.RefractParse", // r61 Refract poster IMDb ids
         "dev.asfakul.yumeiro.online.web.CaptchaTokens", // r56 item 30 solveCaptcha site keys, WebView version
         "dev.asfakul.yumeiro.ui.screens.video.PlayerScreenshot", // r55 item 21 screenshot file names
@@ -194,6 +196,8 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.sources.websites.SiteDetailKt", // r54 item 33 website sources
         "dev.asfakul.yumeiro.sources.websites.SiteLinksKt", // r54 item 33 website sources
         "dev.asfakul.yumeiro.sources.websites.SiteDooPlayKt", // r59 item 33b DooPlay sites
+        "dev.asfakul.yumeiro.sources.websites.SiteValidatorKt", // r62 item 2A website validator
+        "dev.asfakul.yumeiro.stream.SignedUrl", // r62 item 3 signed-link end times
         "dev.asfakul.yumeiro.sources.websites.SiteProbeKt", // r54 item 33 website sources
         "dev.asfakul.yumeiro.sources.websites.SitePagesKt", // r55 item 33 website sources (manga / novel pages)
         "dev.asfakul.yumeiro.sources.websites.SitePagingKt", // r55 item 33 website sources (next-page links)

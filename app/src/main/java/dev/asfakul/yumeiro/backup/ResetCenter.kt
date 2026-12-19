@@ -30,7 +30,19 @@ object ResetCenter {
         EXTENSIONS("extensions", tr(R.string.remove_all_extensions_and_sources, "Remove all extensions and sources"), "Extensions, repositories, playlists, servers, add-ons", true),
     }
 
-    fun labelOf(id: String) = Scope.entries.firstOrNull { it.id == id }?.label?.lowercase() ?: id
+    fun labelOf(id: String) = Scope.entries.firstOrNull { it.id == id }?.label?.lowercase()
+        ?: dev.asfakul.yumeiro.profiles.ProfileReset.idsIn(listOf(id)).firstOrNull()?.let { "profile" } ?: id
+
+    /**
+     * r62 item 7 ("no shared data between profiles, ever"): a reset from the Reset centre is the open profile's.
+     * Pure: a preference file another profile owns (its "@p<id>" files, or the main profile's own plain files when
+     * another profile is open) is left alone. Device-wide files are reset as before.
+     */
+    internal fun prefOfOther(name: String, current: String, mainOwn: (String) -> Boolean): Boolean {
+        val at = name.lastIndexOf("@p")
+        if (at > 0) return name.substring(at + 2) != current
+        return current != dev.asfakul.yumeiro.profiles.Profiles.DEFAULT && mainOwn(name)
+    }
 
     private val sourceDirs = listOf("extensions", "tachiyomi", "js", "stremio", "streams", "servers")
 
@@ -79,24 +91,23 @@ object ResetCenter {
 
     /** Runs at launch, before anything loads (from [PendingRestore]). */
     internal fun applyNow(context: Context, ids: Set<String>) {
-        val files = context.filesDir
         // R17 (G9 S24): both resets go value by value through [PrefSections]. Before, "Reset
         // settings" cleared whole files, so playlists, favourites and resume points kept in the
         // player's files went with the switches, and the history reset left device resume points,
         // recently played songs, Jump back in and online searches behind.
+        // r62 item 7: a staged "Reset profile" (ProfileReset): everything of that profile, nothing of another.
+        dev.asfakul.yumeiro.profiles.ProfileReset.idsIn(ids).forEach { id -> runCatching { dev.asfakul.yumeiro.profiles.ProfileReset.applyAtStart(context, id) } }
+        val current = runCatching { dev.asfakul.yumeiro.profiles.Profiles.currentId(context) }.getOrDefault(dev.asfakul.yumeiro.profiles.Profiles.DEFAULT)
+        // r62 item 7: only the open profile's files and the device-wide ones (before: every profile's).
         val prefNames = Backup.prefsDir(context).listFiles()?.filter { it.extension == "xml" }?.map { it.nameWithoutExtension }
-            ?.filter { Backup.prefIncluded(it) }.orEmpty()
+            ?.filter { Backup.prefIncluded(it) && !prefOfOther(it, current) { n -> dev.asfakul.yumeiro.profiles.ProfilePrefs.isMainOwnFile(context, n) } }.orEmpty()
         if ("history" in ids) {
-            // B9: with the .tmp / .bad copies (a leftover .tmp was read back at the next start), every profile.
-            HistoryWipe.deleteFiles(context)
+            // B9: with the .tmp / .bad copies (a leftover .tmp was read back at the next start). r62: the open profile's.
+            HistoryWipe.deleteFiles(context, current)
             prefNames.forEach { name -> removeWhere(context, name) { k -> PrefSections.isHistory(name, k) } }
             HistoryWipe.dropSearchCaches(context, live = false)
         }
-        if ("extensions" in ids) {
-            sourceDirs.forEach { d -> File(files, d).walkBottomUp().forEach { it.setWritable(true); it.delete() } }
-            context.getSharedPreferences("tachiyomi_bridge", Context.MODE_PRIVATE).edit().clear().commit()
-            context.getSharedPreferences("provider_overrides", Context.MODE_PRIVATE).edit().clear().commit()
-        }
+        if ("extensions" in ids) resetExtensions(context, current)
         if ("settings" in ids) {
             // Library, sources and device-bound files (never in [prefNames]) survive; so do the
             // first-run guides, which would otherwise run again.
@@ -111,13 +122,20 @@ object ResetCenter {
         }
     }
 
-    private fun removeWhere(context: Context, name: String, test: (String) -> Boolean) {
-        val p = dev.asfakul.yumeiro.profiles.ProfilePrefs.raw(context, name) // r41 item 57: the real file
-        val gone = p.all.keys.filter(test)
-        if (gone.isEmpty()) return
-        val ed = p.edit()
-        gone.forEach { ed.remove(it) }
-        ed.commit()
+    /** The "extensions" reset of the open profile [current]. */
+    private fun resetExtensions(context: Context, current: String) {
+        val files = context.filesDir
+        val alone = runCatching { dev.asfakul.yumeiro.profiles.Profiles.all(context).size <= 1 }.getOrDefault(true)
+        if (alone) {
+            sourceDirs.forEach { d -> File(files, d).walkBottomUp().forEach { it.setWritable(true); it.delete() } }
+            context.getSharedPreferences("tachiyomi_bridge", Context.MODE_PRIVATE).edit().clear().commit()
+        } else {
+            // r62 item 7: other profiles keep theirs; the open profile owns nothing any more (a file nobody else
+            // has goes when its store is next read).
+            runCatching { dev.asfakul.yumeiro.profiles.ProfileScope.removeAllOf(context, current) }
+        }
+        // r62: routed to the open profile's own file (ProfilePrefs).
+        context.getSharedPreferences("provider_overrides", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     /** Erases everything, like a fresh install (Android closes the app). */
@@ -129,4 +147,13 @@ object ResetCenter {
             Restart.now(context)
         }
     }
+}
+
+private fun removeWhere(context: Context, name: String, test: (String) -> Boolean) {
+    val p = dev.asfakul.yumeiro.profiles.ProfilePrefs.raw(context, name) // r41 item 57: the real file
+    val gone = p.all.keys.filter(test)
+    if (gone.isEmpty()) return
+    val ed = p.edit()
+    gone.forEach { ed.remove(it) }
+    ed.commit()
 }

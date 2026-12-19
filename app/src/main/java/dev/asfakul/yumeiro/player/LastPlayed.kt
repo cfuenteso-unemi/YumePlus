@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
@@ -81,7 +80,7 @@ object LastPlayed {
     fun loadQueue(context: Context) {
         if (queueLoaded) return
         queueLoaded = true
-        val f = File(context.applicationContext.filesDir, QUEUE_FILE)
+        val f = dev.asfakul.yumeiro.profiles.Profiles.file(context.applicationContext, QUEUE_FILE) // r62 item 7: per profile
         val saved = SafeJsonFile.read(f) { decodeQueue(it) ?: throw IllegalArgumentException("not a queue") }.value
         // A queue saved while this read ran is newer than the file: keep it.
         _queue.compareAndSet(null, saved)
@@ -106,7 +105,7 @@ object LastPlayed {
     private fun flushQueue() {
         val (app, q) = pendingQueue.getAndSet(null) ?: return
         runCatching {
-            val f = File(app.filesDir, QUEUE_FILE)
+            val f = dev.asfakul.yumeiro.profiles.Profiles.file(app, QUEUE_FILE) // r62 item 7: per profile
             if (q == null) { f.delete(); SafeJsonFile.tmpOf(f).delete() } else SafeJsonFile.write(f, encodeQueue(q)) }
             .onFailure { runCatching { android.util.Log.w("LastPlayed", "queue write failed: ${it.javaClass.simpleName}") } }
     }

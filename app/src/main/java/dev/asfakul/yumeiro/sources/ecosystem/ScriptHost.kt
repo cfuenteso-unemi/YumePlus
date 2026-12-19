@@ -297,7 +297,12 @@ internal class ScriptHost(
         /** r54 item 30: requests one call runs at the same time. */
         const val PARALLEL = 12
         private val FAILED = buildJsonObject { put("statusCode", 0); put("body", ""); put("headers", JsonObject(emptyMap())) }.toString()
-        const val MAX_KV_BYTES = 64 * 1024
+        /**
+         * r62 item 30: 256 KB. SkyStream plugins keep caches in their preferences (Net77: its verified session and up
+         * to 900 titles, about 60 KB), and SkyStream sets no limit; at 64 KB the write failed and the plugin started
+         * over on every call. Still a limit, so a script can't fill the disk.
+         */
+        const val MAX_KV_BYTES = 256 * 1024
         /** F-05-S: one `loadExtractor` call, within what is left of the call budget. */
         const val EXTRACT_MS = 15_000L
         /** r36 A5: the longest one site check may take inside a call (the silent pass gives up sooner). */

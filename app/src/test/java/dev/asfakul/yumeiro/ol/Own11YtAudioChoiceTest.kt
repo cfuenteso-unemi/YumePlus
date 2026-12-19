@@ -54,7 +54,7 @@ class Own11YtAudioChoiceTest {
         assertTrue("one height + one audio must still open the popup", o.hasChoices)
         val row = DownloadTracks.audioRow(o)
         assertEquals("Save as", row?.first)
-        assertEquals(listOf<Pair<String?, String>>(null to "Video", "Audio only · 128 kbps" to "Audio only · 128 kbps"), row?.second)
+        assertEquals(listOf<Pair<String?, String>>(null to "Video", "Audio only · 128 kbps · 4 MB" to "Audio only · 128 kbps · 4 MB"), row?.second)
         assertTrue(YtOneSheet.alwaysAsk(oneVideoOneAudio, music = false))
         assertFalse("a song has only audio: nothing new to ask", YtOneSheet.alwaysAsk(oneVideoOneAudio, music = true))
     }

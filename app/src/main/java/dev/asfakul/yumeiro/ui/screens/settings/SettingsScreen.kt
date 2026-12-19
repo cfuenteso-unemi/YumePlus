@@ -558,6 +558,8 @@ private fun CategoryPage(
                 }
                 Category.DOWNLOADS -> {
                     item("c") { DownloadSettingsCard() }
+                    // r62 item 11: the same auto-download card as Downloads -> settings, so settings search finds it.
+                    item("a") { dev.asfakul.yumeiro.ui.screens.downloads.AutoDownloadSection() }
                     item("v") { GroupLabel(tr(R.string.private_downloads, "Private downloads")); SettingsCard { PrivateDownloadsRows() } }
                 }
                 Category.LIBRARY -> item("c") {

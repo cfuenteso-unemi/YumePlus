@@ -48,6 +48,13 @@ object MediaMux {
         audioMimes.any { it == MimeTypes.AUDIO_OPUS || it == MimeTypes.AUDIO_VORBIS }
 
     /**
+     * r62 item 6: the platform MP4 writer takes AV1 only from Android 14 ("Unsupported mime 'video/av01'" before), so
+     * YouTube's AV1 downloads were hidden on Android 10–13. Media3's MP4 writer writes AV1 (av1C) on every version. Pure.
+     */
+    fun mp4NeedsMedia3ForVideo(videoMime: String?, sdk: Int = Build.VERSION.SDK_INT): Boolean =
+        videoMime == MimeTypes.VIDEO_AV1 && sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+    /**
      * r56 item 4: the platform WebM writer takes Opus from Android 8 (TV api24: "Track (audio/opus) … is not
      * supported", the VP9 + Opus download never finished). Below that Media3's WebM writer joins it. Pure.
      */
@@ -197,7 +204,7 @@ object MediaMux {
             val audioMimes = sources.drop(1).map { it.second.getString(MediaFormat.KEY_MIME) }
             val w: Writer = when {
                 webm && !webmTakes(audioMimes) -> Media3WebmWriter(out.absolutePath)
-                media3 || (!webm && mp4NeedsMedia3Writer(audioMimes)) -> Media3Writer(out.absolutePath)
+                media3 || (!webm && (mp4NeedsMedia3Writer(audioMimes) || mp4NeedsMedia3ForVideo(sources[0].second.getString(MediaFormat.KEY_MIME)))) -> Media3Writer(out.absolutePath)
                 else -> PlatformWriter(out.absolutePath, webm)
             }
             muxer = w

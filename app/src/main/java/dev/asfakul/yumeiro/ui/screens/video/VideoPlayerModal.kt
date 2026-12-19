@@ -92,7 +92,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -2537,15 +2536,8 @@ private fun VideoPlayerModalContent(
         }
 
         // Buffering Indicator
-        if (isBuffering && playerError == null) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .size(54.dp)
-                    .align(Alignment.Center),
-                color = SpotifyGreen,
-                strokeWidth = 3.dp
-            )
-        }
+        // r62 item 28a: a saved file's circle waits (SpinnerRule), timed for PlaybackTimings.
+        BufferingCircle(isBuffering && playerError == null, isNetworkStream, video.id, Modifier.align(Alignment.Center))
 
         // On-screen HUD Overlays
         BrightnessHUD(

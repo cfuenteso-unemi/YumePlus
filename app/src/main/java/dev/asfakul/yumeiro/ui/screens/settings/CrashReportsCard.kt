@@ -34,11 +34,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.asfakul.yumeiro.diagnostics.CrashLog
+import dev.asfakul.yumeiro.diagnostics.DiagLog
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import java.text.DateFormat
@@ -72,17 +72,9 @@ internal fun CrashReportsCard() {
     var open by remember { mutableStateOf<CrashLog.Report?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var diagOpen by remember { mutableStateOf(false) }
-    fun share(files: List<java.io.File>, subject: String) {
-        val uris = files.mapNotNull { f ->
-            runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", f) }.getOrNull()
-        }
-        if (uris.isEmpty()) return
-        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
-            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-        send.setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject)
-            .putExtra(Intent.EXTRA_TEXT, subject)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(send, tr(R.string.share_crash_report, "Share crash report")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    // r62 item 9: Share saves one structured report file first (crash, context, times, device, log) and shares it.
+    fun share(crash: CrashLog.Report?, files: List<java.io.File>, subject: String) {
+        scope.launch { shareBugReport(context, crash, files, subject, LogPick(DiagLog.events(), null)) }
     }
     SettingsCard {
         if (reports.isEmpty()) {
@@ -93,7 +85,7 @@ internal fun CrashReportsCard() {
                 SettingsActionRow(r.headline.take(90), "${r.kind} · ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(r.time))}", "crash_item_$i") { open = r }
             }
             SettingsActionRow(tr(R.string.share_all, "Share all"), tr(R.string.every_report_attached_as_files, "Every report, attached as files"), "crash_share_all") {
-                share(reports.map { it.file }, tr(R.string.yumeiro_crash_reports, "Yumeiro crash reports (%1\$s)", reports.size))
+                share(reports.firstOrNull(), reports.map { it.file }, tr(R.string.yumeiro_crash_reports, "Yumeiro crash reports (%1\$s)", reports.size))
             }
             // G12 X6: this used to delete at once, and said "from this phone" while the copies in
             // Download/Yumeiro/Crash reports stay. Now it asks first and says what it removes.
@@ -136,7 +128,7 @@ internal fun CrashReportsCard() {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { share(listOf(r.file), "Yumeiro crash report"); open = null }, modifier = Modifier.testTag("crash_share")) { Text(stringResource(R.string.share)) } },
+            confirmButton = { TextButton(onClick = { share(r, emptyList(), "Yumeiro crash report"); open = null }, modifier = Modifier.testTag("crash_share")) { Text(stringResource(R.string.share)) } },
             dismissButton = { TextButton(onClick = { open = null }, modifier = Modifier.testTag("crash_close")) { Text(stringResource(R.string.close)) } },
         )
     }
@@ -147,6 +139,7 @@ internal fun CrashReportsCard() {
 @Composable
 private fun DiagLogDialog(onClose: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val all = remember { dev.asfakul.yumeiro.diagnostics.DiagLog.events().asReversed() }
     val counts = remember(all) { dev.asfakul.yumeiro.diagnostics.DiagLog.counts(all) }
     var cat by remember { mutableStateOf<dev.asfakul.yumeiro.diagnostics.DiagLog.Cat?>(null) }
@@ -181,7 +174,7 @@ private fun DiagLogDialog(onClose: () -> Unit) {
                         cm?.setPrimaryClip(android.content.ClipData.newPlainText("Yumeiro diagnostics", report()))
                         dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.diag_copied, "Diagnostics log copied"))
                     }, modifier = Modifier.testTag("diag_copy")) { Text(tr(R.string.diag_copy, "Copy")) }
-                    DiagSaveButton { report() }
+                    DiagSaveButton { bugReportText(context, null, shown.asReversed(), cat) }
                     TextButton(onClick = {
                         dev.asfakul.yumeiro.diagnostics.DiagLog.clear(context); onClose()
                     }, modifier = Modifier.testTag("diag_clear")) { Text(tr(R.string.diag_clear, "Clear")) }
@@ -190,10 +183,7 @@ private fun DiagLogDialog(onClose: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "Yumeiro diagnostics log")
-                    .putExtra(Intent.EXTRA_TEXT, report().take(200_000))
-                runCatching { context.startActivity(Intent.createChooser(send, tr(R.string.diag_share, "Share diagnostics log")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                scope.launch { shareBugReport(context, null, emptyList(), "Yumeiro diagnostics log", LogPick(shown.asReversed(), cat)) }
             }, modifier = Modifier.testTag("diag_share")) { Text(stringResource(R.string.share)) }
         },
         dismissButton = { TextButton(onClick = onClose, modifier = Modifier.testTag("diag_close")) { Text(stringResource(R.string.close)) } },
@@ -208,11 +198,10 @@ private fun DiagSaveButton(report: () -> String) {
     var saving by remember { mutableStateOf(false) }
     TextButton(enabled = !saving, onClick = {
         saving = true
-        val body = report()
-        val name = "yumeiro-diagnostics-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(Date()) + ".txt"
+        val name = dev.asfakul.yumeiro.diagnostics.BugReport.fileName(System.currentTimeMillis(), crash = false)
         scope.launch {
             val where = withContext(Dispatchers.IO) {
-                dev.asfakul.yumeiro.diagnostics.CrashExport.saveText(context, dev.asfakul.yumeiro.diagnostics.CrashExport.DIAG_FOLDER, name, body)
+                dev.asfakul.yumeiro.diagnostics.CrashExport.saveText(context, dev.asfakul.yumeiro.diagnostics.CrashExport.DIAG_FOLDER, name, report())
             }
             saving = false
             if (where != null) dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.diag_saved, "Saved to %1\$s", where))
@@ -234,4 +223,42 @@ internal fun diagMeta(context: android.content.Context): dev.asfakul.yumeiro.dia
         at = System.currentTimeMillis(),
         zone = java.util.TimeZone.getDefault().id,
     )
+}
+
+/** r62 item 9: which part of the diagnostics log goes into a report (events oldest first, the category shown). */
+internal class LogPick(val events: List<DiagLog.Event>, val filter: DiagLog.Cat?)
+
+/** r62 item 9: the structured report text for [crash] (or the log alone) with [events] oldest first. Background thread. */
+internal fun bugReportText(context: android.content.Context, crash: CrashLog.Report?, events: List<DiagLog.Event>, filter: DiagLog.Cat?): String =
+    dev.asfakul.yumeiro.diagnostics.BugReport.build(
+        dev.asfakul.yumeiro.diagnostics.BugReport.Input(
+            meta = diagMeta(context), crash = crash, crashText = crash?.let { runCatching { it.file.readText() }.getOrNull() },
+            events = events, filter = filter, context = dev.asfakul.yumeiro.diagnostics.BugReport.contextNow(),
+            trail = dev.asfakul.yumeiro.diagnostics.MemoryWatch.currentTrail().ifBlank { null } ?: dev.asfakul.yumeiro.diagnostics.MemoryWatch.previousTrail(context),
+        ),
+    )
+
+/**
+ * r62 item 9: saves the structured report (files/crash/shared + a copy in Download/Yumeiro/Diagnostics), says where,
+ * and opens the share sheet with that file first and [extra] files after it.
+ */
+internal suspend fun shareBugReport(context: android.content.Context, crash: CrashLog.Report?, extra: List<java.io.File>, subject: String, log: LogPick) {
+    val saved = withContext(Dispatchers.IO) {
+        runCatching {
+            val text = bugReportText(context, crash, log.events, log.filter)
+            dev.asfakul.yumeiro.diagnostics.BugReport.save(context, dev.asfakul.yumeiro.diagnostics.BugReport.fileName(System.currentTimeMillis(), crash != null), text)
+        }.getOrNull()
+    }
+    if (saved == null) {
+        dev.asfakul.yumeiro.ui.components.AppMessages.error(context, tr(R.string.diag_save_failed, "Couldn't save the report. Use Share or Copy instead."))
+        return
+    }
+    saved.second?.let { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.diag_saved, "Saved to %1\$s", it)) }
+    val send = dev.asfakul.yumeiro.diagnostics.BugReport.shareIntent(context, listOf(saved.first) + extra, subject) ?: return
+    runCatching {
+        context.startActivity(
+            Intent.createChooser(send, tr(R.string.share_crash_report, "Share crash report"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+    }
 }

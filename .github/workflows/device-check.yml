@@ -77,6 +77,11 @@ on:
         description: "Final test: a lane name so several chunk runs of one device kind can run side by side"
         required: false
         default: ""
+      night:
+        description: "r63: dark mode on the emulator first (real screenshots in the dark Tsuki Night theme for the changelog)"
+        type: boolean
+        required: false
+        default: false
       once:
         description: "With passes: run P1 only (fresh install, cold start) - owner's call 2026-11-20 to save time"
         type: boolean
@@ -207,6 +212,8 @@ jobs:
           TG_TEST_SESSION_3: ${{ contains(inputs.test || '', 'R54Cloud') && secrets.TG_TEST_SESSION_3 || '' }}
           PROBE_SEAL_KEY: ${{ contains(inputs.test || '', 'R54Cloud') && secrets.PROBE_SEAL_KEY || '' }}
           GH_TOKEN: ${{ contains(inputs.test || '', 'R54Cloud') && github.token || '' }}
+          # r62 manga lane: Gemini key only for the online translation device test; pushed to the device as a file, never echoed.
+          GEMINI_API_KEY: ${{ contains(inputs.test || '', 'R62MangaTlOnline') && secrets.GEMINI_API_KEY || '' }}
           # r51: weekly jobs take their classes from SUITE (scripts/device-check.sh).
           SUITE: ${{ matrix.device.suite || '' }}
           TEST_FILTER: ${{ !matrix.device.suite && (github.event.inputs.test || (inputs.tv && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest,dev.asfakul.yumeiro.BackNavigationDeviceTest,dev.asfakul.yumeiro.StabilityStressDeviceTest' || '')) || '' }}
@@ -218,6 +225,7 @@ jobs:
           GATE1_BASELINE: ${{ inputs.gate1_baseline && 'true' || 'false' }}
           PASSES: ${{ inputs.passes && 'true' || 'false' }}
           PASSES_ONCE: ${{ inputs.once && 'true' || 'false' }}
+          NIGHT: ${{ inputs.night && 'true' || 'false' }}
         with:
           api-level: ${{ matrix.device.api }}
           target: ${{ matrix.device.target }}

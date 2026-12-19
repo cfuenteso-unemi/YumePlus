@@ -58,14 +58,28 @@ object WebsiteSources {
         }
     }
 
-    /** Reads [raw]'s home page and adds it as a source. Fails with the reason when it isn't a site with titles. */
+    /**
+     * Checks [raw] with [SiteValidator] and adds it as a source only when the verdict passes. Fails with the verdict's
+     * reason (no titles, no player, copy-protected, sign-in only, unreachable); a passing site with warnings (no search,
+     * a per-play human check) is added and its warnings are in [verdictOf].
+     */
     suspend fun add(context: Context, raw: String): Result<SiteProbe.Profile> = withContext(Dispatchers.IO) {
         runCatching {
             if (!started) start(context)
-            val url = SiteText.withScheme(raw).let { if (SiteText.host(it) != null && it.count { c -> c == '/' } <= 2) "$it/" else it }
-            SiteReader.read(url).also { keep(context, it) }
+            val v = SiteValidator.validate(raw)
+            val p = v.profile?.takeIf { v.ok } ?: throw SiteRefused(v)
+            verdicts[p.base] = v
+            p.also { keep(context, it) }
         }
     }
+
+    /** r62 item 2A: a website the validator turned down; the message is its reason. */
+    class SiteRefused(val verdict: SiteValidator.Verdict) : dev.asfakul.yumeiro.online.ExtensionManager.ExtensionException(verdict.reason)
+
+    private val verdicts = java.util.concurrent.ConcurrentHashMap<String, SiteValidator.Verdict>()
+
+    /** The verdict of each site added in this run, by its base address (an added site's warnings). */
+    val verdictOf: Map<String, SiteValidator.Verdict> get() = verdicts
 
     /**
      * r55 item 33: reads the site again (a moved domain, a new menu, a new icon) and keeps what the user chose

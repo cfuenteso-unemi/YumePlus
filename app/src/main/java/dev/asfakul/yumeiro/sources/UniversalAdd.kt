@@ -290,6 +290,8 @@ object UniversalAdd {
         val r = dev.asfakul.yumeiro.sources.websites.WebsiteSources.add(context, url)
         val browserCheck = dev.asfakul.yumeiro.sources.websites.SiteReader.reason(dev.asfakul.yumeiro.sources.websites.SiteProbe.Why.BROWSER_CHECK)
         if (r.exceptionOrNull()?.message == browserCheck) error(browserCheck)
+        // r62 item 2A: a site with titles that the validator turned down (no player, DRM, no title page) says why.
+        (r.exceptionOrNull() as? dev.asfakul.yumeiro.sources.websites.WebsiteSources.SiteRefused)?.takeIf { it.verdict.profile != null }?.let { error(it.verdict.reason) }
         return r.getOrNull()?.let { Outcome(Kind.WEBSITE, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.name)) }
     }
 

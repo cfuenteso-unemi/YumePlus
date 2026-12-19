@@ -36,6 +36,8 @@ import java.io.File
  * was installed while they were shared belongs to the main profile after the update. A profile switch restarts the
  * app, modelled by each store's resetForTests().
  * Old code (scoping off): a profile made later sees the main profile's sources.
+ * r62 item 7: a profile made later starts as a complete clone of the main profile's sources, then each is its own
+ * (r41 left it with none, so "Show videos from" listed only Yumeiro's built-in sources).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -91,10 +93,11 @@ class ProfileEcosystemsTest {
         assertEquals(listOf(a, b), startStremio(2))
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        assertEquals("a profile made later starts with its own (none)", emptyList<String>(), startStremio(0))
+        // r62 item 7: a profile made later is a complete clone of the main profile's add-ons, then its own.
+        assertEquals("a profile made later starts with the main profile's add-ons", listOf(a, b), startStremio(2))
         val c = server.url("/c/manifest.json").toString()
         runBlocking { StremioAddons.add(ctx, c).getOrThrow() }
-        assertEquals(listOf(c), startStremio(1))
+        assertEquals(listOf(a, b, c).sorted(), startStremio(3))
         restartAs(Profiles.DEFAULT)
         assertEquals("the parent does not get the guest's add-on", listOf(a, b), startStremio(2))
     }
@@ -114,8 +117,8 @@ class ProfileEcosystemsTest {
         assertEquals(listOf("1", "2"), jsIds())
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id); loadJs()
-        assertEquals("a profile made later does not see the main profile's sources", emptyList<String>(), jsIds())
-        assertEquals(emptyList<String>(), JsSources.state.value.repos)
+        assertEquals("r62: a profile made later starts with the main profile's sources", listOf("1", "2"), jsIds())
+        assertEquals(listOf("https://r.example/index.json"), JsSources.state.value.repos)
         restartAs(Profiles.DEFAULT); loadJs()
         assertEquals(listOf("1", "2"), jsIds())
         assertTrue("the code stays", File(jsDir, "2.js").isFile)
@@ -135,7 +138,7 @@ class ProfileEcosystemsTest {
         assertEquals(listOf("one", "two"), loadScripts())
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        assertEquals("a profile made later does not see the main profile's plugins", emptyList<String>(), loadScripts())
+        assertEquals("r62: a profile made later starts with the main profile's plugins", listOf("one", "two"), loadScripts())
         restartAs(Profiles.DEFAULT)
         assertEquals(listOf("one", "two"), loadScripts())
     }
@@ -156,7 +159,7 @@ class ProfileEcosystemsTest {
         assertEquals(listOf("pkg.one", "pkg.two") to listOf("https://repo.example"), tachi())
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        assertEquals("a profile made later does not see the main profile's extensions", emptyList<String>() to emptyList<String>(), tachi())
+        assertEquals("r62: a profile made later starts with the main profile's extensions", listOf("pkg.one", "pkg.two") to listOf("https://repo.example"), tachi())
         restartAs(Profiles.DEFAULT)
         assertEquals(listOf("pkg.one", "pkg.two") to listOf("https://repo.example"), tachi())
         assertTrue("the file stays", File(anime, "pkg.two.ext").isFile)

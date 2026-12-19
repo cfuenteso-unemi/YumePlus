@@ -38,7 +38,8 @@ class YtCodecChoicesTest {
     }
 
     @Test fun av1OnlyWhereTheMuxerTakesIt() {
-        val c = YtDownloadOptions.build(videos, audios, 33).filter { !it.audioOnly }
+        // r62 item 6: AV1 is offered from Android 10 (Media3's MP4 writer below 14); Android 9 has no AV1 decoder.
+        val c = YtDownloadOptions.build(videos, audios, 28).filter { !it.audioOnly }
         assertEquals(listOf("H.264", "VP9"), c.filter { it.height == 1080 }.map { it.codec })
     }
 

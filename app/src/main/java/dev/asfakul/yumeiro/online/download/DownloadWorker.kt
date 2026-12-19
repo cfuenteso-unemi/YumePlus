@@ -94,6 +94,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     if (!isStopped) DownloadNotices.post(applicationContext, id, notifId, notification(label, pct, 100, total <= 0).build())
                 }
             }
+            // r62 new 11: a file picked on the device goes up part by part from its content:// address.
+            if (CloudSave.deviceFile(item)) {
+                CloudSave.fromUri(applicationContext, item, onProgress)
+                done(id, notifId, label, tr(R.string.saved_to_ytg_cloud, "Saved to YTG Cloud"))
+                return Result.success()
+            }
             // r53 item 27: a direct link saved to YTG Cloud streams up part by part; no whole file on the phone.
             if (item.cloud != null && CloudSave.streamable(item)) {
                 val total = CloudSave.total(client, item)

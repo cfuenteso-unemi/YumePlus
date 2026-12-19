@@ -41,8 +41,28 @@ object MangaTranslate {
      * from the page). The OCR script follows from it ([src]); the first version had only four scripts and
      * sent every Latin-script page to the translator as English, so Spanish or Indonesian manga came out wrong.
      */
-    data class Settings(val on: Boolean, val from: String, val dst: String, val wifiOnly: Boolean) {
+    data class Settings(
+        val on: Boolean, val from: String, val dst: String, val wifiOnly: Boolean,
+        /** r62 item 10 (2): who translates the found text (on the phone, or an online engine the person picked). */
+        val engine: MangaTlEngineKind = MangaTlEngineKind.MLKIT,
+        /** r62 item 10 (3): OCR speed / accuracy (resolution read, small text kept). */
+        val quality: Quality = Quality.BALANCED,
+        /** r62 item 10 (3): reading order of the bubbles (Auto: right to left for Japanese / RTL pages). */
+        val order: MangaTlOrder.Dir = MangaTlOrder.Dir.AUTO,
+    ) {
         val src: MangaTlPlan.Src get() = MangaTlPlan.script(from)
+        /** Part of every cache key: a page read or translated another way is done again. */
+        val variant: String get() = "${engine.code}|${quality.key}|${order.key}"
+    }
+
+    /**
+     * r62 item 10 (3): OCR resolution ([maxEdge], long side) and the smallest text kept ([minAreaDiv]: a box smaller
+     * than page area / that is dropped as a speck). Accurate also reads small pages at twice their size, so tiny
+     * lettering (side notes, small bubbles) is found; it is the slowest.
+     */
+    enum class Quality(val key: String, val maxEdge: Int, val minAreaDiv: Int, val upscaleBelow: Int) {
+        FAST("fast", 1280, 1200, 0), BALANCED("balanced", MangaTlPlan.OCR_MAX_EDGE, 2000, 0), ACCURATE("accurate", 3072, 12000, 1400);
+        companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } ?: BALANCED }
     }
 
     /** Why a page has no translations, for the reader to say so instead of showing nothing. */
@@ -56,12 +76,16 @@ object MangaTranslate {
             from = p.getString("tl_src", null)?.takeIf { it in MangaTlPlan.FROM } ?: MangaTlPlan.AUTO,
             dst = p.getString("tl_dst", null)?.takeIf { it in MangaTlPlan.TARGETS } ?: MangaTlPlan.defaultTarget(java.util.Locale.getDefault().language),
             wifiOnly = p.getBoolean("tl_wifi_only", false),
+            engine = MangaTlEngineKind.of(p.getString("tl_engine", null)),
+            quality = Quality.of(p.getString("tl_quality", null)),
+            order = MangaTlOrder.Dir.of(p.getString("tl_order", null)),
         )
     }
 
     fun save(c: Context, s: Settings) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("tl_on", s.on).putString("tl_src", s.from)
-            .putString("tl_dst", s.dst).putBoolean("tl_wifi_only", s.wifiOnly).apply()
+            .putString("tl_dst", s.dst).putBoolean("tl_wifi_only", s.wifiOnly)
+            .putString("tl_engine", s.engine.code).putString("tl_quality", s.quality.key).putString("tl_order", s.order.key).apply()
     }
 
     /**
@@ -80,6 +104,12 @@ object MangaTranslate {
     @Volatile private var engine: MangaTlEngine? = null
     private val lock = Mutex()
     private val mem = LruCache<String, List<MangaTlPlan.Bubble>>(48)
+    /** r62 item 10 (5): what OCR read per page (by page, script and quality), so retranslating skips the reading. */
+    private val ocrMem = LruCache<String, List<MangaTlPlan.Box>>(24)
+    /** Pages translated since [resetCounts] by OCR and by an engine call (tests: retranslate redoes only the engine). */
+    @Volatile var ocrRuns = 0; private set
+    @Volatile var translateRuns = 0; private set
+    fun resetCounts() { ocrRuns = 0; translateRuns = 0 }
     @Volatile private var watching = false
 
     private fun engine(c: Context): MangaTlEngine = engine ?: synchronized(this) {
@@ -91,13 +121,13 @@ object MangaTranslate {
      * source language nothing is fetched yet: the page decides ([page]).
      */
     suspend fun prepare(c: Context, s: Settings): Result<Unit> = withContext(Dispatchers.IO) {
-        if (s.from == MangaTlPlan.AUTO || s.from == s.dst) return@withContext Result.success(Unit)
+        if (s.engine != MangaTlEngineKind.MLKIT || s.from == MangaTlPlan.AUTO || s.from == s.dst) return@withContext Result.success(Unit)
         runCatching { lock.withLock { engine(c).prepare(s.from, s.dst, s.wifiOnly) } }
             .onFailure { Log.w(TAG, "prepare: ${it.javaClass.simpleName}") }
     }
 
     fun ready(c: Context, s: Settings): Boolean =
-        s.from == MangaTlPlan.AUTO || s.from == s.dst || runCatching { engine(c).ready(s.from, s.dst) }.getOrDefault(false)
+        s.engine != MangaTlEngineKind.MLKIT || s.from == MangaTlPlan.AUTO || s.from == s.dst || runCatching { engine(c).ready(s.from, s.dst) }.getOrDefault(false)
 
     /**
      * NOVEL-1: plain-text translation for the novel reader, through the same engine and language packs as manga
@@ -123,68 +153,109 @@ object MangaTranslate {
      * One page at a time, so a fast scroll never stacks OCR jobs. Throws [SameLanguage] when the page is already
      * in the target language and [TranslateFailed] when every bubble failed to translate (nothing is cached then).
      */
-    suspend fun page(c: Context, pageId: String, strips: List<Bitmap>, s: Settings): List<MangaTlPlan.Bubble> {
+    suspend fun page(c: Context, pageId: String, strips: List<Bitmap>, s: Settings, pagedRtl: Boolean = false): List<MangaTlPlan.Bubble> {
         if (s.from == s.dst) throw SameLanguage(s.dst)
-        val key = MangaTlPlan.key(pageId, s.from, s.dst)
+        val key = MangaTlPlan.key(pageId, s.from, s.dst, s.variant + "|" + pagedRtl)
         mem.get(key)?.let { return it }
         return withContext(Dispatchers.Default) {
             lock.withLock {
-                mem.get(key)?.let { return@withLock it }
-                readDisk(c, key)?.let { mem.put(key, it); return@withLock it }
-                val e = engine(c)
-                val totalH = strips.sumOf { it.height }
-                val width = strips.maxOfOrNull { it.width } ?: 0
-                fun read(script: MangaTlPlan.Src): List<MangaTlPlan.Box> {
-                    val boxes = ArrayList<MangaTlPlan.Box>()
-                    val seams = ArrayList<Int>()
-                    var top = 0
-                    for (b in strips) {
-                        e.ocr(b, script).forEach { boxes += it.copy(t = it.t + top, b = it.b + top) }
-                        top += b.height
-                        if (top < totalH) seams += top
-                    }
-                    // TL-3: a seam that cuts through a line of letters leaves half-height glyphs on both sides, which
-                    // OCR misreads ("MUCL" for "MUCHAS GRACIAS", device test D). Read a band across each seam too; a
-                    // line found across the seam there replaces the half-reads.
-                    var spliced: List<MangaTlPlan.Box> = boxes
-                    for ((i, seam) in seams.withIndex()) {
-                        val up = strips[i]; val down = strips[i + 1]
-                        val above = minOf(MangaTlPlan.SEAM_BAND, up.height); val below = minOf(MangaTlPlan.SEAM_BAND, down.height)
-                        val band = runCatching { Bitmap.createBitmap(maxOf(up.width, down.width), above + below, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
-                        try {
-                            val cv = android.graphics.Canvas(band)
-                            cv.drawColor(android.graphics.Color.WHITE)
-                            cv.drawBitmap(up, android.graphics.Rect(0, up.height - above, up.width, up.height), android.graphics.Rect(0, 0, up.width, above), null)
-                            cv.drawBitmap(down, android.graphics.Rect(0, 0, down.width, below), android.graphics.Rect(0, above, down.width, above + below), null)
-                            val bandTop = seam - above
-                            val found = runCatching { e.ocr(band, script) }.getOrDefault(emptyList()).map { it.copy(t = it.t + bandTop, b = it.b + bandTop) }
-                            spliced = MangaTlPlan.spliceBand(spliced, found, bandTop, seam + below, seam)
-                        } finally { band.recycle() }
-                    }
-                    // A webtoon is decoded in strips; a bubble cut by a seam is read as two halves. Join them back.
-                    return MangaTlPlan.mergeSeams(spliced, seams, script).filter { MangaTlPlan.keep(it, width, totalH, script) }
+                mem.get(key) ?: readDisk(c, key)?.also { mem.put(key, it) } ?: work(c, pageId, strips, s, pagedRtl).also {
+                    mem.put(key, it)
+                    writeDisk(c, key, it)
                 }
-                var from = s.from
-                var kept = read(MangaTlPlan.script(from))
-                if (from == MangaTlPlan.AUTO) {
-                    // Source language unknown: the Japanese reader also reads Latin and Han; the text says which.
-                    from = MangaTlPlan.detect(kept.joinToString(" ") { it.text })
-                    if (from == "ko" || MangaTlPlan.script(from) == MangaTlPlan.Src.LATIN) kept = read(MangaTlPlan.script(from))
-                    if (from == s.dst) throw SameLanguage(from)
-                    if (kept.isNotEmpty() && !e.ready(from, s.dst)) withContext(Dispatchers.IO) { e.prepare(from, s.dst, s.wifiOnly) }
-                }
-                val out = if (kept.isEmpty()) emptyList() else {
-                    val tl = e.translate(kept.map { it.text }, from, s.dst)
-                    val bubbles = kept.zip(tl).mapNotNull { (b, t) -> t.trim().takeIf { it.isNotEmpty() }?.let { MangaTlPlan.Bubble(b.l, b.t, b.r, b.b, b.text, it) } }
-                    if (bubbles.isEmpty()) throw TranslateFailed()
-                    bubbles
-                }
-                mem.put(key, out)
-                writeDisk(c, key, out)
-                out
             }
         }
     }
+
+    /** OCR (or what it read before), language, reading order, translation. Under [lock]. */
+    private suspend fun work(c: Context, pageId: String, strips: List<Bitmap>, s: Settings, pagedRtl: Boolean): List<MangaTlPlan.Bubble> {
+        val e = engine(c)
+        var from = s.from
+        var kept = read(e, pageId, strips, s, MangaTlPlan.script(from))
+        if (from == MangaTlPlan.AUTO) {
+            // Source language unknown: the Japanese reader also reads Latin and Han; the text says which.
+            from = MangaTlPlan.detect(kept.joinToString(" ") { it.text })
+            if (from == "ko" || MangaTlPlan.script(from) == MangaTlPlan.Src.LATIN) kept = read(e, pageId, strips, s, MangaTlPlan.script(from))
+            if (from == s.dst) throw SameLanguage(from)
+            if (s.engine == MangaTlEngineKind.MLKIT && kept.isNotEmpty() && !e.ready(from, s.dst)) withContext(Dispatchers.IO) { e.prepare(from, s.dst, s.wifiOnly) }
+        }
+        // r62 item 10 (3): bubbles in reading order (online engines read them as one conversation).
+        kept = MangaTlOrder.boxes(kept, MangaTlOrder.resolve(s.order, from, pagedRtl))
+        if (kept.isEmpty()) return emptyList()
+        translateRuns++
+        val texts = kept.map { it.text }
+        val tl = if (s.engine == MangaTlEngineKind.MLKIT) e.translate(texts, from, s.dst)
+            else MangaTlOnline.translate(c, s.engine, texts, MangaTlPlan.onlineFrom(s.from, from), s.dst)
+        val bubbles = kept.zip(tl).mapNotNull { (b, t) -> t.trim().takeIf { it.isNotEmpty() }?.let { MangaTlPlan.Bubble(b.l, b.t, b.r, b.b, b.text, it) } }
+        return bubbles.ifEmpty { throw TranslateFailed() }
+    }
+
+    /** What OCR finds on the page with [script]'s reader, in page pixels; kept in [ocrMem] for retranslating. */
+    private fun read(e: MangaTlEngine, pageId: String, strips: List<Bitmap>, s: Settings, script: MangaTlPlan.Src): List<MangaTlPlan.Box> {
+        val ocrKey = "$pageId|${script.name}|${s.quality.key}"
+        ocrMem.get(ocrKey)?.let { return it }
+        ocrRuns++
+        val totalH = strips.sumOf { it.height }
+        val width = strips.maxOfOrNull { it.width } ?: 0
+        val boxes = ArrayList<MangaTlPlan.Box>()
+        val seams = ArrayList<Int>()
+        var top = 0
+        for (b in strips) {
+            e.ocr(b, script, s.quality).forEach { boxes += it.copy(t = it.t + top, b = it.b + top) }
+            top += b.height
+            if (top < totalH) seams += top
+        }
+        val spliced = readSeams(e, strips, boxes, script, s.quality)
+        // A webtoon is decoded in strips; a bubble cut by a seam is read as two halves. Join them back.
+        // r62 item 10 (3): blocks of one bubble (vertical columns, split lines) become one box before the
+        // noise filter, so a bubble of short columns is not dropped piece by piece.
+        val grouped = MangaTlOrder.group(MangaTlPlan.mergeSeams(spliced, seams, script), script)
+        return grouped.filter { MangaTlPlan.keep(it, width, totalH, script, s.quality.minAreaDiv) }.also { ocrMem.put(ocrKey, it) }
+    }
+
+    /**
+     * TL-3: a seam that cuts through a line of letters leaves half-height glyphs on both sides, which OCR misreads
+     * ("MUCL" for "MUCHAS GRACIAS", device test D). A band across each seam is read too; a line found across the
+     * seam there replaces the half-reads.
+     */
+    private fun readSeams(
+        e: MangaTlEngine, strips: List<Bitmap>, boxes: List<MangaTlPlan.Box>, script: MangaTlPlan.Src, quality: Quality,
+    ): List<MangaTlPlan.Box> {
+        val seams = strips.runningFold(0) { y, b -> y + b.height }.drop(1).dropLast(1)
+        var spliced = boxes
+        for ((i, seam) in seams.withIndex()) {
+            val up = strips[i]; val down = strips[i + 1]
+            val above = minOf(MangaTlPlan.SEAM_BAND, up.height); val below = minOf(MangaTlPlan.SEAM_BAND, down.height)
+            val band = runCatching { Bitmap.createBitmap(maxOf(up.width, down.width), above + below, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
+            try {
+                val cv = android.graphics.Canvas(band)
+                cv.drawColor(android.graphics.Color.WHITE)
+                cv.drawBitmap(up, android.graphics.Rect(0, up.height - above, up.width, up.height), android.graphics.Rect(0, 0, up.width, above), null)
+                cv.drawBitmap(down, android.graphics.Rect(0, 0, down.width, below), android.graphics.Rect(0, above, down.width, above + below), null)
+                val bandTop = seam - above
+                val found = runCatching { e.ocr(band, script, quality) }.getOrDefault(emptyList()).map { it.copy(t = it.t + bandTop, b = it.b + bandTop) }
+                spliced = MangaTlPlan.spliceBand(spliced, found, bandTop, seam + below, seam)
+            } finally { band.recycle() }
+        }
+        return spliced
+    }
+
+    /**
+     * r62 item 10 (5): forgets the translations of [pageIds] made with [s] (memory and disk), so the next [page] call
+     * translates them again. What OCR read is kept unless [reread]; the page images are never touched.
+     */
+    fun forget(c: Context, pageIds: Collection<String>, s: Settings, reread: Boolean = false) {
+        for (id in pageIds) for (rtl in listOf(false, true)) {
+            val froms = (listOf(s.from) + MangaTlPlan.FROM.keys).distinct()
+            for (f in froms) {
+                val k = MangaTlPlan.key(id, f, s.dst, s.variant + "|" + rtl)
+                mem.remove(k)
+                runCatching { File(File(c.cacheDir, DIR), "$k.json").delete() }
+            }
+        }
+        if (reread) ocrMem.evictAll()
+    }
+
     /** Reader closed or the phone is short of memory: models leave RAM (cached results stay). */
     fun release() {
         val e = synchronized(this) { engine.also { engine = null } }
@@ -192,7 +263,7 @@ object MangaTranslate {
     }
 
     fun clear(c: Context) {
-        mem.evictAll()
+        mem.evictAll(); ocrMem.evictAll()
         File(c.cacheDir, DIR).deleteRecursively()
     }
 
@@ -222,7 +293,8 @@ object MangaTranslate {
 
 /** What the reader needs from an OCR + translation engine (ML Kit in the app, a fake in unit tests). */
 interface MangaTlEngine {
-    fun ocr(bitmap: Bitmap, src: MangaTlPlan.Src): List<MangaTlPlan.Box>
+    /** r62: [quality] sets the resolution OCR reads at (engines without the choice ignore it). */
+    fun ocr(bitmap: Bitmap, src: MangaTlPlan.Src, quality: MangaTranslate.Quality = MangaTranslate.Quality.BALANCED): List<MangaTlPlan.Box>
     /** [from] and [dst] are language codes (ML Kit BCP-47 tags). */
     fun ready(from: String, dst: String): Boolean
     fun prepare(from: String, dst: String, wifiOnly: Boolean)
@@ -266,16 +338,17 @@ class MlKitTlEngine(private val app: Context) : MangaTlEngine {
         }
     }
 
-    override fun ocr(bitmap: Bitmap, src: MangaTlPlan.Src): List<MangaTlPlan.Box> {
-        // Big pages are read at most 2048 px on the long side (memory + speed), boxes scaled back.
-        val k = MangaTlPlan.ocrScale(bitmap.width, bitmap.height)
-        val img = if (k < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * k).toInt().coerceAtLeast(1), (bitmap.height * k).toInt().coerceAtLeast(1), true) else bitmap
+    override fun ocr(bitmap: Bitmap, src: MangaTlPlan.Src, quality: MangaTranslate.Quality): List<MangaTlPlan.Box> {
+        // Big pages are read at most [Quality.maxEdge] px on the long side (memory + speed), boxes scaled back. Only
+        // this OCR copy is scaled (the page on screen keeps its own bitmap). Accurate reads small pages enlarged.
+        val k = MangaTlPlan.ocrScale(bitmap.width, bitmap.height, quality.maxEdge, quality.upscaleBelow)
+        val img = if (k != 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * k).toInt().coerceAtLeast(1), (bitmap.height * k).toInt().coerceAtLeast(1), true) else bitmap
         try {
             val text = await(recognizer(src).process(com.google.mlkit.vision.common.InputImage.fromBitmap(img, 0)), 30)
             return text.textBlocks.mapNotNull { b ->
                 val r = b.boundingBox ?: return@mapNotNull null
                 val joined = MangaTlPlan.join(b.lines.map { it.text }, src)
-                MangaTlPlan.Box((r.left / k).toInt(), (r.top / k).toInt(), (r.right / k).toInt(), (r.bottom / k).toInt(), joined)
+                MangaTlPlan.Box((r.left / k).toInt(), (r.top / k).toInt(), (r.right / k).toInt(), (r.bottom / k).toInt(), joined, b.lines.size.coerceAtLeast(1))
             }
         } finally { if (img !== bitmap) img.recycle() }
     }
@@ -319,7 +392,7 @@ class MlKitTlEngine(private val app: Context) : MangaTlEngine {
 /** Pure, unit-tested parts of F-11. */
 object MangaTlPlan {
     /** Bump when OCR or joining changes, so old cached pages are redone. */
-    const val ENGINE = "mlkit-2" // TL-2: language codes, joined seams
+    const val ENGINE = "mlkit-3" // TL-2: language codes, joined seams; r62: bubbles grouped, reading order, engines
     const val OCR_MAX_EDGE = 2048
 
     enum class Src(val code: String, val label: String) {
@@ -339,6 +412,13 @@ object MangaTlPlan {
         AUTO to "Auto", "ja" to "Japanese", "zh" to "Chinese", "ko" to "Korean", "en" to "English", "es" to "Spanish",
         "pt" to "Portuguese", "fr" to "French", "id" to "Indonesian", "vi" to "Vietnamese", "it" to "Italian", "de" to "German", "tr" to "Turkish",
     )
+
+    /**
+     * r62: the language an online engine is told. With Auto, a page read as Latin script was only guessed as English
+     * ([detect] tells scripts apart, not Latin languages): the engine is left to detect it itself.
+     */
+    fun onlineFrom(setting: String, detected: String): String =
+        if (setting == AUTO && script(detected) == Src.LATIN) AUTO else detected
 
     fun script(from: String): Src = when (from) { "ja", AUTO -> Src.JA; "zh" -> Src.ZH; "ko" -> Src.KO; else -> Src.LATIN }
 
@@ -419,7 +499,8 @@ object MangaTlPlan {
 
     fun defaultTarget(deviceLang: String): String = deviceLang.takeIf { it in TARGETS } ?: "en"
 
-    data class Box(val l: Int, val t: Int, val r: Int, val b: Int, val text: String)
+    /** [lines]: lines (or vertical columns) OCR found in the block, for the letter size ([MangaTlOrder.letter]). */
+    data class Box(val l: Int, val t: Int, val r: Int, val b: Int, val text: String, val lines: Int = 1)
     data class Bubble(val l: Int, val t: Int, val r: Int, val b: Int, val source: String, val text: String)
 
     /** One block's lines → one sentence. CJK lines join without spaces; Latin joins with spaces, mending "end-\nings". */
@@ -441,12 +522,11 @@ object MangaTlPlan {
      * Drops what is not dialogue: page numbers and lone punctuation, specks under 0.05 % of the page,
      * and single Latin letters (sound effects and art read as text).
      */
-    fun keep(b: Box, pageW: Int, pageH: Int, src: Src): Boolean {
+    fun keep(b: Box, pageW: Int, pageH: Int, src: Src, minAreaDiv: Int = 2000): Boolean {
         val t = b.text.trim()
-        if (t.isEmpty() || NOISE.matches(t)) return false
-        if (!src.cjk && t.count { it.isLetter() } < 2) return false
+        val text = t.isNotEmpty() && !NOISE.matches(t) && (src.cjk || t.count { it.isLetter() } >= 2)
         val area = (b.r - b.l).toLong().coerceAtLeast(0) * (b.b - b.t).coerceAtLeast(0)
-        return pageW <= 0 || pageH <= 0 || area * 2000 >= pageW.toLong() * pageH
+        return text && (pageW <= 0 || pageH <= 0 || area * minAreaDiv >= pageW.toLong() * pageH)
     }
 
     /**
@@ -464,10 +544,18 @@ object MangaTlPlan {
         return intArrayOf(l, b.t, l + nw, b.b)
     }
 
-    fun ocrScale(w: Int, h: Int): Float { val m = maxOf(w, h); return if (m <= OCR_MAX_EDGE) 1f else OCR_MAX_EDGE.toFloat() / m }
+    /** OCR copy scale: down to [maxEdge] on the long side; with [upscaleBelow] > 0, a smaller page is read at 2x. */
+    fun ocrScale(w: Int, h: Int, maxEdge: Int = OCR_MAX_EDGE, upscaleBelow: Int = 0): Float {
+        val m = maxOf(w, h)
+        return when {
+            m > maxEdge -> maxEdge.toFloat() / m
+            upscaleBelow > 0 && m in 1 until upscaleBelow -> minOf(2f, maxEdge.toFloat() / m)
+            else -> 1f
+        }
+    }
 
-    fun key(pageId: String, from: String, dst: String): String =
-        MessageDigest.getInstance("SHA-256").digest("$ENGINE|$from|$dst|$pageId".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+    fun key(pageId: String, from: String, dst: String, variant: String = ""): String =
+        MessageDigest.getInstance("SHA-256").digest("$ENGINE|$from|$dst|$variant|$pageId".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
 
     /**
      * Where page pixels land on screen. Fit (paged mode) letterboxes in the container; fill-width

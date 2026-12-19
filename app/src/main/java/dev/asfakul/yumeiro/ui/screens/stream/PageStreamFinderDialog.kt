@@ -1266,7 +1266,8 @@ fun PageStreamFinderDialog(
                                                 // r54: like every other WebView here (Android 7-10 default file access to on).
                                                 helper.settings.allowFileAccess = false
                                                 helper.settings.allowContentAccess = false
-                                                helper.webViewClient = object : android.webkit.WebViewClient() {
+                                                // r62 (crash lane): the detached helper answers onRenderProcessGone too.
+                                                helper.webViewClient = object : SafeWebViewClient() {
                                                     override fun shouldOverrideUrlLoading(h: WebView?, r: WebResourceRequest?): Boolean {
                                                         r?.url?.toString()?.takeIf { it.startsWith("http") }?.let { dev.asfakul.yumeiro.online.web.SafeWebView.loadUrl(v, it, emptyMap()) }
                                                         main.post { runCatching { helper.destroy() } }

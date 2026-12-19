@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.ui.screens.sites
 
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import dev.asfakul.yumeiro.ui.components.tabSwipe
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Phone
@@ -113,6 +115,7 @@ import dev.asfakul.yumeiro.ui.components.sheetDragHandle
 import dev.asfakul.yumeiro.ui.screens.settings.SetupGuides
 import dev.asfakul.yumeiro.ui.theme.LocalMtPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.asfakul.yumeiro.ui.theme.yuRound
@@ -683,14 +686,67 @@ internal object TelegramHomeWords {
  *
  * Q9 (r52, owner: "Telegram Home doesn't open at the top, it lands at Continue"): Continue watching comes from the
  * phone at once, while the banner and the chat deck come from Telegram later and sit above it. A plain LazyColumn
- * follows the key of its first visible item, so the inserted sections pushed the top out of view. The main Home had
- * the same problem and was fixed in r33b with [dev.asfakul.yumeiro.ui.components.ScrollMemory.list] (stay on top until
- * the person drags; come back to where they were within the page's memory). This list now uses it too.
+ * follows the key of its first visible item, so the inserted sections pushed the top out of view.
+ *
+ * r62 new 12 (owner: still opens at Continue watching). r52 used ScrollMemory.list("telegram_home"), whose top rule
+ * only runs for a brand-new state: on every later visit in the same app run the kept state came back (holding the key
+ * "cw_head" or "tg_featured"), its anchor gave up after 3 s and 4 moves, and Telegram's banner and chat deck (read
+ * over the network, often > 3 s) then arrived above Continue watching, which the list followed. A list that was
+ * "Connecting" also lost its only key, so it kept index 0 = Continue watching. Telegram Home now always opens at the
+ * top and is held there ([TelegramHomeTop]) while sections arrive, until the person scrolls it: a drag, a mouse
+ * wheel or a D-pad key (TV focus moves bring a card into view on purpose; before the first key, a focus-driven
+ * scroll is undone too). Coming back from the player keeps the place: the page stays composed under it.
  */
 @Composable
 internal fun TelegramHomeColumn(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    val state = androidx.compose.runtime.remember { androidx.compose.foundation.lazy.LazyListState() }
+    val top = androidx.compose.runtime.remember { TelegramHomeTop() }
+    TelegramHomeTop.Hold(state, top)
     LazyColumn(
-        Modifier.fillMaxSize().testTag("tg_home"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("telegram_home"), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 140.dp),
+        Modifier.fillMaxSize().testTag("tg_home")
+            .then(TelegramHomeTop.watch(top)),
+        state = state, contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), content = content,
     )
+}
+
+/** r62 new 12: keeps Telegram Home at its top until the person scrolls it. [touched] = they did. */
+internal class TelegramHomeTop {
+    @Volatile var touched = false
+
+    companion object {
+        /** Marks [top] touched on any key (D-pad, keyboard) or mouse-wheel scroll inside the list; never consumes. */
+        fun watch(top: TelegramHomeTop): Modifier = Modifier
+            .onPreviewKeyEvent { top.touched = true; false }
+            .pointerInput(top) {
+                awaitPointerEventScope {
+                    while (!top.touched) {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Scroll) top.touched = true
+                    }
+                }
+            }
+
+        /** Pure rule: the list should go back to its top (untouched and not at the top). */
+        fun pullBack(touched: Boolean, index: Int, offset: Int): Boolean = !touched && (index > 0 || offset > 0)
+
+        @Composable
+        fun Hold(state: androidx.compose.foundation.lazy.LazyListState, top: TelegramHomeTop) {
+            LaunchedEffect(state, top) {
+                kotlinx.coroutines.coroutineScope {
+                    val drag = launch {
+                        state.interactionSource.interactions.first { it is androidx.compose.foundation.interaction.DragInteraction.Start }
+                        top.touched = true
+                    }
+                    // The scroll state is part of what is watched: a focus scroll still running is undone once it ends.
+                    androidx.compose.runtime.snapshotFlow { Triple(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, state.isScrollInProgress) }
+                        .collect { (i, o, moving) ->
+                            if (top.touched) { drag.cancel(); throw kotlinx.coroutines.CancellationException("touched") }
+                            if (!moving && pullBack(top.touched, i, o)) runCatching { state.scrollToItem(0) }
+                                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        }
+                }
+            }
+        }
+    }
 }

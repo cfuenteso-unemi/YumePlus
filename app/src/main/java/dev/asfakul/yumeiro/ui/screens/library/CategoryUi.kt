@@ -227,9 +227,15 @@ internal fun CategoryEditSheet(domain: Domain, onDismiss: () -> Unit) {
  * Set categories for one title: a check per category, Save. On Video one status default is kept (the last one
  * ticked replaces the other status), Favorites and own categories add up. [onRemove]: Remove from library.
  */
+@Suppress("LongParameterList")
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun CategoryPickSheet(domain: Domain, title: String, initial: Set<String>, onDismiss: () -> Unit, onRemove: (() -> Unit)?, onSave: (List<String>) -> Unit) {
+internal fun CategoryPickSheet(
+    domain: Domain, title: String, initial: Set<String>, onDismiss: () -> Unit, onRemove: (() -> Unit)?,
+    // r62 item 28 (allowEmpty): an own title (My titles) stays under All with nothing picked.
+    allowEmpty: Boolean = domain == Domain.READING,
+    onSave: (List<String>) -> Unit,
+) {
     val data by LibraryCategories.Store.state(domain).collectAsState()
     val picked = remember { mutableStateListOf<String>().apply { addAll(data.categories.map { it.id }.filter { it in initial }) } }
     fun toggle(id: String) {
@@ -261,7 +267,7 @@ internal fun CategoryPickSheet(domain: Domain, title: String, initial: Set<Strin
                 }
                 Spacer(Modifier.weight(1f))
                 // Video: an empty pick would leave the title nowhere; Remove from library says that plainly.
-                val ok = domain == Domain.READING || picked.isNotEmpty()
+                val ok = allowEmpty || picked.isNotEmpty()
                 TextButton(onClick = { onSave(picked.toList()); onDismiss() }, enabled = ok, modifier = Modifier.testTag("lib_cat_pick_save")) {
                     Text(tr(R.string.save, "Save"), color = if (ok) SpotifyGreen else TextTertiary, fontWeight = FontWeight.Bold)
                 }

@@ -296,6 +296,31 @@ object OnlineDownloads {
         return null
     }
 
+    /**
+     * r62 new 11: queues files picked on the device ([files]) for YTG Cloud with [target] (folder, encryption,
+     * destination; its name is used for a single file). They run in the same queue as cloud downloads (one at a time,
+     * retried, resumed part by part, paused and deleted the same way). [beforeStart] gets the ids before any of them
+     * starts. Returns the ids queued (a file already
+     * uploading is skipped).
+     */
+    fun enqueueDeviceFiles(context: Context, files: List<dev.asfakul.yumeiro.cloud.CloudDeviceFile.Info>, target: dev.asfakul.yumeiro.cloud.CloudTarget, beforeStart: (List<String>) -> Unit = {}): List<String> {
+        ensureLoaded(context)
+        val items = files.filter { it.size > 0 }.map { f ->
+            val id = own(("device|" + f.uri + "|" + f.size).hashCode().toUInt().toString(16))
+            val name = if (files.size == 1 && target.name.isNotBlank()) dev.asfakul.yumeiro.cloud.CloudDeviceFile.withOwnExt(target.name.trim(), f.name) else f.name
+            Item(id, name, CloudSave.DEVICE_API, f.uri.toString(), null, null, emptyMap(), f.uri.toString(), false, emptyMap(), "",
+                total = f.size, keep = false, profile = owner, cloud = target.copy(name = name).encode())
+        }.filter { n -> get(n.id)?.active != true }
+        if (items.isEmpty()) return emptyList()
+        items.forEach { dev.asfakul.yumeiro.cloud.CloudDeviceFile.keep(context, android.net.Uri.parse(it.url)) }
+        val newIds = items.map { it.id }.toSet()
+        update { list -> items + list.filterNot { it.id in newIds } }
+        // A passphrase asked for these uploads is stored before their workers can look for it.
+        beforeStart(items.map { it.id })
+        items.forEach { start(context, it.id) }
+        return items.map { it.id }
+    }
+
     internal fun headersFor(link: OnlineLink): Map<String, String> = buildMap {
         putAll(link.headers)
         link.referer?.let { if (keys.none { k -> k.equals("Referer", true) }) put("Referer", it) }
@@ -470,6 +495,8 @@ object OnlineDownloads {
         update { list -> list.filterNot { it.id == id } }
         // r53 item 27: a cancelled cloud save leaves nothing: its uploaded parts and temp parts go too.
         if (item?.cloud != null) offMain { kotlinx.coroutines.runBlocking { dev.asfakul.yumeiro.cloud.CloudUpload.discard(context, id) } }
+        // r62 new 11: a deleted device upload gives its read grant back.
+        if (item != null && CloudSave.deviceFile(item)) dev.asfakul.yumeiro.cloud.CloudDeviceFile.release(context, android.net.Uri.parse(item.url))
         // G8 D8 (R17): the files and the MediaStore row (a binder call) were removed on the main
         // thread when Delete was tapped; a folder of 24 episodes did it 24 times.
         if (item != null) offMain {
@@ -641,7 +668,8 @@ object OnlineDownloads {
     /** B19: deletes every download of profile [profile] (list entries and files), when that profile is removed. */
     fun removeProfile(context: Context, profile: String) {
         ensureLoaded(context)
-        if (profile == Profiles.DEFAULT) return
+        // r62 (profiles lane): the default profile's reset removes its own items too; only its folder stays (the
+        // other profiles' folders live under it).
         val gone = _all.value.filter { it.profile == profile }
         gone.forEach { item ->
             if (item.fileName.isNotBlank()) runCatching { removeFiles(fileOf(context, item)) }
@@ -649,7 +677,8 @@ object OnlineDownloads {
             runCatching { WorkManager.getInstance(context.applicationContext).cancelUniqueWork("dl_${item.id}") }
             DownloadNotices.close(context, item.id)
         }
+        gone.filter { it.api == CloudSave.DEVICE_API }.forEach { dev.asfakul.yumeiro.cloud.CloudDeviceFile.release(context, android.net.Uri.parse(it.url)) }
         if (gone.isNotEmpty()) update { list -> list.filterNot { it.profile == profile } }
-        runCatching { profileRoot(context, profile).deleteRecursively() }
+        if (profile != Profiles.DEFAULT) runCatching { profileRoot(context, profile).deleteRecursively() }
     }
 }

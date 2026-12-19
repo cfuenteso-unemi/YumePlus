@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
+import dev.asfakul.yumeiro.ui.screens.video.notPlacedWhen
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.asfakul.yumeiro.ui.theme.pageBackground
 import dev.asfakul.yumeiro.ui.components.greetingForNow
@@ -999,9 +1000,12 @@ fun MTPlayerApp(
         }) {
         // GATE-1-RENDER: first-use GPU programs compile in idle frames, drawn under every page.
         dev.asfakul.yumeiro.ui.components.ShaderPrewarmHost(remember { dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.SHADER_PREWARM) })
+        // r62 item 28a: the page under the full-screen player is kept but not placed (not drawn) — see notPlacedWhen.
+        val underPlayer = activePlayingVideo != null && !videoMinimized
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
+                .notPlacedWhen(underPlayer)
                 .testTag("app_root_scaffold"),
             containerColor = Color.Transparent,
             // r31 corrections item 4: no Scaffold bottom bar. The one dock is drawn over the NavHost (below), so a
@@ -1903,6 +1907,7 @@ fun MTPlayerApp(
         AnimatedVisibility(
             visible = dockShown,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .notPlacedWhen(underPlayer)
                 .padding(start = if (tvLayout) dev.asfakul.yumeiro.ui.tv.TvRailWidth else 0.dp)
                 .testTag("app_dock"),
             enter = fadeIn(tween(if (reducedMotionOn) 0 else 150)),

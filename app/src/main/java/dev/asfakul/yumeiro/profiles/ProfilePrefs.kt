@@ -23,7 +23,7 @@ import android.content.SharedPreferences
  */
 object ProfilePrefs {
     /** Personal settings files that are kept per profile. Device-wide ones (network, notifications, app lock, TV
-     *  mode, updates, downloads folder) and extension settings stay shared. */
+     *  mode, updates, downloads folder) stay shared. r62: extension settings are the profile's own too. */
     val SETTINGS: Set<String> = setOf(
         "mt_appearance",          // theme, accent, UI scale, background
         "mt_language",            // app language
@@ -42,16 +42,78 @@ object ProfilePrefs {
         "manga_reader", "manga_home", "novel_reader",
         "home_layout", "shelf_layout", "yu_sort", "yu_top_nav", "yumeiro_space",
         "yt_prefs", "reddit_prefs", "genre_memory", "yumix_episodes", "yu_anticipation",
+        // r62 item 7 (owner: "every profile is a complete clone, no shared data between profiles, ever"): the rest of
+        // the personal settings that were still one file for every profile.
+        "yumix_layout", // Show videos from layout
+        "yu_torrent", // torrent / link host choices
+        "lyrics_online", // online lyrics switch
+        "tracking_v2", // tracking on/off and the "watched at" threshold
+        // r62 item 7: the profile's sources are its own (extensions are cloned when a profile is made, see
+        // ProfileScope), so their settings are too: the built-in sources, the home servers, website address
+        // overrides, clone sites, element-blocker rules and extension update / popup choices.
+        "yumeiro_catalog", "yumeiro_anime", "yumeiro_classics", "yumeiro_drama", "home_servers",
+        "provider_overrides", "site_clones", "yu_web_block", "extension_popups", "yu_ext_update_never", "yu_ext_update_quiet",
+        // CloudStream extensions' own settings (com.lagradost DataStore).
+        "rebuild_preference",
+        // Download quality, auto-delete, parallel downloads, downloader (r62, library and cloud lanes).
+        "download_settings",
     )
 
+    /**
+     * r62 item 7: a profile's own data files that were still shared (tracker links per title, scrobble queue,
+     * scanlator picks, song edits, new-episode check state). Routed like [SETTINGS], but a profile made from r62 on
+     * starts with them empty (they are not settings to inherit). A profile that already existed saw the shared
+     * file until now, so it gets one copy the first time (nothing disappears on update), then it is its own.
+     */
+    val DATA: Set<String> = setOf(
+        "title_track_v1", "scrobble", "manga_scanlators_v1", "song_edits", "new_episodes",
+    )
+
+    /** r62 item 7: per-extension settings files (Mihon/Aniyomi "source_<id>", JS and script sources). */
+    private val EXT_PATTERNS = listOf(Regex("source_-?\\d+"), Regex("js_source_.+"), Regex("script_kv_.+"))
+
+    /** True for a file name that is a profile's own (settings or data); [name] without the "@p<id>" suffix. */
+    fun isOwn(context: Context, name: String): Boolean =
+        name in SETTINGS || name in DATA || name in Profiles.SCOPED_PREFS || name in PER_PROFILE_TOO ||
+            ownPattern(name) || name == context.packageName + "_preferences" || ExtensionPrefNames.known(context, name)
+
+    /** Pure: an extension settings file name, or the app's default preference file (both a profile's own). */
+    fun ownPattern(name: String): Boolean = EXT_PATTERNS.any { it.matches(name) } || DEFAULT_PREFS.matches(name)
+    private val DEFAULT_PREFS = Regex("dev\\.asfakul\\.yumeiro[a-z.]*_preferences")
+
+    /** Files opened under the profile's name ([Profiles.prefsName]) that are not in [Profiles.SCOPED_PREFS]. */
+    val PER_PROFILE_TOO: Set<String> = setOf("yumix_defaults", "auto_download")
+
+    /** r62: [routed] once per name (it runs on every preference lookup, the main thread included). */
+    private val routeCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private fun routed(context: Context, name: String): Boolean = routeCache.getOrPut(name) { decideRoute(context, name) }
+
+    private fun decideRoute(context: Context, name: String): Boolean =
+        name in SETTINGS || name in DATA || EXT_PATTERNS.any { it.matches(name) } || name == context.packageName + "_preferences" ||
+            (!name.startsWith("_") && !name.contains("@p") && name !in Profiles.SCOPED_PREFS && name !in PER_PROFILE_TOO &&
+                name !in APP_SHARED && ExtensionPrefNames.openedBy(context, name))
+
+    /** r62: plain file [name] on disk is the main profile's own (not a device-wide one). */
+    fun isMainOwnFile(context: Context, name: String): Boolean = name !in DEVICE_PLAIN && isOwn(context, name)
+
+    /** Plain files in [Profiles.SCOPED_PREFS] that are device-wide for the main profile (see [filesOf]). */
+    private val DEVICE_PLAIN = setOf("online_settings")
+
+    /** The app's own device-wide files (never an extension's), so no stack is looked at for them. */
+    private val APP_SHARED = setOf(Profiles.PREFS, "online_settings", "online_secrets", "mt_network", "feature_flags")
+
     /** Which profile-scoped settings files were already seeded from the main profile. "_" = never backed up. */
-    private const val SEEDED = "_profile_prefs_seeded"
+    internal const val SEEDED = "_profile_prefs_seeded"
 
     private val bypass = ThreadLocal<Boolean>()
 
     /** The file name to open for [name] in the current profile. */
     fun route(context: Context, name: String?): String? {
-        if (name == null || name !in SETTINGS || bypass.get() == true) return name
+        // r63: decide first, then ask for the profile. Asking first made `Profiles.init` -> its own "profiles" file
+        // -> route -> `Profiles.currentId` -> `Profiles.init` recurse until the stack overflowed (CI 50470733588:
+        // StackOverflowError inside AccentTone.<clinit>, 144 unit tests failed and the job hung). The main profile
+        // keeps the plain names (nothing moves on update); an extension's own file name is still noted by [routed].
+        if (name == null || bypass.get() == true || !routed(context, name)) return name
         val id = runCatching { Profiles.currentId(context) }.getOrDefault(Profiles.DEFAULT)
         return if (id == Profiles.DEFAULT) name else "$name@p$id"
     }
@@ -63,6 +125,8 @@ object ProfilePrefs {
     fun open(context: Context, name: String?, mode: Int, base: (String?, Int) -> SharedPreferences): SharedPreferences {
         val target = route(context, name)
         if (target == name || name == null) return base(name, mode)
+        // r62: Telegram / YTG Cloud and the other SCOPED_PREFS files are opened under their own @p name by callers;
+        // they never reach here. A routed name copies the main profile's values once (see [markNew] for data).
         val mine = base(target, mode)
         val seeded = base(SEEDED, Context.MODE_PRIVATE)
         if (!seeded.getBoolean(target, false)) synchronized(this) {
@@ -96,11 +160,6 @@ object ProfilePrefs {
         try { return context.applicationContext.getSharedPreferences(name, mode) } finally { bypass.set(was) }
     }
 
-    /** A removed profile's settings files and seed marks go with it. */
-    fun removeProfile(context: Context, id: String) {
-        val app = context.applicationContext
-        val seeded = raw(app, SEEDED).edit()
-        SETTINGS.forEach { n -> runCatching { app.deleteSharedPreferences("$n@p$id") }; seeded.remove("$n@p$id") }
-        seeded.commit()
-    }
+    @androidx.annotation.VisibleForTesting
+    internal fun forgetMemoryForTests() { routeCache.clear(); ExtensionPrefNames.forget() }
 }

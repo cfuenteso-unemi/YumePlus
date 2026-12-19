@@ -79,6 +79,7 @@ internal fun CloudFilesTab() {
     var folder by rememberSaveable { mutableStateOf("") }
     var dialog by remember { mutableStateOf<CloudDialog?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf<List<dev.asfakul.yumeiro.cloud.CloudDeviceFile.Info>?>(null) }
     var only by remember { mutableStateOf(dev.asfakul.yumeiro.cloud.CloudNav.titleFilter.also { dev.asfakul.yumeiro.cloud.CloudNav.titleFilter = null }) }
     val (folders, files) = remember(data, folder, only) { listingFor(data, folder, only?.first) }
 
@@ -97,7 +98,8 @@ internal fun CloudFilesTab() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        FilesHeader(only?.second, folder, onShowAll = { only = null }, onOpen = { folder = it }, onNewFolder = { dialog = CloudDialog.NewFolder(folder) })
+        FilesHeader(only?.second, folder, onShowAll = { only = null }, onOpen = { folder = it }, tools = { CloudFolderTools(onNewFolder = { dialog = CloudDialog.NewFolder(folder) }, onPicked = { picked = it }) })
+        CloudUploadsStrip()
         if (folders.isEmpty() && files.isEmpty()) {
             FilesEmpty(none = data.entries.isEmpty())
         } else LazyColumn(Modifier.fillMaxSize().testTag("cloud_files"), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 96.dp)) {
@@ -108,6 +110,7 @@ internal fun CloudFilesTab() {
         }
     }
     dialog?.let { d -> CloudDialogs(d, folders = data.folders, onDismiss = { dialog = null }, onPassphrase = { e, how, pass -> dialog = null; use(e, how, pass) }) }
+    picked?.let { f -> CloudUploadDialog(f, folder, onDismiss = { picked = null }) }
 }
 
 /** Empty folder, or an empty YTG Cloud with "Find my files in Telegram" when signed in. */
@@ -122,7 +125,7 @@ private fun FilesEmpty(none: Boolean) {
 
 /** The title filter chip (opened from a title's cloud badge), or the folder path with New folder. */
 @Composable
-private fun FilesHeader(onlyName: String?, folder: String, onShowAll: () -> Unit, onOpen: (String) -> Unit, onNewFolder: () -> Unit) {
+private fun FilesHeader(onlyName: String?, folder: String, onShowAll: () -> Unit, onOpen: (String) -> Unit, tools: @Composable () -> Unit) {
     val context = LocalContext.current
     val p = LocalMtPalette.current
     if (onlyName != null) {
@@ -131,7 +134,7 @@ private fun FilesHeader(onlyName: String?, folder: String, onShowAll: () -> Unit
             trailingIcon = { Icon(Icons.Default.Close, tr(R.string.cloud_show_all, "Show all files"), modifier = Modifier.size(16.dp)) },
             modifier = Modifier.padding(horizontal = 16.dp).testTag("cloud_title_filter"),
         )
-    } else CloudCrumbs(folder, onOpen = onOpen, onNewFolder = onNewFolder)
+    } else CloudCrumbs(folder, onOpen = onOpen, tools = tools)
     if (!dev.asfakul.yumeiro.network.Connectivity.isOnline(context)) Text(
         tr(R.string.cloud_needs_internet, "Needs internet"), color = p.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp).testTag("cloud_offline"),
     )
@@ -169,7 +172,7 @@ private fun FileRow(e: CloudEntry, loading: Boolean, use: (CloudUse) -> Unit, on
 }
 
 @Composable
-private fun CloudCrumbs(folder: String, onOpen: (String) -> Unit, onNewFolder: () -> Unit) {
+private fun CloudCrumbs(folder: String, onOpen: (String) -> Unit, tools: @Composable () -> Unit) {
     val p = LocalMtPalette.current
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -181,8 +184,16 @@ private fun CloudCrumbs(folder: String, onOpen: (String) -> Unit, onNewFolder: (
                 TextButton(onClick = { onOpen(path) }) { Text(s, color = if (i == segs.lastIndex) p.textPrimary else p.textSecondary, maxLines = 1) }
             }
         }
-        IconButton(onClick = onNewFolder, modifier = Modifier.testTag("cloud_new_folder")) { Icon(Icons.Default.CreateNewFolder, tr(R.string.cloud_new_folder, "New folder"), tint = p.textSecondary) }
+        tools()
     }
+}
+
+/** r62 new 11: Upload (files from the device go up into this folder) next to New folder. */
+@Composable
+private fun CloudFolderTools(onNewFolder: () -> Unit, onPicked: (List<dev.asfakul.yumeiro.cloud.CloudDeviceFile.Info>) -> Unit) {
+    val p = LocalMtPalette.current
+    CloudUploadButton(onPicked)
+    IconButton(onClick = onNewFolder, modifier = Modifier.testTag("cloud_new_folder")) { Icon(Icons.Default.CreateNewFolder, tr(R.string.cloud_new_folder, "New folder"), tint = p.textSecondary) }
 }
 
 @Composable

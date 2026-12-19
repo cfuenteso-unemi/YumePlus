@@ -101,10 +101,13 @@ class GroupR41ProfilesDeviceTest {
         switchTo(second)
         val secondProviders = ExtensionManager.providers().map { it.name }
         log("a second installed=${ExtensionManager.state.value.installed.map { it.name }} providers=$secondProviders")
-        assertFalse("the main profile's extension is not in the second profile", iaHere())
-        assertFalse("nor among its sources: $secondProviders", secondProviders.any { it.startsWith("Internet Archive") })
+        // r62 item 7: a new profile is a complete clone of the main profile's extensions, then each is its own.
+        assertTrue("a new profile starts with the main profile's extension", iaHere())
         runCatching { FirstRun.tapVisible(rule, "nav_tab_yumix"); settle(1_500) }
         FirstRun.shot("r41_57_a_second_profile_sources")
+        runBlocking { ExtensionManager.uninstall(ctx, ExtensionManager.state.value.installed.first { it.internalName == ia!!.internalName }.key) }
+        switchTo(second)
+        assertFalse("removed in the second profile", iaHere())
         switchTo(Profiles.DEFAULT)
         assertTrue("still in the main profile", iaHere())
         log("R41_57_RESULT_A PASS main=${mainProviders.size} second=${secondProviders.size}")

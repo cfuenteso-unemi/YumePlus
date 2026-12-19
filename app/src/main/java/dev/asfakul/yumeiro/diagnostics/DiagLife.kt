@@ -19,6 +19,8 @@ object DiagLife : Application.ActivityLifecycleCallbacks {
     @Volatile private var installed = false
     private var started = 0
     private var firstShown = false
+    /** r62: uptime when the first screen was created (the startup metric is measured from here on a warm process). */
+    private var firstCreated = 0L
 
     fun install(app: Application) {
         if (installed) return
@@ -29,6 +31,7 @@ object DiagLife : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+        if (firstCreated == 0L) firstCreated = SystemClock.uptimeMillis()
         DiagLog.log(DiagLog.Cat.LIFECYCLE, activity.javaClass.simpleName, if (savedInstanceState != null) "recreated" else "opened")
     }
 
@@ -36,8 +39,8 @@ object DiagLife : Application.ActivityLifecycleCallbacks {
         if (firstShown) return
         firstShown = true
         runCatching { dev.asfakul.yumeiro.online.BackgroundLoad.onFirstScreen(activity) } // r50 item 49
-        val ms = SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
-        DiagLog.log(if (ms > 5_000) DiagLog.Cat.PERFORMANCE else DiagLog.Cat.LIFECYCLE, "startup", "first screen after $ms ms")
+        val (slow, msg) = startupLine(android.os.Process.getStartUptimeMillis(), firstCreated, SystemClock.uptimeMillis())
+        DiagLog.log(if (slow) DiagLog.Cat.PERFORMANCE else DiagLog.Cat.LIFECYCLE, "startup", msg)
     }
 
     override fun onActivityStarted(activity: Activity) {
@@ -45,6 +48,7 @@ object DiagLife : Application.ActivityLifecycleCallbacks {
         if (started == 1) {
             DiagLog.log(DiagLog.Cat.LIFECYCLE, "app", "on screen")
             if (!dev.asfakul.yumeiro.BuildConfig.DEBUG) runCatching { MainThreadWatchdog.start() }
+            runCatching { WebViewQuiet.start() } // r62: no WebView draws under the full-screen player
         }
     }
 
@@ -53,11 +57,31 @@ object DiagLife : Application.ActivityLifecycleCallbacks {
         if (started == 0 && !activity.isChangingConfigurations) {
             DiagLog.log(DiagLog.Cat.LIFECYCLE, "app", "in the background")
             if (!dev.asfakul.yumeiro.BuildConfig.DEBUG) runCatching { MainThreadWatchdog.stop() }
+            runCatching { WebViewQuiet.stop() }
         }
     }
 
     override fun onActivityDestroyed(activity: Activity) {
         if (!activity.isChangingConfigurations) DiagLog.log(DiagLog.Cat.LIFECYCLE, activity.javaClass.simpleName, "closed")
+    }
+
+    /** Background starts longer ago than this are a warm process, not a slow start. */
+    private const val WARM_AFTER_MS = 10_000L
+
+    /**
+     * Pure. r62: "first screen after 1746027 ms" (Pixel 6a 12:48) was a process started at 12:12 for background work
+     * whose screen opened 29 min later. When the screen was created more than [WARM_AFTER_MS] after the process
+     * started, the time is measured from the screen's creation and the line says so; only that time can be slow.
+     */
+    internal fun startupLine(processStart: Long, created: Long, resumed: Long): Pair<Boolean, String> {
+        val c = if (created <= 0L) resumed else created
+        return if (c - processStart > WARM_AFTER_MS) {
+            val ms = resumed - c
+            (ms > 5_000) to "first screen after $ms ms (process already running ${(c - processStart) / 1000} s for background work)"
+        } else {
+            val ms = resumed - processStart
+            (ms > 5_000) to "first screen after $ms ms"
+        }
     }
 
     override fun onActivityPaused(activity: Activity) {}

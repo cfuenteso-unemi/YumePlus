@@ -425,7 +425,9 @@ fun ExtensionsScreen(
         scope.launch {
             dev.asfakul.yumeiro.sources.websites.WebsiteSources.add(context, text)
                 .onSuccess {
-                    AppMessages.success(context, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.shown))
+                    // r62 item 2A: a site added with warnings (no search, a per-play human check) says them.
+                    val notes = dev.asfakul.yumeiro.sources.websites.WebsiteSources.verdictOf[it.base]?.reason.orEmpty()
+                    AppMessages.success(context, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.shown) + if (notes.isBlank()) "" else ". $notes")
                     OnlineRepository.clearCaches(); done(null); showWebsiteDialog = false; afterChange()
                 }
                 .onFailure { done(OnlineErrors.friendly(it)) }

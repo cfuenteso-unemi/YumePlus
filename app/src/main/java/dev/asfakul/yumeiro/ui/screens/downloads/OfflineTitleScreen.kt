@@ -81,6 +81,7 @@ fun OfflineTitleScreen(
     onBack: () -> Unit, onPlayVideo: (VideoItem) -> Unit, onOpenOnline: (OnlineItem) -> Unit,
 ) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.player.PlayerWarmup.start(context) } // r62 item 28a
     BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { OnlineDownloads.ensureLoaded(context); DownloadSettings.init(context) } }
     val all by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()

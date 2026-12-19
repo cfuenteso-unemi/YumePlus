@@ -91,6 +91,7 @@ object OnlineSettings {
     }
 
     private fun initLocked(context: Context) {
+        appCtx = context.applicationContext
         val p = context.applicationContext.getSharedPreferences("online_settings", Context.MODE_PRIVATE).also { prefs = it }
         initPauseForTests?.invoke()
         val s = context.applicationContext.getSharedPreferences(SECRETS_FILE, Context.MODE_PRIVATE).also { secrets = it }
@@ -124,13 +125,41 @@ object OnlineSettings {
     fun setSubsourceKey(context: Context, v: String) { init(context); _subsourceKey.value = v.trim(); writeSecret("subsource_key", v.trim()) }
 
     /** Small secrets store for sync accounts (tokens). */
-    fun secret(key: String): String? = readSecret("secret:$key")
+    fun secret(key: String): String? = readSecret(secretName(key))
     /** Drops a stored secret (a rejected token). Needs [init] to have run, as reading the secret did. */
-    fun clearSecret(key: String) = writeSecret("secret:$key", null)
+    fun clearSecret(key: String) = writeSecret(secretName(key), null)
     fun setSecret(context: Context, key: String, value: String?) {
         init(context)
-        writeSecret("secret:$key", value)
+        writeSecret(secretName(key), value)
     }
+
+    /**
+     * r63 item 7 (owner: "each profile has its own tracker state, no shared data between profiles, ever"): a tracker
+     * sign-in (AniList, MAL, Trakt, Simkl, Kitsu, Last.fm, SubDL, Refract: token, refresh, expiry, user, avatar) is the
+     * open profile's own. The main profile keeps the plain names (nothing moves on update); another profile stores
+     * `secret:<key>@p<id>`, so it starts signed out and signs in on its own. App keys (client ids / secrets, API keys)
+     * stay device-wide. A profile switch restarts the app, so the id read here is the profile of this process.
+     */
+    private fun secretName(key: String): String = secretNameFor(key, runCatching { appCtx?.let { dev.asfakul.yumeiro.profiles.Profiles.currentId(it) } }.getOrNull())
+
+    /** Pure: the stored name of secret [key] for profile [profileId] (null or the main profile = the plain name). */
+    internal fun secretNameFor(key: String, profileId: String?): String =
+        if (profileId == null || profileId == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT || !ACCOUNT_SECRET.matches(key)) "secret:$key"
+        else "secret:$key@p$profileId"
+
+    private val ACCOUNT_SECRET = Regex("^(anilist|mal|trakt|simkl|kitsu|lastfm|subdl|refract)_(token|refresh|expires|user|uid|avatar|session|verifier)$|^refract_key$")
+
+    /** r63 item 7: the profile [profileId] is deleted or reset: its tracker sign-ins go with it. */
+    fun forgetProfileSecrets(context: Context, profileId: String) {
+        init(context)
+        val names = secrets?.all?.keys.orEmpty() + volatileSecrets.keys
+        // The main profile (reset only) signs out of its plain-named trackers; another profile drops its "@p<id>" ones.
+        val gone = if (profileId == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) names.filter { it.startsWith("secret:") && ACCOUNT_SECRET.matches(it.removePrefix("secret:")) }
+        else names.filter { it.startsWith("secret:") && it.endsWith("@p$profileId") }
+        gone.forEach { writeSecret(it, null) }
+    }
+
+    @Volatile private var appCtx: Context? = null
 
     /** Session-only copies, used when the Keystore can't encrypt. Secrets are never written in plaintext. */
     private val volatileSecrets = java.util.concurrent.ConcurrentHashMap<String, String>()

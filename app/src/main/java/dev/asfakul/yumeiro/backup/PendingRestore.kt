@@ -66,6 +66,8 @@ object PendingRestore {
 
     /** Applies the waiting plan, if any. Never throws. Returns true when something was applied. */
     fun applyIfAny(context: Context): Boolean {
+        // r62 item 7: leftovers of a profile that is gone (a delete cut short, an older profile list restored).
+        runCatching { dev.asfakul.yumeiro.profiles.ProfileData.sweepOrphans(context) }
         val d = dir(context)
         val planFile = File(d, PLAN)
         if (!planFile.isFile) { if (d.exists()) d.deleteRecursively(); return false }

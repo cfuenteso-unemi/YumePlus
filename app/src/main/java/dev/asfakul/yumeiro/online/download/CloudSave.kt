@@ -41,6 +41,23 @@ internal object CloudSave {
         OnlineDownloads.cloudDone(item.id)
     }
 
+    /** r62 new 11: a file picked on the device, uploaded from its content:// address (never copied whole). */
+    fun deviceFile(item: OnlineDownloads.Item): Boolean = item.cloud != null && item.api == DEVICE_API && item.url.startsWith("content://")
+
+    suspend fun fromUri(context: Context, item: OnlineDownloads.Item, onProgress: (Long, Long) -> Unit) {
+        OnlineDownloads.resolved(item.id) { it.copy(stage = STAGE) }
+        val uri = android.net.Uri.parse(item.url)
+        val total = item.total.takeIf { it > 0 } ?: dev.asfakul.yumeiro.cloud.CloudDeviceFile.info(context, uri).size
+        if (total <= 0) throw java.io.IOException("The file can't be read: its size is unknown")
+        val name = CloudTarget.decode(item.cloud)?.name.orEmpty().ifBlank { item.title }
+        CloudUpload.uploadUri(context, uri, total, meta(context, item, dev.asfakul.yumeiro.cloud.CloudDeviceFile.ext(name)), onProgress)
+        dev.asfakul.yumeiro.cloud.CloudDeviceFile.release(context, uri)
+        OnlineDownloads.cloudDone(item.id)
+    }
+
+    /** The source name of uploads picked on the device (also their queue lane: one at a time). */
+    const val DEVICE_API = "device"
+
     const val STAGE = "cloud"
     private val SE = Regex("""S(\d{1,3})\s*E(\d{1,4})""", RegexOption.IGNORE_CASE)
     private val NUM = Regex("""\d+""")

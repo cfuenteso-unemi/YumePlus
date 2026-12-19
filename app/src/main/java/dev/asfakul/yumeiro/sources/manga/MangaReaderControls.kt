@@ -130,6 +130,10 @@ object MangaReaderPrefs {
         val originalQuality: Boolean = false,
         /** r53 item 28: chapters after this one downloaded in the background while reading: 0 (off) or 5–10. */
         val preloadChapters: Int = 0,
+        /** r62 item 28: preload only on Wi-Fi / unmetered connections (on by default: it can be a lot of data). */
+        val preloadWifiOnly: Boolean = true,
+        /** r62 item 28: most data one preload run downloads, in MB (one of [PRELOAD_LIMITS_MB]). */
+        val preloadLimitMb: Int = 100,
     )
 
     /** r44: the 4x5 colour matrix for [grayscale] / [invert], or null when the page keeps its own colours. Pure. */
@@ -186,6 +190,10 @@ object MangaReaderPrefs {
     /** r53 item 28: the chapter preload choices (0 = off). */
     val PRELOAD_CHOICES = listOf(0, 5, 6, 7, 8, 9, 10)
 
+    /** r62 item 28: data limits for one preload run (all under the 200 MB disk copy, so the open chapter stays on disk). */
+    val PRELOAD_LIMITS_MB = listOf(50, 100, 150)
+    fun preloadLimit(mb: Int): Int = if (mb in PRELOAD_LIMITS_MB) mb else 100
+
     /** Pure: a saved or picked count as one of [PRELOAD_CHOICES] (anything else is off). */
     fun preloadCount(n: Int): Int = if (n in PRELOAD_CHOICES) n else 0
 
@@ -206,6 +214,7 @@ object MangaReaderPrefs {
             rotation = dev.asfakul.yumeiro.ui.components.ReaderRotation.of(p.getString("rotation", null)),
             loadAll = p.getBoolean("load_all", false), originalQuality = p.getBoolean("original_quality", false),
             preloadChapters = preloadCount(p.getInt("preload_chapters", 0)),
+            preloadWifiOnly = p.getBoolean("preload_wifi_only", true), preloadLimitMb = preloadLimit(p.getInt("preload_limit_mb", 100)),
         )
     }
 
@@ -214,6 +223,7 @@ object MangaReaderPrefs {
             .putBoolean("page_number", s.pageNumber).putString("background", s.background.key).putBoolean("webtoon_gap", s.webtoonGap)
             .putInt("auto_speed", s.autoSpeed.coerceIn(1, 10)).putInt("dim", s.dim.coerceIn(0, 80))
             .putBoolean("grayscale", s.grayscale).putBoolean("invert", s.invert).putString("rotation", s.rotation.key)
-            .putBoolean("load_all", s.loadAll).putBoolean("original_quality", s.originalQuality).putInt("preload_chapters", preloadCount(s.preloadChapters)).apply()
+            .putBoolean("load_all", s.loadAll).putBoolean("original_quality", s.originalQuality).putInt("preload_chapters", preloadCount(s.preloadChapters))
+            .putBoolean("preload_wifi_only", s.preloadWifiOnly).putInt("preload_limit_mb", preloadLimit(s.preloadLimitMb)).apply()
     }
 }

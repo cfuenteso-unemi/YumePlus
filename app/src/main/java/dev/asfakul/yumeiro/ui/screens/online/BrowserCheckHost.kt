@@ -148,7 +148,9 @@ fun BrowserCheckHost() {
                                     probe.settings.allowFileAccess = false
                                     probe.settings.allowContentAccess = false
                                     var probeDone = false
-                                    probe.webViewClient = object : android.webkit.WebViewClient() {
+                                    // r62 (crash lane): a renderer that dies must not take the app with it: this detached
+                                    // probe answers onRenderProcessGone too (every WebView client must).
+                                    probe.webViewClient = object : SafeWebViewClient(onGone = { probeDone = true }) {
                                         private var handled = false
                                         private fun route(target: String?) {
                                             if (handled) return

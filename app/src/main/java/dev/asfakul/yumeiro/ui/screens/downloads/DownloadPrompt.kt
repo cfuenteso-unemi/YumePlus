@@ -124,6 +124,11 @@ object DownloadPrompt {
          * Blocking network allowed: the popup runs it off the main thread with a timeout.
          */
         val sizeFor: ((maxHeight: Int) -> dev.asfakul.yumeiro.online.download.DownloadSize.Size?)? = null,
+        /**
+         * r62 items 5, 6: the quality line and size of exactly what the popup's current pick (height, codec, audio) would
+         * save. Pure and fast (no network; called on every chip change). Wins over [quality] / [sizeFor] when it knows.
+         */
+        val describe: ((dev.asfakul.yumeiro.online.download.DownloadTracks.Pick) -> Described?)? = null,
         /** OWN-18: what else the user should see before saving: "Sub", "Dub", "Hindi audio", "HLS stream", source name. */
         val facts: List<String> = emptyList(),
         /** OWN-18: why there is no size (a batch whose links are fetched only when each item starts). */
@@ -131,6 +136,13 @@ object DownloadPrompt {
         /** Starts the download; returns an error text or null. */
         val start: (keep: Boolean) -> String?,
     )
+
+    /**
+     * r62 items 5, 6: what the popup shows for its current pick: the quality line and size (null = not known here; the
+     * popup then asks [Request.sizeFor]). An estimate has [DownloadSize.Size.exact] false and reads "about".
+     * r63: [facts], when set, replace the request's chips for this pick ("Audio only" after picking an audio choice).
+     */
+    data class Described(val quality: String, val size: dev.asfakul.yumeiro.online.download.DownloadSize.Size?, val facts: List<String>? = null)
 
     /** Whether [ask] shows the popup (true) or starts at once. */
     internal fun shows(askFirst: Boolean, request: Request, hosts: Int): Boolean = (askFirst || request.alwaysAsk) && hosts > 0

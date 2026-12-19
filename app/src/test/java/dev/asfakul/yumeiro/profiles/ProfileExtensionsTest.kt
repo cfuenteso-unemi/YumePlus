@@ -93,15 +93,14 @@ class ProfileExtensionsTest {
         restartAs(Profiles.DEFAULT)
         assertEquals(listOf("Alpha", "Beta"), names())
         restartAs(kid.id)
-        assertEquals("the main profile's extensions are not the kid's", emptyList<String>(), names())
-        // The kid installs Beta too (same shared file).
-        ProfileScope.claim(ctx, ProfileScope.EXTENSIONS, ext("Beta").key)
-        restartAs(kid.id)
-        assertEquals(listOf("Beta"), names())
+        // r62 item 7: a new profile is a complete clone of the main profile's extensions (r41 left it with none, so
+        // "Show videos from" listed only the 5 built-in sources).
+        assertEquals("a new profile starts with the main profile's extensions", listOf("Alpha", "Beta"), names())
+        // Then it is on its own: the kid removes Beta, the main profile keeps it (and the shared file stays).
         runBlocking { ExtensionManager.uninstall(ctx, ext("Beta").key) }
         assertTrue("the main profile still has it: the file stays", File(File(dir, "plugins"), "Beta.cs3").isFile)
         restartAs(kid.id)
-        assertEquals(emptyList<String>(), names())
+        assertEquals(listOf("Alpha"), names())
         restartAs(Profiles.DEFAULT)
         assertEquals(listOf("Alpha", "Beta"), names())
     }
@@ -111,7 +110,7 @@ class ProfileExtensionsTest {
         restartAs(Profiles.DEFAULT)
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        assertEquals(0, names().size)
+        assertEquals("r62: a clone of the main profile's", 3, names().size)
         server.enqueue(MockResponse.Builder().body("""{"name":"Guest repo","pluginLists":["plugins.json"]}""").build())
         val url = server.url("/repo.json").toString()
         runBlocking { ExtensionManager.addRepository(ctx, url) }
@@ -123,5 +122,67 @@ class ProfileExtensionsTest {
         restartAs(Profiles.DEFAULT)
         assertEquals("removing a profile keeps the main profile's sources", 3, names().size)
         assertEquals("and drops what only it had", emptyList<String>(), ExtensionManager.state.value.repos.map { it.name })
+    }
+
+    /**
+     * r62 item 7, the "Show videos from lists only 5" bug: with hundreds of extensions installed, profiles 2 to 7 each
+     * list every one of them, exactly like the main profile. Old code: each listed none (only the built-in sources).
+     */
+    @Test fun sixMoreProfilesEachSeeAllFourHundredExtensions() {
+        val all = (1..400).map { ext("E%03d".format(it)) }
+        writeState(*all.toTypedArray())
+        restartAs(Profiles.DEFAULT)
+        assertEquals(400, names().size)
+        val ids = (2..7).map { Profiles.add(ctx, "P$it", AccentTone.SAKURA).id }
+        ids.forEach { id ->
+            restartAs(id)
+            assertEquals("profile $id lists every installed extension", all.map { it.name }.sorted(), names())
+        }
+    }
+
+    /**
+     * r62 item 7: profiles made before r62 own nothing (r41's migration gave every extension to the main profile).
+     * They get the main profile's once; a profile that already has its own keeps exactly those.
+     */
+    @Test fun olderProfilesThatOwnNothingAreRepairedOnce() {
+        writeState(ext("Alpha"), ext("Beta"), ext("Gamma"))
+        val empty = Profiles.add(ctx, "Old", AccentTone.SAKURA)
+        val own = Profiles.add(ctx, "OwnOne", AccentTone.FUJI)
+        // The file as r41 left it: everything the main profile's, "OwnOne" had installed Gamma itself, no r62 marks.
+        ProfileScope.resetForTests(ctx)
+        val t = JSONObject().put("init", true).put("v2", true).put("owners", JSONObject()
+            .put(ext("Alpha").key, JSONArray(listOf("0"))).put(ext("Beta").key, JSONArray(listOf("0")))
+            .put(ext("Gamma").key, JSONArray(listOf("0", own.id))))
+        File(ctx.filesDir, ProfileScope.FILE).writeText(JSONObject().put(ProfileScope.EXTENSIONS, t).toString())
+        restartAs(empty.id)
+        assertEquals("an older profile with nothing of its own gets the main profile's", listOf("Alpha", "Beta", "Gamma"), names())
+        restartAs(own.id)
+        assertEquals("one that has its own keeps exactly those", listOf("Gamma"), names())
+        // Once: removing everything later does not bring them back.
+        restartAs(empty.id)
+        listOf("Alpha", "Beta", "Gamma").forEach { n -> runBlocking { ExtensionManager.uninstall(ctx, ext(n).key) } }
+        restartAs(empty.id)
+        assertEquals(emptyList<String>(), names())
+    }
+
+    /** r62 item 7: a reset profile starts again as a clone of the main profile; the main one starts with nothing. */
+    @Test fun resetRules() {
+        writeState(ext("Alpha"), ext("Beta"))
+        restartAs(Profiles.DEFAULT)
+        val kid = Profiles.add(ctx, "Kid", AccentTone.SAKURA)
+        val other = Profiles.add(ctx, "Other", AccentTone.FUJI)
+        restartAs(kid.id)
+        runBlocking { ExtensionManager.uninstall(ctx, ext("Alpha").key) }
+        restartAs(kid.id)
+        assertEquals(listOf("Beta"), names())
+        ProfileScope.resetProfile(ctx, kid.id)
+        restartAs(kid.id)
+        assertEquals("a reset profile is a fresh clone of the main profile", listOf("Alpha", "Beta"), names())
+        ProfileScope.resetProfile(ctx, Profiles.DEFAULT)
+        restartAs(Profiles.DEFAULT)
+        assertEquals("the main profile starts like a new install", emptyList<String>(), names())
+        restartAs(other.id)
+        assertEquals("nothing of another profile is touched", listOf("Alpha", "Beta"), names())
+        assertTrue("its files stay for the others", File(File(dir, "plugins"), "Alpha.cs3").isFile)
     }
 }

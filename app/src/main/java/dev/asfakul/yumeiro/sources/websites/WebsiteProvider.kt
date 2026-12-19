@@ -102,7 +102,11 @@ class WebsiteProvider(val profile: SiteProbe.Profile, displayName: String) : Mai
             val doo = runCatching { SiteDooPlay.links(html.orEmpty(), play.page) }.getOrDefault(emptyList())
             (doo + page).distinctBy { it.url }
         }
-        return SitePlay(name, play.page, html != null && SiteTraits.drm(html)).run(links, subtitleCallback, callback)
+        // r62 item 3: the pages read for these links are not kept, so the player's fresh re-extract (a link that
+        // expired or was refused) reads the site again and gets newly signed links.
+        return try {
+            SitePlay(name, play.page, html != null && SiteTraits.drm(html)).run(links, subtitleCallback, callback)
+        } finally { SiteHttp.PageCache.clear() }
     }
 
     private fun SiteCards.Card.toResult(): SearchResponse = newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }

@@ -65,13 +65,15 @@ object SiteProbe {
         data class NotASite(val why: Why) : Result
     }
 
-    enum class Why { BROWSER_CHECK, NO_TITLES, SCRIPT_ONLY }
+    enum class Why { BROWSER_CHECK, NO_TITLES, SCRIPT_ONLY, LOGIN_WALL }
 
     fun probe(html: String, pageUrl: String): Result {
         val doc = Jsoup.parse(html, pageUrl)
         val cards = SiteCards.parse(doc, pageUrl).size
         return when {
             challenge(doc) -> Result.NotASite(Why.BROWSER_CHECK)
+            // r62 item 2A: a members-only site (only a sign-in form) says so instead of "no titles".
+            SiteValidator.loginWall(doc, cards) -> Result.NotASite(Why.LOGIN_WALL)
             cards < MIN_CARDS -> Result.NotASite(Why.NO_TITLES)
             else -> Result.Ok(profileOf(doc, pageUrl), cards)
         }

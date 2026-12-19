@@ -112,6 +112,7 @@ enum class DownloadFilter(val label: String) { ALL("All"), OFFLINE(tr(R.string.o
 @Composable
 fun DownloadsScreen(onBack: () -> Unit, onPlayVideo: (VideoItem) -> Unit, onBrowse: () -> Unit, onOpenReading: ((SavedReading) -> Unit)? = null) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.player.PlayerWarmup.start(context) } // r62 item 28a
     // r39 item 31: saved manga and novel chapters have their own section here.
     val reading by rememberSavedReading()
     var removeReading by remember { mutableStateOf<SavedReading?>(null) }
@@ -203,6 +204,8 @@ fun DownloadsScreen(onBack: () -> Unit, onPlayVideo: (VideoItem) -> Unit, onBrow
                 Column {
                     Text(stringResource(R.string.offline_settings), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(vertical = 6.dp))
                     DownloadSettingsCard()
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
+                    AutoDownloadSection()
                 }
             }
             if (showTips) item("tips") { TipsCard(onClose = { DownloadSettings.setShowTips(context, false) }) }

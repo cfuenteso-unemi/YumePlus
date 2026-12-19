@@ -57,10 +57,17 @@ object SeekRepair {
 
     /** True when [file] is inside the app's own storage, the only place a file may be rewritten in place. */
     internal fun isOwned(context: Context, file: File): Boolean {
-        val roots = listOfNotNull(context.filesDir, context.cacheDir, context.getExternalFilesDir(null)?.parentFile, context.externalCacheDir)
         val path = runCatching { file.canonicalPath }.getOrNull() ?: return false
-        return roots.any { r -> runCatching { path.startsWith(r.canonicalPath + File.separator) }.getOrDefault(false) }
+        return ownedRoots(context).any { r -> path.startsWith(r + File.separator) }
     }
+
+    // r62 item 28a: the app's storage roots resolved once (PlayerWarmup does it off the main thread); before, every
+    // video opened did four canonicalPath lookups (disk) on the main thread while the player was being built.
+    @Volatile private var roots: List<String>? = null
+
+    internal fun ownedRoots(context: Context): List<String> = roots ?: listOfNotNull(
+        context.filesDir, context.cacheDir, context.getExternalFilesDir(null)?.parentFile, context.externalCacheDir,
+    ).mapNotNull { r -> runCatching { r.canonicalPath }.getOrNull() }.also { roots = it }
 
     private fun dir(context: Context) = File(context.cacheDir, "seekable").apply { mkdirs() }
 
