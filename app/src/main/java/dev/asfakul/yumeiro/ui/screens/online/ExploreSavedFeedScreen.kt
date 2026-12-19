@@ -24,10 +24,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -78,7 +80,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private sealed interface SavedFeedResult {
     data object Loading : SavedFeedResult
@@ -89,6 +91,7 @@ private sealed interface SavedFeedResult {
     data class Stale(val fallback: SavedFeedResult, val message: String) : SavedFeedResult
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ExploreSavedFeedScreen(
     kind: String,
@@ -129,6 +132,11 @@ internal fun ExploreSavedFeedScreen(
     val entries = allEntries.drop(pageIndex * 12).take(12)
     val results = remember { mutableStateMapOf<String, SavedFeedResult>() }
     val latestResults = remember { mutableStateMapOf<String, SavedFeedResult>() }
+    var refreshVersion by remember { mutableIntStateOf(0) }
+    var refreshedQueries by remember { mutableIntStateOf(0) }
+    var refreshedSources by remember { mutableIntStateOf(0) }
+    val refresh = refreshVersion
+    val refreshing = refreshedQueries != refresh || refreshedSources != refresh
     var showSourcePicker by rememberSaveable { mutableStateOf(false) }
     var sourcePickerQuery by rememberSaveable { mutableStateOf("") }
     var pendingSources by remember { mutableStateOf(emptySet<String>()) }
@@ -139,7 +147,7 @@ internal fun ExploreSavedFeedScreen(
         ExtensionManager.start(context)
         withContext(Dispatchers.IO) { NovelSources.ensureLoaded(context) }
     }
-    LaunchedEffect(entries, videos, mangas, novels, adult) {
+    LaunchedEffect(entries, videos, mangas, novels, adult, refresh) {
         results.clear()
         val semaphore = Semaphore(3)
         coroutineScope {
@@ -147,13 +155,14 @@ internal fun ExploreSavedFeedScreen(
                 results[entry.key] = SavedFeedResult.Loading
                 launch {
                     results[entry.key] = semaphore.withPermit {
-                        loadSavedQuery(context, entry, videos, mangas, novels, adult)
+                        loadSavedQuery(context, entry, videos, mangas, novels, adult, force = refreshedQueries != refresh)
                     }
                 }
             }
         }
+        refreshedQueries = refresh
     }
-    LaunchedEffect(feedSources, videos, mangas, novels, adult) {
+    LaunchedEffect(feedSources, videos, mangas, novels, adult, refresh) {
         latestResults.clear()
         val semaphore = Semaphore(3)
         coroutineScope {
@@ -177,92 +186,99 @@ internal fun ExploreSavedFeedScreen(
                 }
             }
         }
+        refreshedSources = refresh
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = { if (!refreshing) refreshVersion++ },
+        modifier = Modifier.fillMaxSize(),
     ) {
-        item("followed_sources_header") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Fuentes seguidas", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text("Últimas publicaciones de tus fuentes", color = TextTertiary, fontSize = 12.sp)
-                }
-                IconButton(
-                    onClick = {
-                        pendingSources = emptySet()
-                        sourcePickerQuery = ""
-                        showSourcePicker = true
-                    },
-                    modifier = Modifier.testTag("explore_news_add_source"),
-                ) {
-                    dev.asfakul.yumeiro.ui.components.Icon(Icons.Default.Add, "Añadir fuente", tint = SpotifyGreen)
-                }
-            }
-        }
-        if (feedSources.isEmpty()) item("empty_followed_sources") {
-            Text(
-                "Pulsa + para seguir fuentes y reunir aquí sus novedades.",
-                color = TextTertiary,
-                fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            )
-        }
-        items(feedSources, key = { "source:${it.key}" }) { source ->
-            Column(Modifier.fillMaxWidth().clip(yuRound(18)).background(GlassFill).padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item("followed_sources_header") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(source.sourceName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOfNotNull(sourceKindLabel(source.sourceKind), source.language.takeIf { it.isNotBlank() }, "Últimos añadidos").joinToString(" · "),
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text("Fuentes seguidas", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text("Últimas publicaciones de tus fuentes", color = TextTertiary, fontSize = 12.sp)
                     }
-                    IconButton(onClick = { ExploreSavedFeeds.unfollow(context, source.key) }) {
-                        dev.asfakul.yumeiro.ui.components.Icon(Icons.Default.Delete, "Dejar de seguir", tint = TextTertiary)
-                    }
-                }
-                SavedFeedItems(latestResults[source.key] ?: SavedFeedResult.Loading, onOpenVideo, onOpenManga, onOpenNovel)
-            }
-        }
-        if (allEntries.isNotEmpty()) item("queries_header") {
-            Text("Búsquedas guardadas", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
-        }
-        if (allEntries.isNotEmpty()) item("feed_summary") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${pageIndex * 12 + 1}–${pageIndex * 12 + entries.size} de ${allEntries.size}", color = TextTertiary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                TextButton(enabled = pageIndex > 0, onClick = { page = pageIndex - 1 }) { Text("Anterior", color = TextSecondary) }
-                TextButton(enabled = pageIndex + 1 < pageCount, onClick = { page = pageIndex + 1 }) { Text("Siguiente", color = TextSecondary) }
-            }
-        }
-        if (entries.isEmpty() && feedSources.isEmpty()) {
-            item("empty_feed") {
-                Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Tu feed está vacío", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Sigue fuentes con + o guarda búsquedas desde Explorar.", color = TextTertiary, fontSize = 13.sp)
-                }
-            }
-        }
-        items(entries, key = { it.key }) { entry ->
-            Column(Modifier.fillMaxWidth().clip(yuRound(18)).background(GlassFill).padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(entry.sourceName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(entry.query, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { ExploreSavedFeeds.remove(context, entry.key) }) {
-                        Icon(Icons.Default.Delete, "Remove saved search", tint = TextTertiary)
+                    IconButton(
+                        onClick = {
+                            pendingSources = emptySet()
+                            sourcePickerQuery = ""
+                            showSourcePicker = true
+                        },
+                        modifier = Modifier.testTag("explore_news_add_source"),
+                    ) {
+                        dev.asfakul.yumeiro.ui.components.Icon(Icons.Default.Add, "Añadir fuente", tint = SpotifyGreen)
                     }
                 }
-                when (val result = results[entry.key] ?: SavedFeedResult.Loading) {
-                    SavedFeedResult.Loading -> Text("Cargando resultados…", color = TextTertiary, fontSize = 12.sp)
-                    is SavedFeedResult.Failed -> Text(result.message, color = TextTertiary, fontSize = 12.sp)
-                    else -> SavedFeedItems(result, onOpenVideo, onOpenManga, onOpenNovel)
+            }
+            if (feedSources.isEmpty()) item("empty_followed_sources") {
+                Text(
+                    "Pulsa + para seguir fuentes y reunir aquí sus novedades.",
+                    color = TextTertiary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+            }
+            items(feedSources, key = { "source:${it.key}" }) { source ->
+                Column(Modifier.fillMaxWidth().clip(yuRound(18)).background(GlassFill).padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(source.sourceName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOfNotNull(sourceKindLabel(source.sourceKind), source.language.takeIf { it.isNotBlank() }, "Últimos añadidos").joinToString(" · "),
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { ExploreSavedFeeds.unfollow(context, source.key) }) {
+                            dev.asfakul.yumeiro.ui.components.Icon(Icons.Default.Delete, "Dejar de seguir", tint = TextTertiary)
+                        }
+                    }
+                    SavedFeedItems(latestResults[source.key] ?: SavedFeedResult.Loading, onOpenVideo, onOpenManga, onOpenNovel)
+                }
+            }
+            if (allEntries.isNotEmpty()) item("queries_header") {
+                Text("Búsquedas guardadas", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (allEntries.isNotEmpty()) item("feed_summary") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${pageIndex * 12 + 1}–${pageIndex * 12 + entries.size} de ${allEntries.size}", color = TextTertiary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(enabled = pageIndex > 0, onClick = { page = pageIndex - 1 }) { Text("Anterior", color = TextSecondary) }
+                    TextButton(enabled = pageIndex + 1 < pageCount, onClick = { page = pageIndex + 1 }) { Text("Siguiente", color = TextSecondary) }
+                }
+            }
+            if (entries.isEmpty() && feedSources.isEmpty()) {
+                item("empty_feed") {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Tu feed está vacío", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Sigue fuentes con + o guarda búsquedas desde Explorar.", color = TextTertiary, fontSize = 13.sp)
+                    }
+                }
+            }
+            items(entries, key = { it.key }) { entry ->
+                Column(Modifier.fillMaxWidth().clip(yuRound(18)).background(GlassFill).padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.sourceName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(entry.query, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { ExploreSavedFeeds.remove(context, entry.key) }) {
+                            Icon(Icons.Default.Delete, "Remove saved search", tint = TextTertiary)
+                        }
+                    }
+                    when (val result = results[entry.key] ?: SavedFeedResult.Loading) {
+                        SavedFeedResult.Loading -> Text("Cargando resultados…", color = TextTertiary, fontSize = 12.sp)
+                        is SavedFeedResult.Failed -> Text(result.message, color = TextTertiary, fontSize = 12.sp)
+                        else -> SavedFeedItems(result, onOpenVideo, onOpenManga, onOpenNovel)
+                    }
                 }
             }
         }
@@ -344,15 +360,16 @@ private suspend fun loadSavedQuery(
     mangas: Map<String, MangaProvider>,
     novels: Map<String, dev.asfakul.yumeiro.sources.novel.NovelPlugin>,
     adult: Boolean,
+    force: Boolean,
 ): SavedFeedResult = try {
-    withTimeout(35_000) {
+    withTimeoutOrNull(35_000) {
         when (saved.sourceKind) {
         "VIDEO", "STREAMING" -> {
                 val api = videos[saved.sourceId] ?: error("${saved.sourceName} is no longer installed")
                 if (!adult && dev.asfakul.yumeiro.online.AdultContent.isAdultApi(api.name)) {
                     SavedFeedResult.Failed("Adult content is disabled")
                 } else {
-                    val update = OnlineRepository.search(saved.query, listOf(api)).first()
+                    val update = OnlineRepository.search(saved.query, listOf(api), retry = force, force = force).first()
                     update.error?.let { SavedFeedResult.Failed(it) } ?: SavedFeedResult.Video(
                         if (adult) update.items else update.items.filterNot { dev.asfakul.yumeiro.online.AdultContent.isAdultType(it.type) },
                     )
@@ -369,7 +386,7 @@ private suspend fun loadSavedQuery(
             }
             else -> error("Unknown source type")
         }
-    }
+    } ?: SavedFeedResult.Failed("La fuente no respondió a tiempo")
 } catch (e: CancellationException) {
     throw e
 } catch (e: OutOfMemoryError) {
@@ -386,7 +403,7 @@ private suspend fun loadLatestSource(
     novels: Map<String, dev.asfakul.yumeiro.sources.novel.NovelPlugin>,
     adult: Boolean,
 ): SavedFeedResult = try {
-    withTimeout(35_000) {
+    withTimeoutOrNull(35_000) {
         when (source.sourceKind) {
             "VIDEO", "STREAMING" -> {
                 val api = videos[source.sourceId] ?: error("${source.sourceName} is no longer installed")
@@ -415,7 +432,7 @@ private suspend fun loadLatestSource(
             }
             else -> error("Unknown source type")
         }
-    }
+    } ?: SavedFeedResult.Failed("La fuente no respondió a tiempo")
 } catch (e: CancellationException) {
     throw e
 } catch (e: OutOfMemoryError) {

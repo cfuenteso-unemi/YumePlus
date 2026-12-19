@@ -13,9 +13,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +34,7 @@ import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.online.OnlineSettings
 import dev.asfakul.yumeiro.profiles.Profiles
 import dev.asfakul.yumeiro.sources.SourceHub
+import dev.asfakul.yumeiro.sources.local.LocalAnimeProvider
 import dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.FilterPill
@@ -167,11 +170,14 @@ private fun AnimeMigrationBrowser(onBack: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var selection by remember { mutableStateOf<List<OnlineItem>>(emptyList()) }
     var countOrder by remember { mutableStateOf(false) }
-    var unavailable by remember { mutableStateOf(false) }
-    val sources = remember(hub.generation, adult) {
-        SourceHub.providers().filterIsInstance<AniyomiProvider>().filter { adult || !AdultContent.isAdultApi(it.name) }
+    var onlyMissing by rememberSaveable { mutableStateOf(false) }
+    val availableOrigins = remember(hub.generation) {
+        SourceHub.providers().filter { it is AniyomiProvider || it is LocalAnimeProvider }
     }
-    val known = sources.mapTo(HashSet()) { it.name }
+    val sources = remember(availableOrigins, adult) {
+        availableOrigins.filterIsInstance<AniyomiProvider>().filter { adult || !AdultContent.isAdultApi(it.name) }
+    }
+    val known = remember(availableOrigins) { availableOrigins.mapTo(HashSet()) { it.name } }
     val grouped = (bookmarks.map { it.toItem() } + history.map { it.toItem() })
         .distinctBy { it.key }
         .filter { (it.api in known || it.type?.startsWith("Anime", true) == true) && (adult || !AdultContent.isAdult(it.api, it.type)) }
@@ -197,16 +203,21 @@ private fun AnimeMigrationBrowser(onBack: () -> Unit) {
         YuSearchField(query, { query = it }, if (origin == null) "Buscar fuentes" else "Buscar títulos", "anime_migration_search", Modifier.padding(vertical = 6.dp))
         if (origin == null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterPill("Sin fuente", unavailable, { unavailable = !unavailable })
+                FilterPill("Sin fuente", onlyMissing, { onlyMissing = !onlyMissing })
                 FilterPill(if (countOrder) "Por cantidad" else "Por nombre", countOrder, { countOrder = !countOrder })
             }
-            val rows = grouped.entries.filter { (name, _) -> name.contains(query.trim(), true) && (!unavailable || name !in known) }
+            val rows = grouped.entries.filter { (name, _) -> name.contains(query.trim(), true) && (!onlyMissing || name !in known) }
                 .let { if (countOrder) it.sortedByDescending { group -> group.value.size } else it.sortedBy { group -> group.key.lowercase() } }
             if (rows.isEmpty()) Text("No hay anime guardado o visto para este filtro.", color = palette.textSecondary)
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(rows, key = { it.key }) { (name, titles) ->
                     Row(Modifier.fillMaxWidth().clickable { origin = name; query = "" }.padding(vertical = 12.dp)) {
-                        Text(name, Modifier.weight(1f), color = palette.textPrimary)
+                        Column(Modifier.weight(1f)) {
+                            Text(name, color = palette.textPrimary)
+                            if (name !in known) {
+                                Text("No instalada", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         Text(titles.size.toString(), color = palette.accent)
                     }
                 }

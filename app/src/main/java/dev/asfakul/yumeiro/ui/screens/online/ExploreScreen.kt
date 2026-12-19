@@ -5,6 +5,7 @@
  */
 package dev.asfakul.yumeiro.ui.screens.online
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
@@ -47,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,20 +72,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.R
 import dev.asfakul.yumeiro.l10n.tr
+import dev.asfakul.yumeiro.library.LibraryCategories
+import dev.asfakul.yumeiro.library.LibraryCategories.Domain
 import dev.asfakul.yumeiro.online.ExtensionManager
+import dev.asfakul.yumeiro.online.OnlineBookmarks
 import dev.asfakul.yumeiro.online.OnlineErrors
 import dev.asfakul.yumeiro.online.OnlineItem
 import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.online.OnlineSettings
 import dev.asfakul.yumeiro.sources.SourceHub
 import dev.asfakul.yumeiro.sources.manga.MangaItem
+import dev.asfakul.yumeiro.sources.manga.MangaLibrary
 import dev.asfakul.yumeiro.sources.manga.MangaProvider
 import dev.asfakul.yumeiro.sources.novel.NovelItem
+import dev.asfakul.yumeiro.sources.novel.NovelLibrary
 import dev.asfakul.yumeiro.sources.novel.NovelPlugin
 import dev.asfakul.yumeiro.sources.novel.NovelSources
+import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.FilterPill
 import dev.asfakul.yumeiro.ui.components.StateMessage
 import dev.asfakul.yumeiro.ui.components.SubPageHeader
+import dev.asfakul.yumeiro.ui.screens.library.CategoryPickSheet
+import dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey
+import dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey
 import dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage
 import dev.asfakul.yumeiro.ui.theme.DarkOutline
 import dev.asfakul.yumeiro.ui.theme.GlassFill
@@ -140,9 +153,22 @@ private data class ExploreSourceResult<T>(
 
 private sealed interface ExploreSelection {
     val key: String
-    data class Video(val item: OnlineItem) : ExploreSelection { override val key = "video|${item.key}" }
-    data class Manga(val item: MangaItem) : ExploreSelection { override val key = "manga|${item.providerId}|${item.url}" }
-    data class Novel(val item: NovelItem) : ExploreSelection { override val key = "novel|${item.pluginId}|${item.path}" }
+    val domain: Domain
+
+    data class Video(val item: OnlineItem) : ExploreSelection {
+        override val key = "video|${item.key}"
+        override val domain = Domain.VIDEO
+    }
+
+    data class Manga(val item: MangaItem) : ExploreSelection {
+        override val key = mangaCategoryKey(item.providerId, item.url)
+        override val domain = Domain.MANGA
+    }
+
+    data class Novel(val item: NovelItem) : ExploreSelection {
+        override val key = novelCategoryKey(item.pluginId, item.path)
+        override val domain = Domain.NOVEL
+    }
 }
 
 private object ExploreSearchHistory {
@@ -249,7 +275,6 @@ fun ExploreScreen(
     var onlyPinned by rememberSaveable { mutableStateOf(value = false) }
     var compactSources by rememberSaveable { mutableStateOf(value = false) }
     var searchHistory by remember(context) { mutableStateOf(ExploreSearchHistory.load(context)) }
-    var selectedItems by remember { mutableStateOf<Map<String, ExploreSelection>>(emptyMap()) }
     val pinnedSources by dev.asfakul.yumeiro.fork.ExploreSourcePrefs.pinned.collectAsState()
     val videoResults = remember { mutableStateMapOf<String, ExploreResult<OnlineItem>>() }
     val mangaResults = remember { mutableStateMapOf<String, ExploreResult<MangaItem>>() }
@@ -265,9 +290,6 @@ fun ExploreScreen(
         if ((section == ExploreSection.SEARCH) && (submitted.length >= 2)) {
             searchHistory = ExploreSearchHistory.push(context, searchHistory, submitted)
         }
-    }
-    LaunchedEffect(submitted, kind, section) {
-        if (section != ExploreSection.SEARCH) selectedItems = emptyMap()
     }
 
     val videoProviders = remember(engine.generation, sourceHubGeneration, adult) {
@@ -441,39 +463,22 @@ fun ExploreScreen(
         ExploreKind.MANGA -> tr(R.string.as_sources, "Manga sources") to onOpenMangaSources
         ExploreKind.NOVELS -> tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources
     }
+    val searchScope = listOf(submitted, kind, section, selectedSourceId, selectedFilters, onlyPinned)
+    var selectionMode by remember(searchScope) { mutableStateOf(false) }
+    var selectedKeys by remember(searchScope) { mutableStateOf(emptySet<String>()) }
+    var categoryBatch by remember(searchScope) { mutableStateOf(emptyList<ExploreSelection>()) }
+
+    fun clearSelection() {
+        selectionMode = false
+        selectedKeys = emptySet()
+    }
+    BackHandler(enabled = selectionMode) { clearSelection() }
+
     val toggleSelection: (ExploreSelection) -> Unit = { item ->
-        selectedItems = if (item.key in selectedItems) selectedItems - item.key else selectedItems + (item.key to item)
+        selectionMode = true
+        selectedKeys = if (item.key in selectedKeys) selectedKeys - item.key else selectedKeys + item.key
     }
-    val saveSelection: () -> Unit = {
-        var added = 0
-        selectedItems.values.forEach { selection ->
-            when (selection) {
-                is ExploreSelection.Video -> {
-                    dev.asfakul.yumeiro.online.OnlineBookmarks.ensureLoaded(context)
-                    if (!dev.asfakul.yumeiro.online.OnlineBookmarks.isSaved(selection.item.api, selection.item.url)) {
-                        dev.asfakul.yumeiro.online.OnlineBookmarks.save(context, selection.item)
-                        added++
-                    }
-                }
-                is ExploreSelection.Manga -> {
-                    dev.asfakul.yumeiro.sources.manga.MangaLibrary.load(context)
-                    if (dev.asfakul.yumeiro.sources.manga.MangaLibrary.get(selection.item.providerId, selection.item.url)?.saved != true) {
-                        dev.asfakul.yumeiro.sources.manga.MangaLibrary.toggleSaved(context, selection.item)
-                        added++
-                    }
-                }
-                is ExploreSelection.Novel -> {
-                    dev.asfakul.yumeiro.sources.novel.NovelLibrary.ensureLoaded(context)
-                    if (dev.asfakul.yumeiro.sources.novel.NovelLibrary.get(selection.item.pluginId, selection.item.path)?.saved != true) {
-                        dev.asfakul.yumeiro.sources.novel.NovelLibrary.setSaved(context, selection.item, saved = true)
-                        added++
-                    }
-                }
-            }
-        }
-        selectedItems = emptyMap()
-        android.widget.Toast.makeText(context, "Guardados $added títulos en tu biblioteca", android.widget.Toast.LENGTH_SHORT).show()
-    }
+
     val selectSource: (ExploreKind, String, String) -> Unit = { sourceKind, key, name ->
         kind = sourceKind
         selectedSourceId = key
@@ -589,6 +594,39 @@ fun ExploreScreen(
         searchNovelBatch(submitted, filteredNovelPlugins.mapTo(mutableSetOf()) { it.id })
     }
 
+    val selectableResults = if (section == ExploreSection.SEARCH && submitted.length >= 2) {
+        buildList {
+            if (searchVideo) filteredVideoProviders.forEach { source ->
+                (videoResults[source.name] as? ExploreResult.Ready)?.items?.forEach { add(ExploreSelection.Video(it)) }
+            }
+            if (searchManga) filteredMangaProviders.forEach { source ->
+                (mangaResults[source.id] as? ExploreResult.Ready)?.items?.forEach { add(ExploreSelection.Manga(it)) }
+            }
+            if (searchNovels) filteredNovelPlugins.forEach { source ->
+                (novelResults[source.id] as? ExploreResult.Ready)?.items?.forEach { add(ExploreSelection.Novel(it)) }
+            }
+        }.associateBy { it.key }
+    } else emptyMap()
+    val selectedResults = selectedKeys.mapNotNull(selectableResults::get)
+
+    if (categoryBatch.isNotEmpty()) {
+        ExploreBatchCategoryPicker(
+            items = categoryBatch,
+            onDismiss = { categoryBatch = emptyList() },
+            onSave = { groups, choices ->
+                try {
+                    groups.forEach { (domain, items) -> addExploreBatch(context, domain, items, choices.getValue(domain)) }
+                    AppMessages.success(context, "${categoryBatch.size} títulos añadidos a la biblioteca")
+                    clearSelection()
+                } catch (e: Exception) {
+                    android.util.Log.w("Explore", "Could not add selected titles", e)
+                    AppMessages.info(context, "No se completó la operación. Puedes volver a intentarlo.")
+                }
+                categoryBatch = emptyList()
+            },
+        )
+    }
+
     /** "Reintentar": asks again only the sources of this kind that failed. */
     val retryFailed: () -> Unit = {
         val q = submitted
@@ -630,7 +668,7 @@ fun ExploreScreen(
         if (section == ExploreSection.SEARCH || section == ExploreSection.SOURCES) {
             SubPageHeader(
                 title = tr(R.string.explore, "Explore"),
-                onBack = { if (section == ExploreSection.SEARCH) onBack() else section = ExploreSection.SEARCH },
+                onBack = { if (selectionMode) clearSelection() else if (section == ExploreSection.SEARCH) onBack() else section = ExploreSection.SEARCH },
             )
         }
         if (section != ExploreSection.MIGRATION) {
@@ -746,13 +784,26 @@ fun ExploreScreen(
         )
         }
 
-        if (section == ExploreSection.SEARCH && selectedItems.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${selectedItems.size} seleccionados", color = TextPrimary, modifier = Modifier.weight(1f))
-                TextButton(onClick = { selectedItems = emptyMap() }) { Text("Cancelar", color = TextSecondary) }
-                TextButton(onClick = saveSelection, modifier = Modifier.testTag("explore_save_selected")) {
-                    Text("Guardar", color = SpotifyGreen)
+        if (selectionMode) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = ::clearSelection) {
+                    Icon(Icons.Default.Close, "Cancelar selección", tint = TextSecondary)
                 }
+                Text("${selectedResults.size}", color = TextPrimary, modifier = Modifier.weight(1f))
+                IconButton(onClick = { selectedKeys = selectableResults.keys }, enabled = selectableResults.isNotEmpty()) {
+                    Icon(Icons.Default.DoneAll, "Seleccionar todos")
+                }
+                IconButton(
+                    onClick = { selectedKeys = selectableResults.keys - selectedKeys },
+                    enabled = selectableResults.isNotEmpty(),
+                ) {
+                    Icon(Icons.Default.SwapHoriz, "Invertir selección")
+                }
+                TextButton(
+                    onClick = { categoryBatch = selectedResults },
+                    enabled = selectedResults.isNotEmpty(),
+                    modifier = Modifier.testTag("explore_save_selected"),
+                ) { Text("Añadir a categoría", color = if (selectedResults.isEmpty()) TextTertiary else SpotifyGreen) }
             }
         }
 
@@ -870,7 +921,7 @@ fun ExploreScreen(
                     }
                 }
             }
-            if (submitted.length >= 2 && feedTargets.isNotEmpty()) {
+            if (!selectionMode && submitted.length >= 2 && feedTargets.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -881,6 +932,12 @@ fun ExploreScreen(
                         else dev.asfakul.yumeiro.ui.components.AppMessages.info(context, "Esta búsqueda ya está en tu feed")
                     }, modifier = Modifier.testTag("explore_follow_search")) {
                         Text("Seguir búsqueda · ${feedTargets.size} fuentes", color = SpotifyGreen)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (selectableResults.isNotEmpty()) {
+                        TextButton(onClick = { selectionMode = true; keyboard?.hide() }) {
+                            Text("Seleccionar", color = SpotifyGreen)
+                        }
                     }
                 }
             }
@@ -925,7 +982,8 @@ fun ExploreScreen(
                         onOpenVideo = onOpenVideo,
                         onOpenManga = onOpenManga,
                         onOpenNovel = onOpenNovel,
-                        selectedKeys = selectedItems.keys,
+                        selectionMode = selectionMode,
+                        selectedKeys = selectedKeys,
                         onToggleSelection = toggleSelection,
                     )
                     ExploreKind.MANGA -> ExploreResults(
@@ -948,8 +1006,8 @@ fun ExploreScreen(
                         val selection = ExploreSelection.Manga(item)
                         ExploreCover(
                             item.title, item.cover, item.providerId,
-                            onClick = { if (selectedItems.isNotEmpty()) toggleSelection(selection) else onOpenManga(item) },
-                            manga = item, selected = selection.key in selectedItems,
+                            onClick = { if (selectionMode) toggleSelection(selection) else onOpenManga(item) },
+                            manga = item, selected = selection.key in selectedKeys,
                         ) { toggleSelection(selection) }
                     }
                     ExploreKind.VIDEO, ExploreKind.STREAMING -> if (filteredVideoProviders.isEmpty() && !engine.ready) StateMessage(
@@ -974,12 +1032,12 @@ fun ExploreScreen(
                         ExploreCover(
                             item.name, item.posterUrl, item.api, item.posterHeaders,
                             onClick = {
-                                if (selectedItems.isNotEmpty()) toggleSelection(selection) else {
+                                if (selectionMode) toggleSelection(selection) else {
                                     OnlineRepository.previews[item.key] = item
                                     onOpenVideo(item)
                                 }
                             },
-                            selected = selection.key in selectedItems,
+                            selected = selection.key in selectedKeys,
                         ) { toggleSelection(selection) }
                     }
                     ExploreKind.NOVELS -> ExploreResults(
@@ -1002,12 +1060,108 @@ fun ExploreScreen(
                         val selection = ExploreSelection.Novel(item)
                         ExploreCover(
                             item.name, item.cover, item.pluginId,
-                            onClick = { if (selectedItems.isNotEmpty()) toggleSelection(selection) else onOpenNovel(item) },
-                            novel = true, selected = selection.key in selectedItems,
+                            onClick = { if (selectionMode) toggleSelection(selection) else onOpenNovel(item) },
+                            novel = true, selected = selection.key in selectedKeys,
                         ) { toggleSelection(selection) }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExploreBatchCategoryPicker(
+    items: List<ExploreSelection>,
+    onDismiss: () -> Unit,
+    onSave: (Map<Domain, List<ExploreSelection>>, Map<Domain, List<String>>) -> Unit,
+) {
+    val context = LocalContext.current
+    val groups = remember(items) { items.groupBy { it.domain } }
+    var choices by remember(items) { mutableStateOf(emptyMap<Domain, List<String>>()) }
+    var index by remember(items) { mutableStateOf(0) }
+    var ready by remember(items) { mutableStateOf(false) }
+    LaunchedEffect(items) {
+        withContext(Dispatchers.IO) {
+            groups.keys.forEach { domain ->
+                LibraryCategories.Store.ensureLoaded(context, domain)
+                when (domain) {
+                    Domain.VIDEO -> OnlineBookmarks.ensureLoaded(context)
+                    Domain.MANGA -> MangaLibrary.load(context)
+                    Domain.NOVEL -> NovelLibrary.ensureLoaded(context)
+                }
+            }
+        }
+        ready = true
+    }
+    if (!ready) return
+    val domain = groups.keys.elementAt(index)
+    val label = when (domain) {
+        Domain.VIDEO -> "Vídeos"
+        Domain.MANGA -> "Manga"
+        Domain.NOVEL -> "Novelas"
+    }
+    key(domain) {
+        CategoryPickSheet(
+            domain = domain,
+            title = "$label · ${groups.getValue(domain).size} títulos",
+            initial = emptySet(),
+            onDismiss = {
+                when {
+                    domain !in choices -> onDismiss()
+                    index == groups.size - 1 -> onSave(groups, choices)
+                    else -> index++
+                }
+            },
+            onRemove = null,
+            onSave = { choices = choices + (domain to it) },
+        )
+    }
+}
+
+private fun addExploreBatch(
+    context: Context,
+    domain: Domain,
+    items: List<ExploreSelection>,
+    picked: List<String>,
+) {
+    val videoPick = LibraryCategories.videoPick(picked)
+    val keys = items.map { selection ->
+        when (selection) {
+            is ExploreSelection.Video -> {
+                val item = selection.item
+                val bookmark = OnlineBookmarks.get(item.api, item.url)
+                val status = videoPick.status.takeUnless { it == OnlineBookmarks.Status.NONE }
+                if (bookmark == null) {
+                    val initial = status ?: if (videoPick.favorite) OnlineBookmarks.Status.NONE else OnlineBookmarks.Status.PLAN
+                    OnlineBookmarks.save(context, item, initial)
+                } else if (status != null && status != bookmark.status) {
+                    OnlineBookmarks.setStatus(context, item.api, item.url, status)
+                }
+                if (videoPick.favorite && bookmark?.favorite != true) {
+                    OnlineBookmarks.setFavorite(context, item.api, item.url, true)
+                }
+                item.key
+            }
+            is ExploreSelection.Manga -> {
+                val item = selection.item
+                if (MangaLibrary.get(item.providerId, item.url)?.saved != true) MangaLibrary.toggleSaved(context, item)
+                selection.key
+            }
+            is ExploreSelection.Novel -> {
+                val item = selection.item
+                if (NovelLibrary.get(item.pluginId, item.path)?.saved != true) NovelLibrary.setSaved(context, item, saved = true)
+                selection.key
+            }
+        }
+    }
+    val categoryIds = if (domain == Domain.VIDEO) videoPick.custom else picked.toSet()
+    if (categoryIds.isNotEmpty()) {
+        LibraryCategories.Store.update(context, domain) { data ->
+            val validIds = data.categories.mapTo(HashSet()) { it.id }.intersect(categoryIds)
+            if (validIds.isEmpty()) data else data.copy(members = data.members.toMutableMap().apply {
+                keys.forEach { key -> put(key, data.of(key) + validIds) }
+            })
         }
     }
 }
@@ -1024,6 +1178,7 @@ private fun ExploreMixedResults(
     onOpenVideo: (OnlineItem) -> Unit,
     onOpenManga: (MangaItem) -> Unit,
     onOpenNovel: (NovelItem) -> Unit,
+    selectionMode: Boolean,
     selectedKeys: Set<String>,
     onToggleSelection: (ExploreSelection) -> Unit,
 ) {
@@ -1074,7 +1229,7 @@ private fun ExploreMixedResults(
                     val selection = ExploreSelection.Manga(item)
                     ExploreCover(
                         item.title, item.cover, item.providerId,
-                        onClick = { if (selectedKeys.isNotEmpty()) onToggleSelection(selection) else onOpenManga(item) },
+                        onClick = { if (selectionMode) onToggleSelection(selection) else onOpenManga(item) },
                         manga = item, selected = selection.key in selectedKeys,
                     ) { onToggleSelection(selection) }
                 },
@@ -1094,7 +1249,7 @@ private fun ExploreMixedResults(
                     ExploreCover(
                         item.name, item.posterUrl, item.api, item.posterHeaders,
                         onClick = {
-                            if (selectedKeys.isNotEmpty()) onToggleSelection(selection) else {
+                            if (selectionMode) onToggleSelection(selection) else {
                                 OnlineRepository.previews[item.key] = item
                                 onOpenVideo(item)
                             }
@@ -1118,7 +1273,7 @@ private fun ExploreMixedResults(
                     ExploreCover(
                         item.name, item.posterUrl, item.api, item.posterHeaders,
                         onClick = {
-                            if (selectedKeys.isNotEmpty()) onToggleSelection(selection) else {
+                            if (selectionMode) onToggleSelection(selection) else {
                                 OnlineRepository.previews[item.key] = item
                                 onOpenVideo(item)
                             }
@@ -1141,7 +1296,7 @@ private fun ExploreMixedResults(
                     val selection = ExploreSelection.Novel(item)
                     ExploreCover(
                         item.name, item.cover, item.pluginId,
-                        onClick = { if (selectedKeys.isNotEmpty()) onToggleSelection(selection) else onOpenNovel(item) },
+                        onClick = { if (selectionMode) onToggleSelection(selection) else onOpenNovel(item) },
                         novel = true, selected = selection.key in selectedKeys,
                     ) { onToggleSelection(selection) }
                 },

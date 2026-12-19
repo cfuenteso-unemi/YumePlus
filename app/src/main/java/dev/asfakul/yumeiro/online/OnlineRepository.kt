@@ -500,7 +500,14 @@ object OnlineRepository {
     data class SearchUpdate(val api: String, val items: List<OnlineItem>, val error: String? = null)
 
     /** Searches every provider in parallel; emits each provider's results as soon as they arrive. */
-    fun search(query: String, apis: List<MainAPI>, retry: Boolean = false, lane: Int = PriorityGate.PICKED, preserveOrder: Boolean = false): Flow<SearchUpdate> = channelFlow {
+    fun search(
+        query: String,
+        apis: List<MainAPI>,
+        retry: Boolean = false,
+        lane: Int = PriorityGate.PICKED,
+        preserveOrder: Boolean = false,
+        force: Boolean = false,
+    ): Flow<SearchUpdate> = channelFlow {
         val q = query.trim()
         if (q.isEmpty()) return@channelFlow
         val failMemory = dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FE_S3_FAIL_MEMORY)
@@ -511,7 +518,7 @@ object OnlineRepository {
         for (api in ordered) {
             launch {
                 // SPEED-2: a saved answer is sent at once, without waiting for a permit behind slow live searches.
-                cachedSearch(api, q)?.let { send(SearchUpdate(api.name, it)); return@launch }
+                if (!force) cachedSearch(api, q)?.let { send(SearchUpdate(api.name, it)); return@launch }
                 // FE-S3 (lowram run 44884969625: a repeated search waited 15 s for a site that had just timed out): a site
                 // that failed this query in the last 2 minutes answers with that failure at once; Retry asks again.
                 val failKey = "${api.name}|${searchQueryKey(api, q)}"
