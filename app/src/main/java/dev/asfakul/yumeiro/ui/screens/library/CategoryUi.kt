@@ -6,6 +6,10 @@
 package dev.asfakul.yumeiro.ui.screens.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,8 +61,13 @@ import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.library.LibraryCategories
 import dev.asfakul.yumeiro.library.LibraryCategories.Builtin
 import dev.asfakul.yumeiro.library.LibraryCategories.Domain
-import dev.asfakul.yumeiro.ui.components.FilterPill
 import dev.asfakul.yumeiro.ui.components.TsukiDialog
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import dev.asfakul.yumeiro.ui.theme.DarkOutline
 import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
@@ -88,15 +97,59 @@ internal fun CategoryTabsRow(
 ) {
     val tag = "lib_cat_" + domain.name.lowercase()
     Row(modifier.fillMaxWidth().testTag(tag), verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f).testTag("${tag}_tabs"), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 4.dp)) {
-            if (data.showAll) item("all") { FilterPill("${tr(R.string.all, "All")} · $total", selected == null, { onSelect(null) }, testTag = "${tag}_all") }
+        LazyRow(Modifier.weight(1f).selectableGroup().testTag("${tag}_tabs"), contentPadding = PaddingValues(end = 4.dp)) {
+            if (data.showAll) item("all") {
+                LibraryCategoryTab(tr(R.string.all, "All"), total, selected == null, "${tag}_all") { onSelect(null) }
+            }
             items(data.visible, key = { it.id }) { c ->
-                FilterPill("${categoryLabel(domain, c)} · ${counts[c.id] ?: 0}", selected == c.id, { onSelect(c.id) }, testTag = "${tag}_${c.id}")
+                LibraryCategoryTab(categoryLabel(domain, c), counts[c.id] ?: 0, selected == c.id, "${tag}_${c.id}") { onSelect(c.id) }
             }
         }
         IconButton(onClick = onEdit, modifier = Modifier.testTag("${tag}_edit")) {
             Icon(Icons.Default.Edit, tr(R.string.lc_edit_categories, "Edit categories"), tint = TextSecondary)
         }
+    }
+}
+
+@Composable
+private fun LibraryCategoryTab(label: String, count: Int, selected: Boolean, tag: String, onClick: () -> Unit) {
+    Column(
+        Modifier.selectable(selected, role = Role.Tab, onClick = onClick).testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(label, color = if (selected) SpotifyGreen else TextPrimary, maxLines = 1)
+            Text(count.toString(), color = TextSecondary, fontSize = 11.sp)
+        }
+        Spacer(Modifier.width(24.dp).height(3.dp).background(if (selected) SpotifyGreen else androidx.compose.ui.graphics.Color.Transparent))
+    }
+}
+
+internal fun Modifier.categorySwipe(data: LibraryCategories.Data, selected: String?, enabled: Boolean = true, onSelect: (String?) -> Unit): Modifier = composed {
+    val tabs = buildList<String?> {
+        if (data.showAll) add(null)
+        data.visible.forEach { add(it.id) }
+    }
+    val index = tabs.indexOf(data.tabFor(selected))
+    val pick by rememberUpdatedState(onSelect)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    if (!enabled || tabs.size < 2 || index < 0) this else pointerInput(tabs, index, rtl) {
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = 0f },
+            onHorizontalDrag = { _, amount -> distance += amount },
+            onDragEnd = {
+                if (kotlin.math.abs(distance) >= 48.dp.toPx()) {
+                    val forward = (distance < 0f) != rtl
+                    val next = index + if (forward) 1 else -1
+                    if (next in tabs.indices) pick(tabs[next])
+                }
+            },
+        )
     }
 }
 

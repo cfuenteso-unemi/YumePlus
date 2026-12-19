@@ -617,7 +617,7 @@ fun LibraryScreen(
                     val available = maxWidth - 32.dp
                     if (t == LibraryTab.VIDEO) LazyColumn(
                         state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("library_video"),
-                        modifier = Modifier.fillMaxSize().testTag("library_video"),
+                        modifier = Modifier.fillMaxSize().categorySwipe(catData, catSelected) { catSelected = it }.testTag("library_video"),
                         contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp)),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {

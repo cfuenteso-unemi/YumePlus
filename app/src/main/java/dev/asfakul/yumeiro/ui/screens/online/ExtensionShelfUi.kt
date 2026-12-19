@@ -143,17 +143,19 @@ internal fun ShelfRowCard(
     updateVersion: String? = null,
     onUpdate: (() -> Unit)? = null,
     updateEnabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val p = LocalMtPalette.current
     Surface(shape = yuRound(18), color = p.glass, onClick = onOpen, modifier = Modifier.fillMaxWidth().testTag("ext_row")) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ShelfIcon(row)
+        Row(Modifier.padding(if (compact) 8.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShelfIcon(row, if (compact) 36.dp else 44.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(row.name, color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ProviderTag(row.provider)
-                    val meta = listOfNotNull(row.version.takeIf { it.isNotBlank() }, row.lang?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    val version = updateVersion?.takeIf { it.isNotBlank() }?.let { "${row.version} → $it" } ?: row.version
+                    val meta = listOfNotNull(version.takeIf { it.isNotBlank() }, row.lang?.takeIf { it.isNotBlank() }).joinToString(" · ")
                     if (meta.isNotEmpty()) Text("  $meta", color = p.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -162,7 +164,7 @@ internal fun ShelfRowCard(
             }
             if (onUpdate != null && updateVersion != null) {
                 IconButton(onClick = onUpdate, enabled = updateEnabled) {
-                    Icon(Icons.Default.SystemUpdate, tr(R.string.update_to_v, "Update to v%1\$s", updateVersion))
+                    Icon(Icons.Default.SystemUpdate, tr(R.string.update_to_v, "Update to v%1\$s", updateVersion), tint = if (updateEnabled) p.accent else p.textTertiary)
                 }
             } else {
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = p.textTertiary, modifier = Modifier.size(18.dp))

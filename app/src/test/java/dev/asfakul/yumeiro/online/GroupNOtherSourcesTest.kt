@@ -115,6 +115,16 @@ class GroupNOtherSourcesTest {
         assertEquals(33, result.size)
     }
 
+    @Test fun sameBrandInAnotherEcosystemRemainsAnAlternative() {
+        val cloud = Show("Example", "Show")
+        val anime = Show("Example · 2", "Show", setOf(TvType.Anime)).apply {
+            sourcePlugin = "yumeiro-bridge:aniyomi:123"
+        }
+        val providers = listOf(cloud, anime)
+        assertEquals(listOf(anime), OtherSources.candidates(cloud.name, true, false, providers, { false }))
+        assertEquals(listOf(cloud), OtherSources.candidates(anime.name, true, false, providers, { false }))
+    }
+
     @Test fun aBurstOfLinksReachesThePicker() = runBlocking {
         val api = object : MainAPI() {
             override var mainUrl = "https://example.invalid"

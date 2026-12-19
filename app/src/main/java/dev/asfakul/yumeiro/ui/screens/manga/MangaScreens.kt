@@ -822,29 +822,30 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.mangaKey(providerId, url), item.title, manga = true)
                 }
             }
-            details?.description?.takeIf { it.isNotBlank() }?.let { d -> item("desc") {
-                var open by rememberSaveable { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(top = 4.dp)) {
-                    Text(d, color = TextSecondary, fontSize = 13.sp, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
-                    Text(if (open) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-                }
+            details?.description?.takeIf { it.isNotBlank() }?.let { description -> item("desc") {
+                dev.asfakul.yumeiro.fork.TitleSynopsis(artKey, description, Modifier.padding(top = 4.dp))
             } }
             details?.genres?.takeIf { it.isNotEmpty() }?.let { raw -> item("genres") {
                 // Group W (B2): one tidy name per genre, as everywhere else.
                 val g = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(raw)
                 if (g.isNotEmpty()) dev.asfakul.yumeiro.fork.MangaGenreChips(g.distinct(), onSearchGenre)
             } }
-            if (details != null && provider != null && onOpenTitle != null) item("related") {
-                dev.asfakul.yumeiro.fork.MangaRelatedRow(
-                    asked = relatedAsked, onAsk = { relatedAsked = true }, list = related,
-                    inLibrary = library.filter { it.saved && it.providerId == providerId }.mapTo(HashSet()) { it.url },
-                    onOpen = onOpenTitle,
-                )
+            item("extra_title_actions") {
+                dev.asfakul.yumeiro.fork.TitleExtras(artKey) {
+                    dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey)
+                    if (details != null) {
+                        dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp))
+                        dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp))
+                        if (provider != null && onOpenTitle != null) {
+                            dev.asfakul.yumeiro.fork.MangaRelatedRow(
+                                asked = relatedAsked, onAsk = { relatedAsked = true }, list = related,
+                                inLibrary = library.filter { it.saved && it.providerId == providerId }.mapTo(HashSet()) { it.url },
+                                onOpen = onOpenTitle,
+                            )
+                        }
+                    }
+                }
             }
-            item("note") { dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey, Modifier.padding(top = 10.dp)) }
-            if (details != null) item("taste") { dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp)) }
-            // B20: manga alike in characters and story (AniList tags).
-            if (details != null) item("similar_story") { dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp)) }
             if (richTabs.size > 1) item("md_tabs") { dev.asfakul.yumeiro.ui.screens.details.RichTabRow(richTabs, richTab, dev.asfakul.yumeiro.meta.MediaDetails.Kind.MANGA) { richTabId = it.id } }
             if (richTab != dev.asfakul.yumeiro.ui.screens.details.RichTab.CHAPTERS) rich?.let {
                 richTabItems(richTab, it, richProgress, showSynopsis = details?.description.isNullOrBlank(), onOpen = openRecManga)
@@ -1734,12 +1735,47 @@ private fun ZoomBox(strip: Boolean, onTap: (androidx.compose.ui.geometry.Offset,
     }
 }
 
-/** R29 item 3: the reader's options: reading mode (kept for this title), tap zones, keys, screen and background. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MangaReaderSettingsSheet(
     mode: MangaReaderControls.Mode, s: MangaReaderPrefs.Settings,
     onMode: (MangaReaderControls.Mode) -> Unit, onChange: (MangaReaderPrefs.Settings) -> Unit, onDismiss: () -> Unit,
+) {
+    dev.asfakul.yumeiro.ui.components.TsukiDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("reader_settings_done")) { Text(stringResource(R.string.done)) }
+        },
+        title = { Text(tr(R.string.reader_settings, "Reader settings")) },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag("reader_settings_sheet")) {
+                MangaReaderOptions(mode, s, onMode, onChange, perTitle = true)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun MangaReaderDefaults() {
+    val context = LocalContext.current
+    var mode by remember(context) { mutableStateOf(MangaReaderPrefs.defaultMode(context)) }
+    var settings by remember(context) { mutableStateOf(MangaReaderPrefs.settings(context)) }
+    MangaReaderOptions(mode, settings, onMode = {
+        mode = it
+        MangaReaderPrefs.setMode(context, it)
+    }, onChange = {
+        settings = it
+        MangaReaderPrefs.save(context, it)
+    }, perTitle = false)
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MangaReaderOptions(
+    mode: MangaReaderControls.Mode,
+    s: MangaReaderPrefs.Settings,
+    onMode: (MangaReaderControls.Mode) -> Unit,
+    onChange: (MangaReaderPrefs.Settings) -> Unit,
+    perTitle: Boolean,
 ) {
     @Composable fun Chip(label: String, on: Boolean, tag: String, click: () -> Unit) {
         Text(label, color = if (on) OnAccent else TextPrimary, fontSize = 13.sp,
@@ -1753,20 +1789,29 @@ private fun MangaReaderSettingsSheet(
             androidx.compose.material3.Switch(on, set, modifier = Modifier.testTag(tag))
         }
     }
-    dev.asfakul.yumeiro.ui.components.TsukiDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("reader_settings_done")) { Text(stringResource(R.string.done)) } },
-        title = { Text(tr(R.string.reader_settings, "Reader settings")) },
-        text = {
-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag("reader_settings_sheet")) {
-                Text(tr(R.string.reading_mode, "Reading mode"), color = TextSecondary, fontSize = 12.sp)
+    var page by rememberSaveable { mutableStateOf(0) }
+    Column {
+        dev.asfakul.yumeiro.ui.components.SegmentedTabs(
+            labels = listOf("Lectura", "General", "Color"),
+            selected = page,
+            onSelect = { page = it },
+            tagFor = { "reader_options_tab_$it" },
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        when (page) {
+            0 -> {
                 androidx.compose.foundation.layout.FlowRow {
                     Chip(tr(R.string.reader_mode_strip, "Long strip"), mode == MangaReaderControls.Mode.WEBTOON, "reader_mode_webtoon") { onMode(MangaReaderControls.Mode.WEBTOON) }
                     Chip(tr(R.string.reader_mode_ltr, "Pages, left to right"), mode == MangaReaderControls.Mode.PAGED_LTR, "reader_mode_ltr") { onMode(MangaReaderControls.Mode.PAGED_LTR) }
                     Chip(tr(R.string.reader_mode_rtl, "Pages, right to left"), mode == MangaReaderControls.Mode.PAGED_RTL, "reader_mode_rtl") { onMode(MangaReaderControls.Mode.PAGED_RTL) }
                 }
-                Text(tr(R.string.reader_mode_saved_for_title, "Kept for this title. New titles start with it too."), color = TextTertiary, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (perTitle) tr(R.string.reader_mode_saved_for_title, "Kept for this title. New titles start with it too.")
+                    else "Modo para las obras que siguen el ajuste general.",
+                    color = TextTertiary, fontSize = 12.sp,
+                )
+            }
+            1 -> {
                 Toggle(tr(R.string.reader_tap_zones, "Tap the sides to turn pages"), s.tapZones, "reader_opt_tap") { onChange(s.copy(tapZones = it)) }
                 Toggle(tr(R.string.reader_volume_keys, "Volume keys turn pages"), s.volumeKeys, "reader_opt_volume") { onChange(s.copy(volumeKeys = it)) }
                 Toggle(tr(R.string.reader_keep_screen_on, "Keep the screen on"), s.keepScreenOn, "reader_opt_keep_on") { onChange(s.copy(keepScreenOn = it)) }
@@ -1784,7 +1829,10 @@ private fun MangaReaderSettingsSheet(
                     modifier = Modifier.testTag("reader_opt_auto_speed"))
                 Text(tr(R.string.rd_auto_hint, "Strip: the page moves on by itself. Pages: the page turns on a timer. Touching the page or opening the menu pauses it."),
                     color = TextTertiary, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
+                Text(tr(R.string.reader_controls_hint, "Tap the middle for the menu. A remote or keyboard turns pages with the arrow keys; OK opens the menu."),
+                    color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            2 -> {
                 Text(tr(R.string.rd_colour, "Page colour"), color = TextSecondary, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(R.string.rd_dim, "Dim the pages"), Modifier.weight(1f), color = TextPrimary, fontSize = 14.sp)
@@ -1806,11 +1854,9 @@ private fun MangaReaderSettingsSheet(
                         Chip(label, s.background == bg, "reader_bg_${bg.key}") { onChange(s.copy(background = bg)) }
                     }
                 }
-                Text(tr(R.string.reader_controls_hint, "Tap the middle for the menu. A remote or keyboard turns pages with the arrow keys; OK opens the menu."),
-                    color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

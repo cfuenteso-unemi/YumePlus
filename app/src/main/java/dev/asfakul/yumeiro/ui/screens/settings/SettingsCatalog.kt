@@ -73,16 +73,18 @@ object SettingsCatalog {
             listOf("bottom bar", "tabs", "taskbar", "nav", "shortcut", "menu", "dock"),
             settings = listOf(tr(R.string.reset_to_default, "Reset to default"))),
 
-        PLAYER(Group.MEDIA, tr(R.string.video_player, "Video player"), tr(R.string.background_play_picture_in_picture_volume, "Background play, picture-in-picture, volume boost, compressor, Back button, info overlay"),
+        MANGA_READER(Group.FORK, "Lector de manga", "Modo de lectura, controles, desplazamiento y color",
+            listOf("manga", "lector", "lectura", "páginas", "webtoon", "color", "reader", "volume keys")),
+        PLAYER(Group.FORK, tr(R.string.video_player, "Video player"), tr(R.string.background_play_picture_in_picture_volume, "Background play, picture-in-picture, volume boost, compressor, Back button, info overlay"),
             listOf("video", "pip", "floating", "minimize", "background", "volume", "boost", "louder", "compressor", "drc", "night mode", "dynamic range", "dialogue", "stats for nerds", "controls", "buttons", "customize", "landscape", "full screen", "device videos", "hide videos"),
             settings = listOf(tr(R.string.background_play, "Background play"), tr(R.string.picture_in_picture_2, "Picture-in-picture"), tr(R.string.volume_boost_up_to_200, "Volume boost up to 200 %"), tr(R.string.dynamic_range_compressor, "Dynamic range compressor"), tr(R.string.back_button_while_a_video_plays, "Back button while a video plays"), tr(R.string.player_info_overlay, "Player info overlay"),
                 tr(R.string.player_controls, "Player controls"), tr(R.string.buttons_on_the_bar, "Buttons on the bar"), tr(R.string.previous_and_next_video, "Previous and next video"), tr(R.string.rewind_and_forward_buttons, "Rewind and forward buttons"), tr(R.string.seek_step, "Seek step"), tr(R.string.fullscreen_button, "Fullscreen button"),
                 tr(R.string.start_videos_full_screen, "Start videos in full screen"), tr(R.string.show_device_videos, "Show device videos"))),
-        VIDEO_QUALITY(Group.MEDIA, tr(R.string.video_quality_playback, "Video quality & playback"), tr(R.string.default_quality_sub_or_dub_speed, "Default quality, Sub or Dub, speed, decoder, Anime4K, default player, torrents"),
+        VIDEO_QUALITY(Group.FORK, tr(R.string.video_quality_playback, "Video quality & playback"), tr(R.string.default_quality_sub_or_dub_speed, "Default quality, Sub or Dub, speed, decoder, Anime4K, default player, torrents"),
             listOf("video", "resolution", "1080p", "720p", "dub", "sub", "renderer", "external player", "vlc", "mx player", "upscale", "torrent", "magnet", "denoise", "de-blur", "sharpen"),
             settings = listOf(tr(R.string.default_quality, "Default quality"), tr(R.string.default_audio, "Default audio"), tr(R.string.default_speed, "Default speed"), tr(R.string.resume_playback, "Resume playback"), tr(R.string.video_decoder, "Video decoder"), tr(R.string.video_renderer, "Video renderer"), tr(R.string.anime4k_enhancement, "Anime4K enhancement"), tr(R.string.anime4k_preset, "Anime4K preset"),
                 tr(R.string.default_player, "Default player"), tr(R.string.torrent_streaming, "Torrent streaming"), "TorrServer", tr(R.string.prepare_upcoming_episodes, "Prepare upcoming episodes"), tr(R.string.ask_before_playing_from_another_source, "Ask before playing from another source"), tr(R.string.yumix_opens_on, "Yumix opens on"))),
-        SUBTITLES(Group.MEDIA, tr(R.string.subtitles_intros, "Subtitles & intros"), tr(R.string.captions_subtitle_style_and_search_skip, "Captions, subtitle style and search, skip intro and outro"),
+        SUBTITLES(Group.FORK, tr(R.string.subtitles_intros, "Subtitles & intros"), tr(R.string.captions_subtitle_style_and_search_skip, "Captions, subtitle style and search, skip intro and outro"),
             listOf("cc", "captions", "subs", "opensubtitles", "subdl", "subsource", "language", "aniskip", "introdb", "intro", "outro", "opening", "ending"),
             settings = listOf(tr(R.string.captions_on_by_default, "Captions on by default"), tr(R.string.subtitle_style, "Subtitle style"), tr(R.string.subtitle_search_language, "Subtitle search language"), tr(R.string.skip_intros_outros, "Skip intros & outros"), tr(R.string.skip_automatically, "Skip automatically"))),
 
@@ -100,7 +102,7 @@ object SettingsCatalog {
             settings = listOf(tr(R.string.rescan_this_device, "Rescan this device"))),
 
         // r31 §3 (C2a): the Extensions and Market buttons moved here from the Yumix page.
-        EXTENSIONS(Group.PROVIDERS, tr(R.string.extensions, "Extensions"), tr(R.string.extensions_settings_summary, "Turn Yumix extensions on or off, set them up and fix problems"),
+        EXTENSIONS(Group.FORK, tr(R.string.extensions, "Extensions"), tr(R.string.extensions_settings_summary, "Turn Yumix extensions on or off, set them up and fix problems"),
             listOf("extension", "puzzle", "yumix", "manage extensions", "installed"), route = "extensions"),
         EXTENSION_MARKET(Group.PROVIDERS, tr(R.string.extension_market, "Extension market"), tr(R.string.market_settings_summary, "Find and install extensions for anime, movies and dramas"),
             listOf("market", "store", "shop", "install", "browse extensions", "storefront"), route = "market"),

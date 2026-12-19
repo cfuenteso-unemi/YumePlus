@@ -185,7 +185,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
     val available = maxWidth - 32.dp
     LazyColumn(
-        Modifier.fillMaxSize().testTag("reading_novels"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_novels"),
+        Modifier.fillMaxSize().categorySwipe(cats, catSel, tools.query.isBlank()) { catPick = it }.testTag("reading_novels"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_novels"),
         contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // r31c item 14: no "Your shelf · Browse" card; the page is the shelf itself.

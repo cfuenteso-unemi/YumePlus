@@ -105,9 +105,10 @@ object OnlineSession {
         val fallback: Boolean = false,
         /** forkbycarl PLAY-2: "Search again" is asking the title's own extension by hand, with more patience. */
         val ownSearching: Boolean = false,
+        val pendingHosters: Map<Int, String> = emptyMap(),
     ) {
         /** r37 item 24: "Show similar sources" is offered once the own extension finished and others found links. */
-        val canShowSimilar: Boolean get() = focused && ownDone && !fallback && held.any { !it.audioOnly }
+        val canShowSimilar: Boolean get() = focused && (ownDone || phase == Phase.PLAYING) && !fallback && held.any { !it.audioOnly }
         /** Sources the lists show right now (the playing one always included). */
         val shownLinks: Int get() = maxOf(visible, linkIndex + 1).coerceAtMost(links.size)
         val hiddenLinks: Int get() = (links.size - shownLinks).coerceAtLeast(0)
@@ -500,7 +501,7 @@ object OnlineSession {
         val begun = System.currentTimeMillis()
         var got = false
         var firstDone: LinkEvent.Done? = null
-        OnlineRepository.links(provider, data).collect { ev ->
+        OnlineRepository.links(provider, data, reportHosters = true).collect { ev ->
             if (ev is LinkEvent.Link && !ev.link.audioOnly) got = true
             if (ev is LinkEvent.Done) firstDone = ev else emit(ev)
         }
@@ -508,7 +509,7 @@ object OnlineSession {
         Log.i(TAG, "${provider.name}: no video on the first answer; asking once more")
         delay(OWN_RETRY_DELAY_MS)
         var done = false
-        OnlineRepository.links(provider, data).collect { ev -> if (ev is LinkEvent.Done) done = true; emit(ev) }
+        OnlineRepository.links(provider, data, reportHosters = true).collect { ev -> if (ev is LinkEvent.Done) done = true; emit(ev) }
         if (!done) firstDone?.let { emit(it) }
     }
     private const val OWN_RETRY_WITHIN_MS = 20_000L
@@ -539,6 +540,7 @@ object OnlineSession {
         job?.cancel()
         val start = _state.value ?: return
         val data = start.data ?: return
+        _state.update { it?.copy(pendingHosters = emptyMap()) }
         job = scope.launch(gather) {
             try {
                 ensureSourceRegistries(context)
@@ -700,6 +702,7 @@ object OnlineSession {
                             val from = via ?: start.api
                             if (skipNoted.add("$from|${ev.kind}|${ev.reason}") && skipNoted.size <= SKIP_LOG_MAX) SkipReport.log(from, ev)
                         }
+                        is LinkEvent.Hoster -> if (via == null) showHosterProgress(data, ev)
                         is LinkEvent.Done -> if (via == null && !ownDone) {
                             ownDone = true; ownError = ev.error
                             // WHEN_NEEDED: an own extension that gave a picture skips the sweep; one that gave nothing starts it.
@@ -711,6 +714,7 @@ object OnlineSession {
                 true
             }
             ticker.cancel()
+            _state.update { if (it?.data == data && !it.ownSearching) it.copy(pendingHosters = emptyMap()) else it }
             // r52 (run 49016559367 d_): say when and how the gathering ended; a list that never reached "done" left no trace.
             Log.i(TAG, "links gathered ok=$ok links=${links.size} subs=${subs.size} skipped=$skipped after ${System.currentTimeMillis() - begun} ms")
             need.complete(false)
@@ -867,7 +871,7 @@ object OnlineSession {
         val data = s.data ?: return
         val provider = ExtensionManager.provider(s.api) ?: return
         val app = context.applicationContext
-        _state.value = s.copy(ownSearching = true)
+        _state.value = s.copy(ownSearching = true, pendingHosters = emptyMap())
         searchJob?.cancel()
         searchJob = scope.launch {
             var found = 0
@@ -884,6 +888,7 @@ object OnlineSession {
                                     linksDone = true, ownDone = true, visible = cur.visible + 1)
                                 if (wasEmpty && !ev.link.audioOnly && cur.phase != Phase.PLAYING) playCurrent(app, 0, positionMs)
                             }
+                            is LinkEvent.Hoster -> showHosterProgress(data, ev)
                             is LinkEvent.Subtitle -> if (cur.subtitles.none { it.url == ev.subtitle.url }) _state.value = cur.copy(subtitles = cur.subtitles + ev.subtitle)
                             else -> Unit
                         }
@@ -892,11 +897,18 @@ object OnlineSession {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Throwable) { Log.w(TAG, "search again: ${e.javaClass.simpleName}") }
             finally {
-                _state.update { it?.copy(ownSearching = false) }
+                _state.update { if (it?.data == data) it.copy(ownSearching = false, pendingHosters = emptyMap()) else it }
                 if (found == 0) dev.asfakul.yumeiro.ui.components.AppMessages.show(app, tr(R.string.no_sources_found_for_this_episode, "No sources found for this episode"))
             }
         }
     }
+    private fun showHosterProgress(data: String, event: LinkEvent.Hoster) {
+        _state.update { current ->
+            if (current == null || current.data != data) current
+            else current.copy(pendingHosters = if (event.pending) current.pendingHosters + (event.index to event.label) else current.pendingHosters - event.index)
+        }
+    }
+
     private const val MANUAL_SEARCH_MS = 90_000L
 
     fun switchSource(context: Context, linkIndex: Int, positionMs: Long) {

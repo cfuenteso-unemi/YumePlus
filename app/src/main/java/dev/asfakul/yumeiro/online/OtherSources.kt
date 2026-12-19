@@ -96,9 +96,14 @@ object OtherSources {
      * the same site (its clones read the same catalogue), not stream-lookup add-ons (they join through
      * [StreamAddons]), no 18+ source for a normal title, at most [cap].
      */
-    fun candidates(own: String, series: Boolean?, adult: Boolean, apis: List<MainAPI>, isLookup: (MainAPI) -> Boolean, cap: Int = MAX_SOURCES, animeCap: Int = ANIYOMI_SLOTS): List<MainAPI> =
-        apis.asSequence()
-            .filter { it.name != own && !it.name.startsWith("$own · ") && !own.startsWith("${it.name} · ") }
+    fun candidates(own: String, series: Boolean?, adult: Boolean, apis: List<MainAPI>, isLookup: (MainAPI) -> Boolean, cap: Int = MAX_SOURCES, animeCap: Int = ANIYOMI_SLOTS): List<MainAPI> {
+        val ownIsAnime = apis.firstOrNull { it.name == own }?.let(::isAniyomi)
+        return apis.asSequence()
+            .filter { api ->
+                val sameName = api.name == own
+                val sameBase = api.name.startsWith("$own · ") || own.startsWith("${api.name} · ")
+                !sameName && (!sameBase || (ownIsAnime != null && ownIsAnime != isAniyomi(api)))
+            }
             .filter { !isLookup(it) }
             .filter { a ->
                 val t = runCatching { a.supportedTypes }.getOrDefault(emptySet())
@@ -119,6 +124,7 @@ object OtherSources {
                 val (bridge, rest) = all.partition(::isAniyomi)
                 interleave(bridge.take(animeCap), rest.take(cap))
             }
+    }
 
     private fun <T> interleave(first: List<T>, second: List<T>): List<T> = buildList {
         repeat(maxOf(first.size, second.size)) { index ->
@@ -204,13 +210,20 @@ object OtherSources {
         if (start?.await() == false) return@channelFlow
         if (apis.isEmpty()) return@channelFlow
         val series = seriesOf(detail.type) ?: when (detail.kind) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> if (episode == null) false else null }
-        val loads = Semaphore(LOADS)
-        val extractions = Semaphore(LOADS)
+        val mixed = apis.any(::isAniyomi) && apis.any { !isAniyomi(it) }
+        val concurrency = if (mixed) LOADS / 2 else LOADS
+        val streamingLoads = Semaphore(concurrency)
+        val streamingExtractions = Semaphore(concurrency)
+        val animeLoads = if (mixed) Semaphore(concurrency) else streamingLoads
+        val animeExtractions = if (mixed) Semaphore(concurrency) else streamingExtractions
         val byName = apis.associateBy { it.name }
         val q = queryFor(detail.name)
         // forkbycarl SRC-4: other names of the title (romaji, Japanese, synonyms) for the Aniyomi sources, which often
         // list it under another name; looked up in the background (the title's own alt names, else AniList).
-        val retries = Semaphore(LOADS)
+        val streamingRetries = Semaphore(concurrency)
+        val animeRetries = if (mixed) Semaphore(concurrency) else streamingRetries
+        val knownNames = detail.altTitles.map(::queryFor).filter { it.isNotBlank() && !it.equals(q, true) }
+            .distinctBy { it.lowercase() }.take(ALT_QUERIES)
         Log.i(TAG, "Looking for alternatives in ${apis.size} sources")
         withTimeoutOrNull(SWEEP_MS) {
             coroutineScope {
@@ -218,33 +231,43 @@ object OtherSources {
                 OnlineRepository.search(q, apis, lane = lane, preserveOrder = true).collect { update ->
                     val api = byName[update.api] ?: return@collect
                     if (update.error != null) return@collect
-                    val first = pick(detail.name, detail.year, series, update.items)
-                    val animeAliases = if (first == null && isAniyomi(api)) {
+                    val anime = isAniyomi(api)
+                    // Aniyomi search labels films as Anime. The loaded detail still has to expose one playable film.
+                    val expectedSeries = if (anime && series == false) null else series
+                    val first = pick(detail.name, detail.year, expectedSeries, update.items)
+                        ?: if (anime) knownNames.firstNotNullOfOrNull {
+                            pick(it, detail.year, expectedSeries, update.items)
+                        } else null
+                    val animeAliases = if (first == null && anime) {
                         aliases ?: async {
                             try {
                                 altQueries(detail, q)
                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                detail.altTitles.map(::queryFor).filter { it.isNotBlank() && !it.equals(q, true) }.distinct()
+                                emptyList()
                             }
                         }.also { aliases = it }
                     } else null
                     launch {
-                        val match = first ?: run {
-                                val names = animeAliases?.await().orEmpty()
-                                retries.withPermit {
-                                    var found: OnlineItem? = null
-                                    for (alias in names) {
-                                        found = pick(alias, detail.year, series, OnlineRepository.searchPage(api, alias, 1))
-                                        if (found != null) break
-                                    }
-                                    found ?: if (update.items.size >= FULL_PAGE) {
-                                        pick(detail.name, detail.year, series, OnlineRepository.searchPage(api, q, 2))
-                                    } else null
-                                }
+                        val retries = if (anime) animeRetries else streamingRetries
+                        suspend fun searchNames(names: List<String>): OnlineItem? = retries.withPermit {
+                            names.firstNotNullOfOrNull { alias ->
+                                pick(alias, detail.year, expectedSeries, OnlineRepository.searchPage(api, alias, 1))
                             }
-                        if (match != null) follow(api, update.api, match, detail, version, episode, loads, extractions)
+                        }
+                        val match = first
+                            ?: if (anime) searchNames(knownNames)
+                                ?: searchNames(animeAliases?.await().orEmpty().filterNot { it in knownNames })
+                            else null
+                        val selected = match ?: if (update.items.size >= FULL_PAGE) retries.withPermit {
+                            pick(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2))
+                        } else null
+                        if (selected != null) follow(
+                            api, update.api, selected, detail, version, episode,
+                            if (anime) animeLoads else streamingLoads,
+                            if (anime) animeExtractions else streamingExtractions,
+                        )
                     }
                 }
             }

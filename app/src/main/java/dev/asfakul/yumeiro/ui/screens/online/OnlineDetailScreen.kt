@@ -299,7 +299,6 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
     val resume = remember(historyVersion, d.url) { OnlineHistory.entry(d.api, d.url)?.takeIf { !it.finished } }
     var gridMode by rememberSaveable(d.url) { mutableStateOf(true) }
     val tileCols = (gridColumns() + 2).coerceAtLeast(5)
-    var plotExpanded by remember { mutableStateOf(false) }
     val downloads by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
     val savedData = remember(downloads, d.url, d.api) {
         downloads.filter { it.api == d.api && it.titleUrl == d.url && it.status == dev.asfakul.yumeiro.online.download.OnlineDownloads.Status.DONE }.mapNotNull { it.data }.toSet()
@@ -479,14 +478,8 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                 // or an old address), with a way to carry on from there on this page's source.
                 if (canPlay) LastActivity(d, version, resume, historyVersion)
                 // r31 §10: Rate moved to the Rate tab under the player.
-                d.plot?.takeIf { it.isNotBlank() }?.let { plot ->
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        plot, color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp,
-                        maxLines = if (plotExpanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.animateContentSize().clickable { plotExpanded = !plotExpanded }.testTag("online_detail_plot"),
-                    )
-                    Text(if (plotExpanded) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp, modifier = Modifier.clickable { plotExpanded = !plotExpanded }.padding(top = 2.dp))
+                d.plot?.takeIf { it.isNotBlank() }?.let {
+                    dev.asfakul.yumeiro.fork.TitleSynopsis("${d.api}|${d.url}", it, Modifier.padding(top = 10.dp).testTag("online_detail_plot"))
                 }
                 val cleanTags = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.tags)
                 if (cleanTags.isNotEmpty()) {
@@ -495,7 +488,9 @@ private fun DetailContent(d: OnlineDetail, onBack: () -> Unit, onOpenTitle: (Onl
                 }
                 // r39 item 42: the person's note on this title (on the phone only; shows offline too).
                 Spacer(Modifier.height(12.dp))
-                dev.asfakul.yumeiro.ui.components.TitleNoteCard(dev.asfakul.yumeiro.library.TitleArt.videoKey(d.api, d.url))
+                dev.asfakul.yumeiro.fork.TitleExtras("${d.api}|${d.url}", label = "Notas") {
+                    dev.asfakul.yumeiro.ui.components.TitleNoteCard(dev.asfakul.yumeiro.library.TitleArt.videoKey(d.api, d.url))
+                }
             }
         }
 

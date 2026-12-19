@@ -25,7 +25,7 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
                 val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirmation == null) {
                     TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException("Android did not provide an installation confirmation screen.")))
-                } else {
+                } else if (!TachiyomiExtensions.requestPackageConfirmation(requestId, confirmation)) {
                     runCatching { context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         .onFailure { TachiyomiExtensions.completePackageOperation(requestId, Result.failure(it)) }
                 }

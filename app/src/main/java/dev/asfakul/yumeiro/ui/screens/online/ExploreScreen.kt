@@ -633,20 +633,71 @@ fun ExploreScreen(
                 onBack = { if (section == ExploreSection.SEARCH) onBack() else section = ExploreSection.SEARCH },
             )
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item("search") {
-                FilterPill(tr(R.string.search, "Search"), section == ExploreSection.SEARCH, { section = ExploreSection.SEARCH }, testTag = "explore_tab_search")
+        if (section != ExploreSection.MIGRATION) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(ExploreKind.entries.filter { section != ExploreSection.EXTENSIONS || it != ExploreKind.ALL }, key = { it.name }) { item ->
+                    FilterPill(
+                        item.label,
+                        selected = kind == item,
+                        onClick = {
+                            if (kind != item) {
+                                kind = item
+                                selectedSourceId = ""
+                                selectedSourceKind = ""
+                                selectedSourceName = ""
+                            }
+                        },
+                        testTag = item.tag,
+                    )
+                }
+                if (section == ExploreSection.NEWS && selectedSourceActive) {
+                    item("selected_news_source") {
+                        FilterPill(
+                            "Fuente: $selectedSourceName",
+                            selected = true,
+                            onClick = {
+                                selectedSourceId = ""
+                                selectedSourceKind = ""
+                                selectedSourceName = ""
+                            },
+                            testTag = "explore_news_source_filter",
+                        )
+                    }
+                }
+                if (section == ExploreSection.SEARCH) {
+                    item("pinned_only") {
+                        FilterPill("Solo fijadas", onlyPinned, { onlyPinned = !onlyPinned }, testTag = "explore_filter_pinned_only")
+                    }
+                }
             }
-            item("sources") {
-                FilterPill("Fuentes", section == ExploreSection.SOURCES, { section = ExploreSection.SOURCES }, testTag = "explore_tab_sources")
-            }
-            item("extensions") { FilterPill("Extensiones", section == ExploreSection.EXTENSIONS, { section = ExploreSection.EXTENSIONS }, testTag = "explore_tab_extensions") }
-            item("news") { FilterPill("Novedades", section == ExploreSection.NEWS, { section = ExploreSection.NEWS }, testTag = "explore_tab_news") }
-            item("migration") { FilterPill("Migrar", section == ExploreSection.MIGRATION, { section = ExploreSection.MIGRATION }, testTag = "explore_tab_migration") }
         }
+
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
+            val tabs = listOf(
+                Triple(ExploreSection.SOURCES, "Fuentes", "explore_tab_sources"),
+                Triple(ExploreSection.NEWS, "Novedades", "explore_tab_news"),
+                Triple(ExploreSection.EXTENSIONS, "Extensiones", "explore_tab_extensions"),
+                Triple(ExploreSection.MIGRATION, "Migrar", "explore_tab_migration"),
+                Triple(ExploreSection.SEARCH, tr(R.string.search, "Search"), "explore_tab_search"),
+            )
+            items(tabs, key = { it.third }) { (tab, label, tag) ->
+                androidx.compose.material3.Tab(
+                    selected = section == tab,
+                    onClick = {
+                        if (tab == ExploreSection.EXTENSIONS && kind == ExploreKind.ALL) kind = ExploreKind.VIDEO
+                        section = tab
+                    },
+                    modifier = Modifier.testTag(tag),
+                    text = { Text(label, maxLines = 1) },
+                    selectedContentColor = SpotifyGreen,
+                    unselectedContentColor = TextSecondary,
+                )
+            }
+        }
+        androidx.compose.material3.HorizontalDivider(color = DarkOutline)
         if (section == ExploreSection.SEARCH || section == ExploreSection.SOURCES) {
         OutlinedTextField(
             value = if (section == ExploreSection.SEARCH) query else sourceQuery,
@@ -693,47 +744,6 @@ fun ExploreScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                 .testTag(if (section == ExploreSection.SEARCH) "explore_search_input" else "explore_source_search_input"),
         )
-        }
-        if (section != ExploreSection.MIGRATION) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(ExploreKind.entries, key = { it.name }) { item ->
-                    FilterPill(
-                        item.label,
-                        selected = kind == item,
-                        onClick = {
-                            if (kind != item) {
-                                kind = item
-                                selectedSourceId = ""
-                                selectedSourceKind = ""
-                                selectedSourceName = ""
-                            }
-                        },
-                        testTag = item.tag,
-                    )
-                }
-                if (section == ExploreSection.NEWS && selectedSourceActive) {
-                    item("selected_news_source") {
-                        FilterPill(
-                            "Fuente: $selectedSourceName",
-                            selected = true,
-                            onClick = {
-                                selectedSourceId = ""
-                                selectedSourceKind = ""
-                                selectedSourceName = ""
-                            },
-                            testTag = "explore_news_source_filter",
-                        )
-                    }
-                }
-                if (section == ExploreSection.SEARCH) {
-                    item("pinned_only") {
-                        FilterPill("Solo fijadas", onlyPinned, { onlyPinned = !onlyPinned }, testTag = "explore_filter_pinned_only")
-                    }
-                }
-            }
         }
 
         if (section == ExploreSection.SEARCH && selectedItems.isNotEmpty()) {

@@ -105,7 +105,7 @@ object Anticipator {
                     is LinkEvent.Link -> ownLinks.putIfAbsent(ev.link.url, ev.link)
                     is LinkEvent.Subtitle -> subs.putIfAbsent(ev.subtitle.url, ev.subtitle)
                     is LinkEvent.Done -> { ownDone = true; ownClean = ev.error == null }
-                    is LinkEvent.Skipped -> Unit
+                    is LinkEvent.Skipped, is LinkEvent.Hoster -> Unit
                 }
             }
         }

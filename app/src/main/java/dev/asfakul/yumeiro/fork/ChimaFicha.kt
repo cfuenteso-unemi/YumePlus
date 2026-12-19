@@ -48,6 +48,37 @@ import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextSecondary
 
+@Composable
+internal fun TitleSynopsis(
+    titleKey: String,
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(titleKey) { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth()) {
+        Text("Sinopsis", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Text(
+            text, color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+internal fun TitleExtras(titleKey: String, label: String = "Notas y recomendaciones", content: @Composable () -> Unit) {
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(titleKey) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "Ocultar $label" else label, color = SpotifyGreen)
+        }
+        if (expanded) content()
+    }
+}
+
 /** Spanish label of a My List status, as the manga page words its own. */
 internal fun listStatusLabel(status: OnlineBookmarks.Status): String = when (status) {
     OnlineBookmarks.Status.WATCHING -> "Viendo"

@@ -91,7 +91,7 @@ class GroupR31YumixHeaderTest {
     }
 
     @Test fun e_settingsHasExtensionsAndMarket() {
-        assertEquals(SettingsCatalog.Group.PROVIDERS, SettingsCatalog.Category.EXTENSIONS.group)
+        assertEquals(SettingsCatalog.Group.FORK, SettingsCatalog.Category.EXTENSIONS.group)
         assertEquals(SettingsCatalog.Group.PROVIDERS, SettingsCatalog.Category.EXTENSION_MARKET.group)
         assertEquals("extensions", SettingsCatalog.Category.EXTENSIONS.route)
         assertEquals("market", SettingsCatalog.Category.EXTENSION_MARKET.route)

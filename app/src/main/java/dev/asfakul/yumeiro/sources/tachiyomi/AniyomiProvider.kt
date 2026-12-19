@@ -37,8 +37,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import dev.asfakul.yumeiro.online.ExtensionCall
+import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 // Precompiled once (never during composition, scrolling or per call): see docs/STABILITY-R15.md.
@@ -122,40 +124,58 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
+    ): Boolean = loadLinksWithHosters(data, subtitleCallback, callback) { _, _, _ -> }
+
+    internal suspend fun loadLinksWithHosters(
+        data: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+        onHoster: (index: Int, label: String, pending: Boolean) -> Unit,
     ): Boolean = io {
         val episode = SEpisode.create().apply { url = data; name = "" }
         var any = false
         channelFlow {
-            val permits = Semaphore(3)
             val delivered = java.util.concurrent.atomic.AtomicBoolean()
             suspend fun emitVideo(raw: Video) {
-                val video = if (raw.videoUrl.isBlank() || !raw.initialized) {
-                    tryServer { http?.resolveVideo(raw) } ?: raw
+                val api = http
+                val video = if (api != null && !raw.initialized) {
+                    tryServer { api.resolveVideo(raw) } ?: raw
                 } else raw
-                val url = video.videoUrl.ifBlank { tryServer { http?.getVideoUrl(video) }.orEmpty() }
-                if (url.isBlank()) return
+                val url = video.videoUrl.takeIf(::hasVideoUrl)
+                    ?: tryServer { api?.getVideoUrl(video) }?.takeIf(::hasVideoUrl)
+                    ?: return
                 send(video to url)
                 delivered.set(true)
             }
 
+            suspend fun emitVideos(videos: List<Video>) = coroutineScope {
+                val sorted = tryServer { http?.run { videos.sortVideos() } } ?: videos
+                val (ready, pending) = sorted.partition { it.initialized && hasVideoUrl(it.videoUrl) }
+                ready.forEach { emitVideo(it) }
+                pending.forEach { video -> launch { emitVideo(video) } }
+            }
+
             if (hasHosterApi) {
-                val hosters = tryServer { source.getHosterList(episode) }.orEmpty()
+                val hosters = tryServer {
+                    val available = source.getHosterList(episode)
+                    http?.run { available.sortHosters() } ?: available
+                }.orEmpty()
                 coroutineScope {
-                    hosters.forEach { hoster ->
+                    hosters.forEachIndexed { index, hoster -> onHoster(index, hoster.hosterName, true) }
+                    hosters.forEachIndexed { index, hoster ->
                         launch {
-                            permits.withPermit {
+                            try {
                                 val videos = hoster.videoList ?: tryServer { source.getVideoList(hoster) }.orEmpty()
-                                videos.forEach { emitVideo(it) }
+                                emitVideos(videos)
+                            } finally {
+                                onHoster(index, hoster.hosterName, false)
                             }
                         }
                     }
                 }
             }
             if (!delivered.get()) {
-                val legacyVideos = source.getVideoList(episode)
-                coroutineScope {
-                    legacyVideos.forEach { video -> launch { permits.withPermit { emitVideo(video) } } }
-                }
+                emitVideos(tryServer { source.getVideoList(episode) }.orEmpty())
             }
         }.collect { (video, url) ->
             val type = if (url.contains(".m3u8", true)) ExtractorLinkType.M3U8 else if (url.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.VIDEO
@@ -171,11 +191,21 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
         any
     }
 
+    private fun hasVideoUrl(url: String): Boolean = url.isNotBlank() && !url.equals("null", ignoreCase = true)
+
     private suspend fun <T> tryServer(call: suspend () -> T): T? = try {
-        call()
+        ExtensionCall.bounded(12_000L, call)
+    } catch (timeout: TimeoutCancellationException) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        android.util.Log.w("AniyomiProvider", "$name: tiempo de espera del servidor agotado")
+        null
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        android.util.Log.w("AniyomiProvider", "$name: fallo al cargar servidor", failure)
+        null
+    } catch (failure: LinkageError) {
+        android.util.Log.w("AniyomiProvider", "$name: extensión incompatible", failure)
         null
     }
 
@@ -184,8 +214,8 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
     /** Lib 16+ sources that override the hoster API; older ones only implement getVideoList(episode). */
     private fun usesHosters(): Boolean {
         var c: Class<*>? = source.javaClass
-        while (c != null && c != AnimeHttpSource::class.java && c != Any::class.java) {
-            if (c.declaredMethods.any { it.name == "getHosterList" || it.name == "hosterListParse" }) return true
+        while (c != null && c != AnimeHttpSource::class.java && c != ParsedAnimeHttpSource::class.java && c != Any::class.java) {
+            if (c.declaredMethods.any { it.name == "getHosterList" || it.name == "hosterListRequest" || it.name == "hosterListParse" }) return true
             c = c.superclass
         }
         return false

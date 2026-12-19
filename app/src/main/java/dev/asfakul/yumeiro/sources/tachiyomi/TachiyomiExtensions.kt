@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +130,7 @@ object TachiyomiExtensions {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val packageOperations = ConcurrentHashMap<Int, CompletableDeferred<Result<Unit>>>()
+    private val packageConfirmations = ConcurrentHashMap<Int, (Intent) -> Unit>()
     private val packageOperationIds = AtomicInteger(System.currentTimeMillis().toInt())
     @Volatile private var started = false
 
@@ -358,6 +360,8 @@ object TachiyomiExtensions {
         context: Context,
         item: Available,
         modeOverride: InstallMode? = null,
+        onDownloadProgress: (Int?) -> Unit = {},
+        onConfirmation: ((Intent) -> Unit)? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val installed = _state.value.installed.firstOrNull { it.pkg == item.entry.pkg }
@@ -369,16 +373,40 @@ object TachiyomiExtensions {
             }
             val tmp = File.createTempFile("tachiyomi-", ".apk", context.cacheDir)
             try {
-                NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build()).execute().use { r ->
-                    if (!r.isSuccessful) error("Download failed (HTTP ${r.code})")
-                    tmp.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+                val call = NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build())
+                call.timeout().timeout(90, java.util.concurrent.TimeUnit.SECONDS)
+                onDownloadProgress(null)
+                call.execute().use { response ->
+                    if (!response.isSuccessful) error("Download failed (HTTP ${response.code})")
+                    val total = response.body.contentLength()
+                    var written = 0L
+                    var last = -1
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        val input = response.body.byteStream()
+                        while (true) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            written += count
+                            if (total > 0) {
+                                val percent = ((written * 100) / total).toInt().coerceIn(0, 100)
+                                if (percent == 100 || percent >= last + 5) {
+                                    last = percent
+                                    onDownloadProgress(percent)
+                                }
+                            }
+                        }
+                    }
                 }
+                onDownloadProgress(100)
                 val info = context.packageManager.getPackageArchiveInfo(tmp.absolutePath, FLAGS)
                     ?: error("Not a valid APK")
                 require(info.packageName == item.entry.pkg && dev.asfakul.yumeiro.OsCompat.versionCode(info) == item.entry.code) {
                     "The downloaded APK does not match the repository entry"
                 }
-                installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode)
+                installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode, onConfirmation)
             } finally {
                 tmp.delete()
             }
@@ -399,13 +427,14 @@ object TachiyomiExtensions {
     suspend fun installFile(
         context: Context, apk: File, kind: Kind, iconUrl: String? = null, repoFingerprint: String? = null,
         mode: InstallMode = InstallMode.PRIVATE,
+        onConfirmation: ((Intent) -> Unit)? = null,
     ) = mutex.withLock {
         val pm = context.packageManager
         val info = pm.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error("Not a valid APK")
         val detected = kindOf(info) ?: error("This APK isn't an Aniyomi or Mihon extension")
         require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
         if (mode == InstallMode.ANDROID) {
-            installAndroid(context, apk, info, kind, iconUrl, repoFingerprint)
+            installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, onConfirmation)
             return@withLock
         }
         val target = File(extDir(context, kind), info.packageName + ".ext")
@@ -439,6 +468,7 @@ object TachiyomiExtensions {
         kind: Kind,
         iconUrl: String?,
         repoFingerprint: String?,
+        onConfirmation: ((Intent) -> Unit)?,
     ) {
         if (!dev.asfakul.yumeiro.update.ApkInstaller.canInstallPackages(context)) throw InstallPermissionRequiredException()
         val oldInstalled = runCatching { context.packageManager.getPackageInfo(archive.packageName, FLAGS) }.getOrNull()
@@ -459,12 +489,18 @@ object TachiyomiExtensions {
             saveTrusted(context, trustedSet(context) + "${archive.packageName}:$sig")
         }
         iconUrl?.let { prefs(context).edit().putString("icon:" + archive.packageName, it).apply() }
-        installSystemPackage(context, apk, archive.packageName)
+        installSystemPackage(context, apk, archive.packageName, dev.asfakul.yumeiro.OsCompat.versionCode(archive), onConfirmation)
         SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, archive.packageName)
         reloadLocked(context)
     }
 
-    private suspend fun installSystemPackage(context: Context, apk: File, pkg: String) = withContext(Dispatchers.IO) {
+    private suspend fun installSystemPackage(
+        context: Context,
+        apk: File,
+        pkg: String,
+        expectedVersion: Long,
+        onConfirmation: ((Intent) -> Unit)?,
+    ) = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(pkg)
@@ -477,6 +513,7 @@ object TachiyomiExtensions {
         val requestId = packageOperationIds.incrementAndGet()
         val result = CompletableDeferred<Result<Unit>>()
         packageOperations[requestId] = result
+        if (onConfirmation != null) packageConfirmations[requestId] = onConfirmation
         try {
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
@@ -497,7 +534,7 @@ object TachiyomiExtensions {
                 )
                 session.commit(callback.intentSender)
             }
-            result.await().getOrThrow()
+            awaitInstalledVersion(context, pkg, expectedVersion, result)
         } catch (e: CancellationException) {
             runCatching { installer.abandonSession(sessionId) }
             throw e
@@ -506,7 +543,27 @@ object TachiyomiExtensions {
             throw e
         } finally {
             packageOperations.remove(requestId, result)
+            packageConfirmations.remove(requestId)
         }
+    }
+
+    private suspend fun awaitInstalledVersion(
+        context: Context,
+        pkg: String,
+        expectedVersion: Long,
+        result: CompletableDeferred<Result<Unit>>,
+    ) {
+        kotlinx.coroutines.withTimeoutOrNull(180_000) {
+            while (true) {
+                val callback = kotlinx.coroutines.withTimeoutOrNull(1500) { result.await() }
+                callback?.getOrThrow()
+                val installed = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
+                if (installed != null && dev.asfakul.yumeiro.OsCompat.versionCode(installed) == expectedVersion) {
+                    return@withTimeoutOrNull true
+                }
+                if (callback != null) kotlinx.coroutines.delay(250)
+            }
+        } ?: error("Android no confirmó la instalación. Vuelve a intentarlo.")
     }
 
     private suspend fun uninstallSystemPackage(context: Context, pkg: String) = withContext(Dispatchers.IO) {
@@ -529,6 +586,13 @@ object TachiyomiExtensions {
         } finally {
             packageOperations.remove(requestId, result)
         }
+    }
+
+    fun requestPackageConfirmation(requestId: Int, intent: Intent): Boolean {
+        if (requestId !in packageOperations.keys) return true
+        val listener = packageConfirmations[requestId] ?: return false
+        listener(intent)
+        return true
     }
 
     fun completePackageOperation(requestId: Int, result: Result<Unit>) {

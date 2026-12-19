@@ -207,6 +207,7 @@ internal fun Category.look(): CategoryLook = when (this) {
     Category.PROFILES -> CategoryLook(Icons.Default.Groups, Violet)
     Category.WHOS_WATCHING -> CategoryLook(Icons.Default.AccountCircle, Violet)
     Category.STATS -> CategoryLook(Icons.Default.Insights, Teal)
+    Category.MANGA_READER -> CategoryLook(Icons.AutoMirrored.Filled.MenuBook, Mint)
     Category.PLAYER -> CategoryLook(Icons.Default.PlayCircle, BrandGold)
     Category.VIDEO_QUALITY -> CategoryLook(Icons.Default.Videocam, BrandCoral)
     Category.SUBTITLES -> CategoryLook(Icons.Default.ClosedCaption, Sky)
@@ -240,7 +241,7 @@ internal fun Category.look(): CategoryLook = when (this) {
 
 /** The page's Japanese name, shown as a watermark on its banner. */
 internal fun Category.kana(): String = when (this) {
-    Category.APPEARANCE -> "彩"; Category.LANGUAGE -> "言葉"; Category.NAVIGATION -> "道"; Category.PROFILES -> "人"; Category.WHOS_WATCHING -> "誰"; Category.STATS -> "数"; Category.TELEGRAM -> "電報"; Category.WEBSITES -> "網"; Category.PLAYER -> "映"; Category.VIDEO_QUALITY -> "画"; Category.SUBTITLES -> "字幕"; Category.MUSIC -> "音"
+    Category.APPEARANCE -> "彩"; Category.LANGUAGE -> "言葉"; Category.NAVIGATION -> "道"; Category.PROFILES -> "人"; Category.WHOS_WATCHING -> "誰"; Category.STATS -> "数"; Category.TELEGRAM -> "電報"; Category.WEBSITES -> "網"; Category.MANGA_READER -> "読"; Category.PLAYER -> "映"; Category.VIDEO_QUALITY -> "画"; Category.SUBTITLES -> "字幕"; Category.MUSIC -> "音"
     Category.DOWNLOADS -> "保存"; Category.LIBRARY -> "蔵"; Category.SOURCES -> "源"; Category.ADDONS -> "拡張"; Category.EXTENSIONS -> "拡張機能"; Category.EXTENSION_MARKET -> "市場"
     Category.SOURCE_STATUS -> "診"; Category.TRACKING -> "記録"; Category.AI -> "知"; Category.YOUTUBE -> "動画"; Category.TOGETHER -> "共"
     Category.NOTIFICATIONS -> "通知"; Category.BACKGROUND -> "電池"; Category.FORK_UPDATES -> "更新"; Category.FORK_BACKUP -> "控"; Category.NETWORK -> "接続"; Category.PRIVACY -> "鍵"
@@ -513,6 +514,9 @@ private fun CategoryPage(
             when (c) {
                 Category.APPEARANCE -> item("c") { AppearanceSettingsCard() }
                 Category.LANGUAGE -> item("c") { SettingsCard { LanguageRow() } }
+                Category.MANGA_READER -> item("reader") {
+                    SettingsCard { dev.asfakul.yumeiro.ui.screens.manga.MangaReaderDefaults() }
+                }
                 Category.PLAYER -> {
                     item("c") { VideoPlayerSettingsCard() }
                     // PC-1 (owner list 11): the player's buttons are set where the player is (was under Video quality).

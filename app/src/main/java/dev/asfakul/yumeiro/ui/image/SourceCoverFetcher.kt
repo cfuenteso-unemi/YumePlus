@@ -52,11 +52,18 @@ class SourceCoverFetcher(private val data: SourceCover, private val options: Opt
         val img = try {
             provider?.coverBytes(data.url) ?: error(if (provider == null) "la fuente no está cargada" else "la fuente no tiene cliente propio")
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            // forkbycarl COVER-2: why a cover fails goes to the manga log (once per address and run), then the app's
-            // picture client is tried with the source's headers and the site's WebView cookies.
-            if (reported.add(data.url)) dev.asfakul.yumeiro.fork.UpdateLog.line(options.context, dev.asfakul.yumeiro.fork.UpdateLog.MANGA,
-                "PORTADA · ${provider?.name ?: data.providerId} · ${data.url} · ${e.message ?: e.javaClass.simpleName}")
-            plain(provider) ?: throw e
+            val original = data.url.takeIf { e.message?.contains("HTTP 404") == true && "/wp-content/uploads/" in it }
+                ?.replace(wordPressThumbnail, "")
+                ?.takeIf { it != data.url }
+            original?.let { url ->
+                try {
+                    provider?.coverBytes(url)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    plain(provider, url)
+                }
+            } ?: plain(provider, data.url) ?: throw e
         }
         if (disk != null) runCatching {
             disk.openEditor(key)?.let { ed ->
@@ -69,21 +76,18 @@ class SourceCoverFetcher(private val data: SourceCover, private val options: Opt
         return SourceResult(ImageSource(Buffer().write(img.bytes), options.context), img.mime, DataSource.NETWORK)
     }
 
-    private fun plain(provider: dev.asfakul.yumeiro.sources.manga.MangaProvider?): dev.asfakul.yumeiro.sources.manga.MangaImage? = runCatching {
-        val url = if (data.url.startsWith("//")) "https:" + data.url else data.url
+    private fun plain(provider: dev.asfakul.yumeiro.sources.manga.MangaProvider?, address: String): dev.asfakul.yumeiro.sources.manga.MangaImage? = runCatching {
+        val url = if (address.startsWith("//")) "https:" + address else address
         if (!url.startsWith("http", true)) return null
         val req = okhttp3.Request.Builder().url(url).apply { provider?.coverHeaders()?.forEach { (k, v) -> runCatching { header(k, v) } } }.build()
         ImageHttp.client(options.context).newCall(req).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")
             dev.asfakul.yumeiro.sources.manga.MangaImage(r.body.bytes(), r.body.contentType()?.toString())
         }
-    }.onFailure { e ->
-        if (reported.add("plain|" + data.url)) dev.asfakul.yumeiro.fork.UpdateLog.line(options.context, dev.asfakul.yumeiro.fork.UpdateLog.MANGA,
-            "PORTADA (vía alternativa) · ${data.url} · ${e.message ?: e.javaClass.simpleName}")
-    }.getOrNull()
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
 
     companion object {
-        private val reported: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+        private val wordPressThumbnail = Regex("""-\d+x\d+(?=\.(?:jpe?g|png|webp)(?:[?#]|$))""", RegexOption.IGNORE_CASE)
     }
 
     object Factory : Fetcher.Factory<SourceCover> {

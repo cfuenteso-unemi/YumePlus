@@ -453,7 +453,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val spec = rememberShelfLayout(ShelfLayout.Page.READING)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
     val available = maxWidth - 32.dp
-    LazyColumn(Modifier.fillMaxSize().testTag("reading_library"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_library"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize().categorySwipe(cats, catSel, tools.query.isBlank()) { catPick = it }.testTag("reading_library"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_library"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, cats, savedAll, ::mangaCategoryKey, catSel, { catPick = it }, { catEditing = true })
         if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
         else if (saved.isEmpty()) {

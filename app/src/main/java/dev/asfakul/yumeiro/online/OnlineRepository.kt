@@ -231,6 +231,7 @@ sealed interface LinkEvent {
     data class Subtitle(val subtitle: OnlineSubtitle) : LinkEvent
     /** [url]: set for torrents, which the player skips but a forced download can fetch through TorrServer. */
     data class Skipped(val reason: String, val url: String? = null, val kind: SkipKind = SkipKind.FAILED) : LinkEvent
+    data class Hoster(val index: Int, val label: String, val pending: Boolean) : LinkEvent
     data class Done(val ok: Boolean, val error: String? = null) : LinkEvent
 }
 
@@ -842,16 +843,22 @@ object OnlineRepository {
     // region links
 
     /** Resolves playable links (and subtitles) for [data]; streams them as they are found. */
-    fun links(api: MainAPI, data: String): Flow<LinkEvent> = callbackFlow {
+    fun links(api: MainAPI, data: String, reportHosters: Boolean = false): Flow<LinkEvent> = callbackFlow {
         val base = runCatching { api.mainUrl }.getOrNull().orEmpty()
         val job = launch(Dispatchers.IO + ProviderBase(base)) {
             val result = runCatching {
                 ExtensionCall.bounded(budgetMs(runCatching { api.loadLinksTimeoutMs }.getOrNull(), LINKS_TIMEOUT)) {
-                    api.loadLinks(
-                        data, false,
-                        { sub -> UrlFix.normalize(sub.url, base).takeIf { UrlFix.isHttp(it) }?.let { trySend(LinkEvent.Subtitle(OnlineSubtitle(sub.lang.ifBlank { "Unknown" }, it, sub.headers.orEmpty()))) } },
-                        { link -> trySend(mapLink(link, base)) },
-                    )
+                    val subtitles: (com.lagradost.cloudstream3.SubtitleFile) -> Unit = { sub ->
+                        UrlFix.normalize(sub.url, base).takeIf { UrlFix.isHttp(it) }?.let {
+                            trySend(LinkEvent.Subtitle(OnlineSubtitle(sub.lang.ifBlank { "Unknown" }, it, sub.headers.orEmpty())))
+                        }
+                    }
+                    val links: (ExtractorLink) -> Unit = { trySend(mapLink(it, base)) }
+                    if (reportHosters && api is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider) {
+                        api.loadLinksWithHosters(data, subtitles, links) { index, label, pending ->
+                            trySend(LinkEvent.Hoster(index, label, pending))
+                        }
+                    } else api.loadLinks(data, false, subtitles, links)
                 }
             }
             val event = result.fold(

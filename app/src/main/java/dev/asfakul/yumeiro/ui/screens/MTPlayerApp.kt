@@ -1424,12 +1424,13 @@ fun MTPlayerApp(
                                         onOpenScriptRepos = { navigateSub(Screen.SourcesHub.route(5)) },
                                         onOpenHubTab = { navigateSub(Screen.SourcesHub.route(it)) },
                                         onOpenNovels = { navigateSub(Screen.NovelSources.route) },
+                                        embedded = true,
                                         mediaFilter = when (category) {
                                             "VIDEO" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
                                             "STREAMING" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.STREAMING
                                             "MANGA" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.MANGA
                                             "NOVELS" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.NOVEL
-                                            else -> null
+                                            else -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
                                         },
                                     )
                                 },

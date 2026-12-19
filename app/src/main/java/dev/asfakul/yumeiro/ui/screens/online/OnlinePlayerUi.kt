@@ -122,6 +122,18 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 
 private enum class Panel { EPISODES, SOURCES, SUBTITLES }
 
+private fun animePlayerLayout(state: OnlineSession.State): Boolean =
+    state.detail.type.startsWith("Anime", ignoreCase = true) ||
+        state.detail.type.equals("OVA", ignoreCase = true) ||
+        ExtensionManager.provider(state.api)?.let(dev.asfakul.yumeiro.online.OtherSources::isAniyomi) == true
+
+private fun animeSourceIndices(state: OnlineSession.State): List<Int> {
+    val names = state.links.mapTo(HashSet()) { it.via ?: state.api }.filterTo(HashSet()) { name ->
+        ExtensionManager.provider(name)?.let(dev.asfakul.yumeiro.online.OtherSources::isAniyomi) == true
+    }
+    return state.links.indices.filter { (state.links[it].via ?: state.api) in names }
+}
+
 /** Over-video panel fill: the dark theme surface (player runs in ForceDarkTheme). */
 private val PanelColor: Color @Composable @androidx.compose.runtime.ReadOnlyComposable get() = dev.asfakul.yumeiro.ui.theme.PlayerPanelTone
 private val ChipColor = Color.White.copy(alpha = 0.14f)
@@ -187,6 +199,7 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
 
     // Docked on the watch page: the page below the player already has these actions.
     val docked = dev.asfakul.yumeiro.ui.screens.video.LocalPlayerDocked.current
+    val animeLayout = animePlayerLayout(state)
     // r42: AnymeX keeps its top tools as compact icon tiles at the end of the top bar, not as a second row of labelled
     // pills under it. The tray sits level with Back and publishes its width so the title ends before it.
     val barShown = controlsVisible && panel == null && !docked
@@ -231,7 +244,8 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
                 val extrasOff by dev.asfakul.yumeiro.player.VideoPrefs.extrasOff.collectAsState()
                 val (down, up) = PlayerActions.rowActions(actions, centreNextShown = dev.asfakul.yumeiro.player.VideoPrefs.Extra.PREV_NEXT !in extrasOff)
                     .partition { it.key in PlayerActions.ROW_BOTTOM }
-                up.forEach { a -> PlayerBarTile(a.icon, a.label, a.tag, a.onClick) }
+                if (animeLayout && up.size > 1) PlayerMoreChip(up)
+                else up.forEach { a -> PlayerBarTile(a.icon, a.label, a.tag, a.onClick) }
                 val extras = down.map { dev.asfakul.yumeiro.ui.screens.video.PlayerExtra(it.icon, it.label, it.tag, it.onClick) }
                 androidx.compose.runtime.SideEffect {
                     val cur = dev.asfakul.yumeiro.ui.screens.video.PlayerBottomExtras.items.value
@@ -395,6 +409,20 @@ private fun EpisodesPanel(state: OnlineSession.State, onPick: (Int) -> Unit) {
 }
 
 @Composable
+private fun PendingAniyomiHosters(state: OnlineSession.State, ink: Color) {
+    state.pendingHosters.toSortedMap().values.forEach { label ->
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(label, Modifier.weight(1f), color = ink, fontSize = 13.sp)
+            CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+@Composable
 private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Boolean = { false }, onPick: (Int) -> Unit) {
     val ink = LocalPanelInk.current
     val errInk = ErrorColor
@@ -412,12 +440,7 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
     val otherMode by dev.asfakul.yumeiro.online.OtherSources.mode.collectAsState()
     // Round 13: never render every source at once. The first 10 (plus the playing one) are
     // shown; "Load more" adds 10 each time. Indices still point at state.links.
-    val animeIndices = remember(state.links, state.api) {
-        val names = state.links.mapTo(HashSet()) { it.via ?: state.api }.filterTo(HashSet()) { name ->
-            ExtensionManager.provider(name)?.let(dev.asfakul.yumeiro.online.OtherSources::isAniyomi) == true
-        }
-        state.links.indices.filter { (state.links[it].via ?: state.api) in names }
-    }
+    val animeIndices = remember(state.links, state.api) { animeSourceIndices(state) }
     var animeOnly by remember(state.data) { mutableStateOf(false) }
     val showingAnime = animeOnly && animeIndices.isNotEmpty()
     val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
@@ -432,6 +455,7 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
     // Round 12: only the group that's playing starts open; long groups show a page at a time.
     val defaultOpen = (groups.firstOrNull { indices.indexOf(state.linkIndex) in it.indices } ?: groups.firstOrNull())?.key?.ifBlank { "all" }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (state.pendingHosters.isNotEmpty()) item(key = "pending_hosters") { PendingAniyomiHosters(state, ink) }
         if (animeIndices.isNotEmpty() && animeIndices.size < state.links.size) item(key = "source_families") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 dev.asfakul.yumeiro.ui.components.FilterPill("Todas", !showingAnime, { animeOnly = false })
@@ -804,27 +828,16 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             // of sources stay tidy. Indices still point at state.links, so switching is unchanged.
             val split = dev.asfakul.yumeiro.ui.screens.watch.AudioSplit
             val audioPref by dev.asfakul.yumeiro.online.AudioLanguages.preferred.collectAsState()
-            val animeIndices = remember(state.links, state.api) {
-        val names = state.links.mapTo(HashSet()) { it.via ?: state.api }.filterTo(HashSet()) { name ->
-            ExtensionManager.provider(name)?.let(dev.asfakul.yumeiro.online.OtherSources::isAniyomi) == true
-        }
-        state.links.indices.filter { (state.links[it].via ?: state.api) in names }
-    }
-    var animeOnly by remember(state.data) { mutableStateOf(false) }
-    val showingAnime = animeOnly && animeIndices.isNotEmpty()
-    val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
-    val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
+            val animeIndices = remember(state.links, state.api) { animeSourceIndices(state) }
+            var animeOnly by remember(state.data) { mutableStateOf(false) }
+            val showingAnime = animeOnly && animeIndices.isNotEmpty()
+            val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
+            val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
             val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
-            val rows = remember(visibleLinks, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
+            val rows = remember(visibleLinks, indices, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
                 val isCurrent = v == state.version || versions.size == 1
                 if (isCurrent) {
-                    if (state.links.isEmpty()) return@flatMap listOf(dev.asfakul.yumeiro.ui.screens.watch.WatchServerRow(
-                        split.label(v, split.explicit(v)), iconFor(v),
-                        listOf(dev.asfakul.yumeiro.ui.screens.watch.WatchServer(
-                            when { state.ownSearching -> tr(R.string.fk_searching, "Searching…"); state.linksDone -> tr(R.string.no_sources, "No sources") + " · " + tr(R.string.fk_search_again, "Search again"); else -> tr(R.string.finding_sources, "Finding sources…") },
-                            false, "online_server_wait") { if (state.linksDone) OnlineSession.searchOwnAgain(context, pos()) }),
-                        startExpanded = true,
-                    ))
+                    if (state.links.isEmpty()) return@flatMap emptyList()
                     // Round 9: grouped per audio language ("Sub · original audio", "Dub · English",
                     // "Dub · Hindi"…), so dubs in different languages no longer pile into one row.
                     val groups = split.groups(visibleLinks.map { l -> l.audioText }, v, audioPref, onlyVersion = versions.size == 1, unknown = visibleLinks.indices.filterTo(HashSet()) { visibleLinks[it].audioUnknown })
@@ -832,7 +845,8 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                         dev.asfakul.yumeiro.ui.screens.watch.WatchServerRow(
                             g.label,
                             when (g.kind) { dev.asfakul.yumeiro.ui.screens.watch.AudioSplit.Kind.DUB -> Icons.Default.Mic; dev.asfakul.yumeiro.ui.screens.watch.AudioSplit.Kind.SUB -> Icons.Default.ClosedCaption; else -> iconFor(v) },
-                            g.indices.map { i ->
+                            g.indices.map { visibleIndex ->
+                                val i = indices[visibleIndex]
                                 val l = state.links[i]
                                 val name = l.name.ifBlank { l.source }.ifBlank { tr(R.string.source_3, "Source %1\$s", i + 1) }.let { if (it.length > 40) it.take(39) + "…" else it }
                                 // Round 12: quality, release, format, size and audio under every source.
@@ -852,18 +866,41 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                         listOf(dev.asfakul.yumeiro.ui.screens.watch.WatchServer(if (has) tr(R.string.switch_to, "Switch to %1\$s", v) else tr(R.string.not_for_this_episode, "Not for this episode"), false, "online_watch_version") { OnlineSession.switchVersion(context, v) })))
                 }
             } }
+            if (animeIndices.isNotEmpty() && animeIndices.size < state.links.size) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    dev.asfakul.yumeiro.ui.components.FilterPill("Todas", !showingAnime, { animeOnly = false })
+                    dev.asfakul.yumeiro.ui.components.FilterPill("Aniyomi · ${animeIndices.size}", showingAnime, { animeOnly = true })
+                }
+            }
             val ep = state.episode
             dev.asfakul.yumeiro.ui.screens.watch.WatchServerBox(
                 watching = if (ep != null) "Episode ${ep.episode ?: state.index + 1}" + (ep.name?.takeIf { it.isNotBlank() && !it.equals("Episode ${ep.episode}", true) }?.let { " · $it" } ?: "") else d.name,
                 hint = tr(R.string.stuck_on_black_tap_another_source, "Stuck on black? Tap another source. Yumeiro already retries refused ones with fresh links and headers."),
                 rows = rows,
+                sourceStatus = {
+                    if (state.pendingHosters.isNotEmpty()) {
+                        PendingAniyomiHosters(state, dev.asfakul.yumeiro.ui.theme.TextSecondary)
+                    } else if (!state.linksDone || state.ownSearching) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(tr(R.string.finding_sources, "Finding sources…"), color = dev.asfakul.yumeiro.ui.theme.TextSecondary, fontSize = 12.sp)
+                        }
+                    } else if (state.links.isEmpty()) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { OnlineSession.searchOwnAgain(context, pos()) },
+                            modifier = Modifier.padding(horizontal = 12.dp).testTag("online_server_wait"),
+                        ) { Text(tr(R.string.no_sources, "No sources") + " · " + tr(R.string.fk_search_again, "Search again")) }
+                    }
+                },
                 audioOptions = audioOptions, audioSelected = audioPref,
                 onAudioSelect = { k -> pickAudio(context, state, k) { key -> player?.selectAudio?.invoke(key) == true } },
-                moreSources = state.hiddenLinks, onLoadMore = { OnlineSession.loadMore() },
+                moreSources = if (showingAnime) animeIndices.size - indices.size else state.hiddenLinks,
+                onLoadMore = { OnlineSession.loadMore() },
                 similarSources = if (state.canShowSimilar) state.held.count { !it.audioOnly } else 0, onShowSimilar = { OnlineSession.showSimilar() },
             )
         }
-        item(key = "plot") {
+        if (!animePlayerLayout(state)) item(key = "plot") {
             dev.asfakul.yumeiro.ui.screens.watch.WatchDescription(d.plot.orEmpty(), header = d.tags.takeIf { it.isNotEmpty() }?.take(8)?.joinToString(" · "))
         }
         // Group Y (B7): the page under the player is for watching: controls, sources, synopsis, episodes, more like this.
@@ -941,6 +978,9 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             }
         }
 
+        if (animePlayerLayout(state) && !d.plot.isNullOrBlank()) item(key = "anime_watch_plot") {
+            dev.asfakul.yumeiro.fork.TitleSynopsis("${d.api}|${d.url}", d.plot, Modifier.padding(horizontal = 16.dp))
+        }
         if (d.recommendations.isNotEmpty()) {
             item(key = "recs_header") { dev.asfakul.yumeiro.ui.screens.watch.WatchSectionLabel(tr(R.string.more_like_this, "More like this")) }
             item(key = "recs") {

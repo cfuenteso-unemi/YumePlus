@@ -346,6 +346,7 @@ fun WatchServerBox(
     moreSources: Int = 0, onLoadMore: () -> Unit = {},
     /** r37 item 24: other extensions' sources waiting behind "Show similar sources". 0 = no button. */
     similarSources: Int = 0, onShowSimilar: () -> Unit = {},
+    sourceStatus: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalMtPalette.current
     val brush = dev.asfakul.yumeiro.ui.theme.rememberSignatureBrush()
@@ -368,6 +369,7 @@ fun WatchServerBox(
                 Text(hint, color = dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.55f), fontSize = 11.sp, lineHeight = 15.sp)
             }
         }
+        sourceStatus?.invoke()
         if (audioOptions.size > 1) AudioFilterRow(audioOptions, audioSelected, onAudioSelect, Modifier.padding(bottom = 6.dp))
         val active = audioSelected?.takeIf { sel -> audioOptions.any { it.key == sel } }
         val shownRows = rows.filter { it.servers.isNotEmpty() && (active == null || it.filterKey == null || it.filterKey == active) }

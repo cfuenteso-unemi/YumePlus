@@ -99,7 +99,10 @@ import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import kotlinx.coroutines.launch
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
-private data class ShelfUpdate(val version: String, val install: suspend () -> Result<Unit>)
+private data class ShelfUpdate(
+    val version: String,
+    val install: suspend ((Int?) -> Unit, (android.content.Intent) -> Unit) -> Result<Unit>,
+)
 
 private sealed interface ShelfSourceSettings {
     val title: String
@@ -120,6 +123,7 @@ fun ExtensionsScreen(
     onBack: () -> Unit, onOpenMarket: () -> Unit, onOpenSources: () -> Unit = {}, onOpenScriptRepos: () -> Unit = onOpenSources,
     onOpenHubTab: (Int) -> Unit = { onOpenSources() }, onOpenNovels: () -> Unit = onOpenSources,
     mediaFilter: ExtensionShelf.Media? = null,
+    embedded: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -174,9 +178,32 @@ fun ExtensionsScreen(
     }
     var apkOffers by remember { mutableStateOf(emptyMap<String, dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Available>()) }
     var novelOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.novel.NovelPlugin>()) }
-    var shelfUpdateBusy by remember { mutableStateOf(false) }
+    var shelfUpdateJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var updatingRow by remember { mutableStateOf<ExtensionShelf.Row?>(null) }
+    var percent by remember { mutableStateOf<Int?>(null) }
+    var confirmation by remember { mutableStateOf<android.content.Intent?>(null) }
+    val shelfUpdateBusy = shelfUpdateJob != null
+    val installerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    var openedConfirmation by remember { mutableStateOf<android.content.Intent?>(null) }
+    fun openInstaller(intent: android.content.Intent) {
+        runCatching { installerLauncher.launch(intent) }
+            .onSuccess { openedConfirmation = intent }
+            .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+    }
+    LaunchedEffect(confirmation, lifecycleState) {
+        val pending = confirmation ?: return@LaunchedEffect
+        if (openedConfirmation !== pending && lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+            openInstaller(pending)
+        }
+    }
     var shelfRefresh by remember { mutableStateOf(0) }
+    var checkingShelf by remember { mutableStateOf(false) }
     LaunchedEffect(media, tachi.ready, tachi.repos, novelState.repos, novelState.installed.isNotEmpty(), shelfRefresh) {
+        if (media == ExtensionShelf.Media.STREAMING) return@LaunchedEffect
+        checkingShelf = true
+        try {
         when (media) {
             ExtensionShelf.Media.ANIME, ExtensionShelf.Media.MANGA -> if (tachi.ready) {
                 val kind = if (media == ExtensionShelf.Media.ANIME)
@@ -190,20 +217,24 @@ fun ExtensionsScreen(
             }
             ExtensionShelf.Media.STREAMING -> Unit
         }
+        } finally {
+            checkingShelf = false
+        }
     }
     val shelfUpdates = remember(tachi.installed, apkOffers, novelState.installed, novelOffers) {
         buildMap {
             dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.updatesFrom(tachi.installed, apkOffers)
                 .forEach { (installed, offer) ->
-                    put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) {
+                    put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress, confirm ->
                         dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
                             context, offer, dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.InstallMode.ANDROID,
+                            onDownloadProgress = progress, onConfirmation = confirm,
                         )
                     })
                 }
             dev.asfakul.yumeiro.sources.novel.NovelSources.updatesFrom(novelState.installed, novelOffers)
                 .forEach { (installed, offer) ->
-                    put("nv:${installed.id}", ShelfUpdate(offer.version) {
+                    put("nv:${installed.id}", ShelfUpdate(offer.version) { _, _ ->
                         dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer)
                     })
                 }
@@ -212,12 +243,16 @@ fun ExtensionsScreen(
     val pendingRows = otherRows.filter { it.key in shelfUpdates }
     fun applyShelfUpdates(rows: List<ExtensionShelf.Row>) {
         if (shelfUpdateBusy) return
-        shelfUpdateBusy = true
-        scope.launch {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 for (row in rows) {
                     val offer = shelfUpdates[row.key] ?: continue
-                    val error = offer.install().exceptionOrNull()
+                    updatingRow = row
+                    percent = null
+                    confirmation = null
+                    openedConfirmation = null
+                    val error = offer.install({ percent = it }, { confirmation = it }).exceptionOrNull()
+                    confirmation = null
                     if (error == null) {
                         AppMessages.success(context, "${row.name} · ${offer.version}")
                         OnlineRepository.clearCaches()
@@ -231,9 +266,14 @@ fun ExtensionsScreen(
                     }
                 }
             } finally {
-                shelfUpdateBusy = false
+                updatingRow = null
+                confirmation = null
+                openedConfirmation = null
+                shelfUpdateJob = null
             }
         }
+        shelfUpdateJob = job
+        job.start()
     }
     val sourceSettingsByExtension = remember(tachi.installed, sourceHub.generation) {
         val animeSettings = sourceHub.video.values.flatten()
@@ -382,10 +422,7 @@ fun ExtensionsScreen(
     val shownKeys = remember(shown) { shown.map { it.key } }
     if (reposOpen) { AllReposPage(onBack = { reposOpen = false }, onChanged = { afterChange(); scope.launch { check(false) } }); return }
     Column(Modifier.fillMaxSize().testTag("extensions_screen")) {
-        SubPageHeader(
-            title = tr(R.string.extensions, "Extensions"), onBack = { if (selecting) endSelection() else onBack() },
-            subtitle = if (engine.ready) "${shelfRows.count { it.media == media }} installed" else tr(R.string.loading_2, "Loading…"),
-        ) {
+        val actions: @Composable () -> Unit = {
             if (engine.installed.isNotEmpty() && showCs) IconButton(onClick = { if (selecting) endSelection() else selecting = true }, modifier = Modifier.testTag("extensions_select")) {
                 Icon(Icons.Default.Checklist, if (selecting) tr(R.string.stop_selecting, "Stop selecting") else tr(R.string.select_extensions, "Select extensions"), tint = if (selecting) SpotifyGreen else TextPrimary)
             }
@@ -400,6 +437,18 @@ fun ExtensionsScreen(
             IconButton(onClick = { toolsOpen = true }, modifier = Modifier.testTag("extensions_tools")) {
                 Icon(dev.asfakul.yumeiro.ui.icons.HugeIcons.SlidersHorizontal, tr(R.string.ext_tools, "Tools"), tint = if (status != "all" || providers.isNotEmpty()) SpotifyGreen else TextPrimary)
             }
+        }
+        if (embedded) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${shelfRows.count { it.media == media }} instaladas", Modifier.weight(1f), color = TextSecondary, fontSize = 13.sp)
+                actions()
+            }
+        } else {
+            SubPageHeader(
+                title = tr(R.string.extensions, "Extensions"),
+                onBack = { if (selecting) endSelection() else onBack() },
+                subtitle = if (engine.ready) "${shelfRows.count { it.media == media }} installed" else tr(R.string.loading_2, "Loading…"),
+            ) { actions() }
         }
         dev.asfakul.yumeiro.ui.components.HeaderSearchField(searchOpen || query.isNotEmpty(), query, { query = it }, tr(R.string.search_installed_extensions, "Search installed extensions"), "extensions_search")
         if (mediaFilter == null) {
@@ -417,15 +466,48 @@ fun ExtensionsScreen(
             onRemove = { confirmBulkRemove = true },
             onCancel = { endSelection() },
         )
+        updatingRow?.let { row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(when {
+                    confirmation != null -> "Confirma la actualización de ${row.name} en Android"
+                    percent == 100 -> "Preparando el instalador de ${row.name}…"
+                    percent != null -> "Descargando ${row.name} · ${percent}%"
+                    else -> "Descargando ${row.name}…"
+                }, modifier = Modifier.weight(1f), color = TextPrimary, fontSize = 13.sp)
+                confirmation?.let { pending ->
+                    TextButton(onClick = { openInstaller(pending) }) { Text("Abrir instalador") }
+                }
+                TextButton(onClick = { shelfUpdateJob?.cancel() }) { Text("Cancelar") }
+            }
+            val downloaded = percent
+            if (downloaded != null && downloaded < 100) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { downloaded / 100f }, modifier = Modifier.fillMaxWidth(),
+                    color = SpotifyGreen, trackColor = GlassFill,
+                )
+            } else {
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(), color = SpotifyGreen, trackColor = GlassFill,
+                )
+            }
+        }
         if (working || bulkBusy) androidx.compose.material3.LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
 
-        if (!engine.ready) {
+        val mediaReady = when (media) {
+            ExtensionShelf.Media.ANIME, ExtensionShelf.Media.MANGA -> tachi.ready
+            ExtensionShelf.Media.STREAMING -> engine.ready
+            ExtensionShelf.Media.NOVEL -> true
+        }
+        if (!mediaReady) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { repeat(4) { SkeletonRow(trailing = true) } }
             return@Column
         }
         PullToRefreshBox(
-            isRefreshing = checking,
-            onRefresh = { scope.launch { check(true) } },
+            isRefreshing = if (media == ExtensionShelf.Media.STREAMING) checking else checkingShelf,
+            onRefresh = {
+                if (media == ExtensionShelf.Media.STREAMING) scope.launch { check(true) }
+                else shelfRefresh++
+            },
             modifier = Modifier.fillMaxSize()
                 // r33 item 28: swipe left / right moves between the Anime / Manga / Novel shelves.
                 .tabSwipe(
@@ -441,8 +523,8 @@ fun ExtensionsScreen(
                     },
                 ),
         ) {
-            LazyColumn(Modifier.fillMaxSize().testTag("extensions_list"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("extensions"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item("custom_storage_root") {
+            LazyColumn(Modifier.fillMaxSize().testTag("extensions_list"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list(if (embedded) "explore_extensions_${media.tag}" else "extensions"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(if (embedded) 5.dp else 10.dp)) {
+                if (!embedded) item("custom_storage_root") {
                     Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_storage_root")) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
@@ -469,7 +551,7 @@ fun ExtensionsScreen(
                         }
                     }
                 }
-                if (media == ExtensionShelf.Media.ANIME || media == ExtensionShelf.Media.MANGA) item("local_source_folder") {
+                if (!embedded && (media == ExtensionShelf.Media.ANIME || media == ExtensionShelf.Media.MANGA)) item("local_source_folder") {
                     val target = if (media == ExtensionShelf.Media.MANGA) {
                         dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA
                     } else {
@@ -556,14 +638,14 @@ fun ExtensionsScreen(
                 }
                 if (pendingRows.isNotEmpty()) item("shelf_pending_updates") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${tr(R.string.has_update, "Updates available")} · ${pendingRows.size}", Modifier.weight(1f),
+                        Text("Actualizaciones pendientes · ${pendingRows.size}", Modifier.weight(1f),
                             color = TextPrimary, fontWeight = FontWeight.SemiBold)
                         TextButton(onClick = { applyShelfUpdates(pendingRows) }, enabled = !shelfUpdateBusy) {
                             Text(stringResource(R.string.update_all_2))
                         }
                     }
                 }
-                val installedRows = otherRows.filterNot { it.key in shelfUpdates }
+                val installedRows = if (status == "updates") emptyList() else otherRows.filterNot { it.key in shelfUpdates }
                 items(pendingRows + installedRows, key = { it.key }) { r ->
                     val offer = shelfUpdates[r.key]
                     if (r == installedRows.firstOrNull() && pendingRows.isNotEmpty()) {
@@ -577,6 +659,7 @@ fun ExtensionsScreen(
                         updateVersion = offer?.version,
                         onUpdate = offer?.let { { applyShelfUpdates(listOf(r)) } },
                         updateEnabled = !shelfUpdateBusy,
+                        compact = embedded,
                         onSettings = settings.takeIf { it.isNotEmpty() }?.let { targets ->
                             {
                                 if (targets.size == 1) sourceSettingsTarget = targets.single()
@@ -585,7 +668,7 @@ fun ExtensionsScreen(
                         },
                     )
                 }
-                item("all_repos") {
+                if (!embedded) item("all_repos") {
                     Surface(shape = yuRound(18), color = GlassFill, onClick = { reposOpen = true }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("extensions_all_repos")) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Storefront, null, tint = SpotifyGreen)
@@ -597,9 +680,9 @@ fun ExtensionsScreen(
                         }
                     }
                 }
-                item("popups") { ExtensionPopupsCard() }
-                item("security_checks") { SecurityChecksCard() }
-                item("note") {
+                if (!embedded) item("popups") { ExtensionPopupsCard() }
+                if (!embedded) item("security_checks") { SecurityChecksCard() }
+                if (!embedded) item("note") {
                     Text(
                         stringResource(R.string.extensions_run_code_from_their_authors),
                         color = TextTertiary, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 12.dp),

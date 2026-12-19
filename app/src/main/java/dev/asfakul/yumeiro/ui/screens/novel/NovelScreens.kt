@@ -849,19 +849,16 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                     onNext = { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Las fuentes de novelas no dan fechas para calcularlo") },
                     onWeb = webUrl?.let { w -> { dev.asfakul.yumeiro.fork.WebOpen.open(context, w) } },
                 ) { dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(dev.asfakul.yumeiro.tracking.mal.MalTrack.novelKey(pluginId, path), item.name, manga = true, novel = true) }
-                d.summary?.takeIf { it.isNotBlank() }?.let { text ->
-                    var open by rememberSaveable { mutableStateOf(false) }
-                    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(top = 8.dp)) {
-                        Text(text, color = TextSecondary, fontSize = 13.sp, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
-                        Text(if (open) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-                    }
+                d.summary?.takeIf { it.isNotBlank() }?.let {
+                    dev.asfakul.yumeiro.fork.TitleSynopsis(artKey, it, Modifier.padding(top = 8.dp))
                 }
                 val genres = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.genres)
                 if (genres.isNotEmpty()) dev.asfakul.yumeiro.fork.MangaGenreChips(genres.distinct(), null)
-                dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey, Modifier.padding(top = 12.dp))
-                dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 12.dp))
-                // B20: novels alike in characters and story (AniList tags).
-                dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp))
+                dev.asfakul.yumeiro.fork.TitleExtras(artKey) {
+                    dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey)
+                    dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp))
+                    dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp))
+                }
                 if (richTabs.size > 1) dev.asfakul.yumeiro.ui.screens.details.RichTabRow(richTabs, richTab, dev.asfakul.yumeiro.meta.MediaDetails.Kind.NOVEL) { richTabId = it.id }
                 if (onChapters) dev.asfakul.yumeiro.fork.ChapterHeader(
                     title = stringResource(R.string.chapters),
