@@ -96,8 +96,27 @@ internal fun CategoryTabsRow(
     selected: String?, onSelect: (String?) -> Unit, onEdit: () -> Unit, modifier: Modifier = Modifier,
 ) {
     val tag = "lib_cat_" + domain.name.lowercase()
+    val selectedIndex = if (selected == null) {
+        if (data.showAll) 0 else -1
+    } else {
+        data.visible.indexOfFirst { it.id == selected }.let { index ->
+            if (index < 0 || !data.showAll) index else index + 1
+        }
+    }
+    val tabScroll = androidx.compose.foundation.lazy.rememberLazyListState(
+        initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0),
+    )
+    androidx.compose.runtime.LaunchedEffect(selectedIndex) {
+        if (selectedIndex < 0) return@LaunchedEffect
+        val layout = tabScroll.layoutInfo
+        val visible = layout.visibleItemsInfo.any {
+            it.index == selectedIndex && it.offset >= layout.viewportStartOffset &&
+                it.offset + it.size <= layout.viewportEndOffset
+        }
+        if (!visible) tabScroll.animateScrollToItem(selectedIndex)
+    }
     Row(modifier.fillMaxWidth().testTag(tag), verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f).selectableGroup().testTag("${tag}_tabs"), contentPadding = PaddingValues(end = 4.dp)) {
+        LazyRow(Modifier.weight(1f).selectableGroup().testTag("${tag}_tabs"), state = tabScroll, contentPadding = PaddingValues(end = 4.dp)) {
             if (data.showAll) item("all") {
                 LibraryCategoryTab(tr(R.string.all, "All"), total, selected == null, "${tag}_all") { onSelect(null) }
             }

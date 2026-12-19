@@ -141,6 +141,14 @@ fun LibraryScreen(
     onPlayVideo: (dev.asfakul.yumeiro.data.model.VideoItem, List<dev.asfakul.yumeiro.data.model.VideoItem>) -> Unit = { _, _ -> },
 ) {
     var selectedPlaylistId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) } // kept across rotation
+    var songDetails by remember { mutableStateOf<Pair<AudioTrack, List<AudioTrack>>?>(null) }
+    songDetails?.let { (track, queue) ->
+        dev.asfakul.yumeiro.ui.components.SongDetailsDialog(
+            track = track,
+            onPlay = { songDetails = null; onTrackClick(track, queue) },
+            onDismiss = { songDetails = null },
+        )
+    }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
 
@@ -648,7 +656,8 @@ fun LibraryScreen(
                         musicOverview(
                             stats = stats, playlists = playlists, allTracks = allTracks, trackMap = trackMap,
                             recentlyPlayed = recentlyPlayed, mostPlayed = mostPlayed, currentPlayingTrack = currentPlayingTrack,
-                            onPlay = onTrackClick, onOpenMusic = onNavigateToMusic, onOpenEqualizer = onNavigateToEqualizer,
+                            onPlay = onTrackClick, onDetails = { track, queue -> songDetails = track to queue },
+                            onOpenMusic = onNavigateToMusic, onOpenEqualizer = onNavigateToEqualizer,
                             onRescan = onRescanClick, onCreatePlaylist = { showCreateDialog = true }, onOpenPlaylist = { selectedPlaylistId = it },
                             listenedMs = listenedMs, outsideFavorites = outsideFavorites, downloadedPlaylists = downloadedPlaylists,
                         )

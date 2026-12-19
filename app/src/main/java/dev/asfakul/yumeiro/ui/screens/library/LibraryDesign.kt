@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -234,6 +236,7 @@ internal fun LazyListScope.musicOverview(
     mostPlayed: List<AudioTrack>,
     currentPlayingTrack: AudioTrack?,
     onPlay: (AudioTrack, List<AudioTrack>) -> Unit,
+    onDetails: (AudioTrack, List<AudioTrack>) -> Unit,
     onOpenMusic: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onRescan: () -> Unit,
@@ -290,7 +293,7 @@ internal fun LazyListScope.musicOverview(
                     Text(t.title, color = if (currentPlayingTrack?.id == t.id) SpotifyGreen else TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(t.artist, color = TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Icon(Icons.Default.Favorite, null, tint = SpotifyGreen, modifier = Modifier.size(18.dp))
+                SongDetailsButton(t) { onDetails(t, favorites) }
             }
         }
         if (favorites.size > LIKED_SHOWN) item(key = "liked_more") {
@@ -366,8 +369,35 @@ internal fun LazyListScope.musicOverview(
                     Text(t.artist, color = TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(stringResource(R.string.plays, t.playCount), color = TextTertiary, fontSize = 11.sp)
+                SongDetailsButton(t) { onDetails(t, mostPlayed) }
             }
         }
+    }
+    if (allTracks.isNotEmpty()) {
+        item(key = "songs_h") { LibrarySectionHeader("Canciones", songsLabel(allTracks.size, allTracks.sumOf { it.durationMs })) }
+        items(allTracks.distinctBy { it.id }, key = { "song_" + it.id }) { track ->
+            Row(
+                Modifier.fillMaxWidth().clip(yuRound(16)).clickable { onDetails(track, allTracks) }.padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TrackArtwork(track.albumArtUri, track.albumId, 48.dp, 12.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, color = TextTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { onPlay(track, allTracks) }) {
+                    Icon(Icons.Default.PlayArrow, tr(R.string.play, "Play"), tint = SpotifyGreen)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongDetailsButton(track: AudioTrack, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.testTag("library_song_details_${track.id}")) {
+        Icon(Icons.Default.Info, stringResource(R.string.song_info), tint = TextSecondary)
     }
 }
 

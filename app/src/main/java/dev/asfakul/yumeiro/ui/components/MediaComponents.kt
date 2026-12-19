@@ -20,6 +20,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1609,6 +1610,7 @@ fun AddToPlaylistDialog(
 @Composable
 fun SongDetailsDialog(
     track: AudioTrack,
+    onPlay: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     // H-8: duration and size from the file itself when the library row has 0.
@@ -1635,10 +1637,23 @@ fun SongDetailsDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onPlay != null) {
+                    TrackArtwork(track.albumArtUri, track.albumId, 104.dp, 16.dp)
+                }
                 DetailItem(label = tr(R.string.title, "Title"), value = track.title)
                 DetailItem(label = tr(R.string.artist, "Artist"), value = track.artist)
                 DetailItem(label = tr(R.string.album, "Album"), value = track.album)
+                if (onPlay != null) {
+                    details?.genre?.let { DetailItem(tr(R.string.genre, "Genre"), it) }
+                    details?.year?.let { DetailItem(tr(R.string.year, "Year"), it) }
+                    details?.format?.let { DetailItem(tr(R.string.bs9_format, "Format"), it) }
+                    details?.bitrateKbps?.let { DetailItem(tr(R.string.bitrate, "Bitrate"), "$it kbps") }
+                    details?.sampleRateHz?.let { DetailItem(tr(R.string.sample_rate, "Sample rate"), "$it Hz") }
+                }
                 DetailItem(label = tr(R.string.duration, "Duration"), value = durationMs?.let(::formatDuration) ?: if (reading && durationMs == null) tr(R.string.reading_2, "Reading…") else "Unknown")
                 DetailItem(label = tr(R.string.file_size, "File size"), value = if (reading && sizeBytes == null) tr(R.string.reading_2, "Reading…") else dev.asfakul.yumeiro.player.SongFacts.sizeLabel(sizeBytes, track.uri, ::formatFileSize))
                 DetailItem(label = tr(R.string.folder, "Folder"), value = track.folderName)
@@ -1649,9 +1664,12 @@ fun SongDetailsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.close), color = SpotifyGreen, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onPlay ?: onDismiss) {
+                Text(if (onPlay == null) stringResource(R.string.close) else tr(R.string.play, "Play"), color = SpotifyGreen, fontWeight = FontWeight.Bold)
             }
+        },
+        dismissButton = if (onPlay == null) null else {
+            { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } }
         },
         containerColor = DarkSurfaceContainerHigh
     )

@@ -505,7 +505,14 @@ object OnlineSession {
             if (ev is LinkEvent.Link && !ev.link.audioOnly) got = true
             if (ev is LinkEvent.Done) firstDone = ev else emit(ev)
         }
-        if (got || System.currentTimeMillis() - begun > OWN_RETRY_WITHIN_MS) { firstDone?.let { emit(it) }; return@flow }
+        // Aniyomi may finish its hoster and legacy lookups after the fast retry window.
+        // Let it retry once within the session budget before reporting an empty result.
+        val retry = provider is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider ||
+            System.currentTimeMillis() - begun <= OWN_RETRY_WITHIN_MS
+        if (got || !retry) {
+            firstDone?.let { emit(it) }
+            return@flow
+        }
         Log.i(TAG, "${provider.name}: no video on the first answer; asking once more")
         delay(OWN_RETRY_DELAY_MS)
         var done = false
