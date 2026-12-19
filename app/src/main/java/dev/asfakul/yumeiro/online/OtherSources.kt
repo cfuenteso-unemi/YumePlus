@@ -141,7 +141,10 @@ object OtherSources {
     }
 
     /** The search result that is the same title as [name] / [year] / [series], or null. Same cleaned name only. */
-    fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? {
+    fun pick(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): OnlineItem? =
+        picks(name, year, series, items).firstOrNull()
+
+    private fun picks(name: String, year: Int?, series: Boolean?, items: List<OnlineItem>): List<OnlineItem> {
         val want = TitleDedupe.compute(name, null)
         val wantYear = year ?: want.year
         val ok = items.filter { i ->
@@ -152,7 +155,16 @@ object OtherSources {
             val s = seriesOf(i.type)
             series == null || s == null || s == series
         }
-        return ok.firstOrNull { wantYear != null && TitleDedupe.compute(it.name, null).year == wantYear } ?: ok.firstOrNull()
+        return ok.sortedByDescending { wantYear != null && TitleDedupe.compute(it.name, null).year == wantYear }
+    }
+
+    private fun sameRelease(wanted: OnlineDetail, found: OnlineDetail, anime: Boolean): Boolean {
+        val wantedYear = wanted.year
+        val foundYear = found.year
+        if (wantedYear != null && foundYear != null && kotlin.math.abs(wantedYear - foundYear) > 1) return false
+        // Aniyomi can represent a film as a one-episode series. dataFor checks its playable structure.
+        return anime || wanted.kind !in setOf(OnlineKind.MOVIE, OnlineKind.SERIES) ||
+            found.kind !in setOf(OnlineKind.MOVIE, OnlineKind.SERIES) || wanted.kind == found.kind
     }
 
     /**
@@ -234,11 +246,10 @@ object OtherSources {
                     val anime = isAniyomi(api)
                     // Aniyomi search labels films as Anime. The loaded detail still has to expose one playable film.
                     val expectedSeries = if (anime && series == false) null else series
-                    val first = pick(detail.name, detail.year, expectedSeries, update.items)
-                        ?: if (anime) knownNames.firstNotNullOfOrNull {
-                            pick(it, detail.year, expectedSeries, update.items)
-                        } else null
-                    val animeAliases = if (first == null && anime) {
+                    val first = (picks(detail.name, detail.year, expectedSeries, update.items) +
+                        if (anime) knownNames.flatMap { picks(it, detail.year, expectedSeries, update.items) } else emptyList())
+                        .distinctBy { it.url }.take(3)
+                    val animeAliases = if (first.isEmpty() && anime) {
                         aliases ?: async {
                             try {
                                 altQueries(detail, q)
@@ -256,14 +267,19 @@ object OtherSources {
                                 pick(alias, detail.year, expectedSeries, OnlineRepository.searchPage(api, alias, 1))
                             }
                         }
-                        val match = first
-                            ?: if (anime) searchNames(knownNames)
+                        val match = if (first.isEmpty() && anime) {
+                            searchNames(knownNames)
                                 ?: searchNames(animeAliases?.await().orEmpty().filterNot { it in knownNames })
-                            else null
-                        val selected = match ?: if (update.items.size >= FULL_PAGE) retries.withPermit {
-                            pick(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2))
                         } else null
-                        if (selected != null) follow(
+                        val selected = when {
+                            first.isNotEmpty() -> first
+                            match != null -> listOf(match)
+                            update.items.size >= FULL_PAGE -> retries.withPermit {
+                                picks(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2)).take(3)
+                            }
+                            else -> emptyList()
+                        }
+                        if (selected.isNotEmpty()) follow(
                             api, update.api, selected, detail, version, episode,
                             if (anime) animeLoads else streamingLoads,
                             if (anime) animeExtractions else streamingExtractions,
@@ -274,17 +290,30 @@ object OtherSources {
         }
     }
 
-    /** Loads the matching title [m] of [apiName] and streams its links, or logs why it cannot play [episode]. */
-    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, m: OnlineItem, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore) {
-        val other = loads.withPermit { withTimeoutOrNull(LOAD_MS) { runCatching { OnlineRepository.load(api, m.url) }.getOrNull() } }
-        val data = other?.let { dataFor(it, version, episode) }
-        if (data == null) { Log.i(TAG, "$apiName: \"${m.name}\" has no matching episode"); return }
-        Log.i(TAG, "$apiName: matched \"${m.name}\"")
-        send(Hit.Matched(apiName, m.name, m.url))
-        val shared = audioUnknownFor(version, other.versions)
-        extractions.withPermit {
-            OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
+    /** Try same-named results until the matching release and episode are found. */
+    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, candidates: List<OnlineItem>, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore) {
+        for (candidate in candidates) {
+            val other = loads.withPermit {
+                withTimeoutOrNull(LOAD_MS) {
+                    try {
+                        OnlineRepository.load(api, candidate.url)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            } ?: continue
+            if (!sameRelease(detail, other, isAniyomi(api))) continue
+            val data = dataFor(other, version, episode) ?: continue
+            send(Hit.Matched(apiName, candidate.name, candidate.url))
+            val shared = audioUnknownFor(version, other.versions)
+            extractions.withPermit {
+                OnlineRepository.links(api, data).collect { send(Hit.Event(apiName, it, shared)) }
+            }
+            return
         }
+        Log.i(TAG, "$apiName: no matching release with this episode")
     }
 
     private const val ALT_QUERIES = 3

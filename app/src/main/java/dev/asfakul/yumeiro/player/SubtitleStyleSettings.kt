@@ -36,6 +36,10 @@ data class SubtitleStyle(
     /** Keep colours / positions / sizes that come inside SRT / VTT / TTML files. */
     val keepFileStyling: Boolean = true,
 ) {
+    val restingPadding: Float
+        @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+        get() = if (followSystem) SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION else 0.01f
+
     enum class TextColor(val label: String, val argb: Int) {
         WHITE("White", Color.WHITE),
         YELLOW("Yellow", 0xFFFFE14D.toInt()),
@@ -121,7 +125,7 @@ object SubtitleStyleSettings {
      * when they hide, the captions drop back to the user's height. Pure, so it is unit-tested.
      */
     fun bottomPaddingFraction(s: SubtitleStyle, subtitleTopPx: Int, subtitleHeightPx: Int, obstructionTopPx: Int?): Float {
-        val base = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + if (s.followSystem) 0f else s.lift
+        val base = s.restingPadding + if (s.followSystem) 0f else s.lift
         if (obstructionTopPx == null || subtitleHeightPx <= 0) return base
         val overlapPx = subtitleTopPx + subtitleHeightPx - obstructionTopPx
         if (overlapPx <= 0) return base
@@ -168,8 +172,8 @@ object SubtitleStyleSettings {
             return
         }
         val loc = IntArray(2).also { sv.getLocationInWindow(it) }
-        // r48 #94: the user's height is a layer move (see layerShiftPx); the padding stays Media3's default.
-        val padding = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+        // The user's height moves the layer from its own resting padding.
+        val padding = s.restingPadding
         // loc[1] includes the current translation; measure from the layer's resting place.
         val shift = layerShiftPx(s, loc[1] - sv.translationY.toInt(), sv.height, obstructionTopPx)
         if (sv.getTag(dev.asfakul.yumeiro.R.id.subtitle_style_tag) != shift) {

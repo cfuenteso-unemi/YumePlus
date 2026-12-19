@@ -659,8 +659,12 @@ object OnlineSession {
                 started = true
                 lastPublish = 0L
                 publish(false)
-                kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-                    if (_state.value?.data == data) playCurrent(context, 0, resumeMs)
+                started = kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                    val current = _state.value
+                    if (current?.data == data && current.links.isNotEmpty()) {
+                        playCurrent(context, 0, resumeMs)
+                        true
+                    } else false
                 }
             }
             // Round 2 (heat): 300 ms instead of 150 ms, slower again when the phone is warm.

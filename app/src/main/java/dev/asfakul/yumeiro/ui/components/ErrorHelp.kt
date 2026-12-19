@@ -128,6 +128,8 @@ object ErrorHelp {
                 out += tr(R.string.your_device_cant_decode_this_format, "Your device can't decode this format — try a lower quality or another source")
                 out += tr(R.string.open_it_in_an_external_player, "Open it in an external player from the ⋮ menu")
             }
+            has("isn't installed", "isn’t installed", "not installed", "no longer installed", "uninstalled") ->
+                out += "Vuelve a instalar la fuente desde Explorar o abre el título desde otra fuente."
             has("extension", "plugin", "provider", "hue", "unreadable data") -> {
                 out += tr(R.string.update_the_extension_in_yumix_installed, "Update the extension in Yumix → Installed")
                 out += tr(R.string.try_another_server_or_another_extension, "Try another server or another extension")

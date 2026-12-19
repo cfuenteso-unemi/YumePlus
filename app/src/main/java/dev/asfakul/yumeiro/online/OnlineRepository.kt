@@ -652,9 +652,7 @@ object OnlineRepository {
         val key = "${api.name}|${searchQueryKey(api, q)}"
         val dk = diskKey(api, "search", searchQueryKey(api, q))
         val asked = System.currentTimeMillis()
-        val results = try {
-            api.search(q, 1)?.items
-        } catch (e: NotImplementedError) { null } ?: api.search(q).orEmpty()
+        val results = api.searchFirstPage(q)
         val items = results.mapNotNull { runCatching { it.toItem(api.name) }.getOrNull() }.distinctBy { it.url }
         // FE-S1 (SpeedDeviceTest run 44883372732: a repeated search took 15.1 s): empty answers are kept as well
         // (memory 10 min, phone 1 h like any search); errors and timeouts are not, so Retry still asks again.
@@ -947,7 +945,8 @@ object OnlineRepository {
      * with the wrong extension, and colliding list keys that could crash the results grid).
      */
     internal fun SearchResponse.toItem(owner: String = apiName, feed: Boolean = false): OnlineItem? {
-        val n = name.trim().ifBlank { return null }
+        val n = name.trim()
+        if (n.isEmpty() && (posterUrl.isNullOrBlank() || url.isBlank())) return null
         if (AdultContent.dropNsfw(type == TvType.NSFW, feed, OnlineSettings.adult.value, OnlineSettings.adultPrivate.value)) return null
         return OnlineItem(
             name = n, url = url, api = owner.ifBlank { apiName }, posterUrl = posterUrl?.takeIf { it.isNotBlank() },

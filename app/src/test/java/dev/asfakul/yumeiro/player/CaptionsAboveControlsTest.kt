@@ -23,7 +23,12 @@ class CaptionsAboveControlsTest {
     @Test fun controlsHiddenKeepsTheUsersHeight() {
         assertEquals(base, SubtitleStyleSettings.bottomPaddingFraction(SubtitleStyle(), top, h, null), 0f)
         val lifted = SubtitleStyle(followSystem = false, lift = 0.1f)
-        assertEquals(base + 0.1f, SubtitleStyleSettings.bottomPaddingFraction(lifted, top, h, null), 1e-6f)
+        assertEquals(lifted.restingPadding + 0.1f, SubtitleStyleSettings.bottomPaddingFraction(lifted, top, h, null), 1e-6f)
+    }
+
+    @Test fun customHeightZeroStartsAtTheBottom() {
+        val own = SubtitleStyle(followSystem = false)
+        assertEquals(0.01f, SubtitleStyleSettings.bottomPaddingFraction(own, top, h, null), 1e-6f)
     }
 
     @Test fun visibleSeekBarLiftsCaptionsAboveIt() {
@@ -37,7 +42,7 @@ class CaptionsAboveControlsTest {
 
     @Test fun aHigherUserLiftIsNeverLowered() {
         val high = SubtitleStyle(followSystem = false, lift = 0.30f)
-        assertEquals(base + 0.30f, SubtitleStyleSettings.bottomPaddingFraction(high, top, h, h - 100), 1e-6f)
+        assertEquals(high.restingPadding + 0.30f, SubtitleStyleSettings.bottomPaddingFraction(high, top, h, h - 100), 1e-6f)
     }
 
     @Test fun controlsBelowThePictureChangeNothing() {
