@@ -28,6 +28,11 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.IOException
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 internal class LocalAnimeProvider(
     private val context: Context,
@@ -48,7 +53,7 @@ internal class LocalAnimeProvider(
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse = withContext(Dispatchers.IO) {
         if (page > 1) return@withContext newHomePageResponse(request.name, emptyList(), false)
         val entries = LocalTree.children(context, tree, sourceRoot)
-            .filter { it.directory && !it.name.startsWith('.') && LocalTree.videos(context, tree, it.uri).isNotEmpty() }
+            .filter { it.directory && !it.name.startsWith('.') && episodeFolders(it.uri).isNotEmpty() }
             .sortedByDescending { it.modified }
         newHomePageResponse(request.name, entries.map(::searchResponse), false)
     }
@@ -59,7 +64,7 @@ internal class LocalAnimeProvider(
         val entries = LocalTree.children(context, tree, sourceRoot)
             .filter {
                 it.directory && !it.name.startsWith('.') && it.name.contains(q, ignoreCase = true) &&
-                    LocalTree.videos(context, tree, it.uri).isNotEmpty()
+                    episodeFolders(it.uri).isNotEmpty()
             }
             .sortedWith { a, b -> LocalTree.compareNames(a.name, b.name) }
         newSearchResponseList(entries.map(::searchResponse), false)
@@ -70,13 +75,23 @@ internal class LocalAnimeProvider(
     override suspend fun load(url: String): LoadResponse = withContext(Dispatchers.IO) {
         val title = LocalTree.find(context, tree, Uri.parse(url))
         require(title.directory) { "Este elemento local no es una carpeta de anime." }
-        val files = LocalTree.videos(context, tree, title.uri)
-        require(files.isNotEmpty()) { "No se encontraron episodios de vídeo en esta carpeta." }
-        val episodes = files.mapIndexed { index, file ->
-            newEpisode(file.uri.toString(), {
-                name = LocalMediaRules.withoutExtension(file.name)
-                episode = index + 1
-            }, fix = false)
+        val folders = episodeFolders(title.uri)
+        require(folders.isNotEmpty()) { "No se encontraron episodios de vídeo en esta carpeta." }
+        val episodes = folders.flatMap { folder ->
+            val metadata = episodeMetadata(folder.uri)
+            folder.videos.mapIndexed { index, file ->
+                val filename = LocalMediaRules.withoutExtension(file.name)
+                val number = episodeNumber(filename, title.name)
+                val details = number?.let { n -> metadata.entries.firstOrNull { kotlin.math.abs(it.key - n) < 0.0001 }?.value }
+                newEpisode(file.uri.toString(), {
+                    name = details?.text("name") ?: filename
+                    episode = number?.takeIf { (folder.season != null || details != null) && it % 1.0 == 0.0 }
+                        ?.toInt() ?: (index + 1)
+                    season = folder.season
+                    description = details?.text("summary")
+                    date = details?.text("date_upload")?.let(::parseEpisodeDate) ?: file.modified
+                }, fix = false)
+            }
         }
         newAnimeLoadResponse(title.name, url, TvType.Anime) {
             posterUrl = cover(title.uri)
@@ -97,6 +112,74 @@ internal class LocalAnimeProvider(
         return true
     }
 
+    private data class EpisodeFolder(val uri: Uri, val season: Int?, val videos: List<LocalTree.Entry>)
+
+    private fun episodeFolders(title: Uri): List<EpisodeFolder> = buildList {
+        val direct = LocalTree.videos(context, tree, title)
+        if (direct.isNotEmpty()) add(EpisodeFolder(title, null, direct))
+        val folders = LocalTree.children(context, tree, title)
+            .filter { it.directory && !it.name.startsWith('.') }
+            .sortedWith { a, b -> LocalTree.compareNames(a.name, b.name) }
+        val used = mutableSetOf<Int>()
+        var next = 1
+        for (folder in folders) {
+            val videos = LocalTree.videos(context, tree, folder.uri)
+            if (videos.isEmpty()) continue
+            val explicit = SEASON_NUMBER.find(folder.name)?.groupValues?.get(1)?.toIntOrNull()
+            val season = explicit?.takeIf(used::add) ?: run {
+                while (!used.add(next)) next++
+                next++
+            }
+            add(EpisodeFolder(folder.uri, season, videos))
+        }
+    }
+
+    private fun episodeMetadata(folder: Uri): Map<Double, org.json.JSONObject> {
+        val file = LocalTree.children(context, tree, folder).firstOrNull { !it.directory && it.name == "episodes.json" }
+            ?: return emptyMap()
+        return try {
+            val data = context.contentResolver.openInputStream(file.uri)?.bufferedReader(Charsets.UTF_8)
+                ?.use { reader ->
+                    val data = StringBuilder()
+                    val buffer = CharArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        if (data.length + count > MAX_EPISODE_METADATA_CHARS) return emptyMap()
+                        data.appendRange(buffer, 0, count)
+                    }
+                    data.toString()
+                } ?: return emptyMap()
+            val episodes = JSONArray(data)
+            buildMap {
+                for (index in 0 until episodes.length()) {
+                    val entry = episodes.optJSONObject(index) ?: continue
+                    val number = entry.optDouble("episode_number")
+                    if (number.isFinite() && number !in this) put(number, entry)
+                }
+            }
+        } catch (_: IOException) {
+            emptyMap()
+        } catch (_: org.json.JSONException) {
+            emptyMap()
+        } catch (_: SecurityException) {
+            emptyMap()
+        }
+    }
+
+    private fun org.json.JSONObject.text(key: String): String? =
+        if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+
+    private fun parseEpisodeDate(date: String): Long? =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault()).apply { isLenient = false }
+            .parse(date, ParsePosition(0))?.time
+
+    private fun episodeNumber(filename: String, title: String): Double? {
+        val suffix = if (filename.startsWith(title, ignoreCase = true)) filename.drop(title.length) else filename
+        val match = EPISODE_MARKER.find(suffix) ?: EPISODE_SUFFIX.find(suffix)
+        return match?.groupValues?.get(1)?.toDoubleOrNull()
+    }
+
     private fun searchResponse(entry: LocalTree.Entry): SearchResponse =
         newAnimeSearchResponse(entry.name, entry.uri.toString(), TvType.Anime, fix = false) {
             posterUrl = cover(entry.uri)
@@ -106,6 +189,10 @@ internal class LocalAnimeProvider(
         LocalTree.images(context, tree, title).firstOrNull()?.uri?.toString()
 
     companion object {
+        private const val MAX_EPISODE_METADATA_CHARS = 1024 * 1024
+        private val SEASON_NUMBER = Regex("""(?i)(?:^|\b)(?:(?:season|temporada|s)\s*)?(\d+)(?:\b|$)""")
+        private val EPISODE_MARKER = Regex("""(?i)(?:S\d+E|\b(?:episode|episodio|ep|e)\s*[-._ ]?)(\d+(?:\.\d+)?)""")
+        private val EPISODE_SUFFIX = Regex("""(?:^|[\s_-])(\d+(?:\.\d+)?)(?=$|[\s_\[(-])""")
         const val SOURCE = "Anime local"
         const val PAGE_NAME = "Local"
         const val PAGE_DATA = "local"

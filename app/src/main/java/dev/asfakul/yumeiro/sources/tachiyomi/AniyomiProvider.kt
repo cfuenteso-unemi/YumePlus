@@ -45,6 +45,32 @@ import kotlinx.coroutines.withContext
 
 // Precompiled once (never during composition, scrolling or per call): see docs/STABILITY-R15.md.
 private val RX_ANIYOMIPROVIDER_1 = Regex("""(\d{3,4})[pP]""")
+/** Resolved preferences shared by the extension callbacks and one playback search. */
+internal class AniyomiPlaybackPreferences :
+    kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<AniyomiPlaybackPreferences>
+
+    private val links = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<String, String>>()
+
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    fun registerPending(source: String, count: Int) {
+        if (count > 0) pending.merge(source, count, Int::plus)
+    }
+
+    fun finishPending(source: String) {
+        pending.computeIfPresent(source) { _, count -> (count - 1).takeIf { it > 0 } }
+    }
+
+    fun hasPending(source: String): Boolean = pending.containsKey(source)
+
+    fun record(source: String, url: String) {
+        links.add(source to url)
+    }
+
+    fun contains(source: String, url: String): Boolean = source to url in links
+}
+
 
 /**
  * Presents one Aniyomi anime source as a CloudStream [MainAPI], so the whole online stack
@@ -134,6 +160,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
     ): Boolean = io {
         val episode = SEpisode.create().apply { url = data; name = "" }
         var any = false
+        val preferences = kotlinx.coroutines.currentCoroutineContext()[AniyomiPlaybackPreferences]
         channelFlow {
             val delivered = java.util.concurrent.atomic.AtomicBoolean()
             suspend fun emitVideo(raw: Video) {
@@ -144,15 +171,26 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                 val url = video.videoUrl.takeIf(::hasVideoUrl)
                     ?: tryServer { api?.getVideoUrl(video) }?.takeIf(::hasVideoUrl)
                     ?: return
+                if (raw.preferred || video.preferred) preferences?.record(name, url)
                 send(video to url)
                 delivered.set(true)
             }
 
             suspend fun emitVideos(videos: List<Video>) = coroutineScope {
                 val sorted = tryServer { http?.run { videos.sortVideos() } } ?: videos
-                val (ready, pending) = sorted.partition { it.initialized && hasVideoUrl(it.videoUrl) }
+                val (ready, pending) = sorted.sortedByDescending { it.preferred }.partition { it.initialized && hasVideoUrl(it.videoUrl) }
+                val sourceName = name
+                preferences?.registerPending(sourceName, pending.count { it.preferred })
                 ready.forEach { emitVideo(it) }
-                pending.forEach { video -> launch { emitVideo(video) } }
+                pending.forEach { video ->
+                    launch {
+                        try {
+                            emitVideo(video)
+                        } finally {
+                            if (video.preferred) preferences?.finishPending(sourceName)
+                        }
+                    }
+                }
             }
 
             if (hasHosterApi) {

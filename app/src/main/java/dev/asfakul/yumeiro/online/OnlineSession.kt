@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
+import dev.asfakul.yumeiro.sources.tachiyomi.AniyomiPlaybackPreferences
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
@@ -441,6 +443,8 @@ object OnlineSession {
      */
     private fun startPrepared(app: Context, s: State, resumeMs: Long?): Boolean {
         val e = s.episode ?: return false
+        // Prepared links omit the extension's playback preference.
+        if (ExtensionManager.provider(s.api) is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider) return false
         val p = runCatching { dev.asfakul.yumeiro.online.anticipation.Anticipator.take(s.api, s.detail.url, s.version, e.data) }.getOrNull() ?: return false
         if (p.links.none { !it.audioOnly }) return false
         // forkbycarl PLAY-1: a background preparation with no link from the title's own extension (a WebView plugin is
@@ -606,6 +610,9 @@ object OnlineSession {
             // followed published again with done=false and the list stayed "not done" for good. Once gathered, it stays done.
             var gathered = false
             var heldNoted = false
+            val preferences = AniyomiPlaybackPreferences()
+            fun preferred(link: OnlineLink): Boolean =
+                !link.audioOnly && preferences.contains(link.via ?: start.api, link.url)
             fun publish(doneNow: Boolean, error: String? = null) {
                 val t = System.currentTimeMillis()
                 if (!doneNow && t - lastPublish < PUBLISH_GAP_MS) { pendingPublish = true; return }
@@ -617,8 +624,10 @@ object OnlineSession {
                 // B17: the title's own extension stays first (Hikari learned that a same-named video from elsewhere must never jump ahead).
                 val (own, other) = links.values.partition { it.via == null }
                 val ownSorted = OnlineRepository.sortLinks(own, audio, v, h, start.api)
+                    .sortedByDescending(::preferred)
                 val (otherAni, otherStream) = other.partition { l -> l.via?.let { n -> n in aniNames } == true }
                 val otherSorted = OnlineRepository.sortLinks(otherStream, audio, v, h) + OnlineRepository.sortLinks(otherAni, audio, v, h)
+                    .sortedByDescending(::preferred)
                 // r37 item 24: until revealed, a focused title lists only its own extension's sources.
                 val show = revealed
                 val sorted = if (show) ownSorted + otherSorted else ownSorted
@@ -649,6 +658,9 @@ object OnlineSession {
                     // Starts on the first link that has a picture (an audio-only link waits for the burst).
                     // r48 item 39: with Dub (or a language) chosen, a start on only other-audio links waits up to
                     // AUDIO_WAIT_MS for a fitting one from the same extension (Sub links often arrive first).
+                    ownPlayable && provider is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider &&
+                        !ownDone && (preferences.hasPending(start.api) || now - firstOwnAt < AUDIO_WAIT_MS) ->
+                        links.values.any { it.via == null && preferred(it) }
                     ownPlayable -> now - firstOwnAt >= GATHER_MS && (ownDone || now - firstOwnAt >= AUDIO_WAIT_MS ||
                         !AudioLanguages.waitForPreferredLinks(links.values.filter { it.via == null && !it.audioOnly },
                             _state.value?.version.orEmpty(), AudioLanguages.preferred.value ?: defaultAudioKey()))
@@ -689,7 +701,7 @@ object OnlineSession {
                 anyPlayable = { started || links.values.any { !it.audioOnly } },
                 loaded = { p -> p.apis.forEach { a -> probeApis[a.name] = p } }).catch { e -> Log.w(TAG, "market error: ${e.message}") }
             val ok = withTimeoutOrNull(LINKS_DONE_BOUND_MS) {
-                merge(ownFlow, sweep, market).transformWhile { ev ->
+                merge(ownFlow, sweep, market).flowOn(preferences).transformWhile { ev ->
                     emit(ev)
                     // Round 2 (heat): once a video plays and enough backups are in, stop asking the
                     // extensions for more mirrors (each one is more network, parsing and battery).
