@@ -277,6 +277,7 @@ object FcmPush {
 
 /** Pure, unit-tested parts of [FcmPush]. */
 object FcmPlan {
+    private val NEWS_ENTRY_TOKEN = Regex("[A-Za-z0-9_-]{1,2048}")
     const val TOPIC_ANNOUNCEMENTS = "announcements"
     const val TOPIC_UPDATES = "updates"
     const val TOPIC_MAINTENANCE = "maintenance"
@@ -352,7 +353,7 @@ object FcmPlan {
     fun safeLink(raw: String?): String? {
         val l = raw?.trim().orEmpty()
         if (l.isEmpty()) return null
-        if (l.startsWith("news-entry:") && l.length <= 2060 && l.removePrefix("news-entry:").matches(Regex("[A-Za-z0-9_-]{1,2048}"))) return l
+        if (l.startsWith("news-entry:") && l.length <= 2060 && l.removePrefix("news-entry:").matches(NEWS_ENTRY_TOKEN)) return l
         if (l.length > 500) return null
         if (l in ACTIONS) return l
         val u = runCatching { java.net.URI(l) }.getOrNull() ?: return null

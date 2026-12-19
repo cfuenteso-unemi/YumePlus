@@ -40,13 +40,34 @@ object YtDownloads {
         else -> null
     }
 
-    private fun sizeOf(s: Stream): Long = runCatching { s.itagItem?.contentLength ?: -1L }.getOrDefault(-1L).coerceAtLeast(0L)
+    /**
+     * The stream's byte count: YouTube's `contentLength`, else r62 item 5 the `clen` the googlevideo link carries (the
+     * same number, present on links whose format JSON left it out), else 0 (the list then works it out from the bitrate).
+     */
+    private fun sizeOf(s: Stream): Long = runCatching { s.itagItem?.contentLength ?: -1L }.getOrDefault(-1L).takeIf { it > 0 }
+        ?: clenOf(runCatching { s.content }.getOrNull())
+
+    /** r62 item 5: the `clen=` (content length) query value of a googlevideo link, 0 when absent. Pure. */
+    internal fun clenOf(url: String?): Long = url.orEmpty().substringAfter('?', "").split('&')
+        .firstOrNull { it.startsWith("clen=") }?.removePrefix("clen=")?.toLongOrNull()?.takeIf { it > 0 } ?: 0
 
     /**
      * r44 N7: bits per second. NewPipe's averageBitrate is in kbps (160 for itag 251) and its DASH bitrate in bps, so the
      * old mix read 160 kbps as 160 bps ("1 kbps" in the popup) and ranked audio by mixed units.
      */
     internal fun audioBps(averageKbps: Int, bps: Int): Int = if (averageKbps > 0) averageKbps * 1000 else bps.coerceAtLeast(0)
+
+    /**
+     * r62 audit: the stream a queued itag means. YouTube lists one itag several times: per audio language (itag 140 for
+     * the original and for each dub) and per delivery (progressive and OTF DASH). The first match could be a dub or a
+     * DASH manifest URL that the ranged fetch can't read; now the progressive original-language one is taken first,
+     * like the list the popup was built from ([options]). Pure.
+     */
+    internal fun <T> byItag(streams: List<T>, itag: Int, itagOf: (T) -> Int, progressive: (T) -> Boolean, original: (T) -> Boolean): T? =
+        streams.filter { itagOf(it) == itag }.sortedWith(compareByDescending<T> { progressive(it) }.thenByDescending { original(it) }).firstOrNull()
+
+    private fun isOriginal(a: org.schabi.newpipe.extractor.stream.AudioStream): Boolean =
+        runCatching { a.audioTrackType }.getOrNull().let { it == null || it == AudioTrackType.ORIGINAL }
 
     /** r44 N7: the stream's codec, or the one its format implies (M4A = AAC, WebM Opus = Opus) when YouTube sent none. */
     internal fun audioCodecOf(codec: String?, format: org.schabi.newpipe.extractor.MediaFormat?): String =
@@ -64,7 +85,7 @@ object YtDownloads {
         }
         val audios = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }.mapNotNull { a ->
             val c = containerOf(a) ?: return@mapNotNull null
-            val original = runCatching { a.audioTrackType }.getOrNull().let { it == null || it == AudioTrackType.ORIGINAL }
+            val original = isOriginal(a)
             YtDownloadOptions.Audio(a.itag, audioBps(a.averageBitrate, a.bitrate), c, audioCodecOf(a.codec, a.format), sizeOf(a), original,
                 runCatching { a.itagItem?.sampleRate ?: 0 }.getOrDefault(0).coerceAtLeast(0))
         }
@@ -84,13 +105,13 @@ object YtDownloads {
         val id = item.ytId ?: throw IOException("Missing video id")
         // Links expire after a few hours: always extract fresh ones.
         val info = YouTube.info(context, id, force = true)
-        val streams = info.videoOnlyStreams + info.videoStreams
-        val video = if (item.videoItag > 0) streams.firstOrNull { it.itag == item.videoItag } ?: throw IOException("This quality is no longer offered — pick another") else null
+        val streams = (info.videoOnlyStreams + info.videoStreams).filter { it.isUrl }
+        val video = if (item.videoItag > 0) byItag(streams, item.videoItag, { it.itag }, { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }, { true }) ?: throw IOException("This quality is no longer offered — pick another") else null
         // OL-12: playlist batches pick the best audio now, so long queues never hold a stale format.
         val audioItag = if (item.audioItag == YtDownloadOptions.AUTO_AUDIO)
             YtDownloadOptions.bestAudio(options(info), dev.asfakul.yumeiro.youtube.YtPrefs.downloadPref().audioFormat)?.audioItag ?: throw IOException("No audio offered for this song")
         else item.audioItag
-        val audio = if (audioItag > 0) info.audioStreams.firstOrNull { it.itag == audioItag } ?: throw IOException("This audio quality is no longer offered — pick another") else null
+        val audio = if (audioItag > 0) byItag(info.audioStreams.filter { it.isUrl }, audioItag, { it.itag }, { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }, ::isOriginal) ?: throw IOException("This audio quality is no longer offered — pick another") else null
         val parts = listOfNotNull(video, audio)
         if (parts.isEmpty()) throw IOException("Nothing to download")
         val sizes = parts.map { sizeOf(it) }

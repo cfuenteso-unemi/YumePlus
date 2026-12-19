@@ -17,6 +17,9 @@ import dev.asfakul.yumeiro.R
  * bundling yt-dlp + ffmpeg): MP4 video (H.264 / AV1) + AAC, or WebM VP9 + Opus.
  */
 object YtDownloadOptions {
+    /** r62 item 6: first Android with an AV1 decoder (Android 10); AV1 downloads are offered from here. */
+    const val AV1_MIN_SDK = 29
+
     /** OL-12: audio itag "best audio, picked when the download starts" (bulk playlist downloads). */
     const val AUTO_AUDIO = -2
 
@@ -65,8 +68,12 @@ object YtDownloadOptions {
         else -> 0L to false
     }
 
-    /** "123 MB", "≈123 MB" for an estimate, "" when unknown. */
-    internal fun sizeLabel(bytes: Long, estimated: Boolean): String = mb(bytes).let { if (it.isNotBlank() && estimated) "≈$it" else it }
+    /**
+     * "123 MB", "≈123 MB" for an estimate, "" when unknown. r62 item 6: in the same units as the popup's size line
+     * ([DownloadSize.sizeText], 1 MB = 2^20 bytes) so a chip and the size line never show two numbers for one file.
+     */
+    internal fun sizeLabel(bytes: Long, estimated: Boolean): String =
+        (if (bytes <= 0) "" else if (bytes < 1L shl 20) "<1 MB" else DownloadSize.sizeText(bytes)).let { if (it.isNotBlank() && estimated) "≈$it" else it }
 
     private fun khz(hz: Int): String = when {
         hz <= 0 -> ""
@@ -113,11 +120,15 @@ object YtDownloadOptions {
         }
     }
 
-    /** Muxable on this Android version (MediaMuxer: AV1 in MP4 from Android 14). */
+    /**
+     * Muxable on this Android version. r62 item 6: AV1 in MP4 from Android 10 (the platform MediaMuxer writes AV1 only
+     * from Android 14, so [MediaMux] joins it with Media3's MP4 writer below that; Android 10 is also the first with an
+     * AV1 decoder, so an AV1 file saved on Android 9 or older could not play there anyway).
+     */
     fun muxable(v: Video, sdk: Int): Boolean {
         val c = v.codec.lowercase()
         return when (v.container) {
-            "mp4" -> c.startsWith("avc") || (c.startsWith("av01") && sdk >= 34) || c.startsWith("hev") || c.startsWith("hvc")
+            "mp4" -> c.startsWith("avc") || (c.startsWith("av01") && sdk >= AV1_MIN_SDK) || c.startsWith("hev") || c.startsWith("hvc")
             "webm" -> c.startsWith("vp9") || c.startsWith("vp09") || c.startsWith("vp8")
             else -> false
         }

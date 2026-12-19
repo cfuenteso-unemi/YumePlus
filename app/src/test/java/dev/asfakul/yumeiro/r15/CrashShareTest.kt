@@ -33,7 +33,24 @@ class CrashShareTest {
         assertEquals("Kind: Crash\nError: boom\n", crashPreview(small))
     }
 
+    @Test fun providerDeclaresTheCrashReportFolder() {
+        val provider = checkNotNull(ctx.packageManager.resolveContentProvider(ctx.packageName + ".files", android.content.pm.PackageManager.GET_META_DATA))
+        assertTrue(provider.grantUriPermissions)
+        val paths = provider.loadXmlMetaData(ctx.packageManager, "android.support.FILE_PROVIDER_PATHS")
+        checkNotNull(paths).use { xml ->
+            var found = false
+            while (xml.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "files-path" &&
+                    xml.getAttributeValue(null, "name") == "crash" && xml.getAttributeValue(null, "path") == "crash/"
+                ) found = true
+            }
+            assertTrue("The provider must declare the crash folder", found)
+        }
+    }
+
     @Test fun reportFolderIsShareableThroughTheFileProvider() {
+        // AndroidX FileProvider compares canonical paths with Unix separators.
+        org.junit.Assume.assumeTrue("FileProvider URI round trip requires Unix paths", File.separatorChar == '/')
         val f = File(File(ctx.filesDir, "crash").apply { mkdirs() }, "r.txt").apply { writeText("hi") }
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
         assertEquals("content", uri.scheme)

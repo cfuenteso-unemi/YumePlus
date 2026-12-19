@@ -12,7 +12,6 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.hikari.ext.HikariResponse
 import com.hikari.ext.HikariWebViewResult
 import com.lagradost.cloudstream3.network.WebViewResolver
@@ -127,7 +126,9 @@ object HikariHost {
                                 else main.postDelayed({ poll(n + 1) }, 700)
                             }
                         }
-                        wv.webViewClient = object : WebViewClient() {
+                        // r62 crash: a detached page whose renderer dies must not take the app with it (SafeWebViewClient
+                        // answers onRenderProcessGone); the call then ends with no page.
+                        wv.webViewClient = object : dev.asfakul.yumeiro.online.web.SafeWebViewClient(onGone = { if (cont.isActive) cont.resume(null) }) {
                             override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean =
                                 !isWebUrl(request?.url?.toString().orEmpty())
                             override fun onPageFinished(v: WebView?, u: String?) { main.postDelayed({ poll(0) }, 400) }

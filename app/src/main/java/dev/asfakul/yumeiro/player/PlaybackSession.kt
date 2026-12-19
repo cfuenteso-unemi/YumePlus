@@ -164,6 +164,7 @@ object PlaybackSession {
             val reusable = !StreamMediaFactory.usedEffects(p) && StreamMediaFactory.keepsReadAhead(p)
             if (net == network && reusable && runCatching { reset(p) }.isSuccess) {
                 currentUri = uri
+                PlaybackTimings.opened()
                 reused++
                 return Lease(key, p, resumed = false).also { current = it }
             }
@@ -172,7 +173,10 @@ object PlaybackSession {
             current = null
         }
         currentUri = uri
+        PlaybackTimings.opened()
         val p = factory(context.applicationContext, uri) { currentUri ?: uri }
+        // r62 item 28a: open / seek → first frame, timed on the playback thread (PlaybackTimings).
+        runCatching { p.addAnalyticsListener(PlaybackTimings.listener) }
         // F-17: watching time for the profile statistics (on-device only).
         val app = context.applicationContext
         runCatching {

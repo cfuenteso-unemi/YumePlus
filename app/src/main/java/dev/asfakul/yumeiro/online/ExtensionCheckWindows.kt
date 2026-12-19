@@ -131,7 +131,6 @@ object ExtensionCheckWindows {
         if (!conceal(root, lp)) { Log.w(TAG, "could not hide $extName's check window; it stays as the extension opened it"); return }
         val host0 = webHost(root) ?: lastHost[extKey]
         host0?.let { h ->
-            if (VerificationCenter.isBlocked(h)) { close(root, tr(R.string.blocks_this_network, "%1\$s blocks this network", h)); return }
             if (VerificationCenter.closesExtensionChecks(h)) { close(root, tr(R.string.is_paused_after_the_user_closed, "%1\$s is paused after the user closed its check", h)); return }
             shown[h]?.takeIf { it !== root && it.isAttachedToWindow }?.let { close(root, "a check for $h is already open"); return }
         }

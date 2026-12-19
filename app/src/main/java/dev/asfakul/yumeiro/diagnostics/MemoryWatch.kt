@@ -131,13 +131,22 @@ object MemoryWatch {
         }.orEmpty()
         val threads = threadGroups()
         val draws = DrawCounter.drain().let { if (it.isEmpty()) "" else " $it" } // FREEZE-4
-        add("$why heap=${used}/${max}M native=${native}M $sys threads=$threads$draws")
+        // r62: the whole process (PSS) and, every 4th sample or on a trim, where it is (Java / native / graphics):
+        // 2.7.1's native crash came at PSS 1012 MB and the trail could not say what held it.
+        val pssMb = runCatching { Debug.getPss() / 1024 }.getOrDefault(-1L)
+        val parts = if (why != "tick" || ++samples % 4 == 0) " " + MemoryCeiling.breakdown() else ""
+        val web = runCatching { " " + WebViewQuiet.summary() }.getOrDefault("")
+        val covered = if (dev.asfakul.yumeiro.online.PlayingNow.covered) " player=on" else ""
+        add("$why pss=${pssMb}M heap=$used/${max}M native=${native}M$parts $sys threads=$threads$web$covered$draws")
+        if (pssMb > 0) app?.let { MemoryCeiling.check(it, pssMb, ::add) }
         // A Java heap that is nearly full is the moment to let go of decoded images.
         if (max > 0 && used * 100 / max >= 85) {
             add("pressure: java heap ${used * 100 / max}% — clearing image memory cache")
             runCatching { app?.let { coil.Coil.imageLoader(it).memoryCache?.clear() } }
         }
     }
+
+    @Volatile private var samples = 0
 
     /** "143 (OkHttp 12, DefaultDispatcher 64, ExoPlayer 6, …)" from /proc (no thread dumps). */
     internal fun threadGroups(): String {

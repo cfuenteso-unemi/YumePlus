@@ -25,7 +25,7 @@ class YtOneSheetTest {
     @Test fun videoOfferHasHeightsAndAudioOnly() {
         val o = YtOneSheet.offer(all, music = false)
         assertEquals(listOf(1080, 720, 360), o.heights)
-        assertEquals(listOf("Audio only · 160 kbps", "Audio only · 128 kbps"), o.audios)
+        assertEquals(listOf("Audio only · 160 kbps · 5 MB", "Audio only · 128 kbps · 4 MB"), o.audios)
         assertTrue(o.hasChoices)
     }
 
@@ -45,7 +45,7 @@ class YtOneSheetTest {
     }
 
     @Test fun audioPickWinsAndSongsGetBestAudio() {
-        assertEquals(a160, YtOneSheet.choose(all, false, DownloadTracks.Pick(maxHeight = 720, audio = "Audio only · 160 kbps")))
+        assertEquals(a160, YtOneSheet.choose(all, false, DownloadTracks.Pick(maxHeight = 720, audio = "Audio only · 160 kbps · 5 MB")))
         // A song with Default: best audio, M4A first.
         assertEquals(a128, YtOneSheet.choose(all, true, DownloadTracks.Pick()))
         assertEquals(null, YtOneSheet.choose(emptyList(), false, DownloadTracks.Pick()))

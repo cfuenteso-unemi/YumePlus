@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -460,7 +460,7 @@ fun ExploreScreen(
         ExploreKind.ALL -> tr(R.string.as_sources, "Sources") to onOpenMangaSources
         ExploreKind.VIDEO -> tr(R.string.extensions, "Extensions") to onOpenExtensions
         ExploreKind.STREAMING -> tr(R.string.extensions, "Extensions") to onOpenExtensions
-        ExploreKind.MANGA -> tr(R.string.as_sources, "Manga sources") to onOpenMangaSources
+        ExploreKind.MANGA -> tr(R.string.as_sources, "Sources") to onOpenMangaSources
         ExploreKind.NOVELS -> tr(R.string.novel_sources, "Novel sources") to onOpenNovelSources
     }
     val searchScope = listOf(submitted, kind, section, selectedSourceId, selectedFilters, onlyPinned)
@@ -744,7 +744,7 @@ fun ExploreScreen(
             },
             placeholder = {
                 Text(
-                    if (section == ExploreSection.SEARCH) "Anime, manga, series o novelas" else tr(R.string.name_language_or_source, "Nombre, idioma o fuente"),
+                    if (section == ExploreSection.SEARCH) "Anime, manga, series o novelas" else tr(R.string.name_language_or_source, "Name, language or source"),
                     color = TextTertiary,
                     fontSize = 13.sp,
                 )
@@ -832,7 +832,7 @@ fun ExploreScreen(
             ) {
                 if (kind == ExploreKind.ALL) {
                     item("manage_video") { FilterPill(tr(R.string.extensions, "Extensions"), onClick = onOpenExtensions, testTag = "explore_manage_video_sources") }
-                    item("manage_manga") { FilterPill(tr(R.string.as_sources, "Manga sources"), onClick = onOpenMangaSources, testTag = "explore_manage_manga_sources") }
+                    item("manage_manga") { FilterPill(tr(R.string.as_sources, "Sources"), onClick = onOpenMangaSources, testTag = "explore_manage_manga_sources") }
                     item("manage_novels") { FilterPill(tr(R.string.novel_sources, "Novel sources"), onClick = onOpenNovelSources, testTag = "explore_manage_novel_sources") }
                 } else {
                     item("manage") {
@@ -868,7 +868,7 @@ fun ExploreScreen(
                 }
                 items(filterOptions, key = { it.first }) { (label, count) ->
                     val selected = label in selectedFilters
-                    val tag = "explore_filter_" + label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                    val tag = "explore_filter_" + label.lowercase().replace(EXPLORE_TAG_SEPARATOR, "_").trim('_')
                     FilterPill(
                         "$label · $count",
                         selected,
@@ -1119,6 +1119,8 @@ private fun ExploreBatchCategoryPicker(
     }
 }
 
+private val EXPLORE_TAG_SEPARATOR = Regex("[^a-z0-9]+")
+
 private fun addExploreBatch(
     context: Context,
     domain: Domain,
@@ -1347,7 +1349,7 @@ private fun <T> ExploreMixedSection(
                         modifier = Modifier.weight(1f),
                     )
                     if (visibleEntries.size > 1) {
-                        val sourceTag = entry.key.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                        val sourceTag = entry.key.lowercase().replace(EXPLORE_TAG_SEPARATOR, "_").trim('_')
                         TextButton(
                             onClick = { onSelectSource(kind, entry.key, entry.name) },
                             modifier = Modifier.testTag("explore_search_only_${kind.name.lowercase()}_$sourceTag"),
@@ -1454,7 +1456,7 @@ private fun ExploreSourceRow(
         source.ecosystem.takeIf { it.isNotBlank() },
         "+18".takeIf { source.adult },
     ).joinToString(" · ")
-    val tag = source.key.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+    val tag = source.key.lowercase().replace(EXPLORE_TAG_SEPARATOR, "_").trim('_')
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClick = onOpen)
@@ -1555,7 +1557,7 @@ private fun <T> ExploreResults(
                         modifier = Modifier.weight(1f),
                     )
                     if (entries.size > 1) {
-                        val sourceTag = entry.key.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                        val sourceTag = entry.key.lowercase().replace(EXPLORE_TAG_SEPARATOR, "_").trim('_')
                         TextButton(
                             onClick = { onSelectSource(sourceKind, entry.key, entry.name) },
                             modifier = Modifier.testTag("explore_search_only_${sourceKind.name.lowercase()}_$sourceTag"),

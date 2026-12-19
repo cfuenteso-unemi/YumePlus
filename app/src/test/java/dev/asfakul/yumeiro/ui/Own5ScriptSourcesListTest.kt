@@ -53,9 +53,9 @@ class Own5ScriptSourcesListTest {
     private fun has(tag: String) = rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun installedVegaProvidersShowWithAManageShortcut() {
-        // R31 §7: script sources are rows on the Anime shelf with their provider tag; a tap opens Script repos (tab 5).
+        // R31 §7: script sources are rows on the Streaming shelf with their provider tag; a tap opens Script repos (tab 5).
         var tab = -1
-        rule.setContent { MTPlayerTheme { ExtensionsScreen(onBack = {}, onOpenMarket = {}, onOpenSources = {}, onOpenHubTab = { tab = it }) } }
+        rule.setContent { MTPlayerTheme { ExtensionsScreen(onBack = {}, onOpenMarket = {}, onOpenSources = {}, onOpenHubTab = { tab = it }, mediaFilter = dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.STREAMING) } }
         rule.waitUntil(10_000) { has("extensions_list") }
         rule.onNodeWithTag("extensions_list").performScrollToNode(hasTestTag("ext_row"))
         rule.waitUntil(10_000) { has("ext_row") && has("ext_tag_vega") }

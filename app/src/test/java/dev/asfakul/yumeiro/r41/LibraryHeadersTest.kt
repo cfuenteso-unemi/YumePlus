@@ -90,7 +90,9 @@ class LibraryHeadersTest {
         rule.waitForIdle()
         assertTrue(has("lib_cat_manga") && has("reading_manga_cover"))
         noHeaders("Reading grid")
-        val gap = (top("reading_manga_cover") - bottom("lib_cat_manga")) / dp
-        assertTrue("Reading grid: covers right under the tabs (gap ${gap}dp)", gap < 28f)
+        assertTrue(has("fork_shelf_tools"))
+        assertTrue("The shelf tools follow the tabs", top("fork_shelf_tools") >= bottom("lib_cat_manga"))
+        val gap = (top("reading_manga_cover") - bottom("fork_shelf_tools")) / dp
+        assertTrue("Reading grid: covers right under the shelf tools (gap ${gap}dp)", gap >= 0f && gap < 28f)
     }
 }

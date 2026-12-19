@@ -137,6 +137,9 @@ object AccessLadder {
             }
             Step.NO_REFERER -> {
                 if (referer == null && r.origin == null) return null
+                // r62 item 3: a Referer / Origin naming the site itself is never stripped: the site's own player
+                // sends it, and a host that checks it refuses every request without it (manifest, segments, keys).
+                if (siteSent(r, siteUrl)) return null
                 r.copy(referer = null, origin = null, headers = r.headers.filterKeys { !it.equals("Referer", true) && !it.equals("Origin", true) })
             }
             Step.PLAYER_UA -> r.copy(userAgent = PLAYER_UA, headers = r.headers.filterKeys { !it.startsWith("Sec-Fetch", true) })
@@ -151,6 +154,13 @@ object AccessLadder {
                 )
             }
         }
+    }
+
+    /** r62 item 3: whether [r]'s Referer or Origin is the site's own (the provider main URL's origin). */
+    internal fun siteSent(r: StreamRequest, siteUrl: String?): Boolean {
+        val site = originOf(siteUrl) ?: return false
+        fun header(name: String) = r.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
+        return listOf(r.referer, r.origin, header("Referer"), header("Origin")).any { originOf(it) == site }
     }
 
     /**

@@ -346,7 +346,8 @@ fun OnlineHomeScreen(
             if (!isActive) return@async false
             homes[name] = if (rows != null) ProviderHome.Ready(rows)
                 else if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.EXT_NEEDS_SETUP) &&
-                    dev.asfakul.yumeiro.online.ExtensionSetup.needsSetup(api, result.exceptionOrNull())) ProviderHome.NeedsSetup
+                    dev.asfakul.yumeiro.online.ExtensionSetup.needsSetup(api, result.exceptionOrNull()) &&
+                    dev.asfakul.yumeiro.online.ExtensionSetup.setupIsTheReason(diagnosis?.kind)) ProviderHome.NeedsSetup
                 else ProviderHome.Failed(diagnosis?.message ?: result.exceptionOrNull()?.let { OnlineErrors.friendly(it, tr(R.string.couldnt_load, "Couldn't load")) } ?: tr(R.string.nothing_came_back_from_this_extension, "Nothing came back from this extension"), diagnosis)
             // R15: an old saved copy was shown; fetch the live page now and merge it in.
             if (!force && !fresh.isNullOrEmpty() && OnlineRepository.takeStaleHome(name)) refreshStale(api)

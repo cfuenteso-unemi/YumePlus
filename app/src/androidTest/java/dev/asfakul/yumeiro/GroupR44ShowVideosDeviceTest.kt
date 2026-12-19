@@ -142,30 +142,31 @@ class GroupR44ShowVideosDeviceTest {
     }
 
     /**
-     * r44 N3 (owner: "start empty, only Yumeiro by default"): a new profile sees none of the main profile's
-     * CloudStream extensions, only Yumeiro's own sources; back on the main profile everything is there again.
+     * r62 item 7 (owner: "every profile shows all its installed extensions exactly like the default profile"; this
+     * replaces r44 N3's "start empty"): a new profile is a complete clone of the main profile's extensions, so its feed
+     * has every CloudStream extension the main profile has; back on the main profile everything is still there.
      */
-    @Test fun b_newProfileStartsWithOnlyYumeiro() {
+    @Test fun b_newProfileStartsWithTheMainProfilesExtensions() {
         installRepos()
         val adult = OnlineSettings.adult.value; val priv = OnlineSettings.adultPrivate.value
         runBlocking { ExtensionManager.ensureLoaded(ctx) }
-        val mainCount = ExtensionManager.feedProviders(adult, priv).size
+        val mainNames = ExtensionManager.feedProviders(adult, priv).map { it.name }.toSet()
         val prof = dev.asfakul.yumeiro.profiles.Profiles.add(ctx, "R44 Second", dev.asfakul.yumeiro.profiles.Profiles.all(ctx).first().tone)
         try {
             dev.asfakul.yumeiro.profiles.Profiles.select(ctx, prof.id)
             runBlocking { ExtensionManager.unloadAllForSpeedTest(); ExtensionManager.ensureLoaded(ctx) }
-            val second = ExtensionManager.feedProviders(adult, priv)
-            val desc = second.map { it.name + "=" + dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).label }
-            val foreign = second.filter { dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it) == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.CLOUDSTREAM }
-            log("main=$mainCount second=${second.size} $desc")
-            val ok = mainCount >= 100 && foreign.isEmpty()
-            log("GR44_PROFILE ${if (ok) "PASS" else "FAIL"} main=$mainCount second=${second.size} foreignCloudStream=${foreign.size}")
-            assertTrue("a new profile has none of the main profile's CloudStream extensions: $desc", ok)
+            val second = ExtensionManager.feedProviders(adult, priv).map { it.name }.toSet()
+            val missing = mainNames - second
+            log("main=${mainNames.size} second=${second.size} missing=${missing.take(10)}")
+            val ok = mainNames.size >= 100 && missing.isEmpty()
+            log("GR44_PROFILE ${if (ok) "PASS" else "FAIL"} main=${mainNames.size} second=${second.size} missing=${missing.size}")
+            assertTrue("a new profile has every one of the main profile's extensions: missing $missing", ok)
         } finally {
             dev.asfakul.yumeiro.profiles.Profiles.select(ctx, dev.asfakul.yumeiro.profiles.Profiles.DEFAULT)
             runBlocking { ExtensionManager.unloadAllForSpeedTest(); ExtensionManager.ensureLoaded(ctx) }
             runCatching { dev.asfakul.yumeiro.profiles.Profiles.remove(ctx, prof.id) }
         }
+        val mainCount = mainNames.size
         val back = ExtensionManager.feedProviders(adult, priv).size
         log("GR44_PROFILE_BACK main again=$back (was $mainCount)")
         assertTrue("the main profile keeps its extensions: $back vs $mainCount", back >= mainCount)

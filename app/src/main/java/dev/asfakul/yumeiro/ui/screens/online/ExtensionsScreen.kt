@@ -436,7 +436,7 @@ fun ExtensionsScreen(
             }
             // Search opens from the tools sheet; while it is open the header carries its close button.
             if (searchOpen || query.isNotEmpty()) dev.asfakul.yumeiro.ui.components.SearchIconButton(true, { searchOpen = false; query = "" }, "extensions_search_toggle")
-            IconButton(onClick = onOpenMarket, modifier = Modifier.testTag("extensions_market")) { Icon(Icons.Default.Storefront, tr(R.string.browse_market, "Browse extension market"), tint = TextPrimary) }
+            IconButton(onClick = onOpenMarket, modifier = Modifier.testTag("extensions_market")) { Icon(Icons.Default.Storefront, tr(R.string.browse_market, "Browse market"), tint = TextPrimary) }
             IconButton(onClick = { toolsOpen = true }, modifier = Modifier.testTag("extensions_tools")) {
                 Icon(dev.asfakul.yumeiro.ui.icons.HugeIcons.SlidersHorizontal, tr(R.string.ext_tools, "Tools"), tint = if (status != "all" || providers.isNotEmpty()) SpotifyGreen else TextPrimary)
             }
@@ -747,7 +747,9 @@ fun ExtensionsScreen(
         scope.launch {
             dev.asfakul.yumeiro.sources.websites.WebsiteSources.add(context, text)
                 .onSuccess {
-                    AppMessages.success(context, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.shown))
+                    // r62 item 2A: a site added with warnings (no search, a per-play human check) says them.
+                    val notes = dev.asfakul.yumeiro.sources.websites.WebsiteSources.verdictOf[it.base]?.reason.orEmpty()
+                    AppMessages.success(context, tr(R.string.ua_website_added, "%1\$s added as a source. Its titles are in Browse and Search", it.shown) + if (notes.isBlank()) "" else ". $notes")
                     OnlineRepository.clearCaches(); done(null); showWebsiteDialog = false; afterChange()
                 }
                 .onFailure { done(OnlineErrors.friendly(it)) }
@@ -765,7 +767,7 @@ fun ExtensionsScreen(
     }
     if (sourceSettingsChoices.isNotEmpty()) TsukiDialog(
         onDismissRequest = { sourceSettingsChoices = emptyList() },
-        title = { Text(tr(R.string.settings, "Source settings")) },
+        title = { Text(tr(R.string.settings, "Settings")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 sourceSettingsChoices.forEach { target ->

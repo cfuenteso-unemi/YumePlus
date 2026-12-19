@@ -53,7 +53,7 @@ class ProfilePhotosTest {
         val f = ProfilePhotos.file(ctx, kid.id)
         assertTrue(f.isFile)
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, opts)
+        f.inputStream().use { BitmapFactory.decodeStream(it, null, opts) }
         assertEquals(opts.outWidth, opts.outHeight)
         assertTrue(opts.outWidth in 64..ProfilePhotos.SIZE)
         assertNotNull(ProfilePhotos.load(ctx, saved))

@@ -46,8 +46,9 @@ class YtDownloadPrefsTest {
         assertEquals(248, video1080(Pref(Codec.VP9)).videoItag)
         assertEquals("VP9 joins Opus (WebM)", 251, video1080(Pref(Codec.VP9)).audioItag)
         assertEquals(399, video1080(Pref(Codec.AV1)).videoItag)
-        // AV1 can't be muxed before Android 14: falls back to H.264, never to nothing.
-        assertEquals(137, video1080(Pref(Codec.AV1), sdk = 33).videoItag)
+        // r62: AV1 from Android 10 (Media3 writes it below 14); before 10 (no AV1 decoder) H.264, never nothing.
+        assertEquals(399, video1080(Pref(Codec.AV1), sdk = 33).videoItag)
+        assertEquals(137, video1080(Pref(Codec.AV1), sdk = 28).videoItag)
         // 720p has no VP9: the best other codec.
         assertEquals(136, YtDownloadOptions.build(videos, audios, 36, Pref(Codec.VP9)).first { it.height == 720 }.videoItag)
     }

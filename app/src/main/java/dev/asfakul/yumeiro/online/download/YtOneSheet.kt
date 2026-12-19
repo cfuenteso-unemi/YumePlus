@@ -15,7 +15,21 @@ object YtOneSheet {
     /** Label of an audio-only choice in the popup's audio row. */
     fun audioLabel(c: YtDownloadOptions.Choice): String =
         // r44 N7: the real format of the file ("Audio only · Opus · 160 kbps", "Audio only · AAC · 128 kbps").
-        listOf("Audio only", c.audioCodec, c.label.removePrefix("Audio ").trim().ifEmpty { c.container }).filter { it.isNotBlank() }.joinToString(" · ")
+        // r62 item 5 (owner: "audio file size is not shown"): each audio chip ends with its own size ("≈" = worked out
+        // from the bitrate because YouTube sent no byte count).
+        listOf("Audio only", c.audioCodec, c.label.removePrefix("Audio ").trim().ifEmpty { c.container }, YtDownloadOptions.sizeLabel(c.sizeBytes, c.sizeEstimated))
+            .filter { it.isNotBlank() }.joinToString(" · ")
+
+    /**
+     * r62 items 5, 6: the size used to follow only the height, so an audio-only pick showed the video's size and a codec
+     * switch (H.264 → VP9 / AV1) kept the old number. Now the exact choice [choose] queues for [pick] (video + the audio
+     * joined with it, or the audio file alone) gives both the quality line and the size. Pure.
+     */
+    fun pickInfo(choices: List<YtDownloadOptions.Choice>, music: Boolean, pick: DownloadTracks.Pick): dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.Described? {
+        val c = choose(choices, music, pick) ?: return null
+        val size = c.sizeBytes.takeIf { it > 0 }?.let { DownloadSize.Size(it, exact = !c.sizeEstimated) }
+        return dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.Described(c.label + (c.detail.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), size)
+    }
 
     fun offer(choices: List<YtDownloadOptions.Choice>, music: Boolean): DownloadTracks.Offer {
         val heights = if (music) emptyList() else choices.filter { !it.audioOnly && it.height > 0 }.map { it.height }.distinct().sortedDescending()

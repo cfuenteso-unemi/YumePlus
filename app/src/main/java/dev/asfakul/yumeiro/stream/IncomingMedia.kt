@@ -102,7 +102,7 @@ object IncomingMedia {
         val roots = listOfNotNull(context.applicationInfo.dataDir, context.filesDir?.parent, context.cacheDir?.parent,
             "/data/data/${context.packageName}", "/data/user/0/${context.packageName}")
             .mapNotNull { runCatching { java.io.File(it).canonicalPath }.getOrNull() }
-        return roots.any { path == it || path.startsWith("$it/") }
+        return roots.any { path == it || path.startsWith(it + java.io.File.separator) }
     }
 
     /** TOR-1: the first link in shared text, or a bare torrent info-hash as its magnet link. */

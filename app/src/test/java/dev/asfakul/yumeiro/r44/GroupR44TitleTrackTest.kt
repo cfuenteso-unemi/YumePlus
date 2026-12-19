@@ -20,7 +20,7 @@ import org.junit.Test
 /** r44 (message 17): the title page's tracking sheet covers every tracker, not only MyAnimeList. */
 class GroupR44TitleTrackTest {
     @Test fun everyTrackerForVideoAndTheReadingOnesForManga() {
-        assertEquals(listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.SIMKL, Service.TRAKT), TitleTrack.services(manga = false))
+        assertEquals(listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.SIMKL, Service.TRAKT, Service.REFRACT), TitleTrack.services(manga = false))
         assertEquals(listOf(Service.ANILIST, Service.MAL, Service.KITSU), TitleTrack.services(manga = true))
         assertTrue(TitleTrack.forwardOnly(Service.SIMKL) && TitleTrack.forwardOnly(Service.TRAKT))
         assertFalse(TitleTrack.forwardOnly(Service.ANILIST) || TitleTrack.forwardOnly(Service.KITSU))

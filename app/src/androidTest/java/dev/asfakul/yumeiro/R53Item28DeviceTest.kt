@@ -117,19 +117,19 @@ class R53Item28DeviceTest {
         rule.onNode(hasAnyChild(hasTestTag("video_tab_0")) and hasScrollToIndexAction(), useUnmergedTree = true)
             .performScrollToNode(hasTestTag("video_tab_5"))
         tap("video_tab_5")
-        wait("My titles", 15_000) { has("local_titles_grid") && has("lt_shelf_all") }
-        tap("lt_shelf_fav")
-        wait("Favourites is empty first", 10_000) { has("lt_shelf_empty") && !has("local_title_card") }
-        tap("lt_shelf_all")
+        wait("My titles", 15_000) { has("local_titles_grid") && has("lib_cat_video_all") }
+        tap("lib_cat_video_fav")
+        wait("Favourites is empty first", 10_000) { has("lib_cat_empty") && !has("local_title_card") }
+        tap("lib_cat_video_all")
         wait("the title on All", 10_000) { has("local_title_card") }
         FirstRun.tapVisible(rule, "local_title_card")
         wait("title page", 15_000) { has("local_title_fav") }
         tap("local_title_fav")
         wait("marked favourite", 10_000) { LocalLibrary.titles.value.any { it.name == "R53 Shelf" && it.favorite } }
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        wait("back on My titles", 15_000) { has("lt_shelf_fav") }
-        tap("lt_shelf_fav")
-        wait("the favourite title shows under Favourites", 10_000) { has("local_title_card") && !has("lt_shelf_empty") }
+        wait("back on My titles", 15_000) { has("lib_cat_video_fav") }
+        tap("lib_cat_video_fav")
+        wait("the favourite title shows under Favourites", 10_000) { has("local_title_card") && !has("lib_cat_empty") }
         FirstRun.shot("r53_28b_favourites")
         log("RESULT_B PASS")
     }

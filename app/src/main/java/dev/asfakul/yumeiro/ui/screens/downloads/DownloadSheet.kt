@@ -98,6 +98,17 @@ object DownloadSheet {
 
     fun startLabel(count: Int): String = if (count > 1) tr(R.string.download_2, "Download %1\$s", count) else "Download"
 
+    /**
+     * r62 items 5, 6: the size line when the popup opens: the current pick's own size first ([picked], exact or about),
+     * then the request's fixed size, then "checking…" when it can be asked for. Pure.
+     */
+    fun initialSize(fixedBytes: Long, picked: dev.asfakul.yumeiro.online.download.DownloadSize.Size?, canProbe: Boolean): SizeState = when {
+        picked != null && picked.bytes > 0 -> SizeState.Known(picked)
+        fixedBytes > 0 -> SizeState.Known(dev.asfakul.yumeiro.online.download.DownloadSize.Size(fixedBytes, exact = true))
+        canProbe -> SizeState.Checking
+        else -> SizeState.Unknown
+    }
+
     /** OWN-18: how long the popup waits for a size before saying it is not known. */
     const val PROBE_MS = 8_000L
 
@@ -182,12 +193,17 @@ internal fun DownloadSheetContent(
             }
         }
         Spacer(Modifier.height(8.dp))
+        // r62 items 5, 6: the quality line and size of exactly the current pick (height + codec + audio), when the
+        // source can tell (YouTube); they follow every chip change.
+        val described = remember(req, height, audio, codec) {
+            req.describe?.let { d -> runCatching { d(DownloadTracks.Pick(maxHeight = height, audio = audio, subtitles = subs, codec = codec)) }.getOrNull() }
+        }
         // OWN-18: the size for the picked quality, found off the main thread when the source didn't give it.
         val probed by androidx.compose.runtime.produceState<DownloadSheet.SizeState>(
-            if (req.sizeBytes > 0) DownloadSheet.SizeState.Known(dev.asfakul.yumeiro.online.download.DownloadSize.Size(req.sizeBytes, exact = true))
-            else if (req.sizeFor != null) DownloadSheet.SizeState.Checking else DownloadSheet.SizeState.Unknown,
-            req, height,
+            DownloadSheet.initialSize(req.sizeBytes, described?.size, req.sizeFor != null),
+            req, height, described,
         ) {
+            described?.size?.let { value = DownloadSheet.SizeState.Known(it); return@produceState }
             val probe = req.sizeFor
             if (req.sizeBytes > 0 || probe == null) return@produceState
             value = DownloadSheet.SizeState.Checking
@@ -198,7 +214,7 @@ internal fun DownloadSheetContent(
         }
         val sizeBytes = (probed as? DownloadSheet.SizeState.Known)?.size?.bytes ?: 0L
         Column(Modifier.fillMaxWidth().testTag("download_summary")) {
-            DownloadFacts(DownloadSheet.facts(req.quality, req.facts))
+            DownloadFacts(DownloadSheet.facts(described?.quality ?: req.quality, described?.facts ?: req.facts))
             Text(DownloadSheet.sizeLine(probed, free, req.sizeNote), color = p.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("download_size"))
         }
         if (sizeBytes > 0 && free in 1 until sizeBytes)

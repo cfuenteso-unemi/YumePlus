@@ -44,6 +44,6 @@ class GroupR33LaunchTest {
         assertTrue(app.contains("DetailLaunch.open(reducedMotionOn, from)") && app.contains("DetailLaunch.close(reducedMotionOn, to)"))
         assertTrue(app.contains("from == Screen.Home.route && to == Screen.OnlineTitle.route"))
         assertTrue(File(main, "ui/screens/online/OnlineHomeScreen.kt").readText().contains(".recordLaunchPoint()"))
-        assertTrue(File(main, "ui/screens/online/OnlineDetailScreen.kt").readText().contains("rememberDetailIntro()"))
+        assertTrue(app.contains("launchFrom(initialState.destination.route, targetState.destination.route)"))
     }
 }

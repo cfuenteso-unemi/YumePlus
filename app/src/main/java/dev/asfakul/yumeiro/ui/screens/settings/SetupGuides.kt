@@ -248,7 +248,7 @@ object SetupGuides {
         intro = tr(R.string.rf_guide_intro, "Refract is a free tracker for films, shows and anime. With your own key, the episodes and films you watch here are added to your Refract history."),
         steps = listOf(
             SetupGuide.Step(tr(R.string.rf_step1, "Install Refract and sign in, or create a free account.")),
-            SetupGuide.Step(tr(R.string.rf_step2, "In Refract open Integrations → Access and connected apps and create a key. Tick Profile read, Library read and History write."), link = dev.asfakul.yumeiro.tracking.Refract.KEY_PAGE, linkLabel = tr(R.string.rf_how, "How to create a key")),
+            SetupGuide.Step(tr(R.string.rf_step2, "In Refract open Integrations → Access and connected apps and create a key. Tick Profile read, Library read/write, Lists read and History read/write."), link = dev.asfakul.yumeiro.tracking.Refract.KEY_PAGE, linkLabel = tr(R.string.rf_how, "How to create a key")),
             SetupGuide.Step(tr(R.string.rf_step3, "Tap Sign in on the Refract card here, paste the key and tap Check and save. Yumeiro asks Refract whether the key works before saving it.")),
         ),
         tips = listOf(

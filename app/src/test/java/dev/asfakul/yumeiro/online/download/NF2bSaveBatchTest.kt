@@ -67,7 +67,7 @@ class NF2bSaveBatchTest {
     private fun tracks(f: File): List<String> {
         val ex = MediaExtractorCompat(DefaultExtractorsFactory(), FileDataSource.Factory())
         try {
-            ex.setDataSource(f.absolutePath)
+            ex.setDataSource(f.toURI().toString())
             return (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
         } finally { ex.release() }
     }

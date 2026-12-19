@@ -79,9 +79,23 @@ object CloudUpload {
     /** Uploads the saved [file]; returns the index entry. The file itself is not deleted here. */
     suspend fun uploadFile(context: Context, file: File, meta: Meta, onProgress: (Long, Long) -> Unit): CloudEntry {
         if (file.length() <= 0) throw IOException("The file is empty")
-        val single = !meta.encrypt && file.length() <= CloudSplit.MAX_OBJECT
+        val max = maxObject(context)
+        val single = !meta.encrypt && file.length() <= max
         val maker = PartMaker { _, range, out -> if (single) file else CloudFetch.slice(file, range, out) }
-        return pipeline(context, meta, Source(file.length(), CloudSplit.MAX_OBJECT, maker, probe = file), onProgress)
+        return pipeline(context, meta, Source(file.length(), max, maker, probe = file), onProgress)
+    }
+
+    /**
+     * r62 new 11: uploads a file picked on the device ([uri], [total] bytes). Each part's bytes are read from the
+     * provider into one cache part that goes as soon as Telegram has it; a file bigger than the account's limit
+     * (2 GB, 4 GB with Premium) becomes a TDMP1 set. A phone with little free space sends smaller parts.
+     */
+    suspend fun uploadUri(context: Context, uri: android.net.Uri, total: Long, meta: Meta, onProgress: (Long, Long) -> Unit): CloudEntry {
+        if (total <= 0) throw IOException("The file is empty")
+        val free = context.cacheDir.usableSpace.let { if (meta.encrypt) it / 2 else it }
+        val part = CloudDeviceFile.partSize(total, free, maxObject(context), STREAM_PART) ?: throw IOException("Not enough free space on this phone to upload")
+        val maker = PartMaker { _, range, out -> CloudDeviceFile.slice(context, uri, range, out) }
+        return pipeline(context, meta, Source(total, part, maker, probe = null), onProgress)
     }
 
     /** Streams a direct [link] (known length, byte ranges) into YTG Cloud without saving the whole file. */
@@ -189,20 +203,6 @@ object CloudUpload {
         return job.copy(parts = job.parts + CloudPart(sent.messageId, sent.remoteFileId, part.length()))
     }
 
-    /**
-     * r56: before part [tag] is sent again: the copy Telegram already has from an earlier run that was cut off after
-     * the send ([size] bytes), else null. Unsent or wrong-size leftovers of that part are deleted first (TDLib sends a
-     * pending message again by itself after a restart, which made a second copy of the part).
-     */
-    private suspend fun alreadySent(td: CloudTd, chatId: Long, tag: String, size: Long): CloudTd.Sent? {
-        val mine = td.recent(chatId).filter { it.obj("content")?.obj("caption")?.str("text")?.contains(tag) == true }
-        val keep = mine.firstOrNull { it.obj("sending_state") == null && CloudTd.document(it)?.long("size") == size }
-        val drop = mine.filter { it !== keep }.map { it.long("id") }
-        if (drop.isNotEmpty()) runCatching { td.delete(chatId, drop) }
-        val d = keep?.let(CloudTd::document) ?: return null
-        return CloudTd.Sent(keep.long("id"), d.obj("remote")?.str("id").orEmpty(), d.long("size"))
-    }
-
     /** The job to go on with: a retry of the same file goes on; a different file under the same id starts clean. */
     private suspend fun openJob(context: Context, td: CloudTd, meta: Meta, src: Source): Job {
         val account = dev.asfakul.yumeiro.online.telegram.td.TgAccountSlots.active(context)
@@ -252,4 +252,27 @@ object CloudUpload {
         if (job.account != dev.asfakul.yumeiro.online.telegram.td.TgAccountSlots.active(context)) return
         runCatching { CloudTd(client(context)).delete(job.chatId, job.parts.map { it.messageId }) }
     }
+}
+
+/**
+ * r62: the most one Telegram message may hold for the signed-in account: 2 GB, or 4 GB with Telegram Premium
+ * (less the TDENC2 margin). A failed check counts as no Premium (the safe limit).
+ */
+private suspend fun maxObject(context: Context): Long {
+    val premium = runCatching { CloudUpload.client(context).call("getMe").str("is_premium") == "true" }.getOrDefault(false)
+    return CloudSplit.maxObject(premium)
+}
+
+/**
+ * r56: before part [tag] is sent again: the copy Telegram already has from an earlier run that was cut off after
+ * the send ([size] bytes), else null. Unsent or wrong-size leftovers of that part are deleted first (TDLib sends a
+ * pending message again by itself after a restart, which made a second copy of the part).
+ */
+private suspend fun alreadySent(td: CloudTd, chatId: Long, tag: String, size: Long): CloudTd.Sent? {
+    val mine = td.recent(chatId).filter { it.obj("content")?.obj("caption")?.str("text")?.contains(tag) == true }
+    val keep = mine.firstOrNull { it.obj("sending_state") == null && CloudTd.document(it)?.long("size") == size }
+    val drop = mine.filter { it !== keep }.map { it.long("id") }
+    if (drop.isNotEmpty()) runCatching { td.delete(chatId, drop) }
+    val d = keep?.let(CloudTd::document) ?: return null
+    return CloudTd.Sent(keep.long("id"), d.obj("remote")?.str("id").orEmpty(), d.long("size"))
 }

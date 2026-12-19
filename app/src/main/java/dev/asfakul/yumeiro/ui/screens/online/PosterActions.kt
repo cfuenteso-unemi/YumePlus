@@ -118,7 +118,7 @@ internal fun PosterActionsSheet(item: OnlineItem, onDismiss: () -> Unit) {
             Spacer(Modifier.size(12.dp))
             ActionRow(
                 Icons.Default.Info,
-                tr(R.string.view_details, "Ver ficha técnica y capítulos"),
+                tr(R.string.view_details, "View details"),
                 SpotifyGreen, "poster_actions_view_details", first,
             ) {
                 OnlineRepository.previews[item.key] = item

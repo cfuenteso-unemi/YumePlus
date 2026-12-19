@@ -13,6 +13,8 @@ mkdir -p stress
 # sit above the app and swallow test input. Hide them; every ANR is still in logcat ("ANR in")
 # and /data/anr, which the evidence step below collects.
 adb shell settings put global hide_error_dialogs 1 || true
+# r63: dark mode for the changelog screenshot lane (the app's System theme then shows Tsuki Night).
+if [ "${NIGHT:-false}" = "true" ]; then adb shell cmd uimode night yes || true; fi
 # r51 P1 item 2: weekly regression suites (device-check.yml schedule / input weekly). The phone default suite is
 # split in two halves (one job each, inside the 110 min limit); LeakDetectionDeviceTest is the P2 item 8 leak check.
 case "${SUITE:-}" in
@@ -189,6 +191,8 @@ if echo "$FILTER" | grep -q "R58WireGuard"; then
   }
   wg_setup || echo "R58_WG server setup FAILED"
 fi
+# r62: the Gemini key for R62MangaTlOnline* reaches the device only as a 0600 file, never printed.
+if [ -n "${GEMINI_API_KEY:-}" ]; then ( umask 077; printf %s "$GEMINI_API_KEY" > /tmp/yu_gk ); adb push /tmp/yu_gk /data/local/tmp/yu_gemini_key > /dev/null 2>&1; rm -f /tmp/yu_gk; fi
 for N in $(seq 1 "$REPEAT"); do
 for C in $(echo "$FILTER" | tr ',' ' '); do
   adb_alive || break 2
@@ -478,7 +482,10 @@ for C in $(echo "$FILTER" | tr ',' ' '); do
     timeout 1800 adb shell am instrument -w -r -e class "$C" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
     r54_cleanup
   else
-  timeout 900 adb shell am instrument -w -r -e class "$C" -e rounds $R -e hprof $H -e gate1Baseline "$GB" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
+  # r63: the playback soaks play for longer than 15 min in total (owner flow 3+6+22 min of play plus setup, 45 min
+  # was not enough on the 2 GB phone in run 50483232587; soak 2x12 min).
+  T=900; case "$C" in *.R62OwnerFlowDeviceTest*) T=4200;; *.R61PlaybackSoakDeviceTest*) T=2100;; esac
+  timeout $T adb shell am instrument -w -r -e class "$C" -e rounds $R -e hprof $H -e gate1Baseline "$GB" dev.asfakul.yumeiro.debug.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C.txt" 2>&1; RC=$?
   fi
   grep -E "INSTRUMENTATION_STATUS: (class|test|stack)=|INSTRUMENTATION_STATUS_CODE|INSTRUMENTATION_CODE|OK \(|FAILURES|Tests run" "inst-$C.txt" | cut -c1-400 | tail -150
   if [ $RC -eq 124 ]; then echo "TIMEOUT in $C (last test started above)"; echo "TESTS_FAILED" > failed.txt; adb shell am force-stop dev.asfakul.yumeiro.debug || true; fi
@@ -509,6 +516,7 @@ for C in $(echo "$FILTER" | tr ',' ' '); do
   echo "::endgroup::"
 done
 done
+[ -n "${GEMINI_API_KEY:-}" ] && { adb shell rm -f /data/local/tmp/yu_gemini_key > /dev/null 2>&1 || true; }
 # r59: server-side view of the tunnel (handshake time and byte counts only; never keys).
 if echo "$FILTER" | grep -q "R58WireGuard" && ip link show wg-yu > /dev/null 2>&1; then
   echo "R58_WG after: handshake=$(sudo /usr/local/sbin/yu-wg show wg-yu latest-handshakes | awk '{print $2}') transfer=$(sudo /usr/local/sbin/yu-wg show wg-yu transfer | awk '{print $2 "/" $3}')"

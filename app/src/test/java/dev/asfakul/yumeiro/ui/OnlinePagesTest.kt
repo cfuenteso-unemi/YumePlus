@@ -76,8 +76,8 @@ class OnlinePagesTest {
 
     @Test fun extensionsPageShowsEmptyStateAndAddMenu() {
         var market = 0
-        rule.setContent { MTPlayerTheme { ExtensionsScreen(onBack = {}, onOpenMarket = { market++ }) } }
-        // R31 §7: built-in cards sit on top of the Anime shelf, so the empty state is below the 470 dp window.
+        rule.setContent { MTPlayerTheme { ExtensionsScreen(onBack = {}, onOpenMarket = { market++ }, mediaFilter = dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.STREAMING) } }
+        // The Streaming shelf empty state offers the market below the built-in sources.
         settle { has("extensions_list") }
         runCatching { rule.onNodeWithTag("extensions_list").performScrollToNode(hasTestTag("extensions_empty")) }
         runCatching { settle { has("extensions_empty") } }.onFailure {

@@ -31,7 +31,7 @@ class TabSwipeCoverageTest {
             val s = f.readText()
             val tabbed = tabMarks.any { it in s }
             val swipes = "tabSwipe(" in s || "HorizontalPager(" in s
-            val path = f.relativeTo(root).path
+            val path = f.relativeTo(root).invariantSeparatorsPath
             if (tabbed && !swipes && path !in notPages) path else null
         }.toList()
         assertTrue("tabbed pages without swipe: $missing", missing.isEmpty())

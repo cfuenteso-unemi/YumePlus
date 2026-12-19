@@ -79,9 +79,17 @@ object Profiles {
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** r63: the thread loading the list; a lookup it makes while loading (a routed settings file) sees the main profile. */
+    @Volatile private var loading: Thread? = null
+
     @Synchronized
     fun init(context: Context) {
-        if (loaded) return
+        if (loaded || loading === Thread.currentThread()) return
+        loading = Thread.currentThread()
+        try { load(context) } finally { loading = null }
+    }
+
+    private fun load(context: Context) {
         val p = prefs(context)
         val list = runCatching { JSONArray(p.getString("list", "[]")) }.getOrDefault(JSONArray()).let { a ->
             (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::from) }
@@ -128,13 +136,27 @@ object Profiles {
         return true
     }
 
-    @Synchronized
+    /**
+     * r62 item 7: a new profile is a complete clone of the main profile's sources (extensions, add-ons, plugins,
+     * repositories) and settings, then it is on its own; its history, library and other data start empty.
+     * The clone runs outside this object's lock ([ProfileScope] reads [all] under its own lock).
+     */
     fun add(context: Context, name: String, tone: AccentTone): Profile {
+        val profile = addLocked(context, name, tone)
+        runCatching { ProfilePrefFiles.markNew(context, profile.id) }
+        runCatching { ProfileScope.cloneNew(context, profile.id) }
+        return profile
+    }
+
+    @Synchronized
+    private fun addLocked(context: Context, name: String, tone: AccentTone): Profile {
         init(context)
         val p = prefs(context)
         val next = maxOf(p.getInt("next", 1), (_all.value.mapNotNull { it.id.toIntOrNull() }.maxOrNull() ?: 0) + 1)
         val clean = name.trim().take(24).ifBlank { "Profile $next" }
         val profile = Profile(next.toString(), clean, tone)
+        // r62: leftovers of an older profile with this id (a crash mid-delete) never become the new one's.
+        runCatching { ProfileData.wipeFiles(context, profile.id) }
         _all.value = _all.value + profile
         save(context) { putInt("next", next + 1) }
         return profile
@@ -275,22 +297,20 @@ object Profiles {
         return true
     }
 
-    /** Deletes a profile and everything that is only its own. The default profile stays. */
-    @Synchronized
+    /**
+     * Deletes a profile and everything that is only its own. The default profile can not be deleted (only reset,
+     * see [reset]). r62 item 7: nothing of another profile is touched ([ProfileData.wipe]).
+     */
     fun remove(context: Context, id: String): Boolean {
+        if (!removeLocked(context, id)) return false
+        // r62: outside the lock (ProfileScope and the download lists read [all] under their own locks).
+        ProfileData.wipe(context, id, deleting = true)
+        return true
+    }
+
+    @Synchronized
+    private fun removeLocked(context: Context, id: String): Boolean {
         if (id == DEFAULT || find(context, id) == null) return false
-        runCatching { dev.asfakul.yumeiro.online.download.PrivateDownloads.removeProfile(context, id) }
-        runCatching { dev.asfakul.yumeiro.online.download.OnlineDownloads.removeProfile(context, id) } // B19: its downloads and their files
-        File(root(context), id).deleteRecursively()
-        SCOPED_PREFS.forEach { name -> runCatching { context.applicationContext.deleteSharedPreferences("$name@p$id") } }
-        runCatching { ProfilePrefs.removeProfile(context, id) } // r41 item 57: its own settings
-        runCatching { dev.asfakul.yumeiro.intel.ai.AiSettings.forgetProfile(context, id) } // B21: its AI key
-        runCatching { dev.asfakul.yumeiro.youtube.YtAccount.forgetProfile(context, id) } // R28-33: its YouTube account
-        runCatching { ProfileWebView.forget(context, id) } // R28-33: its web sign-ins
-        runCatching { ProfileScope.dropProfile(context, id) } // F-19-EXT: its own extensions / repositories go with it
-        // r36 R3 (#52 / #47): its Telegram account (database, cache, hints) goes with it too.
-        // Off the caller's thread: closing TDLib can take a moment and remove() may run on the main thread.
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { dev.asfakul.yumeiro.online.telegram.td.TgAccounts.forgetProfile(context.applicationContext, id) } }
         _all.value = _all.value.filterNot { it.id == id }
         if (_current.value == id) _current.value = DEFAULT
         save(context) { putString("current", _current.value) }
@@ -298,7 +318,19 @@ object Profiles {
         return true
     }
 
-    // region guards (ADR-041 security review)
+    /**
+     * r62 item 7: [id] (any profile, the default one too) loses everything that is its own: history, lists,
+     * library, reading progress, downloads, settings, extensions, YTG Cloud and Telegram, YouTube, AI and web
+     * sign-ins. Its name, colour, picture and lock stay. Another profile then starts again as a clone of the main
+     * profile's sources and settings, like a new one; the main profile starts like a new install. Nothing of
+     * another profile is touched. Resetting the open profile is staged by the caller and done at the next start
+     * ([ProfileReset]); this does it now.
+     */
+    fun reset(context: Context, id: String): Boolean {
+        if (find(context, id) == null) return false
+        ProfileData.wipe(context, id, deleting = false)
+        return true
+    }
 
     /** The phone's main (default) profile is locked and someone else's profile is open. */
     fun needsMainUnlock(context: Context): Boolean = currentId(context) != DEFAULT && find(context, DEFAULT)?.locked == true
@@ -349,25 +381,20 @@ object Profiles {
      * Another profile is deleted; the default profile (which can not be deleted) loses its lock, its
      * lists, history, YouTube history and private downloads, and keeps everything shared.
      */
-    @Synchronized
-    fun resetForgotten(context: Context, id: String): Boolean {
-        if (find(context, id) == null) return false
-        if (id != DEFAULT) return remove(context, id)
-        val app = context.applicationContext
-        // B20: pending taste writes land first, then the whole taste folder (signals, picks, AI context, chats) goes.
-        runCatching { dev.asfakul.yumeiro.intel.TasteSignals.unload(); dev.asfakul.yumeiro.intel.Discovery.unload(); dev.asfakul.yumeiro.intel.ai.AiContext.unload(); dev.asfakul.yumeiro.intel.ai.AssistantChats.unload(); dev.asfakul.yumeiro.intel.ai.AiPersonal.unload() }
-        PROFILE_FILES.forEach { File(app.filesDir, it).delete() }
-        File(app.filesDir, "intel").deleteRecursively()
-        ProfilePrefs.raw(app, "yt_history").edit().clear().commit()
-        // B20-A2: and every other preference file that is the profile's own (plays, music lists, searches, activity...).
-        PRIVATE_PREFS.forEach { runCatching { ProfilePrefs.raw(app, it).edit().clear().commit() } }
-        ProfilePrefs.raw(app, "online_settings").edit().putBoolean("adult", false).commit()
-        runCatching { dev.asfakul.yumeiro.online.download.PrivateDownloads.removeProfile(context, DEFAULT) }
+    fun resetForgotten(context: Context, id: String): Boolean = when {
+        find(context, id) == null -> false
+        id != DEFAULT -> remove(context, id)
+        // r62: everything of the default profile's own goes (the same as a reset), and its lock and picture too.
+        else -> reset(context, DEFAULT) && forgetMainLock(context)
+    }
+
+    private fun forgetMainLock(context: Context): Boolean {
+        runCatching { ProfileData.wipeLocalAdultSwitch(context) }
         runCatching { ProfilePhotos.file(context, DEFAULT).delete() }
-        runCatching { dev.asfakul.yumeiro.intel.ai.AiSettings.forgetProfile(context, DEFAULT) } // B21: its AI key
-        runCatching { dev.asfakul.yumeiro.youtube.YtAccount.forgetProfile(context, DEFAULT) } // R28-33: its YouTube account
-        replace(context, DEFAULT) { it.copy(pinHash = null, salt = null, biometric = false, photo = 0L) }
-        clearGuard(context, DEFAULT)
+        synchronized(this) {
+            replace(context, DEFAULT) { it.copy(pinHash = null, salt = null, biometric = false, photo = 0L, recoveryQuestions = emptyList(), recoveryHash = null, recoverySalt = null) }
+            clearGuard(context, DEFAULT)
+        }
         return true
     }
 

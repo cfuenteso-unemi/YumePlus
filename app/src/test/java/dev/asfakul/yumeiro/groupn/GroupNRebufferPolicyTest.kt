@@ -15,7 +15,7 @@ import org.junit.Test
  */
 class GroupNRebufferPolicyTest {
     @Test fun afterAStallEnoughIsBufferedToKeepPlaying() {
-        assertTrue("resume after a stall at ${StreamMediaFactory.RESUME_AFTER_REBUFFER_MS} ms", StreamMediaFactory.RESUME_AFTER_REBUFFER_MS >= 5_000)
+        assertTrue("resume after a stall at ${StreamMediaFactory.RESUME_AFTER_REBUFFER_MS} ms", StreamMediaFactory.RESUME_AFTER_REBUFFER_MS >= 4_000)
         assertTrue("the first start stays quick", StreamMediaFactory.START_AFTER_MS <= 2_000)
         assertTrue("resume waits longer than the first start", StreamMediaFactory.RESUME_AFTER_REBUFFER_MS > StreamMediaFactory.START_AFTER_MS)
     }

@@ -64,10 +64,14 @@ setTimeout(yuBack,1200);return w;};"""
         sink.settings.javaScriptEnabled = false
         sink.settings.allowFileAccess = false
         sink.settings.allowContentAccess = false
-        sink.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
-            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse = AdFilter.blocked()
-        }
+        // r62: every WebView shares one renderer; an unhandled renderer death in this sink killed the whole app.
+        sink.webViewClient = dev.asfakul.yumeiro.diagnostics.RenderGoneGuard(
+            object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse = AdFilter.blocked()
+            },
+            "pop-up sink",
+        )
         transport.webView = sink
         msg.sendToTarget()
         val main = Handler(Looper.getMainLooper())

@@ -17,8 +17,14 @@ import dev.asfakul.yumeiro.profiles.Profiles
  * extension code, downloads folder ...) are shared by every profile and travel as before.
  */
 object ProfileBackup {
-    /** Pref files that are a profile's own; for the main profile under their plain name. */
-    val OWN_PREFS: Set<String> get() = ProfilePrefs.SETTINGS + Profiles.SCOPED_PREFS.toSet()
+    /**
+     * Pref files that are a profile's own; for the main profile under their plain name. r62 item 7: its data files,
+     * "yumix_defaults" and the extension settings files too (they leaked into another profile's backup).
+     */
+    val OWN_PREFS: Set<String> get() = ProfilePrefs.SETTINGS + ProfilePrefs.DATA + Profiles.SCOPED_PREFS.toSet() + ProfilePrefs.PER_PROFILE_TOO
+
+    /** Pure: [b] (a plain pref name) is the main profile's own. */
+    fun ownPref(b: String): Boolean = b in OWN_PREFS || ProfilePrefs.ownPattern(b)
 
     /** Never in a profile's backup: the profile list (names, PINs) and who owns which extension. */
     val EXCLUDED_PREFS = setOf(Profiles.PREFS)
@@ -36,21 +42,21 @@ object ProfileBackup {
         if (name in EXCLUDED_PREFS) return true
         val (b, owner) = base(name)
         if (owner != null) return owner != current
-        return current != Profiles.DEFAULT && b in OWN_PREFS
+        return current != Profiles.DEFAULT && ownPref(b)
     }
 
     /** Pure: a file (path under filesDir) that does not belong in a backup made from profile [current]. */
     fun fileHidden(rel: String, current: String): Boolean {
         if (rel == SCOPE_FILE) return true
         if (rel.startsWith("profiles/")) return rel.removePrefix("profiles/").substringBefore('/') != current
-        return current != Profiles.DEFAULT && rel in Profiles.PROFILE_FILES
+        return current != Profiles.DEFAULT && dev.asfakul.yumeiro.profiles.ProfileData.ownTopLevel(rel)
     }
 
     /** Pure: where pref file [name] of a backup made from profile [from] goes when restored into profile [to]. */
     fun mapPref(name: String, from: String, to: String): String {
         if (from == to) return name
         val (b, owner) = base(name)
-        val own = owner != null || (from == Profiles.DEFAULT && b in OWN_PREFS)
+        val own = owner != null || (from == Profiles.DEFAULT && ownPref(b))
         if (!own) return name
         return if (to == Profiles.DEFAULT) b else "$b@p$to"
     }
@@ -60,7 +66,7 @@ object ProfileBackup {
         if (from == to) return rel
         val inner = when {
             rel.startsWith("profiles/$from/") -> rel.removePrefix("profiles/$from/")
-            from == Profiles.DEFAULT && rel in Profiles.PROFILE_FILES -> rel
+            from == Profiles.DEFAULT && dev.asfakul.yumeiro.profiles.ProfileData.ownTopLevel(rel) -> rel
             else -> return rel
         }
         return if (to == Profiles.DEFAULT) inner else "profiles/$to/$inner"

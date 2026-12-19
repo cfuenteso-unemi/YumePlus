@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
@@ -100,15 +101,16 @@ object TgAccounts {
      * Profiles.SCOPED_PREFS ("telegram_account"). A session open for it is closed first.
      */
     suspend fun forgetProfile(context: Context, profile: String) = withContext(Dispatchers.IO) {
-        lock.withLock { if (sessionProfile == profile) { session?.close(); session = null; sessionProfile = null } }
+        lock.withLock { if (sessionProfile == profile) { session?.closeAndWait(); session = null; sessionProfile = null } }
         val app = context.applicationContext
         val name = safe(profile)
         // r53: every account slot of the profile ("name", "name__a…", and their "-test" twins).
         listOf(app.noBackupFilesDir, app.cacheDir).forEach { root ->
             File(root, "tg").listFiles()?.filter { it.name == name || it.name.startsWith(name + "__") || it.name == "$name-test" }?.forEach { it.deleteRecursively() }
         }
-        app.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE).edit().remove(name).apply()
-        app.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE).edit().remove("$name.name").remove("$name.photo").apply()
+        // r62: every account slot's hints ("name" and "name__a…"), not only the primary's.
+        dropProfileKeys(app.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE), name)
+        dropProfileKeys(app.getSharedPreferences(ME_PREFS, Context.MODE_PRIVATE), name)
     }
 
     /** The open profile's session, starting TDLib (and downloading it the first time). Null when it can't start. */
@@ -120,7 +122,7 @@ object TgAccounts {
             // r53: the default account of the open profile (the primary keeps the profile's own key).
             val profile = TgAccountSlots.currentKey(app)
             session?.let { if (sessionProfile == profile && !it.client.closed) return@withLock it }
-            session?.close()
+            session?.closeAndWait()
             session = null
             val keys = TgKeys.effective(app) ?: return@withLock null
             val key = databaseKey(app, profile) ?: return@withLock null
@@ -397,4 +399,20 @@ object TgAccounts {
         "audio/wav", "audio/x-wav" -> "wav"
         else -> "mp4"
     }
+}
+
+/**
+ * r62 crash: closes TDLib and waits (up to [ms]) until it says it is closed. A new TDLib on the same database folder
+ * (account switch back and forth, a profile reset) or deleting that folder while the old one still had it open could
+ * stop TDLib natively, which closes the app without a report.
+ */
+internal suspend fun TgSession.closeAndWait(ms: Long = 5_000) {
+    close()
+    kotlinx.coroutines.withTimeoutOrNull(ms) { client.auth.first { client.closed || it?.type() == "authorizationStateClosed" } }
+}
+
+/** r62: removes a profile's keys ([name], its slots "name__…" and "name.…") from [prefs]. */
+private fun dropProfileKeys(prefs: android.content.SharedPreferences, name: String) {
+    val mine = prefs.all.keys.filter { k -> k == name || k.startsWith(name + "__") || k.startsWith("$name.") }
+    if (mine.isNotEmpty()) prefs.edit().apply { mine.forEach { remove(it) } }.apply()
 }

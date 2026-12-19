@@ -32,5 +32,7 @@ class BaselineProfileGenerator {
         Journeys.browseTabs(device)
         // NAV-3: the Settings sub-pages, so their first open is compiled code, not the interpreter.
         Journeys.settingsPages(device)
+        // r63 item 28a: the player screen, so the first video of a session opens in compiled code.
+        Journeys.playLocalVideo(device)
     }
 }

@@ -75,7 +75,8 @@ class R57OfflineSeekDeviceTest {
         val t0 = SystemClock.uptimeMillis()
         jump()
         var buffering = 0L
-        var last = t0
+        // r62: counted from the end of the gesture (Compose's wait-for-idle inside jump() is not the spinner).
+        var last = SystemClock.uptimeMillis()
         var readyAt = -1L
         var pos = from
         while (SystemClock.uptimeMillis() - t0 < 15_000) {

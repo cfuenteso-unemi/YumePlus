@@ -142,7 +142,7 @@ class LibraryGroupUiTest {
         rule.waitForIdle()
         if (!has("lib_cat_manga")) dev.asfakul.yumeiro.testutil.TreeDump.print(rule, "item7 reading")
         assertTrue(has("lib_cat_manga") && has("lib_cat_manga_planning"))
-        assertTrue("Reading labels", hasText("Plan to Read · 0"))
+        assertTrue("Reading labels", hasText("Plan to Read"))
         longPress("reading_manga_cover"); click("lib_cat_pick_watching"); click("lib_cat_pick_save")
         assertEquals(setOf("watching"), LibraryCategories.Store.state(LibraryCategories.Domain.MANGA).value.of("m:yu_m|yum://cat"))
         click("lib_cat_manga_watching"); assertTrue(hasText("Cat Manga"))

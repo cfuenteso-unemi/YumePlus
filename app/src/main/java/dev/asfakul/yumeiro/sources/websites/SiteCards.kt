@@ -115,8 +115,15 @@ object SiteText {
 
     fun resolve(base: String, href: String): String? = runCatching { URI(base).resolve(href.trim().replace(" ", "%20")).toString() }.getOrNull()
 
-    /** `https://www.site.tld` for any page of the site. */
-    fun origin(url: String): String = runCatching { URI(url).let { "${it.scheme}://${it.host}" } }.getOrDefault(url.trimEnd('/'))
+    /**
+     * `https://www.site.tld` for any page of the site; a site on its own port keeps it (r62: `http://host:8080` was
+     * read as `http://host`, so its pages were asked on the wrong port).
+     */
+    fun origin(url: String): String = runCatching {
+        URI(url).let { "${it.scheme}://${it.host}" + if (it.port != -1 && it.port != defaultPort(it.scheme)) ":${it.port}" else "" }
+    }.getOrDefault(url.trimEnd('/'))
+
+    private fun defaultPort(scheme: String?): Int = if (scheme.equals("http", true)) 80 else 443
 
     fun withScheme(raw: String): String = raw.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
 

@@ -158,6 +158,8 @@ class MTApplication : Application(), ImageLoaderFactory {
         // E4 part 2: background feed work steps back to one job for a minute when memory is short (FeedThrottle).
         // FE-T1: only when the trim is backed by a real shortage (FeedThrottle.confirmed).
         runCatching { dev.asfakul.yumeiro.online.FeedThrottle.onTrim(this, level) }
+        // r63: decoded manga pages go back too (r62 manga lane; kept a quarter when only the UI is hidden).
+        runCatching { dev.asfakul.yumeiro.ui.screens.manga.trimMangaPages(level) }
     }
 
     override fun onLowMemory() {

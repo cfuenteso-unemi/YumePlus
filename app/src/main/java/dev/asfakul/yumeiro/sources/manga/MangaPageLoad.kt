@@ -32,6 +32,10 @@ object MangaPageLoad {
     /** r53 item 28: the widest page decoded since [resetPeak] (for tests: Original quality keeps the full width). */
     val widestDecoded: Int get() = widest.get()
     fun noteWidth(w: Int) { widest.accumulateAndGet(w) { a, b -> maxOf(a, b) } }
+    private val decodedPages = AtomicInteger(0)
+    /** r62 item 10 (5): page images decoded so far (tests: retranslating or showing the original decodes nothing). */
+    val pagesDecoded: Int get() = decodedPages.get()
+    fun noteDecoded() { decodedPages.incrementAndGet() }
 
     suspend fun <T> decode(block: suspend () -> T): T = gate.withPermit {
         val now = active.incrementAndGet()

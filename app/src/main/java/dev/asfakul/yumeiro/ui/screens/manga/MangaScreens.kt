@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.OpenInBrowser
 import dev.asfakul.yumeiro.sources.manga.MangaOfflineBook
@@ -1035,6 +1037,22 @@ private val pageCache = object : android.util.LruCache<String, PageBitmap>(
  */
 private val pageCacheGen = androidx.compose.runtime.mutableIntStateOf(0)
 
+/**
+ * r62 (crash lane, P0 app closing): decoded pages were never given back, so after reading manga they stayed in
+ * native memory while the person watched video (A35 killed at PSS 1012 MB). Called from the app's onTrimMemory and
+ * the memory ceiling: hidden UI / running low keeps a quarter (the pages just read, so going back is still instant),
+ * critical or the app in the background frees them all. Downloaded page bytes on disk are not touched.
+ */
+@Suppress("DEPRECATION")
+fun trimMangaPages(level: Int) {
+    when {
+        level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> pageCache.evictAll()
+        level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> pageCache.trimToSize(pageCache.maxSize() / 4)
+    }
+}
+
 /** Decoded bytes reading ahead may hold (with the page on screen) without pushing a page it made out of the cache. */
 private fun readAheadBudget(): Int = pageCache.maxSize() / 4 * 3
 
@@ -1068,6 +1086,7 @@ private suspend fun loadPage(context: android.content.Context, provider: MangaPr
 /** A page's bitmaps: one, or one per band of a tall page (a format that can't be split stays one bitmap). */
 private suspend fun decodeStrips(bytes: ByteArray, width: Int, plan: dev.asfakul.yumeiro.sources.manga.MangaPagePlan.Plan, opts: BitmapFactory.Options): List<Bitmap> {
     fun whole() = listOf(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: error("This page isn't an image"))
+    dev.asfakul.yumeiro.sources.manga.MangaPageLoad.noteDecoded() // r62: tests check retranslating decodes nothing
     if (plan.bands.size == 1) return whole()
     @Suppress("DEPRECATION")
     val dec = runCatching { android.graphics.BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false) }.getOrNull()
@@ -1093,6 +1112,8 @@ fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, 
     val readerContext = LocalContext.current
     val pageListCache = remember(providerId, mangaUrl) { dev.asfakul.yumeiro.sources.manga.MangaChapterPageCache() }
     val onlineProvider = remember(providerId) { SourceHub.manga(providerId) }
+    // r62 (crash lane): leaving the reader keeps only a quarter of the decoded pages in memory.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { pageCache.trimToSize(pageCache.maxSize() / 4) } }
     LaunchedEffect(providerId, mangaUrl) {
         // MANGA-ORDER-1: no connection, a broken source or a removed one: Previous / Next move through the chapters
         // saved on the phone (in chapter order), with no network request for chapters that aren't there.
@@ -1145,7 +1166,10 @@ fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, 
         kotlinx.coroutines.delay(1_500)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val ahead = dev.asfakul.yumeiro.sources.manga.MangaChapterNav.after(navChapters, cur.first, n).filter { MangaOffline.saved(readerContext, providerId, it.url) == null }
-            dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.run(readerContext, online, ahead)
+            // r62 item 28: Wi-Fi only (checked before each chapter) and a data limit per run; Stop in Reader settings.
+            val rp = MangaReaderPrefs.settings(readerContext)
+            dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.run(readerContext, online, ahead, limitBytes = rp.preloadLimitMb.toLong() * 1024 * 1024,
+                allowed = { !rp.preloadWifiOnly || !dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.metered(readerContext) })
         }
     }
     androidx.compose.runtime.key(cur.first) {
@@ -1213,6 +1237,23 @@ private fun MangaReaderChapter(
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { MangaTranslate.release() } }
     val tlUse = if (tlAllowed && tlEff.on && tlReady) tlEff else null
+    // r62 item 10 (4, 5): text style, original / translated, and retranslating a page or the chapter. Retranslating
+    // forgets the old translation and runs again on the bitmaps the pages already hold (no image is loaded again).
+    var tlStyle by remember { mutableStateOf(dev.asfakul.yumeiro.sources.manga.MangaTlStyle.get(context)) }
+    var tlOriginal by remember { mutableStateOf(false) }
+    var tlGen by remember { mutableStateOf(0) }
+    var tlPageGen by remember { mutableStateOf(emptyMap<Int, Int>()) }
+    val tlView = TlView(tlStyle, tlOriginal, tlGen, tlPageGen, mode == MangaReaderControls.Mode.PAGED_RTL)
+    fun retranslate(all: Boolean) {
+        val prov = provider ?: return
+        val list = pages ?: return
+        if (all) {
+            MangaTranslate.forget(context, list.map { tlPageId(prov, it) }, tlEff); tlGen++
+        } else list.getOrNull(current)?.let { p ->
+            MangaTranslate.forget(context, listOf(tlPageId(prov, p)), tlEff)
+            tlPageGen = tlPageGen + (p.index to (tlPageGen[p.index] ?: 0) + 1)
+        }
+    }
     val item = MangaItem(providerId, mangaUrl, mangaTitle, MangaLibrary.get(providerId, mangaUrl)?.cover)
     val chapter = MangaChapter(chapterUrl, chapterName)
     LaunchedEffect(attempt, provider, chapterUrl, pageListCache) {
@@ -1400,7 +1441,7 @@ private fun MangaReaderChapter(
                 ZoomBox(strip = true, onTap = { at, box -> tapAt(at, box) }, zoomed = zoomed, listState = state) {
                     LazyColumn(state = state, modifier = Modifier.fillMaxSize().testTag("reader_strip"),
                         verticalArrangement = Arrangement.spacedBy(if (rs.webtoonGap) 8.dp else 0.dp)) {
-                        itemsIndexed(list, key = { i, _ -> i }) { _, p -> androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality) { PageImage(provider!!, p, fillWidth = rs.webtoonFitWidth, tl = tlUse, filter = pageFilter) } }
+                        itemsIndexed(list, key = { i, _ -> i }) { _, p -> androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality, LocalTlView provides tlView) { PageImage(provider!!, p, fillWidth = rs.webtoonFitWidth, tl = tlUse, filter = pageFilter) } }
                         if (next != null) item(key = "next_chapter") { NextChapterCard(next) { onGo(next) } }
                         else if (provider?.ecosystem == "offline") item(key = "saved_end") { SavedEndCard() }
                     }
@@ -1440,7 +1481,7 @@ private fun MangaReaderChapter(
                 HorizontalPager(pager, modifier = Modifier.fillMaxSize().testTag("reader_pager"), reverseLayout = mode == MangaReaderControls.Mode.PAGED_RTL,
                     beyondViewportPageCount = 1) { i ->
                     if (i >= list.size) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { next?.let { n -> NextChapterCard(n) { onGo(n) } } ?: SavedEndCard() }
-                    else ZoomBox(strip = false, onTap = { at, box -> tapAt(at, box) }, zoomed = if (i == pager.currentPage) zoomed else null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality) { PageImage(provider!!, list[i], fillWidth = false, tl = tlUse, filter = pageFilter) } } }
+                    else ZoomBox(strip = false, onTap = { at, box -> tapAt(at, box) }, zoomed = if (i == pager.currentPage) zoomed else null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality, LocalTlView provides tlView) { PageImage(provider!!, list[i], fillWidth = false, tl = tlUse, filter = pageFilter) } } }
                 }
                 }
             }
@@ -1472,6 +1513,11 @@ private fun MangaReaderChapter(
                     }
                     if (tlAllowed) IconButton(onClick = { tlSheet = true }, modifier = Modifier.size(48.dp).testTag("reader_translate")) {
                         Icon(Icons.Default.Translate, if (tl.on) tr(R.string.translate_pages_on, "Translate pages: on") else tr(R.string.translate_pages_off, "Translate pages: off"), tint = if (tl.on) SpotifyGreen else Color.White)
+                    }
+                    // r62 item 10 (5): one tap between the translation and the original page.
+                    if (tlAllowed && tl.on) IconButton(onClick = { tlOriginal = !tlOriginal }, modifier = Modifier.size(48.dp).testTag("reader_tl_original").semantics { selected = tlOriginal }) {
+                        Icon(if (tlOriginal) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            tr(R.string.mtl_show_original, "Show the original page"), tint = if (tlOriginal) SpotifyGreen else Color.White)
                     }
                     IconButton(onClick = {
                         val to = if (vertical) MangaReaderControls.Mode.of(context.getSharedPreferences("manga_reader", 0).getString("paged", null))?.takeIf { it.paged } ?: MangaReaderControls.Mode.PAGED_LTR
@@ -1526,7 +1572,13 @@ private fun MangaReaderChapter(
                     .background(Color.Black.copy(alpha = 0.75f), yuRound(12)).clickable { if (tlEff.from == tlEff.dst) tlSheet = true else tlTry++ }
                     .padding(horizontal = 12.dp, vertical = 6.dp).testTag("tl_status"))
         }
-        if (tlSheet) TranslateSheet(tl, MangaTlPlan.fromProvider(provider?.lang), onChange = { tl = it; MangaTranslate.save(context, it) }, onDismiss = { tlSheet = false })
+        if (tlSheet) TranslateSheet(tl, MangaTlPlan.fromProvider(provider?.lang), tlStyle, tlOriginal, TlSheetActions(
+            onChange = { tl = it; MangaTranslate.save(context, it) },
+            onStyle = { tlStyle = it; dev.asfakul.yumeiro.sources.manga.MangaTlStyle.save(context, it) },
+            onShowOriginal = { tlOriginal = it },
+            onRetranslatePage = { retranslate(false) }, onRetranslateChapter = { retranslate(true) },
+            onDismiss = { tlSheet = false },
+        ))
         if (settingsOpen) MangaReaderSettingsSheet(mode, rs, onMode = { changeMode(it, own = true) }, onChange = { rs = it; MangaReaderPrefs.save(context, it) },
             onDismiss = { settingsOpen = false; scope.launch { kotlinx.coroutines.delay(60); runCatching { surface.requestFocus() } } })
         // Back closes a menu reached with the remote first (focus on its buttons), then leaves the reader.
@@ -1570,69 +1622,6 @@ private fun NextChapterCard(next: MangaChapter, onClick: () -> Unit) {
     }
 }
 
-/** F-11: reader's Translate pages settings (switch, language from / to, Wi-Fi only for the pack). */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun TranslateSheet(s: MangaTranslate.Settings, sourceLang: String?, onChange: (MangaTranslate.Settings) -> Unit, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var packs by remember { mutableStateOf<List<String>?>(null) }
-    var packsTry by remember { mutableStateOf(0) }
-    LaunchedEffect(packsTry) { packs = MangaTranslate.packs(context) }
-    @Composable fun Chip(label: String, on: Boolean, tag: String, click: () -> Unit) {
-        Text(label, color = if (on) OnAccent else TextPrimary, fontSize = 13.sp,
-            modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).background(if (on) SpotifyGreen else Color.White.copy(alpha = 0.08f), yuRound(16))
-                .clickable(onClick = click).padding(horizontal = 12.dp, vertical = 7.dp).testTag(tag)
-                .semantics { selected = on })
-    }
-    dev.asfakul.yumeiro.ui.components.TsukiDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("tl_done")) { Text(stringResource(R.string.done)) } },
-        title = { Text(stringResource(R.string.translate_pages)) },
-        text = {
-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag("tl_sheet")) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.translate_speech_bubbles), Modifier.weight(1f), color = TextPrimary)
-                    androidx.compose.material3.Switch(s.on, { onChange(s.copy(on = it)) }, modifier = Modifier.testTag("tl_switch"))
-                }
-                Text(stringResource(R.string.read_on_this_phone_only_the), color = TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-                Text(stringResource(R.string.from), color = TextSecondary, fontSize = 12.sp)
-                androidx.compose.foundation.layout.FlowRow {
-                    for ((code, label) in MangaTlPlan.FROM) {
-                        val shown = if (code == MangaTlPlan.AUTO) sourceLang?.let { "Auto · ${MangaTlPlan.FROM[it]}" } ?: tr(R.string.auto_from_the_page, "Auto · from the page") else label
-                        Chip(shown, s.from == code, "tl_src_$code") { onChange(s.copy(from = code)) }
-                    }
-                }
-                Text(stringResource(R.string.to_2), color = TextSecondary, fontSize = 12.sp)
-                androidx.compose.foundation.layout.FlowRow {
-                    for ((code, label) in MangaTlPlan.TARGETS) Chip(label, s.dst == code, "tl_dst_$code") { onChange(s.copy(dst = code)) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.download_language_packs_on_wi_fi), Modifier.weight(1f), color = TextPrimary, fontSize = 13.sp)
-                    androidx.compose.material3.Switch(s.wifiOnly, { onChange(s.copy(wifiOnly = it)) }, modifier = Modifier.testTag("tl_wifi"))
-                }
-                Text(stringResource(R.string.long_press_a_translation_to_hide), color = TextSecondary, fontSize = 12.sp)
-                // TL-2: packs are about 30 MB each; the reader shows which are on the phone and lets you remove them.
-                Spacer(Modifier.height(10.dp))
-                Text(stringResource(R.string.language_packs_on_this_phone), color = TextSecondary, fontSize = 12.sp)
-                val list = packs
-                when {
-                    list == null -> Text(stringResource(R.string.checking), color = TextSecondary, fontSize = 12.sp)
-                    list.isEmpty() -> Text(stringResource(R.string.none_yet_english_is_built_in), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.testTag("tl_packs_none"))
-                    else -> for (code in list) Row(Modifier.fillMaxWidth().testTag("tl_pack_$code"), verticalAlignment = Alignment.CenterVertically) {
-                        Text(MangaTlPlan.TARGETS[code] ?: MangaTlPlan.FROM[code] ?: java.util.Locale.forLanguageTag(code).displayLanguage, Modifier.weight(1f), color = TextPrimary, fontSize = 13.sp)
-                        androidx.compose.material3.TextButton(
-                            onClick = { scope.launch { MangaTranslate.deletePack(context, code); packsTry++ } },
-                            modifier = Modifier.testTag("tl_pack_delete_$code"),
-                        ) { Text(stringResource(R.string.remove_2)) }
-                    }
-                }
-            }
-        },
-    )
-}
-
 /** TL-2: one page's translation state. */
 private sealed interface TlPage {
     data object Off : TlPage
@@ -1657,34 +1646,6 @@ private fun TlPill(state: TlPage, pageIndex: Int, modifier: Modifier, onRetry: (
             .padding(horizontal = 8.dp, vertical = 4.dp).testTag("tl_page_${pageIndex}_state"))
 }
 
-/** F-11: translated bubbles drawn over one page, placed with the same scaling as the page image. */
-@Composable
-private fun TlOverlay(bubbles: List<MangaTlPlan.Bubble>, pageIndex: Int, w: Int, h: Int, fillWidth: Boolean, modifier: Modifier) {
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
-        val (k, dx, dy) = MangaTlPlan.fit(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), w, h, fillWidth)
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        var hidden by remember(bubbles) { mutableStateOf(emptySet<Int>()) }
-        bubbles.forEachIndexed { i, b ->
-            if (i in hidden) return@forEachIndexed
-            val (l, t, r, bt) = MangaTlPlan.layout(b, w).toList()
-            Box(
-                Modifier.offset { androidx.compose.ui.unit.IntOffset((dx + l * k).toInt(), (dy + t * k).toInt()) }
-                    .size(with(density) { ((r - l) * k).toDp() }, with(density) { ((bt - t) * k).toDp() })
-                    .background(Color.White.copy(alpha = 0.94f), yuRound(6))
-                    .pointerInput(b) { detectTapGestures(onLongPress = { hidden = hidden + i }) }
-                    .semantics { contentDescription = b.text }
-                    .testTag("tl_box_${pageIndex}_$i"),
-                contentAlignment = Alignment.Center,
-            ) {
-                androidx.compose.foundation.text.BasicText(
-                    b.text, Modifier.padding(2.dp),
-                    style = androidx.compose.ui.text.TextStyle(color = Color.Black, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
-                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 20.sp, stepSize = 0.5.sp),
-                )
-            }
-        }
-    }
-}
 
 /** R29 item 3: page turns for the reader's taps, keys and slider, set by whichever layout (strip or pages) is on. */
 private class ReaderNav {
@@ -1935,8 +1896,41 @@ private fun ReaderLoadingSection(
             chip(if (n == 0) tr(R.string.off, "Off") else n.toString(), s.preloadChapters == n, "reader_preload_$n") { onChange(s.copy(preloadChapters = n)) }
         }
     }
+    if (s.preloadChapters > 0) {
+        // r62 item 28: data rules for preloading, and what it is doing now (with Stop).
+        toggle(tr(R.string.rd_preload_wifi, "Preload on Wi-Fi only"), s.preloadWifiOnly, "reader_preload_wifi") { onChange(s.copy(preloadWifiOnly = it)) }
+        Text(tr(R.string.rd_preload_limit, "Data per session"), color = TextPrimary, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+        androidx.compose.foundation.layout.FlowRow {
+            for (mb in MangaReaderPrefs.PRELOAD_LIMITS_MB) chip("$mb MB", s.preloadLimitMb == mb, "reader_preload_limit_$mb") { onChange(s.copy(preloadLimitMb = mb)) }
+        }
+        val st by dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.status.collectAsState()
+        st?.let { now ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val mb = now.bytes / (1024 * 1024)
+                Text(when {
+                    now.running -> tr(R.string.rd_preload_running, "Preloading: %1\$s of %2\$s chapters, %3\$s MB", now.done, now.total, mb)
+                    now.stopped == dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.Reason.METERED -> tr(R.string.rd_preload_metered, "Paused: on mobile data")
+                    now.stopped == dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.Reason.LIMIT -> tr(R.string.rd_preload_limit_hit, "Stopped at the data limit (%1\$s MB)", mb)
+                    now.stopped == dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.Reason.CANCELLED -> tr(R.string.rd_preload_stopped, "Stopped")
+                    else -> tr(R.string.rd_preload_done, "Preloaded %1\$s chapters", now.done)
+                }, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f).testTag("reader_preload_status"))
+                if (now.running) androidx.compose.material3.TextButton(onClick = { dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.cancel() },
+                    modifier = Modifier.testTag("reader_preload_stop")) { Text(tr(R.string.stop, "Stop")) }
+            }
+        }
+    }
     Text(tr(R.string.rd_loading_hint, "Uses more data and storage. Preloaded chapters open at once."), color = TextTertiary, fontSize = 12.sp)
 }
+
+/** r62 item 10: how the open chapter's translations are shown, and their retranslate counters (page index → count). */
+internal data class TlView(
+    val style: dev.asfakul.yumeiro.sources.manga.MangaTlStyle.Style = dev.asfakul.yumeiro.sources.manga.MangaTlStyle.Style(),
+    val original: Boolean = false, val gen: Int = 0, val pageGen: Map<Int, Int> = emptyMap(), val pagedRtl: Boolean = false,
+)
+private val LocalTlView = androidx.compose.runtime.compositionLocalOf { TlView() }
+
+/** The id a page's translation is cached under (the same for the reader and retranslate). */
+internal fun tlPageId(provider: MangaProvider, page: MangaPageRef): String = provider.id + "|" + (page.imageUrl ?: page.url) + "|" + page.index
 
 /** r53 item 28: Reader settings → Original quality, for the pages of the open chapter. */
 private val LocalOriginalPages = androidx.compose.runtime.staticCompositionLocalOf { false }
@@ -1969,17 +1963,19 @@ private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Bo
     // TL-2: the page says what translation is doing instead of staying silent (the first version showed nothing
     // while working, and nothing when a translation failed).
     var tlTry by remember { mutableStateOf(0) }
-    val tlState by produceState<TlPage>(TlPage.Off, loaded, tl, tlTry) {
+    val view = LocalTlView.current
+    val redo = view.gen * 1000 + (view.pageGen[page.index] ?: 0)
+    val tlState by produceState<TlPage>(TlPage.Off, loaded, tl, tlTry, redo, view.pagedRtl) {
         value = TlPage.Off
         if (loaded == null || tl == null) return@produceState
         value = TlPage.Working
         value = try {
-            TlPage.Done(MangaTranslate.page(context, provider.id + "|" + (page.imageUrl ?: page.url) + "|" + page.index, loaded.strips, tl))
+            TlPage.Done(MangaTranslate.page(context, tlPageId(provider, page), loaded.strips, tl, view.pagedRtl))
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: MangaTranslate.SameLanguage) { TlPage.Same(MangaTlPlan.TARGETS[e.lang] ?: e.lang) }
         catch (e: Throwable) { TlPage.Failed }
     }
-    val bubbles = (tlState as? TlPage.Done)?.bubbles
+    val bubbles = (tlState as? TlPage.Done)?.bubbles?.takeIf { !view.original }
     when {
         r == null -> Box(Modifier.fillMaxWidth().aspectRatio(0.7f), contentAlignment = Alignment.Center) {
             Text("${page.index + 1}", color = Color.White.copy(alpha = 0.4f), fontSize = 28.sp)
@@ -1992,7 +1988,7 @@ private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Bo
             if (p.strips.size == 1) Box(if (fillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
                 Image(p.strips[0].asImageBitmap(), tr(R.string.page_2, "Page %1\$s", page.index + 1), contentScale = if (fillWidth) ContentScale.FillWidth else ContentScale.Fit,
                     colorFilter = filter, modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
-                bubbles?.let { TlOverlay(it, page.index, p.width, p.height, fillWidth, Modifier.matchParentSize()) }
+                bubbles?.let { TlOverlay(TlPageBoxes(it, page.index, p.width, p.height), fillWidth, view.style, Modifier.matchParentSize()) }
                 TlPill(tlState, page.index, Modifier.align(Alignment.TopEnd)) { tlTry++ }
             } else {
                 // A tall page: each strip is drawn on its own, so no single bitmap passes the draw or texture limit.
@@ -2010,7 +2006,7 @@ private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Bo
                         top += h
                     }
                 }
-                bubbles?.let { TlOverlay(it, page.index, p.width, p.height, true, Modifier.matchParentSize()) }
+                bubbles?.let { TlOverlay(TlPageBoxes(it, page.index, p.width, p.height), true, view.style, Modifier.matchParentSize()) }
                 TlPill(tlState, page.index, Modifier.align(Alignment.TopEnd)) { tlTry++ }
                 }
             }

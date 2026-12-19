@@ -117,19 +117,39 @@ class OnShortCatalog(
     }
 
     /** R15: one fetch per series page at a time (the detail screen, playback and the health probe share it). */
-    private val seriesInFlight = ConcurrentHashMap<String, Pair<kotlinx.coroutines.Deferred<DramaSeries>, GateLane>>()
-    private val streamsInFlight = ConcurrentHashMap<String, Pair<kotlinx.coroutines.Deferred<DramaStreams>, GateLane>>()
+    private val seriesInFlight = ConcurrentHashMap<String, InFlight<DramaSeries>>()
+    private val streamsInFlight = ConcurrentHashMap<String, InFlight<DramaStreams>>()
 
-    /** One request per key; a caller in a better lane promotes the shared request it joins (R16/R17). */
-    private suspend fun <T> shared(map: ConcurrentHashMap<String, Pair<kotlinx.coroutines.Deferred<T>, GateLane>>, key: String, work: suspend () -> T): T {
+    /** A shared request, its lane, and how many callers still wait for it (r62). */
+    private class InFlight<T>(val work: kotlinx.coroutines.Deferred<T>, val lane: GateLane) {
+        val users = java.util.concurrent.atomic.AtomicInteger(0)
+    }
+
+    /**
+     * One request per key; a caller in a better lane promotes the shared request it joins (R16/R17).
+     * r62: the request runs in the catalog's own scope (so a joining caller is not cancelled with the first one), but
+     * when the LAST caller is cancelled (the screen closed, the auto-next prefetch was dropped) it is cancelled too.
+     * Before, an abandoned episode lookup kept retrying a 503 host for minutes (onshort.net, 2.7.1 diagnostics: wp-json
+     * 503 every 30–40 s long after the screen was gone), and every new screen added another one.
+     */
+    private suspend fun <T> shared(map: ConcurrentHashMap<String, InFlight<T>>, key: String, work: suspend () -> T): T {
         val mine = kotlin.coroutines.coroutineContext[GateLane]?.priority ?: GateLane.FEED
         val lane = GateLane(mine)
         val fresh = loads.async(lane, start = kotlinx.coroutines.CoroutineStart.LAZY) { work() }
-        val entry = fresh to lane
+        val entry = InFlight(fresh, lane)
         val d = map.putIfAbsent(key, entry)?.also { fresh.cancel() }
             ?: entry.also { fresh.invokeOnCompletion { _ -> map.remove(key, entry) }; fresh.start() }
-        d.second.promote(mine)
-        return d.first.await()
+        d.lane.promote(mine)
+        d.users.incrementAndGet()
+        try {
+            return d.work.await()
+        } finally {
+            // Returned or the work failed: it is complete. Cancelled caller: the work still runs; the last one out stops it.
+            if (d.users.decrementAndGet() == 0 && !d.work.isCompleted) {
+                map.remove(key, d)
+                d.work.cancel()
+            }
+        }
     }
     private val loads = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
@@ -179,6 +199,8 @@ class OnShortCatalog(
                         val u = if (attempt == 2) "$rt${sep}force=1" else rt
                         val (code, body) = gated(u, mapOf("Referer" to referer, "Accept" to "application/json", "Cache-Control" to "no-cache"))
                         if (code !in 200..299 && attempt == 2) throw IOException("Runtime answered HTTP $code")
+                        // r62: a busy answer (the gate already retried it with backoff) is not "refreshing": stop.
+                        if (OnShortGate.transient(code)) throw IOException("Runtime answered HTTP $code")
                         if (code in 200..299) parsed = OnShortParser.runtime(body, referer)
                         if (episode in parsed) break
                         kotlinx.coroutines.delay(900L)
@@ -439,7 +461,15 @@ class OnShortGate(
     private val attempts: Int = 4,
     private val backoffMs: (attempt: Int) -> Long = { a -> longArrayOf(1_200L, 3_000L, 6_000L, 9_000L)[a.coerceIn(0, 3)] },
     private val now: () -> Long = System::currentTimeMillis,
+    /** r62: when the host-wide breaker opens and for how long. */
+    private val breaker: Breaker = Breaker(),
 ) {
+    /**
+     * r62: [after] busy answers in a row (host-wide, all calls) open the breaker for [openMs]; that time doubles
+     * while the host stays busy, up to [maxOpenMs].
+     */
+    class Breaker(val after: Int = 8, val openMs: Long = 20_000L, val maxOpenMs: Long = 160_000L)
+
     private class Waiter(val lane: GateLane?, val seq: Long, val granted: kotlinx.coroutines.CompletableDeferred<Int>) {
         val priority: Int get() = lane?.priority ?: GateLane.FEED
     }
@@ -457,14 +487,43 @@ class OnShortGate(
     private val waiting = java.util.concurrent.atomic.AtomicInteger()
 
     /** True when the host was busy within the last minute or calls are queued behind the limit. */
-    fun recentlyBusy(): Boolean = now() - lastBusyAt < 60_000L || coolUntil > now() || waiting.get() > maxConcurrent
+    fun recentlyBusy(): Boolean = now() - lastBusyAt < 60_000L || coolUntil > now() || waiting.get() > maxConcurrent || breakerOpen()
+
+    /*
+     * r62 (onshort.net 503 loop, 2.7.1 diagnostics on two phones): a breaker for the whole host. Each call retried
+     * 4 times with backoff, but every shelf, series page, episode prefetch and probe did so on its own, and the
+     * episode lookup chains up to four routes, so a host answering 503 for minutes got a steady stream of calls.
+     * After [Breaker.after] busy answers in a row, feed and background calls fail at once (no network) while the breaker
+     * is open; a call the user waits on still gets one try. Any real answer closes it.
+     */
+    @Volatile private var busyStreak = 0
+    @Volatile private var openUntil = 0L
+    @Volatile private var openFor = breaker.openMs
+    /** Network calls the breaker saved (device tests and diagnostics read it). */
+    val shortCircuited = java.util.concurrent.atomic.AtomicInteger()
+
+    fun breakerOpen(): Boolean = now() < openUntil
+
+    private fun noteAnswer(code: Int) = synchronized(lock) {
+        if (!transient(code)) { busyStreak = 0; openFor = breaker.openMs; return@synchronized }
+        if (++busyStreak < breaker.after) return@synchronized
+        busyStreak = 0
+        openUntil = now() + openFor
+        runCatching { android.util.Log.w("YuGate", "host busy ${breaker.after}x in a row: breaker open ${openFor / 1000}s") }
+        runCatching { dev.asfakul.yumeiro.diagnostics.DiagLog.log(dev.asfakul.yumeiro.diagnostics.DiagLog.Cat.NETWORK, "drama", "site busy (HTTP $code ${breaker.after}x in a row): calls paused ${openFor / 1000} s", key = "onshort-breaker") }
+        openFor = minOf(openFor * 2, breaker.maxOpenMs)
+    }
 
     /** Runs [block] with the gate's limits; [tries] > 0 overrides the number of attempts. */
     suspend fun call(url: String, tries: Int = 0, block: suspend () -> Pair<Int, String>): Pair<Int, String> {
         var last: Pair<Int, String>? = null
         var error: Throwable? = null
-        val attempts = if (tries > 0) tries else attempts
         val lane = kotlin.coroutines.coroutineContext[GateLane]
+        val user = lane?.priority == GateLane.INTERACTIVE
+        // r62: breaker open: a feed / background call gets the busy answer at once, without the network.
+        val skip = breakerOpen() && !user
+        if (skip) { shortCircuited.incrementAndGet(); last = BUSY_CODE to BREAKER_BODY }
+        val attempts = if (skip) 0 else if (breakerOpen()) 1 else if (tries > 0) tries else attempts
         for (attempt in 0 until attempts) {
             waiting.incrementAndGet()
             val asked = now()
@@ -490,6 +549,7 @@ class OnShortGate(
                 } finally { active.remove(ticket); release(got) }
             } finally { waiting.decrementAndGet() }
             val v = r.getOrNull()
+            v?.let { noteAnswer(it.first) }
             if (v != null && !transient(v.first)) return v
             // Only an answer that says "busy" (429/5xx) marks the host busy. A timeout does not:
             // a hung studio (ShortMax) must not look like a busy host, or it is never hidden.
@@ -502,6 +562,8 @@ class OnShortGate(
                 if (error != null) throw e
                 error = e
             } else last = v
+            // r62: the breaker opened meanwhile (this or another call): no more tries, except for a user's last one.
+            if (breakerOpen() && !user) break
             if (attempt < attempts - 1) {
                 val b = backoffMs(attempt)
                 coolUntil = maxOf(coolUntil, now() + b)
@@ -565,6 +627,9 @@ class OnShortGate(
     }
 
     companion object {
+        /** What a call the breaker stopped answers: "busy", like the host itself. */
+        const val BUSY_CODE = 503
+        const val BREAKER_BODY = "{\"yumeiro\":\"breaker-open\"}"
         fun transient(code: Int) = code == 429 || code == 502 || code == 503 || code == 504
         fun retryable(e: Throwable): Boolean = generateSequence(e) { it.cause }.any {
             it is java.io.InterruptedIOException || it is java.net.SocketException || it is okhttp3.internal.http2.StreamResetException ||

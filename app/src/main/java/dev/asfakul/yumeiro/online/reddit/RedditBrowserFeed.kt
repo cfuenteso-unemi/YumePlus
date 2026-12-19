@@ -91,7 +91,8 @@ object RedditBrowserFeed {
                             wv.evaluateJavascript(fetchJs(url, origin), null)
                             if (!polling) { polling = true; main.postDelayed({ poll() }, 300) }
                         }
-                        wv.webViewClient = object : WebViewClient() {
+                        // r62: all WebViews share one renderer; without a handler its death killed the whole app.
+                        wv.webViewClient = dev.asfakul.yumeiro.diagnostics.RenderGoneGuard(object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean =
                                 !allowed(request?.url?.toString().orEmpty())
                             // The fetch only needs the page's origin, not the whole page: it starts once the page is visible.
@@ -105,7 +106,7 @@ object RedditBrowserFeed {
                                     }
                                 }
                             }
-                        }
+                        }, "reddit feed")
                         wv.loadUrl(page)
                     }
                 }

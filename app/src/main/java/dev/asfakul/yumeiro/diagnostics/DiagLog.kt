@@ -43,20 +43,44 @@ object DiagLog {
     @Volatile private var file: File? = null
     private val pendingWrites = java.util.concurrent.atomic.AtomicInteger(0)
 
-    /** Application.onCreate, after CrashLog.install: reads what earlier runs left (background thread). */
+    /**
+     * Application.onCreate, after CrashLog.install: reads what earlier runs left (background thread).
+     *
+     * r62: every "app: started" line was in the file twice. The read-merge task wrote the whole ring (old file +
+     * the events of this run so far) back to the file, and then the queued appends of those same events ran and
+     * wrote them a second time. Now the file is set and the ring is snapshotted under one lock: events logged
+     * before that moment are written once by the merge ([merged]), events after it only by their own append.
+     */
     fun install(context: Context) {
         val f = File(File(context.filesDir, "diag").apply { mkdirs() }, "events.jsonl")
-        file = f
-        io.execute {
+        synchronized(ring) {
+            // Once per file: a second install of the same file would merge the ring into it twice.
+            if (file?.path == f.path) return
+            val before = ring.toList()
+            file = f
+            // Queued under the lock, so it runs before the append of any event logged after the snapshot.
+            io.execute { mergeOnDisk(f, before) }
+        }
+    }
+
+    /** Tests only: Robolectric keeps the same files dir (and this object) across tests, so a test can install again. */
+    @androidx.annotation.VisibleForTesting
+    internal fun forgetInstall() = synchronized(ring) { file = null }
+
+    private fun mergeOnDisk(f: File, before: List<Event>) {
+        run {
             val old = runCatching { f.readLines().mapNotNull { decode(it) } }.getOrDefault(emptyList())
             synchronized(ring) {
                 val now = ring.toList()
                 ring.clear()
                 (old + now).takeLast(KEEP).forEach { ring.addLast(it) }
             }
-            compact(f)
+            runCatching { writeAll(f, merged(old, before)) }
         }
     }
+
+    /** Pure: what the file holds after the merge: the old file, then the events logged before install. */
+    internal fun merged(old: List<Event>, before: List<Event>): List<Event> = (old + before).takeLast(KEEP)
 
     /**
      * Records one event. [key] throttles repeats (the same key at most once per 30 s, e.g. one host failing on
@@ -71,12 +95,13 @@ object DiagLog {
             if (lastSeen.size > 2_000) lastSeen.clear()
         }
         val e = Event(at, cat, clean(where, 80), clean(msg, 300))
-        synchronized(ring) {
+        val f = synchronized(ring) {
             if (ring.size >= KEEP) ring.removeFirst()
             ring.addLast(e)
+            file
         }
         if (cat == Cat.CRASH || cat == Cat.FREEZE || cat == Cat.ERROR) Log.w(TAG, "${e.cat.name} ${e.where}: ${e.msg}")
-        val f = file ?: return
+        f ?: return
         pendingWrites.incrementAndGet()
         io.execute { runCatching { f.appendText(encode(e) + "\n") }; if (pendingWrites.decrementAndGet() == 0 && f.length() > 512 * 1024) compact(f) }
     }
@@ -161,11 +186,12 @@ object DiagLog {
     }
 
     private fun compact(f: File) {
-        runCatching {
-            val keep = events()
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(keep.joinToString("") { encode(it) + "\n" })
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-        }
+        runCatching { writeAll(f, events()) }
+    }
+
+    private fun writeAll(f: File, keep: List<Event>) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(keep.joinToString("") { encode(it) + "\n" })
+        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
     }
 }

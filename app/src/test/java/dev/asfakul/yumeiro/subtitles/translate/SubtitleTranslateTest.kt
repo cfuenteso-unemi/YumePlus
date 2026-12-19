@@ -32,8 +32,8 @@ import java.io.File
 class SubtitleTranslateTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
 
-    @Before fun setUp() { Profiles.resetForTests(ctx); SubtitleTemp.root(ctx).deleteRecursively() }
-    @After fun tearDown() { SubtitleTemp.root(ctx).deleteRecursively(); Profiles.resetForTests(ctx) }
+    @Before fun setUp() { SubtitleTemp.awaitIdleForTests(); Profiles.resetForTests(ctx); SubtitleTemp.root(ctx).deleteRecursively() }
+    @After fun tearDown() { SubtitleTemp.awaitIdleForTests(); SubtitleTemp.root(ctx).deleteRecursively(); Profiles.resetForTests(ctx) }
 
     private val srt = "1\n00:00:01,000 --> 00:00:02,500\n<i>Hello there.</i>\n\n2\n00:00:03,000 --> 00:00:04,000\n- Hi.\n- Hello &amp; bye.\n"
     private val vtt = "WEBVTT\n\nNOTE made by hand\n\n00:01.000 --> 00:02.000 align:start\nI wanted to tell you\n\n00:02.500 --> 00:04.000\nthat I'm leaving.\n\n00:09.000 --> 00:10.000\nWhy?\n"
@@ -243,7 +243,7 @@ Dialogue: 0,0:00:02.00,0:00:05.00,Sign,,0,0,0,,{\p1}m 0 0 l 100 0{\p0}
 
     @Test fun foldersArePerProfile() {
         val mine = SubtitleTemp.dir(ctx, "k", "api", "d")
-        assertTrue(mine.path.contains("/sub-tl/${Profiles.currentId(ctx)}/"))
+        assertEquals(File(File(SubtitleTemp.root(ctx), Profiles.currentId(ctx)), "k"), mine)
     }
 
     // endregion

@@ -84,7 +84,7 @@ class GroupCIconsTest {
     @Test fun aniyomiRepositoriesUseIcons() {
         rule.setContent { MTPlayerTheme { SourcesHubScreen(onBack = {}, initialTab = 0) } }
         rule.waitUntil(COLD_START_MS) { has("hub_tachiyomi_anime") }
-        helpFlow("hub_tachiyomi_anime_help", "run inside Yumeiro")
+        helpFlow("hub_tachiyomi_anime_help", "can be installed privately or through Android")
         addFlow("hub_tachiyomi_anime_add")
     }
 

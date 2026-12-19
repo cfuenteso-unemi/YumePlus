@@ -40,10 +40,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import dev.asfakul.yumeiro.ui.components.GlassOutlinedButton as OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -283,6 +283,8 @@ fun MangaTitleMenu(
     }
 }
 
+private val TITLE_WORD_SEPARATOR = Regex("[^\\p{L}\\p{N}]+")
+
 fun shareTitle(context: Context, title: String, url: String?) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, listOfNotNull(title, url).joinToString("\n"))
@@ -291,7 +293,7 @@ fun shareTitle(context: Context, title: String, url: String?) {
 
 /** Titles of the same source that share a word of the name. Empty when the source finds nothing. */
 suspend fun relatedTitles(provider: MangaProvider, title: String, url: String): List<MangaItem> = withContext(Dispatchers.IO) {
-    val words = title.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 4 }.distinctBy { it.lowercase() }.take(2)
+    val words = title.split(TITLE_WORD_SEPARATOR).filter { it.length >= 4 }.distinctBy { it.lowercase() }.take(2)
     val queries = words.ifEmpty { listOf(title) }
     val found = ArrayList<MangaItem>()
     for (q in queries) {

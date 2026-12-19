@@ -28,16 +28,27 @@ object HistoryWipe {
         return listOf(files) + (File(files, "profiles").listFiles()?.filter { it.isDirectory }.orEmpty())
     }
 
+    /** r62 item 7: the folder profile [id] keeps its own files in. */
+    private fun dirOf(context: Context, id: String): File {
+        val files = context.applicationContext.filesDir
+        return if (id == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) files else File(File(files, "profiles"), id)
+    }
+
     /** A file and the copies [SafeJsonFile] keeps next to it. */
     internal fun withCopies(f: File): List<File> = listOf(f, SafeJsonFile.tmpOf(f), SafeJsonFile.badOf(f))
 
-    /** Deletes the history files of every profile with their `.tmp` / `.bad` copies. Returns how many were removed. */
-    fun deleteFiles(context: Context): Int =
-        profileDirs(context).sumOf { dir -> FILES.sumOf { name -> withCopies(File(dir, name)).count { it.exists() && it.delete() } } }
+    /**
+     * Deletes the history files with their `.tmp` / `.bad` copies. Returns how many were removed. r62 item 7: of
+     * profile [profile] only (null = every profile, kept for callers that wipe the whole app).
+     */
+    fun deleteFiles(context: Context, profile: String? = null): Int =
+        (if (profile == null) profileDirs(context) else listOf(dirOf(context, profile)))
+            .sumOf { dir -> FILES.sumOf { name -> withCopies(File(dir, name)).count { it.exists() && it.delete() } } }
 
-    /** Leftover copies only (the live clear writes an empty main file itself). */
+    /** Leftover copies only (the live clear writes an empty main file itself). r62: the open profile's. */
     fun deleteLeftovers(context: Context, name: String) {
-        profileDirs(context).forEach { dir -> val f = File(dir, name); listOf(SafeJsonFile.badOf(f)).forEach { if (it.exists()) it.delete() } }
+        val id = runCatching { dev.asfakul.yumeiro.profiles.Profiles.currentId(context) }.getOrDefault(dev.asfakul.yumeiro.profiles.Profiles.DEFAULT)
+        val f = File(dirOf(context, id), name); listOf(SafeJsonFile.badOf(f)).forEach { if (it.exists()) it.delete() }
     }
 
     /**

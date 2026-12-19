@@ -20,15 +20,45 @@ object SiteHttp {
     /**
      * The page's text and the address it ended at (after redirects). A 403 / 503 answer is returned too:
      * that is how a browser check looks, and the probe says so instead of "not a site".
+     *
+     * r62 item 4: a page read in the last [PageCache.TTL_MS] is served again (title page -> its links, home -> the
+     * validator's title pick): the same page is never fetched twice in a row. Only full (2xx) pages are kept.
      */
-    suspend fun page(url: String, referer: String?): Pair<String, String> = withContext(Dispatchers.IO) {
+    suspend fun page(url: String, referer: String?): Pair<String, String> = PageCache.get(url) ?: withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url)
             // r57 item 33b: the shared network engine's agent (the WebView's own), so a browser check passed in its
             // hidden WebView matches the agent before and after the check (BrowserCheck owns the UA).
             .header("User-Agent", dev.asfakul.yumeiro.online.web.BrowserCheck.userAgent())
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .apply { referer?.let { header("Referer", it) } }.build()
-        client().newCall(req).execute().use { r -> capped(r) to r.request.url.toString() }
+        client().newCall(req).execute().use { r ->
+            val out = capped(r) to r.request.url.toString()
+            if (r.isSuccessful) PageCache.put(url, out)
+            out
+        }
+    }
+
+    /** r62 item 4: a few recent pages, briefly (memory only, bounded by count and size). */
+    internal object PageCache {
+        const val TTL_MS = 60_000L
+        private const val MAX_PAGES = 8
+        private const val MAX_CHARS = 4 * 1024 * 1024
+        private class Entry(val page: Pair<String, String>, val at: Long)
+        private val map = LinkedHashMap<String, Entry>(16, 0.75f, true)
+
+        @Synchronized fun get(url: String, now: Long = System.currentTimeMillis()): Pair<String, String>? {
+            val e = map[url]
+            if (e != null && now - e.at > TTL_MS) map.remove(url)
+            return e?.takeIf { now - it.at <= TTL_MS }?.page
+        }
+
+        @Synchronized fun put(url: String, page: Pair<String, String>, now: Long = System.currentTimeMillis()) {
+            if (page.first.length > MAX_CHARS / 2) return
+            map[url] = Entry(page, now)
+            while (map.size > MAX_PAGES || map.values.sumOf { it.page.first.length } > MAX_CHARS) map.remove(map.keys.first())
+        }
+
+        @Synchronized fun clear() = map.clear()
     }
 
     /**

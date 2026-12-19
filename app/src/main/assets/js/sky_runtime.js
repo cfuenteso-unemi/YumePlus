@@ -31,15 +31,50 @@
     if (h && typeof h.forEach === "function") h.forEach(function (v, k) { o[k] = v; });
     return o;
   }
+  // r62 item 30: SkyStream's set-cookie is a list, one cookie each (the host joins repeated headers with a comma).
+  var COOKIE_SPLIT = /,(?=\s*[A-Za-z0-9_\-.!#$%&'*+^`|~]+=)/;
+  function skyHeaders(h) {
+    var o = plainHeaders(h);
+    for (var k in o) if (k.toLowerCase() === "set-cookie") o[k] = str(o[k]).split(COOKIE_SPLIT).map(function (c) { return c.trim(); });
+    return o;
+  }
+  function formOf(o) {
+    var out = [];
+    for (var k in o) {
+      if (!Object.prototype.hasOwnProperty.call(o, k) || o[k] === undefined || o[k] === null) continue;
+      var v = typeof o[k] === "object" ? JSON.stringify(o[k]) : str(o[k]);
+      out.push(encodeURIComponent(k) + "=" + encodeURIComponent(v));
+    }
+    return out.join("&");
+  }
+  function findHeader(h, name) { for (var k in h) if (k.toLowerCase() === name) return str(h[k]); return null; }
+  // r62 item 30: what SkyStream sends. A body without a Content-Type goes as a form
+  // (application/x-www-form-urlencoded), an object body is form-encoded unless the plugin said JSON.
+  // Before, an object went as JSON text and a string with no type at all, and PHP sites read neither.
+  function bodyFor(method, headers, body) {
+    if (body === undefined || body === null || method === "GET" || method === "HEAD") return undefined;
+    var ct = findHeader(headers, "content-type");
+    if (typeof body === "object") {
+      if (ct && /json/i.test(ct)) return JSON.stringify(body);
+      if (!ct) headers["Content-Type"] = "application/x-www-form-urlencoded";
+      return formOf(body);
+    }
+    if (!ct) headers["Content-Type"] = "application/x-www-form-urlencoded";
+    return str(body);
+  }
   function request(method, url, headers, body) {
-    var init = { method: method, headers: headers || {} };
-    if (body !== undefined && body !== null && method !== "GET") init.body = typeof body === "string" ? body : JSON.stringify(body);
+    var h = {};
+    if (headers && typeof headers === "object") for (var k in headers) if (Object.prototype.hasOwnProperty.call(headers, k)) h[k] = headers[k];
+    var init = { method: method, headers: h };
+    var b = bodyFor(method, h, body);
+    if (b !== undefined) init.body = b;
     return G.fetch(str(url), init).then(function (r) {
       return r.text().then(function (text) {
-        return { status: r.status, statusCode: r.status, ok: r.ok, body: text, headers: plainHeaders(r.headers), url: r.url };
+        // finalUrl: where redirects ended (SkyStream's field; TJ-Plugins read it to spot ISP block pages).
+        return { code: r.status, status: r.status, statusCode: r.status, ok: r.ok, body: text, headers: skyHeaders(r.headers), url: r.url, finalUrl: r.url };
       });
     }, function (e) {
-      return { status: 0, statusCode: 0, ok: false, body: str(e && e.message), error: str(e && e.message), headers: {}, url: str(url) };
+      return { code: 0, status: 0, statusCode: 0, ok: false, body: "", error: str(e && e.message), headers: {}, url: str(url), finalUrl: str(url) };
     });
   }
   function withCb(p, cb) {
@@ -52,6 +87,11 @@
   };
   G.http_post = function (url, headers, body, cb) {
     if (typeof body === "function") { cb = body; body = null; }
+    if (typeof headers === "function") { cb = headers; headers = {}; }
+    // http_post(url, { headers, body }) is SkyStream's other form.
+    if (headers && typeof headers === "object" && (body === undefined || body === null || body === "") && (headers.body !== undefined || (headers.headers && typeof headers.headers === "object"))) {
+      body = headers.body; headers = headers.headers || {};
+    }
     return withCb(request("POST", url, headers, body), cb);
   };
   G.http_parallel = function (list) {
@@ -144,6 +184,18 @@
     });
   };
   G.registerSettings = function () {};
+
+  // r62 item 30: SkyStream's per-plugin preferences. TJ-Plugins keep their working mirror, relay list and site
+  // session cookies here, so each call (a new engine in Yumeiro) does not start over: without them every call
+  // probed every mirror again and asked the site for a new session. Strings are kept as they are, numbers and
+  // booleans as text, anything else as JSON (as SkyStream). getPreference resolves null for a key never set.
+  G.getPreference = function (key) {
+    return Promise.resolve().then(function () { var v = host("kv_get", [str(key)]); return v === "" ? null : v; });
+  };
+  G.setPreference = function (key, value) {
+    var v = value === undefined || value === null ? null : typeof value === "object" ? JSON.stringify(value) : String(value);
+    if (v === null) host("kv_delete", [str(key)]); else host("kv_set", [str(key), v]);
+  };
 
   // crypto.decryptAES(dataB64, keyB64, ivB64[, {mode}]): AES-CBC/PKCS7 on the host (ScriptCrypto).
   function b64hex(s) {

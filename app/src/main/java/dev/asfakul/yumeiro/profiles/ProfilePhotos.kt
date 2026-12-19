@@ -91,7 +91,7 @@ object ProfilePhotos {
         return withContext(Dispatchers.IO) {
             val f = file(context, profile.id)
             if (!f.isFile) return@withContext null
-            runCatching { android.graphics.BitmapFactory.decodeFile(f.path) }.getOrNull()?.also { cache.put(key, it) }
+            runCatching { f.inputStream().use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()?.also { cache.put(key, it) }
         }
     }
 

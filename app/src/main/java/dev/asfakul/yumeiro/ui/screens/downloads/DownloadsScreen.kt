@@ -112,6 +112,7 @@ enum class DownloadFilter(val label: String) { ALL("All"), OFFLINE(tr(R.string.o
 @Composable
 fun DownloadsScreen(onBack: () -> Unit, onPlayVideo: (VideoItem) -> Unit, onBrowse: () -> Unit, onOpenReading: ((SavedReading) -> Unit)? = null) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.player.PlayerWarmup.start(context) } // r62 item 28a
     // r39 item 31: saved manga and novel chapters have their own section here.
     val reading by rememberSavedReading()
     var removeReading by remember { mutableStateOf<SavedReading?>(null) }

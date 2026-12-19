@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.ui.components.FilterPill
@@ -180,7 +181,7 @@ fun ShelfToolsBar(
     onSelect: (() -> Unit)? = null, onCalendar: (() -> Unit)? = null, onUpdate: () -> Unit,
 ) {
     var menu by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().testTag("fork_shelf_tools")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "$count títulos · ${tools.sort.label}" + if (tools.reversed) " (invertido)" else "",

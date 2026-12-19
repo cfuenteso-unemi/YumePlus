@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.R
 import dev.asfakul.yumeiro.network.NetworkClient
+import dev.asfakul.yumeiro.tracking.RefractLists
 import dev.asfakul.yumeiro.tracking.TrackerLists
 import dev.asfakul.yumeiro.tracking.TrackerLists.Status
 import dev.asfakul.yumeiro.ui.components.StateMessage
@@ -66,6 +67,7 @@ import kotlinx.coroutines.withContext
  * Kitsu) — one tab per account, Anime/Manga where the tracker keeps both, status chips with counts and a poster
  * grid with progress. A tap searches the title (Yumix for anime/films, the Manga page for manga). Not signed in:
  * one message and a button to Settings › Tracking.
+ * r61 (message 16): Refract shows Library (by status), Watchlist and the member's custom Lists.
  */
 @Composable
 fun TrackedListsScreen(onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenTitle: (TrackerLists.Entry) -> Unit) {
@@ -78,15 +80,36 @@ fun TrackedListsScreen(onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenTit
     val service = services.getOrNull(serviceIx)
     var entries by remember { mutableStateOf<List<TrackerLists.Entry>?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var scope by remember { mutableStateOf<String?>(null) }
+    var view by rememberSaveable { mutableStateOf(RefractLists.View.LIBRARY) }
+    var userLists by remember { mutableStateOf<List<RefractLists.UserList>?>(null) }
+    var listId by rememberSaveable { mutableStateOf<String?>(null) }
+    val refractView = if (service == TrackerLists.Service.REFRACT) view else RefractLists.View.LIBRARY
 
-    LaunchedEffect(service, manga, reload) {
+    LaunchedEffect(service, manga, reload, refractView, listId) {
         if (service == null) return@LaunchedEffect
         val m = manga && service.manga
         failed = false
-        entries = if (reload == 0) TrackerLists.cached(service, m) else null
+        scope = null
+        if (reload > 0) RefractLists.forget()
+        entries = if (reload == 0 && refractView == RefractLists.View.LIBRARY) TrackerLists.cached(service, m) else null
         if (entries != null) return@LaunchedEffect
-        val r = withContext(Dispatchers.IO) { runCatching { TrackerLists.load(context, NetworkClient.get(context), service, m) } }
-        r.onSuccess { entries = it }.onFailure { failed = true }
+        val r = withContext(Dispatchers.IO) {
+            runCatching {
+                val client = NetworkClient.get(context)
+                when (refractView) {
+                    RefractLists.View.LIBRARY -> TrackerLists.load(context, client, service, m)
+                    RefractLists.View.WATCHLIST -> RefractLists.watchlist(client)
+                    RefractLists.View.LISTS -> {
+                        val ls = userLists ?: RefractLists.lists(client).also { userLists = it }
+                        val id = listId?.takeIf { x -> ls.any { it.id == x } } ?: ls.firstOrNull { !it.smart }?.id
+                        if (id != null && id != listId) listId = id
+                        id?.let { RefractLists.listItems(client, it) }.orEmpty()
+                    }
+                }
+            }
+        }
+        r.onSuccess { entries = it }.onFailure { failed = true; scope = (it as? RefractLists.ScopeMissing)?.scope }
     }
 
     Column(Modifier.fillMaxSize().testTag("tracked_lists_screen")) {
@@ -96,7 +119,7 @@ fun TrackedListsScreen(onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenTit
         if (service == null) {
             StateMessage(
                 Icons.Default.Sync, tr(R.string.tracking, "Tracking"),
-                tr(R.string.tl_sign_in_message, "Sign in to AniList, MyAnimeList, Simkl, Trakt or Kitsu to see your lists here."),
+                tr(R.string.tl_sign_in_message, "Sign in to AniList, MyAnimeList, Simkl, Trakt, Kitsu or Refract to see your lists here."),
                 primary = tr(R.string.tl_open_settings, "Tracking settings") to onOpenSettings, testTag = "tracked_sign_in",
             )
             return@Column
@@ -109,20 +132,22 @@ fun TrackedListsScreen(onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenTit
             SelectChip(tr(R.string.dw_kind_anime, "Anime"), !manga, "tracked_kind_anime") { manga = false }
             SelectChip(tr(R.string.manga, "Manga"), manga, "tracked_kind_manga") { manga = true }
         }
+        if (service == TrackerLists.Service.REFRACT) RefractChips(view, { view = it }, userLists, listId) { listId = it }
         val list = entries
         val counts = remember(list) { list?.let(TrackerLists::counts).orEmpty() }
-        Row(chipRow, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (refractView == RefractLists.View.LIBRARY) Row(chipRow, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(Status.CURRENT, Status.PLANNING, Status.COMPLETED, Status.PAUSED, Status.DROPPED).forEach { s ->
                 val n = counts[s]
                 SelectChip(statusLabel(s, manga && service.manga) + (n?.let { "  $it" } ?: ""), s == status, "tracked_status_${s.name.lowercase()}") { status = s }
             }
         }
         when {
-            failed -> StateMessage(Icons.Default.ErrorOutline, tr(R.string.tl_error, "Couldn't load this list"), service.label,
+            failed -> StateMessage(Icons.Default.ErrorOutline, tr(R.string.tl_error, "Couldn't load this list"),
+                scope?.let { tr(R.string.rf_scope_missing, "Your Refract key can't do this. Make a new key in Refract with %1\$s, then add it in Settings › Tracking.", it) } ?: service.label,
                 primary = tr(R.string.retry, "Retry") to { reload++ }, testTag = "tracked_error", suggestions = false)
             list == null -> Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { YuLoader() }
             else -> {
-                val shown = remember(list, status) { TrackerLists.filter(list, status) }
+                val shown = remember(list, status, refractView) { if (refractView == RefractLists.View.LIBRARY) TrackerLists.filter(list, status) else list }
                 if (shown.isEmpty()) StateMessage(Icons.Default.Inbox, tr(R.string.tl_empty, "Nothing in this list yet"), null, testTag = "tracked_empty")
                 else LazyVerticalGrid(
                     GridCells.Adaptive(108.dp), Modifier.fillMaxSize().testTag("tracked_grid"),
@@ -133,6 +158,23 @@ fun TrackedListsScreen(onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenTit
                 }
             }
         }
+    }
+}
+
+/** Refract's Library / Watchlist / Lists chips, then the member's lists when Lists is open. */
+@Composable
+private fun RefractChips(
+    view: RefractLists.View, onView: (RefractLists.View) -> Unit,
+    lists: List<RefractLists.UserList>?, listId: String?, onList: (String) -> Unit,
+) {
+    val row = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)
+    Row(row, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SelectChip(tr(R.string.rf_library, "Library"), view == RefractLists.View.LIBRARY, "tracked_refract_library") { onView(RefractLists.View.LIBRARY) }
+        SelectChip(tr(R.string.rf_watchlist, "Watchlist"), view == RefractLists.View.WATCHLIST, "tracked_refract_watchlist") { onView(RefractLists.View.WATCHLIST) }
+        SelectChip(tr(R.string.rf_lists, "Lists"), view == RefractLists.View.LISTS, "tracked_refract_lists") { onView(RefractLists.View.LISTS) }
+    }
+    if (view == RefractLists.View.LISTS && !lists.isNullOrEmpty()) Row(row, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        lists.filter { !it.smart }.forEach { l -> SelectChip("${l.name}  ${l.count}", l.id == listId, "tracked_refract_list_${l.id}") { onList(l.id) } }
     }
 }
 

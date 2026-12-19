@@ -125,6 +125,8 @@ private fun EditProfileDialog(activity: Activity?, p: Profiles.Profile, isCurren
     var firstPin by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // r62 item 7: every profile can be reset (the default one can't be deleted, only reset).
+    var confirmReset by remember { mutableStateOf(false) }
     var questions by remember { mutableStateOf(false) }
     // OWN-12: an action that waits for the current PIN; settingFirst: the PIN being set is the profile's first.
     var guard by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -173,6 +175,7 @@ private fun EditProfileDialog(activity: Activity?, p: Profiles.Profile, isCurren
                     }, modifier = Modifier.testTag("profile_bio"))
                 }
                 if (!isCurrent && activity != null) ActionRow(tr(R.string.switch_to, "Switch to %1\$s", p.name), "profile_switch") { ProfileSession.open(activity, p.id) }
+                if (activity != null) ActionRow(tr(R.string.reset_profile, "Reset profile"), "profile_reset", danger = true) { guarded { confirmReset = true } }
                 if (p.id != Profiles.DEFAULT) ActionRow(tr(R.string.delete_profile, "Delete profile"), "profile_delete", danger = true) { confirmDelete = true }
             }
         },
@@ -225,6 +228,22 @@ private fun EditProfileDialog(activity: Activity?, p: Profiles.Profile, isCurren
             }
         }, modifier = Modifier.testTag("profile_delete_confirm")) { Text(stringResource(R.string.delete)) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+    // r62 item 7: staged for the next start (nothing of this profile is in memory then), then the app restarts.
+    if (confirmReset && activity != null) TsukiDialog(
+        tone = DialogTone.DANGER,
+        onDismissRequest = { confirmReset = false },
+        title = { Text(stringResource(R.string.reset_profile_q, p.name)) },
+        text = { Text(stringResource(R.string.reset_profile_body)) },
+        confirmButton = { TextButton(onClick = {
+            confirmReset = false
+            deleteScope.launch {
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.profiles.ProfileReset.stage(context, p.id) }
+                onDismiss()
+                if (ok) dev.asfakul.yumeiro.backup.Restart.now(activity)
+            }
+        }, modifier = Modifier.testTag("profile_reset_confirm")) { Text(stringResource(R.string.reset)) } },
+        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

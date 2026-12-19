@@ -39,7 +39,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -575,6 +575,8 @@ private fun day(c: Context, at: Long): String = when {
 
 /** forkbycarl NEWS-GROUP: pure rules for the grouped Novedades list (unit tested). */
 internal object NewsGroups {
+    private val CHAPTER_NUMBER = Regex("""(\d+(?:[.,]\d+)?)""")
+
     /** The entries of one day, one group per title, newest group first; inside a group, oldest chapter first. */
     fun group(day: List<NewsHistory.Entry>): List<List<NewsHistory.Entry>> =
         day.groupBy { it.sourceId + "\u0001" + it.url + "\u0001" + it.anime + it.novel }.values
@@ -582,7 +584,7 @@ internal object NewsGroups {
             .map { g -> g.sortedWith(compareBy<NewsHistory.Entry> { number(it.label) ?: Double.MAX_VALUE }.thenBy { it.at }) }
 
     /** The chapter / episode number in a label ("Capítulo 11.5" → 11.5), to list a group in reading order. */
-    fun number(label: String): Double? = Regex("""(\d+(?:[.,]\d+)?)""").findAll(label).lastOrNull()?.value?.replace(',', '.')?.toDoubleOrNull()
+    fun number(label: String): Double? = CHAPTER_NUMBER.findAll(label).lastOrNull()?.value?.replace(',', '.')?.toDoubleOrNull()
 
     /** "Capítulo 11 y Capítulo 12" for two, "3 nuevos · Capítulo 10, Capítulo 11…" for more. */
     fun label(g: List<NewsHistory.Entry>): String = when (g.size) {

@@ -65,7 +65,7 @@ fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
  * One receive thread for every TDLib client in the process (TDLib's rule, see [TdTransport.receive]). It starts with
  * the first client and stops when the last one is closed, so a user who never signs in to Telegram has no thread.
  */
-class TdHub(private val transport: TdTransport, private val pollSeconds: Double = 1.0) {
+class TdHub(private val transport: TdTransport, private val pollSeconds: Double = 1.0, private val backoffUnitMs: Long = 1_000L) {
     private val clients = ConcurrentHashMap<Int, TdClient>()
     private var thread: Thread? = null
 
@@ -87,15 +87,41 @@ class TdHub(private val transport: TdTransport, private val pollSeconds: Double 
     }
 
     private fun loop() {
+        var fails = 0
         while (true) {
             if (clients.isEmpty()) {
                 synchronized(this) { if (clients.isEmpty()) { thread = null; return } }
             }
-            val raw = try { transport.receive(pollSeconds) } catch (e: Throwable) { null } ?: continue
+            // r62 crash item 8: a receive that throws (a TDLib library that didn't load, a destroyed client) spun this
+            // thread at full CPU for ever. It backs off now (1 s doubling to 30 s) and after [MAX_FAILS] in a row stops:
+            // every client is closed, so waiting calls fail with "Telegram is closed" and the screens show it.
+            val raw = try {
+                transport.receive(pollSeconds).also { fails = 0 }
+            } catch (e: Throwable) {
+                fails++
+                if (fails == 1) runCatching { dev.asfakul.yumeiro.diagnostics.DiagLog.log(dev.asfakul.yumeiro.diagnostics.DiagLog.Cat.ERROR, "YTG Cloud", "Telegram receive failed: " + e.javaClass.simpleName) }
+                if (fails >= MAX_FAILS) { stopAll(); return }
+                runCatching { Thread.sleep(backoffMs(fails, backoffUnitMs)) }
+                null
+            } ?: continue
             val o = runCatching { TdJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
             val id = o["@client_id"]?.jsonPrimitive?.intOrNull ?: continue
-            clients[id]?.deliver(o)
+            // r62 crash: this thread has no catch above it; one bad update must not close the app (or stop Telegram).
+            runCatching { clients[id]?.deliver(o) }.onFailure { android.util.Log.w("TdHub", "update dropped: " + it.javaClass.simpleName) }
         }
+    }
+
+    /** Closes every client (their waiting calls get "Telegram is closed") and lets the next client start a new thread. */
+    private fun stopAll() {
+        synchronized(this) { thread = null }
+        clients.values.toList().forEach { runCatching { it.closeLocally() } }
+    }
+
+    companion object {
+        internal const val MAX_FAILS = 5
+
+        /** Wait after the [fails]-th receive failure in a row: 1 s, 2 s, 4 s … at most 30 s ([unit] = 1 s). Pure. */
+        internal fun backoffMs(fails: Int, unit: Long = 1_000L): Long = minOf(30 * unit, unit shl (fails - 1).coerceIn(0, 5))
     }
 }
 
@@ -172,6 +198,9 @@ class TdClient internal constructor(
         if (authoritative || old == null || downloadedPrefix(file) >= downloadedPrefix(old)) files[fid] = file
         if (authoritative) synchronized(fileLock) { fileLock.notifyAll() }
     }
+
+    /** r62: closes this client on our side only (the TDLib receive loop stopped); calls fail from now on. */
+    internal fun closeLocally() = close()
 
     private fun close() {
         if (closed) return

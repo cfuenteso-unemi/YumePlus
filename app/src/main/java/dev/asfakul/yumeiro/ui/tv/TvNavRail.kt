@@ -129,7 +129,7 @@ fun TvNavRail(
             Row(Modifier.height(52.dp).padding(start = 6.dp).testTag("tv_rail_logo"), verticalAlignment = Alignment.CenterVertically) {
                 Image(
                     painter = painterResource(R.drawable.ic_app_logo),
-                    contentDescription = tr(R.string.app_name, "Yumeiro"),
+                    contentDescription = tr(R.string.app_name, "YumePlus"),
                     modifier = Modifier.size(40.dp).clip(yuRound(11)),
                 )
                 AnimatedVisibility(focusedInside, enter = fadeIn(tween(160)), exit = fadeOut(tween(90))) {

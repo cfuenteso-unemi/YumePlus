@@ -73,7 +73,7 @@ object CloudPlay {
         val dec = CloudStream.Decrypt(src, CloudCrypt.key(pass, h), h, e.mime)
         // The first chunk proves the passphrase (Poly1305 refuses a wrong key).
         // r54: only a refused tag is a wrong passphrase; a read that failed (offline, part gone) says so instead.
-        runCatching { dec.read(0, ByteArray(1), 0, 1) }.onFailure { throw if (it is java.security.GeneralSecurityException) WrongPassphrase() else it }
+        runCatching { dec.read(0, ByteArray(1), 0, 1) }.onFailure { throw if (it is CloudStream.BadChunk || it is java.security.GeneralSecurityException) WrongPassphrase() else it }
         return dec
     }
 

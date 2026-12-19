@@ -54,6 +54,8 @@ object LocalLibrary {
         val auto: Boolean = false,
         /** r53 item 28: marked as a favourite (My titles → Favourites). */
         val favorite: Boolean = false,
+        /** r62 item 28: episodes (by uri) the person hid in this title; shown again from its Hidden view. */
+        val hidden: Set<String> = emptySet(),
     )
 
     data class Episode(val video: VideoItem, val number: Float?, val label: String)
@@ -131,8 +133,21 @@ object LocalLibrary {
         return i >= 0 && p.substring(i + AUTO_ROOT.length).trimEnd('/').let { it.isNotEmpty() && '/' !in it }
     }
 
-    /** Title [t]'s episodes, in episode order: its folder's videos plus its linked files. Pure. */
-    fun episodes(t: Title, videos: List<VideoItem>): List<Episode> {
+    /** r62 item 28: hides ([hide] true) or shows again the episode at [uri] in title [id]; the file is not touched. */
+    fun setHidden(c: Context, id: String, uri: String, hide: Boolean, videos: List<VideoItem>) = update(c, id, videos) { t ->
+        t.copy(hidden = if (hide) t.hidden + uri else t.hidden - uri)
+    }
+
+    /** r62 item 28: the episodes of [t] the person hid, in episode order. Pure. */
+    fun hiddenEpisodes(t: Title, videos: List<VideoItem>): List<Episode> =
+        if (t.hidden.isEmpty()) emptyList() else episodes(t, videos, withHidden = true).filter { it.video.uri in t.hidden }
+
+    /**
+     * Title [t]'s episodes, in episode order: its folder's videos plus its linked files. r62 item 28: the hidden ones
+     * are left out unless [withHidden] (numbering and labels are the same either way). Pure.
+     */
+    fun episodes(t: Title, videos: List<VideoItem>, withHidden: Boolean = false): List<Episode> {
+        if (!withHidden && t.hidden.isNotEmpty()) return episodes(t, videos, withHidden = true).filterNot { it.video.uri in t.hidden }
         val byUri = videos.associateBy { it.uri }
         val fromFolder = t.folder?.let { f -> videos.filter { it.folderPath == f } }.orEmpty()
         val linked = t.files.map { l ->
@@ -242,6 +257,7 @@ object LocalLibrary {
                 t.anilistId?.let { put("anilist", it) }; t.malId?.let { put("mal", it) }
                 if (t.episodeNames.isNotEmpty()) put("epNames", JSONObject().also { o -> t.episodeNames.forEach { (k, v) -> o.put(k.toString(), v) } })
                 put("added", t.addedAt); if (t.favorite) put("fav", true)
+                if (t.hidden.isNotEmpty()) put("hidden", JSONArray(t.hidden.toList()))
             })
         }
     }.toString()
@@ -254,6 +270,7 @@ object LocalLibrary {
             val id = o.optString("id").ifBlank { return@mapNotNull null }
             val files = o.optJSONArray("files")?.let { f -> (0 until f.length()).mapNotNull { j -> f.optJSONObject(j)?.let { Linked(it.optString("id"), it.optString("uri"), it.optString("name")) }?.takeIf { it.uri.isNotBlank() } } }.orEmpty()
             val genres = o.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.optString(it) } }.orEmpty()
+            val hidden = o.optJSONArray("hidden")?.let { h -> (0 until h.length()).map { h.optString(it) }.filterTo(LinkedHashSet()) { it.isNotBlank() } }.orEmpty()
             val names = o.optJSONObject("epNames")?.let { n -> n.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { it to n.optString(k) } }.toMap() }.orEmpty()
             Title(
                 id = id, name = o.optString("name"), folder = o.optString("folder").ifBlank { null }, files = files,
@@ -261,7 +278,7 @@ object LocalLibrary {
                 description = o.optString("description").ifBlank { null }, genres = genres,
                 year = o.optInt("year").takeIf { it > 0 }, status = o.optString("status").ifBlank { null },
                 anilistId = o.optInt("anilist").takeIf { it > 0 }, malId = o.optInt("mal").takeIf { it > 0 },
-                episodeNames = names, addedAt = o.optLong("added"), favorite = o.optBoolean("fav"),
+                episodeNames = names, addedAt = o.optLong("added"), favorite = o.optBoolean("fav"), hidden = hidden,
             )
         }
     }

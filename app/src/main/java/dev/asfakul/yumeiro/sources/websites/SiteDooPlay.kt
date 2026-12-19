@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.sources.websites
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -59,12 +61,17 @@ object SiteDooPlay {
     suspend fun links(html: String, pageUrl: String): List<SiteLinks.Link> {
         val opts = if (html.contains("dooplay_player_option")) options(Jsoup.parse(html, pageUrl)) else emptyList()
         val ep = endpoints(html, pageUrl)
-        return opts.mapNotNull { o ->
-            val rest = ep.api?.let { suspend { SiteHttp.fetch(it.trimEnd('/') + "/${o.post}/${o.type}/${o.nume}", pageUrl) } }
-            val ajax = ep.ajax?.let { suspend { SiteHttp.post(it, mapOf("action" to "doo_player_ajax", "post" to o.post, "nume" to o.nume, "type" to o.type), pageUrl) } }
-            val order = if (ep.restFirst) listOfNotNull(rest, ajax) else listOfNotNull(ajax, rest)
-            order.firstNotNullOfOrNull { ask -> runCatching { embed(ask(), pageUrl) }.getOrNull() }
-                ?.let { SiteLinks.Link(it, o.label.take(80), frame = true) }
-        }.distinctBy { it.url }
+        // r62 item 4: every server is asked at the same time (was one after another: up to 6 round-trips in a row).
+        return kotlinx.coroutines.coroutineScope {
+            opts.map { o ->
+                async {
+                    val rest = ep.api?.let { suspend { SiteHttp.fetch(it.trimEnd('/') + "/${o.post}/${o.type}/${o.nume}", pageUrl) } }
+                    val ajax = ep.ajax?.let { suspend { SiteHttp.post(it, mapOf("action" to "doo_player_ajax", "post" to o.post, "nume" to o.nume, "type" to o.type), pageUrl) } }
+                    val order = if (ep.restFirst) listOfNotNull(rest, ajax) else listOfNotNull(ajax, rest)
+                    order.firstNotNullOfOrNull { ask -> runCatching { embed(ask(), pageUrl) }.getOrNull() }
+                        ?.let { SiteLinks.Link(it, o.label.take(80), frame = true) }
+                }
+            }.awaitAll().filterNotNull().distinctBy { it.url }
+        }
     }
 }

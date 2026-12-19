@@ -43,7 +43,12 @@ object LibraryHealer {
             return NHENTAI_THUMB_BASE + raw.removePrefix("null/")
         }
         if (raw.startsWith("null/") || raw.startsWith("undefined/")) return null
-        if (raw.startsWith("/")) return dev.asfakul.yumeiro.sources.manga.MangaWeb.join(baseUrl, raw)
+        if (raw.startsWith("/")) {
+            val base = runCatching { java.net.URI(baseUrl?.trim() ?: return null) }.getOrNull() ?: return null
+            if (!base.scheme.equals("https", ignoreCase = true) && !base.scheme.equals("http", ignoreCase = true)) return null
+            val origin = base.rawAuthority ?: return null
+            return "${base.scheme}://$origin$raw"
+        }
         return raw
     }
 

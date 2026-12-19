@@ -26,7 +26,7 @@ class TelegramGalleryTest {
         assertNull(sizeText(0))
         assertEquals("1 MB", sizeText(300_000))
         assertEquals("734 MB", sizeText(734_000_000))
-        assertEquals("1.5 GB", sizeText(1_500_000_000))
+        assertEquals("1${java.text.DecimalFormatSymbols.getInstance().decimalSeparator}5 GB", sizeText(1_500_000_000))
     }
 
     @Test fun avatarLetterSkipsSymbols() {

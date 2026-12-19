@@ -13,6 +13,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
@@ -67,8 +70,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import dev.asfakul.yumeiro.library.LocalTitleShelf
@@ -110,40 +111,24 @@ private fun rememberMerged(t: LocalLibrary.Title): LocalLibrary.Title {
 /** The poster to draw: the title's own, else its first episode's thumbnail. */
 private fun posterOf(t: LocalLibrary.Title, eps: List<LocalLibrary.Episode>): String? = t.cover ?: eps.firstOrNull { !it.video.thumbnailUri.isNullOrBlank() }?.video?.thumbnailUri ?: eps.firstOrNull()?.video?.uri
 
-/** r53 item 28: the My titles shelves — All / Favourites / Watching. */
-@Composable
-private fun ShelfPills(shelf: LocalTitleShelf.Shelf, onPick: (LocalTitleShelf.Shelf) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (sh in LocalTitleShelf.Shelf.entries) {
-            val label = when (sh) {
-                LocalTitleShelf.Shelf.ALL -> tr(R.string.all, "All")
-                LocalTitleShelf.Shelf.FAVOURITE -> tr(R.string.favorites, "Favorites")
-                LocalTitleShelf.Shelf.WATCHING -> tr(R.string.watching, "Watching")
-            }
-            dev.asfakul.yumeiro.ui.components.FilterPill(label, shelf == sh, { onPick(sh) }, testTag = "lt_shelf_" + sh.key)
-        }
-    }
-}
-
-/** r53 item 28: what an empty Favourites / Watching shelf says. */
-@Composable
-private fun ShelfEmpty(shelf: LocalTitleShelf.Shelf) {
-    Text(
-        if (shelf == LocalTitleShelf.Shelf.FAVOURITE) tr(R.string.lt_no_favourites, "No favourite titles yet. Tap the heart on a title to add it here.")
-        else tr(R.string.lt_no_watching, "Titles you have started watching show up here."),
-        color = TextTertiary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp).testTag("lt_shelf_empty"),
-    )
-}
-
 /** Issue #91: "My titles" — the local library's titles as a poster grid, plus "New title". */
 @Composable
 fun LocalTitlesGrid(videos: List<VideoItem>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.player.PlayerWarmup.start(context) } // r62 item 28a
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LocalLibrary.init(context) } }
     val stored by LocalLibrary.titles.collectAsState()
-    // r53 item 28: All / Favourites / Watching.
-    var shelf by rememberSaveable { mutableStateOf(LocalTitleShelf.Shelf.ALL) }
-    val titles = remember(stored, videos, shelf) { LocalTitleShelf.of(shelf, LocalLibrary.withAuto(stored, videos), videos) }
+    // r62 item 28: the same category tabs as saved titles (All, Favorites, Watching, ..., own categories; Edit).
+    val videoDomain = dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { dev.asfakul.yumeiro.library.LibraryCategories.Store.ensureLoaded(context, videoDomain) } }
+    val cats by dev.asfakul.yumeiro.library.LibraryCategories.Store.state(videoDomain).collectAsState()
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    val sel = cats.tabFor(picked)
+    val allTitles = remember(stored, videos) { LocalLibrary.withAuto(stored, videos) }
+    val titles = remember(allTitles, videos, cats, sel) { LocalTitleShelf.inCategory(cats, allTitles, videos, sel) }
+    val counts = remember(allTitles, videos, cats) { LocalTitleShelf.counts(cats, allTitles, videos) }
+    var catEditing by remember { mutableStateOf(false) }
+    var catPicking by remember { mutableStateOf<LocalLibrary.Title?>(null) }
     var creating by remember { mutableStateOf(false) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(118.dp),
@@ -157,36 +142,61 @@ fun LocalTitlesGrid(videos: List<VideoItem>, onOpen: (String) -> Unit, modifier:
                 color = TextTertiary, fontSize = 12.sp, lineHeight = 17.sp,
             )
         }
-        item(key = "lt_shelves", span = { GridItemSpan(maxLineSpan) }) { ShelfPills(shelf) { shelf = it } }
-        if (titles.isEmpty() && shelf != LocalTitleShelf.Shelf.ALL) item(key = "lt_shelf_empty", span = { GridItemSpan(maxLineSpan) }) { ShelfEmpty(shelf) }
-        if (shelf == LocalTitleShelf.Shelf.ALL) item(key = "lt_new") {
-            Column(
-                Modifier.clip(yuRound(12)).clickable(role = Role.Button) { creating = true }.testTag("local_title_new"),
-            ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(0.68f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Add, null, tint = LocalMtPalette.current.accent, modifier = Modifier.size(34.dp))
-                }
-                Text(tr(R.string.new_title, "New title"), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 6.dp))
-            }
+        item(key = "lt_shelves", span = { GridItemSpan(maxLineSpan) }) {
+            CategoryTabsRow(videoDomain, cats, counts, allTitles.size, sel, { picked = it }, { catEditing = true })
         }
-        items(titles, key = { "lt_" + it.id }) { t ->
-            val eps = remember(t, videos) { LocalLibrary.episodes(t, videos) }
-            val shown = rememberMerged(t)
-            Column(Modifier.clip(yuRound(12)).clickable(role = Role.Button) { onOpen(t.id) }.testTag("local_title_card")) {
-                Box(Modifier.fillMaxWidth().aspectRatio(0.68f).clip(yuRound(12)).background(GlassFill)) {
-                    PosterImage(posterOf(shown, eps), emptyMap(), Modifier.fillMaxSize(), fallbackIcon = Icons.Default.VideoLibrary)
-                }
-                Text(shown.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp))
-                Text(episodesText(eps.size), color = TextTertiary, fontSize = 11.sp)
-            }
-        }
+        if (titles.isEmpty() && sel != null) item(key = "lt_shelf_empty", span = { GridItemSpan(maxLineSpan) }) { CategoryEmpty() }
+        if (sel == null) item(key = "lt_new") { NewTitleCard { creating = true } }
+        items(titles, key = { "lt_" + it.id }) { t -> LocalTitleCard(t, videos, onLongPress = { catPicking = t }) { onOpen(t.id) } }
     }
+    if (catEditing) CategoryEditSheet(videoDomain) { catEditing = false }
+    catPicking?.let { t -> LocalTitleCategorySheet(t, videos, cats) { catPicking = null } }
     if (creating) NameSheet(
         title = tr(R.string.new_title, "New title"), initial = "", tag = "local_title_name",
         onDismiss = { creating = false },
     ) { name -> val id = LocalLibrary.create(context, name); creating = false; onOpen(id) }
+}
+
+@Composable
+private fun NewTitleCard(onClick: () -> Unit) {
+    Column(
+        Modifier.clip(yuRound(12)).clickable(role = Role.Button, onClick = onClick).testTag("local_title_new"),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.68f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Add, null, tint = LocalMtPalette.current.accent, modifier = Modifier.size(34.dp))
+        }
+        Text(tr(R.string.new_title, "New title"), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun LocalTitleCard(t: LocalLibrary.Title, videos: List<VideoItem>, onLongPress: () -> Unit, onOpen: () -> Unit) {
+    val eps = remember(t, videos) { LocalLibrary.episodes(t, videos) }
+    val shown = rememberMerged(t)
+    Column(Modifier.clip(yuRound(12)).combinedClickable(role = Role.Button, onLongClick = onLongPress, onClick = onOpen).testTag("local_title_card")) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.68f).clip(yuRound(12)).background(GlassFill)) {
+            PosterImage(posterOf(shown, eps), emptyMap(), Modifier.fillMaxSize(), fallbackIcon = Icons.Default.VideoLibrary)
+        }
+        Text(shown.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp))
+        Text(episodesText(eps.size), color = TextTertiary, fontSize = 11.sp)
+    }
+}
+
+/** r62 item 28: long-press on one of My titles sets its categories (Favorites = the title's heart). */
+@Composable
+private fun LocalTitleCategorySheet(t: LocalLibrary.Title, videos: List<VideoItem>, cats: dev.asfakul.yumeiro.library.LibraryCategories.Data, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val videoDomain = dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO
+    CategoryPickSheet(
+        videoDomain, t.name, LocalTitleShelf.categoryIds(cats, t, LocalTitleShelf.lastWatched(t, videos)),
+        onDismiss = onDone, onRemove = null, allowEmpty = true,
+    ) { ids ->
+        val (fav, kept) = LocalTitleShelf.pick(ids)
+        if (fav != t.favorite) LocalLibrary.update(context, t.id, videos) { it.copy(favorite = fav) }
+        dev.asfakul.yumeiro.library.LibraryCategories.Store.update(context, videoDomain) { it.assign(LocalTitleShelf.categoryKey(t), kept) }
+    }
 }
 
 private fun episodesText(n: Int) = if (n == 1) tr(R.string.one_video, "1 video") else tr(R.string.n_videos, "%1\$s videos", n)
@@ -195,6 +205,7 @@ private fun episodesText(n: Int) = if (n == 1) tr(R.string.one_video, "1 video")
 @Composable
 fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, onPlay: (VideoItem, List<VideoItem>) -> Unit) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.player.PlayerWarmup.start(context) } // r62 item 28a
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { LocalLibrary.init(context) } }
@@ -211,6 +222,10 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
     }
     val shown = rememberMerged(title)
     val eps = remember(title, videos) { LocalLibrary.episodes(title, videos) }
+    // r62 item 28: the episodes hidden in this title, shown (to unhide) from the Hidden pill under Episodes.
+    val hiddenEps = remember(title, videos) { LocalLibrary.hiddenEpisodes(title, videos) }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    if (hiddenEps.isEmpty() && showHidden) showHidden = false
     val queue = remember(eps) { eps.map { it.video.copy(title = it.label) } }
     val positions = remember(eps, videos) { videos.associate { it.id to it.playbackPositionMs } }
     val resumeAt = eps.indexOfFirst { (positions[it.video.id] ?: 0L) > 0L }.takeIf { it >= 0 }
@@ -290,8 +305,30 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
             }
         }
         item(key = "eps_head") {
-            Text(tr(R.string.episodes, "Episodes"), color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr(R.string.episodes, "Episodes"), color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (hiddenEps.isNotEmpty()) dev.asfakul.yumeiro.ui.components.FilterPill(
+                    "${tr(R.string.hidden, "Hidden")} · ${hiddenEps.size}", showHidden, { showHidden = !showHidden }, testTag = "local_title_hidden",
+                )
+            }
+        }
+        if (showHidden) {
+            items(hiddenEps, key = { "lh_" + it.video.uri }) { e ->
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(yuRound(14)).background(GlassFill).padding(10.dp)
+                        .testTag("local_hidden_episode"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(96.dp).aspectRatio(16f / 9f).clip(yuRound(8))) {
+                        PosterImage(e.video.thumbnailUri ?: e.video.uri, emptyMap(), Modifier.fillMaxSize(), fallbackIcon = Icons.Default.VideoLibrary)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(e.label, color = TextSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { LocalLibrary.setHidden(context, title.id, e.video.uri, false, videos) }, modifier = Modifier.testTag("local_episode_unhide")) {
+                        Icon(Icons.Default.Visibility, tr(R.string.unhide, "Unhide"), tint = p.accent)
+                    }
+                }
+            }
         }
         if (eps.isEmpty()) item(key = "eps_empty") {
             Text(tr(R.string.local_title_empty, "No videos yet. Use \"Add to a title\" on a video or a download, or put videos in this title's folder."),
@@ -317,6 +354,10 @@ fun LocalTitleScreen(id: String, videos: List<VideoItem>, onBack: () -> Unit, on
                 Column(Modifier.weight(1f)) {
                     Text(e.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (e.label != e.video.title) Text(e.video.title, color = TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // r62 item 28: hide this video in the title (the file stays; Hidden under Episodes brings it back).
+                IconButton(onClick = { LocalLibrary.setHidden(context, title.id, e.video.uri, true, videos) }, modifier = Modifier.testTag("local_episode_hide")) {
+                    Icon(Icons.Default.VisibilityOff, tr(R.string.hide, "Hide"), tint = TextTertiary)
                 }
                 if (linked) IconButton(onClick = { LocalLibrary.unlink(context, title.id, e.video.uri) }, modifier = Modifier.testTag("local_episode_unlink")) {
                     Icon(Icons.Default.LinkOff, tr(R.string.remove_from_title, "Remove from this title (the file stays)"), tint = TextTertiary)

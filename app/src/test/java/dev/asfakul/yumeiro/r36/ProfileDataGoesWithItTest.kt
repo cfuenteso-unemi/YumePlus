@@ -38,7 +38,8 @@ class ProfileDataGoesWithItTest {
         assertFalse(cache.exists())
         assertTrue("another profile's account stays", other.exists())
         val remove = listOf(File("src/main/java"), File("app/src/main/java")).first { it.exists() }
-            .resolve("dev/asfakul/yumeiro/profiles/Profiles.kt").readText().substringAfter("fun remove(").substringBefore("\n    }\n")
+            .resolve("dev/asfakul/yumeiro/profiles/ProfileData.kt").readText().substringAfter("fun wipe(").substringBefore("\n    }\n")
+        // r62 item 7: Profiles.remove / reset go through ProfileData.wipe, the one list of a profile's stores.
         assertTrue("Profiles.remove forgets the Telegram account", "TgAccounts.forgetProfile" in remove)
     }
 }

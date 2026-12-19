@@ -412,7 +412,7 @@ private suspend fun loadLatestSource(
                 } else {
                     val pages = api.mainPage
                     val latest = pages.firstOrNull {
-                        Regex("""latest|recent|update|new""", RegexOption.IGNORE_CASE).containsMatchIn(it.name)
+                        LATEST_PAGE_NAME.containsMatchIn(it.name)
                     } ?: pages.firstOrNull() ?: error("This source has no latest page")
                     val items = OnlineRepository.page(api, latest.name, latest.data, 1).items
                     SavedFeedResult.Video(
@@ -440,6 +440,8 @@ private suspend fun loadLatestSource(
 } catch (e: Throwable) {
     SavedFeedResult.Failed(OnlineErrors.friendly(e))
 }
+
+private val LATEST_PAGE_NAME = Regex("""latest|recent|update|new""", RegexOption.IGNORE_CASE)
 
 private fun ExploreLatestItems.toSavedFeedResult(): SavedFeedResult = when (this) {
     is ExploreLatestItems.Video -> SavedFeedResult.Video(items)

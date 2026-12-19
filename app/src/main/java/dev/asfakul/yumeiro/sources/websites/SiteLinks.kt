@@ -12,6 +12,8 @@ import org.jsoup.nodes.Element
 // Precompiled once (never during composition, scrolling or per call): see docs/STABILITY-R15.md.
 private val RX_LINKS_JS_NAV = Regex("""(?:location(?:\.href)?\s*=|location\.(?:assign|replace)\(|window\.open\()\s*['"]([^'"]+)['"]""")
 private val RX_LINKS_ESCAPED = Regex(""""(https?:\\?/\\?/[^"\s<>]{6,400})"""")
+// r63 item 2: a copy-protection key server named in a player script (`licenseUrl = "https://…"`) is not a player.
+private val RX_LINKS_LICENSE_KEY = Regex("""(?:licen[cs]e\w*|laUrl|serverCertificate)["']?\s*[:=]\s*$""", RegexOption.IGNORE_CASE)
 private val RX_LINKS_QUALITY = Regex("""(2160|1440|1080|720|576|480|360)\s*[pP]""")
 private val RX_LINKS_WORDS = Regex("""watch|stream|play|server|download|continue|link|mirror|embed|দেখুন|ডাউনলোড""", RegexOption.IGNORE_CASE)
 private val RX_LINKS_SERVER = Regex("""\b(?:server|mirror)\b""", RegexOption.IGNORE_CASE)
@@ -69,7 +71,8 @@ object SiteLinks {
         root.select("script:not([type=application/ld+json])").forEach { s ->
             val js = s.data()
             RX_LINKS_JS_NAV.findAll(js).forEach { add(it.groupValues[1], "", false) }
-            RX_LINKS_ESCAPED.findAll(js).forEach { add(it.groupValues[1], "", true) }
+            RX_LINKS_ESCAPED.findAll(js).filterNot { RX_LINKS_LICENSE_KEY.containsMatchIn(js.substring(maxOf(0, it.range.first - 40), it.range.first)) }
+                .forEach { add(it.groupValues[1], "", true) }
         }
     }
 

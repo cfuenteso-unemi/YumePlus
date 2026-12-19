@@ -13,6 +13,10 @@ package dev.asfakul.yumeiro.cloud
 object CloudSplit {
     /** Telegram's limit per file for every account (2000 MiB), with a margin for the encryption overhead. */
     const val MAX_OBJECT = 2_000L * 1024 * 1024 - 64L * 1024 * 1024
+    /** r62: Telegram Premium raises the per-file limit to 4000 MiB (same margin). */
+    const val MAX_OBJECT_PREMIUM = 4_000L * 1024 * 1024 - 64L * 1024 * 1024
+
+    fun maxObject(premium: Boolean): Long = if (premium) MAX_OBJECT_PREMIUM else MAX_OBJECT
 
     /** Byte ranges (inclusive) of the parts of a [size]-byte file. */
     fun plan(size: Long, part: Long = MAX_OBJECT): List<LongRange> {

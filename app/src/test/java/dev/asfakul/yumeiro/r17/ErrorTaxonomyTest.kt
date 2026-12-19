@@ -95,7 +95,7 @@ class ErrorTaxonomyTest {
 
     @Test fun `a source that is not installed any more is not told to download the app update`() {
         val tips = ErrorHelp.suggestionsFor("This source isn't installed any more")
-        assertTrue("$tips", tips.any { "Install the source again" in it })
+        assertTrue("$tips", tips.any { "Vuelve a instalar la fuente desde Explorar" in it })
         assertFalse("$tips", tips.any { "GitHub releases" in it })
     }
 }

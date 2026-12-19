@@ -30,7 +30,7 @@ class TgMeCountsTest {
     }
 
     @Test fun countsLabelShowsOnlyWhatTheChatHas() {
-        assertEquals("1,204 videos · 88 photos · 12 audio", TgCounts(1204, 88, 12).label())
+        assertEquals("${java.text.NumberFormat.getIntegerInstance().format(1204)} videos · 88 photos · 12 audio", TgCounts(1204, 88, 12).label())
         assertEquals("1 video · 3 audio", TgCounts(1, 0, 3).label())
         assertEquals("No videos, photos or audio", TgCounts(0, 0, 0).label())
         // Unknown (-1) kinds are never shown as numbers.

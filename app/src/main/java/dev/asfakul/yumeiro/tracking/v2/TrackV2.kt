@@ -36,7 +36,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -85,7 +84,8 @@ object TrackV2 {
         if (on) scope.launch { loadQueue(app); if (_queue.value.isNotEmpty()) schedule(app) }
     }
 
-    private fun file(app: Context) = File(app.filesDir, "tracking_v2.json")
+    // r63 item 7: the profile's own (main profile: the plain path, so nothing moves on update).
+    private fun file(app: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(app, "tracking_v2.json")
 
     @Synchronized private fun loadQueue(app: Context) {
         if (loaded) return

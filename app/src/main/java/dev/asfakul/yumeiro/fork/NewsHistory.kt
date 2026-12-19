@@ -23,6 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object NewsHistory {
+    private val OPEN_ENTRY_TOKEN = Regex("[A-Za-z0-9_-]{1,2048}")
     private const val MAX = 500
 
     data class Entry(
@@ -62,7 +63,7 @@ object NewsHistory {
     fun requestOpenEntry(action: String): Boolean {
         if (!action.startsWith(OPEN_ENTRY_PREFIX)) return false
         val encoded = action.removePrefix(OPEN_ENTRY_PREFIX)
-        if (!encoded.matches(Regex("[A-Za-z0-9_-]{1,2048}"))) return false
+        if (!encoded.matches(OPEN_ENTRY_TOKEN)) return false
         val id = runCatching {
             android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
                 .toString(Charsets.UTF_8)

@@ -23,18 +23,20 @@ class YtDownloadSizeTest {
         val c = YtDownloadOptions.build(listOf(v1080), listOf(audio), sdk = 34, durationSec = 600).first { !it.audioOnly }
         assertEquals((4_000_000L + 128_000L) * 600 / 8, c.sizeBytes)
         assertTrue(c.sizeEstimated)
-        assertTrue(c.detail, c.detail.contains("≈310 MB"))
+        assertTrue(c.detail, c.detail.contains("≈295 MB"))
         val a = YtDownloadOptions.build(emptyList(), listOf(audio), sdk = 34, durationSec = 600).first { it.audioOnly }
         assertEquals(128_000L * 600 / 8, a.sizeBytes)
     }
 
     @Test fun realSizesStayExact() {
         val c = YtDownloadOptions.build(listOf(av1), listOf(audio.copy(size = 9_600_000)), sdk = 34, durationSec = 600).first { !it.audioOnly }
-        assertEquals(99_600_000L, c.sizeBytes); assertFalse(c.sizeEstimated); assertTrue(c.detail.contains("100 MB"))
+        assertEquals(99_600_000L, c.sizeBytes); assertFalse(c.sizeEstimated); assertTrue(c.detail.contains("95 MB"))
     }
 
-    @Test fun av1IsListedFromAndroid14() {
+    @Test fun av1IsListedFromAndroid10() {
         assertTrue(YtDownloadOptions.build(listOf(av1, v1080), listOf(audio), sdk = 34).any { it.codec == "AV1" })
-        assertFalse(YtDownloadOptions.build(listOf(av1, v1080), listOf(audio), sdk = 33).any { it.codec == "AV1" })
+        // r62 item 6: Android 10–13 too (Media3's MP4 writer joins AV1 there).
+        assertTrue(YtDownloadOptions.build(listOf(av1, v1080), listOf(audio), sdk = 33).any { it.codec == "AV1" })
+        assertFalse(YtDownloadOptions.build(listOf(av1, v1080), listOf(audio), sdk = 28).any { it.codec == "AV1" })
     }
 }

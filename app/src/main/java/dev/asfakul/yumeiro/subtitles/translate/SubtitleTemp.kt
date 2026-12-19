@@ -11,7 +11,10 @@ import dev.asfakul.yumeiro.profiles.Profiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -90,6 +93,9 @@ object SubtitleTemp {
     }
 
     fun sweepAsync(c: Context, isResumePoint: (String, String) -> Boolean) { scope.launch { runCatching { sweep(c, isResumePoint = isResumePoint) }.onFailure { Log.w(TAG, "sweep: ${it.javaClass.simpleName}") } } }
+
+    /** Tests: waits for folder work started by an earlier test, so it cannot delete this test's folders. */
+    internal fun awaitIdleForTests() = runBlocking { scope.coroutineContext.job.children.toList().joinAll() }
 
     private fun size(f: File): Long = f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     private fun delete(f: File) { runCatching { f.deleteRecursively() } }

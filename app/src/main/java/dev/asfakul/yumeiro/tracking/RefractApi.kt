@@ -78,6 +78,18 @@ internal object RefractApi {
         return body?.let { pickImdb(StreamLookup.cinemetaHits(it, kind), title, year) }
     }
 
+    /** Key-free Cinemeta title search, series then films (the IMDb ids Refract's `/v1/search/imdb` takes). */
+    fun cinemetaSearch(client: OkHttpClient, title: String): List<StreamLookup.Hit> {
+        val q = java.net.URLEncoder.encode(title.trim().take(80), "UTF-8").replace("+", "%20")
+        return listOf("series", "movie").flatMap { kind ->
+            val body = runCatching {
+                client.newCall(Request.Builder().url("${Refract.hosts.cinemeta}/catalog/$kind/top/search=$q.json").build()).execute()
+                    .use { if (it.isSuccessful) it.body.string() else null }
+            }.getOrNull()
+            StreamLookup.cinemetaHits(body, kind).take(3)
+        }
+    }
+
     /** (id type, id) to search with: TMDB, else IMDb, else the IMDb id Cinemeta finds by title and year. */
     fun reference(client: OkHttpClient, play: Refract.Play): Pair<String, String>? {
         val imdb = play.imdb?.trim()
