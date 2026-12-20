@@ -57,6 +57,17 @@ object StorageMigration {
         }
     }
 
+    @Synchronized
+    internal fun copyPreviousDownloads(previousRoot: File, selectedRoot: File) {
+        val source = File(previousRoot, "downloads").canonicalFile
+        val target = File(selectedRoot, "downloads").canonicalFile
+        if (source == target || !source.isDirectory) return
+        require(!target.toPath().startsWith(source.toPath()) && !source.toPath().startsWith(target.toPath())) {
+            "Elige una carpeta de descargas que no esté dentro de la anterior."
+        }
+        copyMissing(source, target)
+    }
+
     private fun migrateProfileFolder(context: Context, profile: String, media: String, name: String) {
         val privateFiles = File(profileDirectory(context, profile), name)
         val hiddenFiles = StorageRoot.folderFile(context, "downloads/.profiles/$profile")?.let { File(it, name) }

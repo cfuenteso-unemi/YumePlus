@@ -230,7 +230,7 @@ fun ExtensionsScreen(
                 .forEach { (installed, offer) ->
                     put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress, confirm ->
                         dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
-                            context, offer, dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.InstallMode.ANDROID,
+                            context, offer,
                             onDownloadProgress = progress, onConfirmation = confirm,
                         )
                     })
@@ -244,12 +244,12 @@ fun ExtensionsScreen(
         }
     }
     val pendingRows = otherRows.filter { it.key in shelfUpdates }
-    fun applyShelfUpdates(rows: List<ExtensionShelf.Row>) {
+    fun applyShelfUpdates(rows: List<ExtensionShelf.Row>, offers: Map<String, ShelfUpdate> = shelfUpdates) {
         if (shelfUpdateBusy) return
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 for (row in rows) {
-                    val offer = shelfUpdates[row.key] ?: continue
+                    val offer = offers[row.key] ?: continue
                     updatingRow = row
                     percent = null
                     confirmation = null
@@ -277,6 +277,37 @@ fun ExtensionsScreen(
         }
         shelfUpdateJob = job
         job.start()
+    }
+    val availableRows = buildList {
+        val installedPackages = tachi.installed.map { it.pkg }.toSet()
+        val apkProvider = when (media) {
+            ExtensionShelf.Media.ANIME -> ExtensionShelf.Provider.ANIYOMI
+            ExtensionShelf.Media.MANGA -> ExtensionShelf.Provider.MIHON
+            else -> null
+        }
+        if (apkProvider != null) {
+            for (offer in apkOffers.values) {
+                if (offer.entry.pkg in installedPackages || offer.repo.kind.name != media.name) continue
+                val row = ExtensionShelf.Row("available:${offer.entry.pkg}", offer.displayName, offer.entry.version, apkProvider, media, offer.iconUrl, offer.entry.lang)
+                add(row to ShelfUpdate(row.version) { progress, confirm ->
+                    dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
+                        context, offer, onDownloadProgress = progress, onConfirmation = confirm,
+                    )
+                })
+            }
+        }
+        if (media == ExtensionShelf.Media.NOVEL) {
+            val installedIds = novelState.installed.map { it.id }.toSet()
+            for (offer in novelOffers.distinctBy { it.id }) {
+                if (offer.id in installedIds) continue
+                val provider = if (offer.formatLabel == "Legado") ExtensionShelf.Provider.LEGADO else ExtensionShelf.Provider.LNREADER
+                val row = ExtensionShelf.Row("available:novel:${offer.id}", offer.name, offer.version, provider, media, offer.iconUrl, offer.language)
+                add(row to ShelfUpdate(row.version) { _, _ -> dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer) })
+            }
+        }
+    }.filter { (row, _) ->
+        status == "all" && (providers.isEmpty() || row.provider in providers) &&
+            (row.name.contains(query.trim(), ignoreCase = true) || row.lang.orEmpty().contains(query.trim(), ignoreCase = true))
     }
     val sourceSettingsByExtension = remember(tachi.installed, sourceHub.generation) {
         val animeSettings = sourceHub.video.values.flatten()
@@ -619,7 +650,7 @@ fun ExtensionsScreen(
                     else StateMessage(Icons.Default.Extension, tr(R.string.no_extensions_installed, "No extensions installed"), tr(R.string.extensions_add_more_online_sources_home, "Extensions add more online sources: home rows, search, details and streams. Yumeiro's own built-in sources are above."),
                         primary = tr(R.string.browse_market, "Browse market") to onOpenMarket, secondary = tr(R.string.add_a_repository, "Add a repository") to { showRepoDialog = true }, testTag = "extensions_empty")
                 }
-                if (!shelfEmpty && (!showCs || shown.isEmpty()) && otherRows.isEmpty() && (query.isNotBlank() || status != "all" || providers.isNotEmpty())) item("no_match") {
+                if (!shelfEmpty && (!showCs || shown.isEmpty()) && otherRows.isEmpty() && availableRows.isEmpty() && (query.isNotBlank() || status != "all" || providers.isNotEmpty())) item("no_match") {
                     StateMessage(Icons.Default.Extension, tr(R.string.no_extension_matches_2, "No extension matches"), if (query.isNotBlank()) tr(R.string.ext_nothing_installed_matches, "Nothing installed matches \"%1\$s\".", query.trim()) else tr(R.string.no_extension_is_in_this_state, "No extension is in this state."),
                         primary = tr(R.string.dw_clear_filters, "Clear filters") to { query = ""; status = "all"; providerKeys = emptyList(); searchOpen = false }, testTag = "extensions_no_match")
                 }
@@ -677,6 +708,22 @@ fun ExtensionsScreen(
                     Text(stringResource(R.string.websites), color = TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).testTag("extensions_websites"))
                 }
                 items(siteRows, key = { it.key }) { r -> ShelfRowCard(row = r, onOpen = { openRow(r) }, compact = embedded) }
+                if (availableRows.isNotEmpty()) item("available_extensions") {
+                    Text(stringResource(R.string.available), color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                }
+                items(availableRows, key = { (row, _) -> row.key }) { (row, offer) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(row.name, color = TextPrimary)
+                            Text(listOfNotNull(row.lang, row.version).filter { it.isNotBlank() }.joinToString(" · "), color = TextSecondary)
+                        }
+                        TextButton(
+                            onClick = { applyShelfUpdates(listOf(row), mapOf(row.key to offer)) },
+                            enabled = !shelfUpdateBusy,
+                            modifier = Modifier.testTag("ext_install_${row.key}"),
+                        ) { Text(stringResource(R.string.install)) }
+                    }
+                }
                 if (!embedded) item("all_repos") {
                     Surface(shape = yuRound(18), color = GlassFill, onClick = { reposOpen = true }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("extensions_all_repos")) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {

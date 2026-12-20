@@ -269,7 +269,7 @@ class GroupR28SearchFiltersTest {
     @Test fun run_asksBothCatalogues_withTheFilters_andReportsAFailure() = runBlocking {
         HubDiscover.baseForTest = "https://hub.test"
         var aniVars: JSONObject? = null
-        val hubPaths = mutableListOf<String>()
+        val hubPaths = java.util.concurrent.ConcurrentLinkedQueue<String>()
         MetaCache.aniList = { _, v -> aniVars = v; aniData() }
         MetaCache.hubGet = { p -> hubPaths += p
             JSONObject().put("items", JSONArray().put(JSONObject().put("type", if ("type=tv" in p) "tv" else "movie").put("id", "tm:7")

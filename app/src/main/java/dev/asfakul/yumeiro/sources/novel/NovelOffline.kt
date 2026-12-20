@@ -9,19 +9,19 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import dev.asfakul.yumeiro.profiles.Profiles
 import dev.asfakul.yumeiro.storage.StorageRoot
 
 /**
@@ -30,7 +30,7 @@ import dev.asfakul.yumeiro.storage.StorageRoot
  * and Previous / Next work with no connection or with the source removed) and one `<hash>.html` per chapter.
  * A chapter is written to `.part` and renamed only when complete, so a cut connection never leaves half a chapter.
  *
- * Downloads run one chapter at a time, with a short pause between chapters (sources rate-limit; LNReader-style
+ * Downloads run one chapter at a time per source, with a pause between chapters (sources rate-limit; LNReader-style
  * cool-down) and one retry after a rate-limit answer. The reader reads text only, so pictures are not saved.
  */
 object NovelOffline {
@@ -51,7 +51,8 @@ object NovelOffline {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = ArrayDeque<Task>()
-    private var worker: Job? = null
+    private val activeSources = mutableSetOf<String>()
+    private const val MAX_PARALLEL_SOURCES = 2
 
     private class Task(val app: Context, val details: NovelDetails, val chapter: NovelChapter, val onDone: (Throwable?) -> Unit)
 
@@ -161,13 +162,17 @@ object NovelOffline {
 
     /** Saves one chapter now. [fetch] returns the chapter's HTML (the source call); throws when it fails. */
     internal suspend fun save(c: Context, d: NovelDetails, chapter: NovelChapter, fetch: suspend () -> String) = withContext(Dispatchers.IO) {
+        val profile = Profiles.currentId(c)
         val dir = bookDir(c, d.pluginId, d.path)
         dir.mkdirs()
         if (dir.usableSpace in 1 until MIN_FREE_BYTES) error("Not enough free space on this device")
         // The chapter list is refreshed with every save (new chapters show offline too).
         writeBook(dir, d)
         val out = chapterFile(dir, chapter.path)
-        if (out.isFile) return@withContext
+        if (out.isFile) {
+            dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, d.pluginId, d.name, d.path, chapter.name, chapter.path, out)
+            return@withContext
+        }
         val html = try { fetch() } catch (e: Exception) {
             if (!isRateLimit(e)) throw e
             delay(rateLimitWaitMs); fetch()
@@ -177,6 +182,7 @@ object NovelOffline {
         val part = File(out.path + ".part")
         part.writeText(text)
         if (!part.renameTo(out)) { part.delete(); error("Couldn't save the chapter") }
+        dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, d.pluginId, d.name, d.path, chapter.name, chapter.path, out)
         dir.setLastModified(System.currentTimeMillis())
     }
 
@@ -192,36 +198,66 @@ object NovelOffline {
             chapters.forEach { ch ->
                 val key = chapterKey(details.pluginId, ch.path)
                 if (key in _progress.value) return@forEach
-                _progress.value = _progress.value + (key to 0f)
+                _progress.update { it + (key to 0f) }
                 queue.addLast(Task(app, details, ch, onDone))
             }
-            if (worker?.isActive != true) worker = scope.launch { drain() }
+            scheduleSources()
         }
     }
 
-    private suspend fun drain() {
-        while (true) {
-            val t = synchronized(queue) { queue.removeFirstOrNull() } ?: return
-            val key = chapterKey(t.details.pluginId, t.chapter.path)
-            if (key !in _progress.value) continue // cancelled while waiting
-            _progress.value = _progress.value + (key to 0.5f)
-            val r = runCatching {
-                scope.ensureActive()
-                save(t.app, t.details, t.chapter) { NovelSources.chapterHtml(t.app, t.details.pluginId, t.chapter.path) }
+    // All source reservations and queue changes use the same monitor.
+    private fun scheduleSources() {
+        val sources = queue.map { it.details.pluginId }.distinct().filterNot(activeSources::contains)
+        for (source in sources.take(MAX_PARALLEL_SOURCES - activeSources.size)) {
+            activeSources += source
+            scope.launch { drain(source) }
+        }
+    }
+
+    private suspend fun drain(source: String) {
+        try {
+            while (true) {
+                val task = synchronized(queue) {
+                    val index = queue.indexOfFirst { it.details.pluginId == source }
+                    if (index < 0) null else queue.removeAt(index).also {
+                        val key = chapterKey(it.details.pluginId, it.chapter.path)
+                        _progress.update { entries -> entries + (key to 0.5f) }
+                    }
+                } ?: return
+                val key = chapterKey(task.details.pluginId, task.chapter.path)
+                val error = try {
+                    save(task.app, task.details, task.chapter) {
+                        NovelSources.chapterHtml(task.app, task.details.pluginId, task.chapter.path)
+                    }
+                    null
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "save: ${error.message}")
+                    error
+                } finally {
+                    _progress.update { it - key }
+                    _changes.update { it + 1 }
+                }
+                withContext(Dispatchers.Main) { task.onDone(error) }
+                if (pauseMs > 0) delay(pauseMs)
             }
-            r.exceptionOrNull()?.let { if (it !is kotlinx.coroutines.CancellationException) Log.w(TAG, "save: ${it.message}") }
-            _progress.value = _progress.value - key
-            _changes.value++
-            withContext(Dispatchers.Main) { t.onDone(r.exceptionOrNull()) }
-            if (pauseMs > 0) delay(pauseMs)
+        } finally {
+            synchronized(queue) {
+                activeSources -= source
+                scheduleSources()
+            }
         }
     }
 
     /** Stops waiting chapters of one novel (the one being fetched finishes or fails on its own). */
     fun cancel(pluginId: String, chapters: List<NovelChapter>) {
         val keys = chapters.map { chapterKey(pluginId, it.path) }.toSet()
-        synchronized(queue) { queue.removeAll { chapterKey(it.details.pluginId, it.chapter.path) in keys } }
-        _progress.value = _progress.value - keys
+        synchronized(queue) {
+            val removed = queue.map { chapterKey(it.details.pluginId, it.chapter.path) }.filter { it in keys }.toSet()
+            queue.removeAll { chapterKey(it.details.pluginId, it.chapter.path) in removed }
+            _progress.update { it - removed }
+        }
     }
 
     fun delete(c: Context, pluginId: String, path: String, chapterPath: String): Boolean {

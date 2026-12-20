@@ -1,0 +1,143 @@
+package dev.asfakul.yumeiro.storage
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import android.webkit.MimeTypeMap
+import dev.asfakul.yumeiro.cloud.CloudArchive
+import dev.asfakul.yumeiro.online.download.DownloadTracks
+import dev.asfakul.yumeiro.online.download.OnlineDownloads
+import dev.asfakul.yumeiro.sources.novel.NovelText
+import java.io.File
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
+
+/** Final documents are streamed to SAF. Local staging remains usable by the existing offline readers. */
+internal object SafDownloads {
+    fun anime(context: Context, item: OnlineDownloads.Item, file: File): Uri? {
+        if (item.hidden || item.kind != OnlineDownloads.Kind.EPISODE) return null
+        val tree = StorageRoot.rootUri(context) ?: return null
+        val folder = folder("anime", item.profile, item.api, item.title, item.titleUrl)
+        val label = item.episodeLabel ?: file.nameWithoutExtension
+        val name = "${name(label, item.id)}.${file.extension}"
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
+            ?: "application/octet-stream"
+        val video = export { StorageRoot.writeDownloadDocument(context, tree, folder, name, mime) { file.copyInto(it) } }
+        if (video != null) {
+            val siblings = file.parentFile?.list().orEmpty().toList()
+            for ((subtitle, language) in DownloadTracks.sidecarsOf(file.name, siblings)) {
+                val sidecar = File(file.parentFile, subtitle)
+                val subtitleName = "${name(label, item.id)}.${name(language, subtitle)}.${sidecar.extension}"
+                export {
+                    StorageRoot.writeDownloadDocument(context, tree, "$folder/subtitles", subtitleName, DownloadTracks.subtitleMime(subtitle)) {
+                        sidecar.copyInto(it)
+                    }
+                }
+            }
+        }
+        return video
+    }
+
+    fun manga(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, pages: List<File>) {
+        val tree = StorageRoot.rootUri(context) ?: return
+        val folder = folder("manga", profile, source, title, titleUrl)
+        export {
+            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(chapter, chapterUrl)}.cbz", "application/vnd.comicbook+zip") { output ->
+                ZipOutputStream(output.buffered()).use { zip ->
+                    zip.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+                    pages.forEachIndexed { index, page ->
+                        zip.putNextEntry(ZipEntry(String.format(Locale.ROOT, "%04d.%s", index + 1, CloudArchive.imageExt(page))))
+                        page.copyInto(zip)
+                        zip.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+
+    fun novel(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, html: File) {
+        val tree = StorageRoot.rootUri(context) ?: return
+        val folder = folder("novels", profile, source, title, titleUrl)
+        export {
+            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(chapter, chapterUrl)}.epub", "application/epub+zip") { output ->
+                writeEpub(output, "$title - $chapter", "$source|$titleUrl|$chapterUrl", html)
+            }
+        }
+    }
+
+    private fun writeEpub(output: OutputStream, title: String, identity: String, html: File) {
+        val heading = xml(title)
+        val identifier = "urn:yumeplus:${digest(identity)}"
+        val modified = java.time.Instant.ofEpochMilli(html.lastModified()).toString().substringBefore('.').removeSuffix("Z") + "Z"
+        ZipOutputStream(output.buffered()).use { zip ->
+            val mime = "application/epub+zip".toByteArray(Charsets.US_ASCII)
+            zip.putNextEntry(ZipEntry("mimetype").apply {
+                method = ZipEntry.STORED
+                size = mime.size.toLong()
+                compressedSize = size
+                crc = CRC32().apply { update(mime) }.value
+            })
+            zip.write(mime)
+            zip.closeEntry()
+            zip.text("META-INF/container.xml", """<?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                <rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""".trimIndent())
+            zip.text("EPUB/book.opf", """<?xml version="1.0" encoding="UTF-8"?>
+                <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+                <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">$identifier</dc:identifier>
+                <dc:title>$heading</dc:title><dc:language>und</dc:language><meta property="dcterms:modified">$modified</meta></metadata>
+                <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
+                <spine><itemref idref="chapter"/></spine></package>""".trimIndent())
+            zip.text("EPUB/nav.xhtml", """<?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                <head><title>$heading</title></head><body><nav epub:type="toc"><ol><li><a href="chapter.xhtml">$heading</a></li></ol></nav></body></html>""".trimIndent())
+            zip.putNextEntry(ZipEntry("EPUB/chapter.xhtml"))
+            zip.write("""<?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml"><head><title>$heading</title></head><body><h1>$heading</h1>""".trimIndent().toByteArray())
+            for (paragraph in NovelText.paragraphs(html.readText())) {
+                val tag = if (paragraph.heading) "h2" else "p"
+                zip.write("<$tag>${xml(paragraph.text)}</$tag>".toByteArray())
+            }
+            zip.write("</body></html>".toByteArray())
+            zip.closeEntry()
+        }
+    }
+
+    private fun ZipOutputStream.text(path: String, content: String) {
+        putNextEntry(ZipEntry(path))
+        write(content.toByteArray())
+        closeEntry()
+    }
+
+    private fun File.copyInto(output: OutputStream) = inputStream().use { input -> input.copyTo(output) }
+
+    private fun folder(media: String, profile: String, source: String, title: String, url: String) =
+        "downloads/$media/${name(profile, profile)}/${name(source, source)}/${name(title, url)}"
+
+    private fun name(label: String, identity: String): String {
+        val safe = label.map { if (it < ' ' || it in "\\/:*?\"<>|") ' ' else it }
+            .joinToString("").trim(' ', '.').take(48).trimEnd(' ', '.').ifBlank { "Download" }
+        return "$safe - ${digest(identity)}"
+    }
+
+    private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+
+    private fun xml(value: String): String = value.filter { it >= ' ' || it == '\n' || it == '\r' || it == '\t' }
+        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    private inline fun <T> export(write: () -> T): T? = try {
+        write()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w("SafDownloads", "Could not publish the download in the selected folder", error)
+        null
+    }
+}

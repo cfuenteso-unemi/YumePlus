@@ -181,6 +181,30 @@ object TachiyomiExtensions {
             runCatching { reload(app) }.onFailure { Log.e(TAG, "start", it) }
             // G9-2: retried with back-off and on reconnect instead of once per process.
             dev.asfakul.yumeiro.backup.RepairRetry.launch(scope, "tachiyomi") { reinstallAfterRestore(app) }
+            launch { announceAvailableUpdates(app) }
+        }
+    }
+
+    private suspend fun announceAvailableUpdates(context: Context) {
+        val installed = _state.value.installed
+        if (installed.isEmpty()) return
+        val offers = Kind.entries.filter { kind -> installed.any { it.kind == kind } }
+            .flatMap { available(context, it) }.associateBy { it.entry.pkg }
+        val updates = updatesFrom(_state.value.installed, offers).sortedBy { it.first.pkg }
+        if (updates.isEmpty()) return
+        val revision = updates.joinToString("|") { (extension, offer) -> "${extension.pkg}:${offer.entry.code}" }
+        val preferences = prefs(context)
+        if (preferences.getString("last_update_notice", null) == revision) return
+        val item = dev.asfakul.yumeiro.notify.Inbox.Item(
+            id = "apk-extension-updates",
+            kind = dev.asfakul.yumeiro.notify.Inbox.Kind.EXTENSION,
+            title = context.getString(dev.asfakul.yumeiro.R.string.extensions),
+            body = updates.joinToString(", ") { (extension, offer) -> "${extension.name} (${offer.entry.version})" },
+            at = System.currentTimeMillis(),
+            link = "extensions",
+        )
+        if (dev.asfakul.yumeiro.notify.AppNotifier.post(context, item)) {
+            preferences.edit().putString("last_update_notice", revision).apply()
         }
     }
 
@@ -356,6 +380,65 @@ object TachiyomiExtensions {
 
     // region install
 
+    private const val APK_CACHE_MAX_BYTES = 128L * 1024 * 1024
+    private const val APK_CACHE_MAX_AGE_MS = 24L * 60 * 60 * 1_000
+    private val apkCacheLock = Any()
+
+    private fun cachedApk(context: Context, item: Available): File {
+        val identity = listOf(item.repo.kind.name, item.repo.url, item.repo.fingerprint.orEmpty(),
+            item.entry.pkg, item.entry.code.toString(), item.apkUrl).joinToString("\n")
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(identity.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        return File(File(context.cacheDir, "extension-apks"), "$key.apk")
+    }
+
+    private fun pruneApkCache(directory: File) {
+        var remaining = APK_CACHE_MAX_BYTES
+        val now = System.currentTimeMillis()
+        directory.listFiles { file -> file.isFile && file.extension == "apk" }.orEmpty()
+            .sortedByDescending { it.lastModified() }.forEach { file ->
+                val age = now - file.lastModified()
+                val size = file.length()
+                if (age !in 0 until APK_CACHE_MAX_AGE_MS || size > remaining) file.delete()
+                else remaining -= size
+            }
+    }
+
+    private fun matchesOffer(context: Context, file: File, item: Available): Boolean {
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, FLAGS) ?: return false
+        return info.packageName == item.entry.pkg && dev.asfakul.yumeiro.OsCompat.versionCode(info) == item.entry.code &&
+            kindOf(info) == item.repo.kind
+    }
+
+    private fun restoreCachedApk(context: Context, cached: File, staged: File, item: Available): Boolean =
+        synchronized(apkCacheLock) {
+            pruneApkCache(checkNotNull(cached.parentFile))
+            if (!cached.isFile) return@synchronized false
+            val restored = runCatching {
+                cached.copyTo(staged, overwrite = true)
+                matchesOffer(context, staged, item)
+            }.getOrDefault(false)
+            if (!restored) cached.delete()
+            restored
+        }
+
+    private fun cacheDownloadedApk(cached: File, staged: File) = synchronized(apkCacheLock) {
+        if (staged.length() > APK_CACHE_MAX_BYTES) return@synchronized
+        val directory = checkNotNull(cached.parentFile)
+        runCatching {
+            directory.mkdirs()
+            val temporary = File.createTempFile("apk-", ".part", directory)
+            try {
+                staged.copyTo(temporary, overwrite = true)
+                if (!cached.exists()) temporary.renameTo(cached)
+            } finally {
+                temporary.delete()
+            }
+            pruneApkCache(directory)
+        }.onFailure { Log.w(TAG, "Could not cache extension APK", it) }
+    }
+
+
     suspend fun install(
         context: Context,
         item: Available,
@@ -373,39 +456,13 @@ object TachiyomiExtensions {
             }
             val tmp = File.createTempFile("tachiyomi-", ".apk", context.cacheDir)
             try {
-                val call = NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build())
-                call.timeout().timeout(90, java.util.concurrent.TimeUnit.SECONDS)
-                onDownloadProgress(null)
-                call.execute().use { response ->
-                    if (!response.isSuccessful) error("Download failed (HTTP ${response.code})")
-                    val total = response.body.contentLength()
-                    var written = 0L
-                    var last = -1
-                    tmp.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        val input = response.body.byteStream()
-                        while (true) {
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                            written += count
-                            if (total > 0) {
-                                val percent = ((written * 100) / total).toInt().coerceIn(0, 100)
-                                if (percent == 100 || percent >= last + 5) {
-                                    last = percent
-                                    onDownloadProgress(percent)
-                                }
-                            }
-                        }
-                    }
+                val cached = cachedApk(context, item)
+                if (!restoreCachedApk(context, cached, tmp, item)) {
+                    downloadApk(context, item, tmp, onDownloadProgress)
+                    require(matchesOffer(context, tmp, item)) { "The downloaded APK does not match the repository entry" }
+                    cacheDownloadedApk(cached, tmp)
                 }
                 onDownloadProgress(100)
-                val info = context.packageManager.getPackageArchiveInfo(tmp.absolutePath, FLAGS)
-                    ?: error("Not a valid APK")
-                require(info.packageName == item.entry.pkg && dev.asfakul.yumeiro.OsCompat.versionCode(info) == item.entry.code) {
-                    "The downloaded APK does not match the repository entry"
-                }
                 installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode, onConfirmation)
             } finally {
                 tmp.delete()
@@ -415,6 +472,36 @@ object TachiyomiExtensions {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private suspend fun downloadApk(context: Context, item: Available, tmp: File, onDownloadProgress: (Int?) -> Unit) {
+        val call = NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build())
+        call.timeout().timeout(90, java.util.concurrent.TimeUnit.SECONDS)
+        onDownloadProgress(null)
+        call.execute().use { response ->
+            if (!response.isSuccessful) error("Download failed (HTTP ${response.code})")
+            val total = response.body.contentLength()
+            var written = 0L
+            var last = -1
+            tmp.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                val input = response.body.byteStream()
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    written += count
+                    if (total > 0) {
+                        val percent = ((written * 100) / total).toInt().coerceIn(0, 100)
+                        if (percent == 100 || percent >= last + 5) {
+                            last = percent
+                            onDownloadProgress(percent)
+                        }
+                    }
+                }
+            }
         }
     }
 

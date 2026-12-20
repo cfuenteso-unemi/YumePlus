@@ -130,6 +130,11 @@ object StorageRoot {
         try {
             layout.forEach { ensureSafDirectory(app, uri, it) }
             ensureNoMediaFile(app, uri)
+            if (previous != null && previous != uri) {
+                val oldRoot = fileRoot(app, previous)
+                val newRoot = fileRoot(app, uri)
+                if (oldRoot != null && newRoot != null) StorageMigration.copyPreviousDownloads(oldRoot, newRoot)
+            }
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(TREE_URI, uri.toString()) }
             refresh(app)
             if (previous != null && previous != uri) releaseGrant(app, previous)
@@ -213,7 +218,40 @@ object StorageRoot {
         return parent
     }
 
-    private fun findDirectory(context: Context, tree: Uri, parent: Uri, name: String): Uri? {
+    private val safDirectoryLock = Any()
+    private val safWriteLocks = Array(32) { Any() }
+
+    /** Publishes a complete document in the selected tree. Repeated saves reuse the same final name. */
+    internal fun writeDownloadDocument(
+        context: Context,
+        tree: Uri,
+        folder: String,
+        name: String,
+        mime: String,
+        write: (java.io.OutputStream) -> Unit,
+    ): Uri {
+        requireSafeSegment(name)
+        val parent = synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, folder) }
+        val lock = safWriteLocks[("$parent/$name".hashCode() and Int.MAX_VALUE) % safWriteLocks.size]
+        return synchronized(lock) {
+            findDirectory(context, tree, parent, name, directory = false)?.let { return@synchronized it }
+            val resolver = context.contentResolver
+            val temporary = checkNotNull(DocumentsContract.createDocument(
+                resolver, parent, mime, ".pending-${java.util.UUID.randomUUID()}",
+            )) { "Could not create a document in the download folder" }
+            var published = false
+            try {
+                checkNotNull(resolver.openOutputStream(temporary, "w")).use(write)
+                checkNotNull(DocumentsContract.renameDocument(resolver, temporary, name)) {
+                    "Could not publish the finished download"
+                }.also { published = true }
+            } finally {
+                if (!published) runCatching { DocumentsContract.deleteDocument(resolver, temporary) }
+            }
+        }
+    }
+
+    private fun findDirectory(context: Context, tree: Uri, parent: Uri, name: String, directory: Boolean = true): Uri? {
         val parentId = if (parent == tree || parent == rootDocumentUri(tree)) {
             DocumentsContract.getTreeDocumentId(tree)
         } else {
@@ -231,7 +269,7 @@ object StorageRoot {
             val typeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
             while (cursor.moveToNext()) {
                 if (cursor.getString(nameColumn) == name &&
-                    cursor.getString(typeColumn) == DocumentsContract.Document.MIME_TYPE_DIR
+                    (cursor.getString(typeColumn) == DocumentsContract.Document.MIME_TYPE_DIR) == directory
                 ) {
                     return DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idColumn))
                 }

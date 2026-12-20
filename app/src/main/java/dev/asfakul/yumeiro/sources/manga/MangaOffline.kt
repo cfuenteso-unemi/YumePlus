@@ -11,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -104,9 +107,16 @@ object MangaOffline {
 
     /** Downloads every page of [chapter] now (suspends until done); throws when a page fails. */
     suspend fun save(c: Context, provider: MangaProvider, item: MangaItem, chapter: MangaChapter): Saved = withContext(Dispatchers.IO) {
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
         val key = folderName(provider.id, chapter.url)
         val dir = folder(c, provider.id, chapter.url)
-        read(dir)?.let { return@withContext it }
+        read(dir)?.let { existing ->
+            dev.asfakul.yumeiro.storage.SafDownloads.manga(
+                c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
+                (0 until existing.pages).map { pageFile(dir, it) },
+            )
+            return@withContext existing
+        }
         root(c).mkdirs()
         if (root(c).usableSpace in 1 until MIN_FREE_BYTES) error("Not enough free space on this device")
         val part = File(dir.path + ".part")
@@ -115,12 +125,20 @@ object MangaOffline {
             val refs = provider.pages(chapter.url)
             if (refs.isEmpty()) error("This chapter has no pages")
             var bytes = 0L
-            refs.forEachIndexed { i, ref ->
+            var completed = 0
+            for (batch in refs.indices.chunked(3)) {
                 ensureActive()
-                val img = provider.image(ref)
-                pageFile(part, i).writeBytes(img.bytes)
-                bytes += img.bytes.size
-                _progress.value = _progress.value + (key to (i + 1f) / refs.size)
+                bytes += coroutineScope {
+                    batch.map { index ->
+                        async {
+                            val image = provider.image(refs[index])
+                            pageFile(part, index).writeBytes(image.bytes)
+                            image.bytes.size.toLong()
+                        }
+                    }.awaitAll().sum()
+                }
+                completed += batch.size
+                _progress.value = _progress.value + (key to completed.toFloat() / refs.size)
             }
             val saved = Saved(provider.id, item.url, item.title, chapter.url, chapter.name, refs.size, bytes, System.currentTimeMillis(),
                 MangaChapterOrder.numberOf(chapter))
@@ -129,6 +147,10 @@ object MangaOffline {
                 .put("pages", saved.pages).put("bytes", saved.bytes).put("at", saved.savedAt).put("number", saved.number.toDouble()).toString())
             dir.deleteRecursively()
             if (!part.renameTo(dir)) error("Couldn't save the chapter")
+            dev.asfakul.yumeiro.storage.SafDownloads.manga(
+                c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
+                refs.indices.map { pageFile(dir, it) },
+            )
             _changes.value++
             saved
         } catch (t: Throwable) {

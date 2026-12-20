@@ -263,6 +263,9 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     val repos = state.repos.filter { it.kind == kind }
     val installed = state.installed.filter { it.kind == kind }
     var installMode by remember(kind) { mutableStateOf(TachiyomiExtensions.installMode(context)) }
+    val apkInstaller = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { }
     val cacheKey = kind.name + "/" + repos.size
     var available by remember(kind) { mutableStateOf(HubAvailable.tachi[cacheKey] ?: emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -383,10 +386,16 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                             HubCard(a.displayName, "${extensionLanguageLabel(a.entry.lang)} · v${a.entry.version}" + (if (a.entry.nsfw == 1) " · 18+" else ""), badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null) {
                                 if (have == null || upd) Button(
                                     onClick = {
-                                        dev.asfakul.yumeiro.online.ExtensionJobs.launch {
-                                            busy = a.entry.pkg
+                                        if (busy != null) return@Button
+                                        busy = a.entry.pkg
+                                        scope.launch {
                                             try {
-                                                TachiyomiExtensions.install(context, a)
+                                                TachiyomiExtensions.install(context, a, onConfirmation = { intent ->
+                                                    scope.launch {
+                                                        runCatching { apkInstaller.launch(intent) }
+                                                            .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+                                                    }
+                                                })
                                                     .onSuccess {
                                                         AppMessages.success(context, if (upd) "${a.displayName} updated" else "${a.displayName} installed")
                                                         afterChange()

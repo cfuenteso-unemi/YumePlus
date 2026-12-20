@@ -60,7 +60,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val first = OnlineDownloads.get(id) ?: return@withContext Result.failure()
         if (first.status == OnlineDownloads.Status.DONE) return@withContext Result.success()
         // Limit parallel downloads; one at a time per extension (sites ban bursts, like Aniyomi).
-        val key = if (first.kind == OnlineDownloads.Kind.YT_VIDEO || first.kind == OnlineDownloads.Kind.YT_AUDIO) null else first.api
+        val key = if (first.kind == OnlineDownloads.Kind.YT_VIDEO || first.kind == OnlineDownloads.Kind.YT_AUDIO) null else first.api.trim().lowercase(java.util.Locale.ROOT)
         DownloadGate.acquire(id, key)
         try {
             run(id)
@@ -161,7 +161,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             runCatching { OfflineSkips.save(client, OnlineDownloads.get(id) ?: item, out) }
             YtDownloads.afterDownload(applicationContext, item, out)
             // r46 Q2: a Permanent download goes to the phone's Movies/Yumeiro (gallery, file manager); Offline stays here.
-            OnlineDownloads.get(id)?.let { now -> runCatching { PhoneCopy.ensure(applicationContext, now, out) } }
+            OnlineDownloads.get(id)?.let { now ->
+                val safVideo = dev.asfakul.yumeiro.storage.SafDownloads.anime(applicationContext, now, out)
+                if (safVideo != null) OnlineDownloads.replace(id) { it.copy(publicUri = safVideo.toString()) }
+                else runCatching { PhoneCopy.ensure(applicationContext, now, out) }
+            }
             OnlineDownloads.finished(id, bytes)
             done(id, notifId, label, if (OnlineDownloads.get(id)?.keep == true) tr(R.string.saved_permanent_tap_to_open_downloads, "Saved · Permanent · tap to open Downloads") else tr(R.string.saved_offline_tap_to_open_downloads, "Saved · Offline · tap to open Downloads"))
             return Result.success()
