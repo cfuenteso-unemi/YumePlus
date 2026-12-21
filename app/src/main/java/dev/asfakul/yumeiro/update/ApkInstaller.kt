@@ -82,6 +82,23 @@ internal object ApkInstaller {
         }
     }
 
+    /**
+     * forkbycarl INSTALL-FIX: Chimahon's "legacy" installer (ExtensionInstallActivity): the system installer opened on a
+     * content:// copy of the APK. Used when the session installer gives no answer (some OEM installers hang on it).
+     */
+    @Suppress("DEPRECATION")
+    internal fun legacyInstallIntent(context: Context, apk: File): Intent {
+        val dir = File(context.cacheDir, "extension-apks/legacy").apply { mkdirs() }
+        dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }?.forEach { it.delete() }
+        val copy = File(dir, apk.nameWithoutExtension.take(40) + "-" + System.currentTimeMillis() + ".apk")
+        apk.copyTo(copy, overwrite = true)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", copy)
+        return Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+    }
+
     internal fun openConfirmation(context: Context, confirmation: Intent) {
         context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -96,18 +113,21 @@ internal object ApkInstaller {
     ): Int = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(packageName)
             setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(if (releaseUpdate) PackageInstaller.SessionParams.USER_ACTION_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (releaseUpdate) {
+                setAppPackageName(packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                 // PACKAGE_SOURCE_OTHER (not DOWNLOADED_FILE): a self-update from the official signed
                 // release is not a "file downloaded from the web", so Android doesn't apply the
                 // restricted-settings treatment to it.
-                setPackageSource(if (releaseUpdate) PackageInstaller.PACKAGE_SOURCE_OTHER else PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
+            } else {
+                // forkbycarl INSTALL-FIX: extensions use exactly Chimahon's / Mihon's session (PackageInstallerInstaller):
+                // only "no user action if possible". PACKAGE_SOURCE_DOWNLOADED_FILE + app package name + install reason
+                // made the Honor / MagicOS installer sit on "Preparing the installer" forever, while the app's own
+                // update (no DOWNLOADED_FILE) opened fine on the same phone.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
         }
         val sessionId = installer.createSession(params)

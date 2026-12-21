@@ -59,6 +59,16 @@ object PhoneCopy {
      */
     fun ensure(context: Context, item: OnlineDownloads.Item, file: File = OnlineDownloads.fileOf(context, item)): Uri? {
         val hasFile = file.isFile && file.length() > 0
+        // forkbycarl SAF-FIX: copies made in Movies/Yumeiro (or Music/Yumeiro) before a folder was chosen used to stay
+        // there forever (publicUri was set, so nothing looked at them again). With a chosen folder they move into it.
+        val published = item.publicUri?.let(Uri::parse)
+        if (!item.hidden && published != null && published.authority == android.provider.MediaStore.AUTHORITY &&
+            dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) != null) {
+            val moved = dev.asfakul.yumeiro.storage.SafDownloads.moveFromMediaStore(context, item, published)
+                ?: return null.also { Log.w(TAG, "could not move ${item.id} from the phone's Movies folder to the chosen folder") }
+            OnlineDownloads.replace(item.id) { it.copy(publicUri = moved.toString()) }
+            return moved
+        }
         if (item.hidden || item.publicUri != null || !hasFile) return null
         if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) != null) {
             val uri = dev.asfakul.yumeiro.storage.SafDownloads.publishVideo(context, item, file)

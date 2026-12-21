@@ -136,12 +136,19 @@ internal fun currentSavedDownload(state: dev.asfakul.yumeiro.online.OnlineSessio
     val candidate = remember(items, state.api, state.detail.url, state.data, state.version, state.index) {
         OnlineDownloads.savedEpisode(state.api, state.detail.url, state.data, state.version.ifBlank { null }, state.episode?.label)
     }
-    val verified by androidx.compose.runtime.produceState<OnlineDownloads.Item?>(null, candidate) {
+    // forkbycarl DL-STATE: the download list may not be loaded yet when the player opens straight from a title (the
+    // button then offered "Download" for an episode already saved locally / in the chosen folder). It is loaded here,
+    // off the main thread, and the episode looked up again.
+    val verified by androidx.compose.runtime.produceState<OnlineDownloads.Item?>(null, candidate, state.api, state.data, state.index) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            candidate?.takeIf { dev.asfakul.yumeiro.online.OnlineSession.savedLink(context, it) != null }
+            val found = candidate ?: run {
+                OnlineDownloads.ensureLoaded(context)
+                OnlineDownloads.savedEpisode(state.api, state.detail.url, state.data, state.version.ifBlank { null }, state.episode?.label)
+            }
+            found?.takeIf { dev.asfakul.yumeiro.online.OnlineSession.savedLink(context, it) != null }
         }
     }
-    return verified?.takeIf { it == candidate }
+    return verified?.takeIf { candidate == null || it == candidate }
 }
 
 /** r34 item 18: shows [EpisodeDownloadSheet] for what plays when [PlayerDownload.open] is set. One per player. */

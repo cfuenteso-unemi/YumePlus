@@ -33,6 +33,13 @@ internal object DownloadFolderRepair {
             var unavailable = 0
             for (item in completed) {
                 val publicUri = item.publicUri
+                // forkbycarl SAF-FIX: a copy still in the phone's Movies / Music folder moves into the chosen folder.
+                if (publicUri != null && Uri.parse(publicUri).authority == android.provider.MediaStore.AUTHORITY) {
+                    val moved = PhoneCopy.ensure(app, item) != null
+                    if (moved) restored++ else unavailable++
+                    record(RepairLog.DOWNLOADS, "Mover de Movies/Yumeiro a la carpeta", item.title.ifBlank { item.id }, if (moved) "Movido" else "No se pudo mover (sigue en Movies/Yumeiro)")
+                    continue
+                }
                 if (publicUri != null && runCatching {
                         app.contentResolver.openAssetFileDescriptor(Uri.parse(publicUri), "r")?.use { true } == true
                     }.getOrDefault(false)

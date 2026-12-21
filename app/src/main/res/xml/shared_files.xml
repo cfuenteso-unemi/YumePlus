@@ -4,4 +4,6 @@
     <files-path name="crash" path="crash/" />
     <files-path name="vault" path="vault/" />
     <external-files-path name="downloads" path="Movies/Downloads/" />
+    <!-- forkbycarl INSTALL-FIX: the classic extension installer reads its APK copy from here. -->
+    <cache-path name="extension_apks" path="extension-apks/legacy/" />
 </paths>
