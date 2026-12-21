@@ -28,6 +28,7 @@ object StorageMigration {
 
         return try {
             val downloads = StorageRoot.folderFile(app, "downloads")
+            AppLog.storage(app, "migración iniciada", "$uri ruta=$downloads")
             val oldDownloads = File(
                 app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir,
                 "Downloads",
@@ -50,8 +51,10 @@ object StorageMigration {
                 .edit()
                 .putString(MIGRATED_ROOT, uri)
                 .apply()
+            AppLog.storage(app, "migración completada", uri)
             true
         } catch (error: Exception) {
+            AppLog.storage(app, "error de migración", "$uri $error")
             Log.e(TAG, "Couldn't migrate existing files to the selected root", error)
             false
         }

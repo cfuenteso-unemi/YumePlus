@@ -64,6 +64,7 @@ object UpdateProgress {
     private val lock = Any()
     private var runs = 0
     private var sessionActive = false
+    private var logFailure: ((String, String) -> Unit)? = null
 
     /** forkbycarl UPD-1: an update is running in this process right now (a new "update now" joins it instead of waiting). */
     val active: Boolean get() = synchronized(lock) { sessionActive }
@@ -108,6 +109,7 @@ object UpdateProgress {
     /** Keeps the worker alive: without a foreground service Android stops it after 10 minutes. */
     suspend fun goForeground(worker: androidx.work.CoroutineWorker) {
         val app = worker.applicationContext
+        dev.asfakul.yumeiro.storage.AppLog.library(app, "worker", "${worker.javaClass.simpleName} id=${worker.id}")
         runCatching {
             ensureChannel(app)
             val n = NotificationCompat.Builder(app, CHANNEL)
@@ -121,12 +123,16 @@ object UpdateProgress {
                 androidx.work.ForegroundInfo(NOTIFICATION_ID, n)
             }
             worker.setForeground(info)
-        }.onFailure { Log.w(TAG, "foreground", it) }
+        }.onFailure {
+            dev.asfakul.yumeiro.storage.AppLog.library(app, "error de primer plano", "${worker.id} $it")
+            Log.w(TAG, "foreground", it)
+        }
     }
 
     /** Starts a worker's part: [count] titles will be checked. */
     fun start(c: Context, count: Int, manual: Boolean = false, initialTitle: String = "", category: String? = null): Run {
         val app = c.applicationContext
+        dev.asfakul.yumeiro.storage.AppLog.library(app, "inicio", "categoría=$category títulos=$count manual=$manual")
         synchronized(lock) {
             if (!sessionActive) {
                 cancelRequested = false
@@ -140,6 +146,9 @@ object UpdateProgress {
                 checkedOk = 0
                 skipped = 0
                 sessionActive = true
+                logFailure = { kind, id ->
+                    dev.asfakul.yumeiro.storage.AppLog.library(app, "error de actualización", "tipo=$kind id=$id")
+                }
             }
             // forkbycarl UPD-3: a Cancelar left from an earlier session must not cut a new manual update at its first title.
             if (manual && (runs == 0)) cancelRequested = false
@@ -158,7 +167,10 @@ object UpdateProgress {
 
     /** Counts each failed title once for this update session. */
     fun recordFailure(kind: String, id: String) = synchronized(lock) {
-        if (sessionActive) failures.add(kind, id)
+        if (sessionActive) {
+            failures.add(kind, id)
+            logFailure?.invoke(kind, id)
+        }
     }
 
     private fun checking(app: Context, title: String) = synchronized(lock) {
@@ -194,10 +206,13 @@ object UpdateProgress {
             synchronized(lock) {
                 if ((runs == 0) && (generation == finishGeneration) && sessionActive) {
                     val errorCount = failures.count()
+                    dev.asfakul.yumeiro.storage.AppLog.library(app, "fin",
+                        "total=$total procesados=$done correctos=$checkedOk omitidos=$skipped errores=$errorCount cancelado=$cancelRequested")
                     if ((!summarySuppressed) && (summaryOnSuccess || (errorCount > 0))) postSummary(app, errorCount)
                     runCatching { NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID) }
                     cancelRequested = false
                     sessionActive = false
+                    logFailure = null
                     summaryOnSuccess = false
                     summarySuppressed = false
                     total = 0

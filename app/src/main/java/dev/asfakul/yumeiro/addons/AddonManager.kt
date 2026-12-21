@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -93,6 +94,20 @@ object AddonManager {
     private val _checking = MutableStateFlow(false)
     val checking: StateFlow<Boolean> = _checking.asStateFlow()
     private val running = Mutex()
+
+    private fun isApk(id: String) = id.startsWith("ANIYOMI:") || id.startsWith("MIHON:")
+
+    internal fun syncApks(state: TachiyomiExtensions.State) {
+        val apks = TachiyomiExtensions.updatesFrom(state.installed, state.pending).associate { (i, a) ->
+            val kind = if (i.kind == TachiyomiExtensions.Kind.ANIME) Kind.ANIYOMI else Kind.MIHON
+            val id = "${kind.name}:${i.pkg}"
+            id to Pending(id, i.name, i.versionName, a.entry.version.ifBlank { a.entry.code.toString() }) { ctx ->
+                check(TachiyomiExtensions.state.value.pending[i.pkg] == a) { "Oferta desactualizada: ${i.pkg}" }
+                TachiyomiExtensions.install(ctx, a).getOrThrow()
+            }
+        }
+        _pending.update { old -> old.filterKeys { !isApk(it) } + apks }
+    }
 
     // region settings
 
@@ -229,7 +244,7 @@ object AddonManager {
             .let { if (it == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) LAST_AUTO else "$LAST_AUTO@$it" }
 
     /** Looks for updates in every repository (network). Never throws; returns the pending updates. */
-    suspend fun checkUpdates(c: Context): Map<String, Pending> = withContext(Dispatchers.IO) {
+    suspend fun checkUpdates(c: Context, force: Boolean = true): Map<String, Pending> = withContext(Dispatchers.IO) {
         running.withLock {
             _checking.value = true
             try {
@@ -241,11 +256,7 @@ object AddonManager {
                     }
                 }.onFailure { Log.w(TAG, "cloudstream: ${it.message}") }
                 runCatching {
-                    TachiyomiExtensions.updates(c).forEach { (i, a) ->
-                        val kind = if (i.kind == TachiyomiExtensions.Kind.ANIME) Kind.ANIYOMI else Kind.MIHON
-                        val id = "${kind.name}:${i.pkg}"
-                        found[id] = Pending(id, i.name, i.versionName, a.entry.version.ifBlank { a.entry.code.toString() }) { ctx -> TachiyomiExtensions.install(ctx, a).getOrThrow() }
-                    }
+                    TachiyomiExtensions.updates(c, force)
                 }.onFailure { Log.w(TAG, "tachiyomi: ${it.message}") }
                 runCatching {
                     EcosystemRegistry.updates(c).forEach { (p, offer) ->
@@ -265,9 +276,8 @@ object AddonManager {
                         found[id] = Pending(id, i.name, i.version, p.version) { ctx -> novel(ctx, p) }
                     }
                 }.onFailure { Log.w(TAG, "novel: ${it.message}") }
-                _pending.value = found
-                if (dev.asfakul.yumeiro.BuildConfig.DEBUG) Log.i(TAG, "updates found ${found.size}: ${found.keys.joinToString()}")
-                found
+                _pending.update { current -> found + current.filterKeys(::isApk) }
+                _pending.value
             } finally { _checking.value = false }
         }
     }
@@ -280,8 +290,15 @@ object AddonManager {
     suspend fun update(c: Context, id: String): String? = withContext(Dispatchers.IO) {
         val p = _pending.value[id] ?: return@withContext "Check for updates first"
         runCatching { p.apply(c) }.fold(
-            onSuccess = { _pending.value = _pending.value - id; null },
-            onFailure = { it.message ?: it.javaClass.simpleName },
+            onSuccess = {
+                if (!isApk(id)) _pending.update { current -> if (current[id] === p) current - id else current }
+                null
+            },
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                if (!isApk(id)) dev.asfakul.yumeiro.storage.AppLog.general(c, "error de complemento", "$id $it")
+                it.message ?: it.javaClass.simpleName
+            },
         )
     }
 
@@ -318,7 +335,7 @@ object AddonManager {
         // Filter lists keep themselves fresh whether or not add-ons update automatically.
         runCatching { AdFilterLists.refreshDue(c) }
         if (!autoAll(c)) return emptyList<String>() to emptyList()
-        checkUpdates(c)
+        checkUpdates(c, force)
         val r = updateAll(c, onlyAuto = true)
         if (dev.asfakul.yumeiro.BuildConfig.DEBUG) Log.i(TAG, "auto-update updated=${r.first} failed=${r.second}")
         return r
@@ -340,7 +357,7 @@ object AddonManager {
                 else -> error("This can't be rolled back")
             }
             if (item.kind != Kind.CLOUDSTREAM) setAuto(c, item, false)
-            _pending.value = _pending.value - item.id
+            if (!isApk(item.id)) _pending.update { it - item.id }
         }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
     }
 
@@ -359,7 +376,7 @@ object AddonManager {
                 Kind.BUNDLED -> error("Built into the app")
             }
             if (item.kind.plugin) AddonBackups.drop(c, backupCat(item.kind), item.key)
-            _pending.value = _pending.value - item.id
+            if (!isApk(item.id)) _pending.update { it - item.id }
         }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
     }
 

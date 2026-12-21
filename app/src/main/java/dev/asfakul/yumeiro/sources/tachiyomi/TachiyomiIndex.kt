@@ -34,8 +34,10 @@ import java.util.zip.GZIPInputStream
 object TachiyomiIndex {
 
     /** What a store announces about itself in `repo.json` / the v2 index header. */
+    @Serializable
     data class Meta(val name: String = "", val indexV2: String? = null, val fingerprint: String? = null)
 
+    @Serializable
     data class Parsed(val entries: List<TachiyomiExtensions.IndexEntry>, val meta: Meta = Meta())
 
     // region v1
@@ -75,12 +77,12 @@ object TachiyomiIndex {
     // region v2
 
     /** Decodes a v2 index from raw bytes: gzip or not, protobuf or JSON (sniffed, not trusted from the URL). */
-    fun parseV2(bytes: ByteArray, indexUrl: String): Parsed {
+    fun parseV2(bytes: ByteArray, indexUrl: String, bareList: Boolean = false): Parsed {
         val raw = if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
             GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
         } else bytes
         val first = raw.firstOrNull { it.toInt().toChar() !in " \t\r\n\uFEFF" }
-        return if (first == '{'.code.toByte()) parseV2Json(raw.decodeToString(), indexUrl) else parseV2Proto(raw, indexUrl)
+        return if (first == '{'.code.toByte()) parseV2Json(raw.decodeToString(), indexUrl) else parseV2Proto(raw, indexUrl, bareList)
     }
 
     /** `extensionListUrl` stores (the list lives in a second file) return it here instead of entries. */
@@ -124,8 +126,9 @@ object TachiyomiIndex {
     }
 
     @OptIn(ExperimentalSerializationApi::class)
-    fun parseV2Proto(bytes: ByteArray, indexUrl: String): Parsed {
-        val idx = ProtoBuf.decodeFromByteArray<PbIndex>(bytes)
+    fun parseV2Proto(bytes: ByteArray, indexUrl: String, bareList: Boolean = false): Parsed {
+        val idx = if (bareList) PbIndex(extensionList = ProtoBuf.decodeFromByteArray<PbExtensionList>(bytes))
+            else ProtoBuf.decodeFromByteArray<PbIndex>(bytes)
         val entries = idx.extensionList?.extensions.orEmpty().mapNotNull { e ->
             entry(
                 name = e.name, pkg = e.packageName, apkUrl = e.resources?.apkUrl, iconUrl = e.resources?.iconUrl,

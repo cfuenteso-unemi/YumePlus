@@ -88,11 +88,14 @@ object StorageRoot {
     internal const val CACHE_ASSETS = "assets"
     internal const val CACHE_VIDEO = "video"
 
+    internal fun dataCacheFolder(context: Context): File? =
+        folderFile(context, "cache")?.takeIf { it.isDirectory && it.canRead() && it.canWrite() }
+
     /** Rebuildable disk caches that can live in the selected folder. */
     fun cacheFile(context: Context, name: String): File {
         requireSafeSegment(name)
         val app = context.applicationContext
-        val root = folderFile(app, "cache/$CACHE_ASSETS")?.takeIf { it.isDirectory && it.canWrite() }
+        val root = folderFile(app, "cache/$CACHE_ASSETS")?.takeIf { it.isDirectory && it.canRead() && it.canWrite() }
             ?: app.cacheDir
         return File(root, name)
     }
@@ -135,7 +138,9 @@ object StorageRoot {
             "Elige una carpeta dentro del almacenamiento, no la raíz completa."
         }
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        app.contentResolver.takePersistableUriPermission(uri, flags)
+        runCatching { app.contentResolver.takePersistableUriPermission(uri, flags) }
+            .onFailure { AppLog.storage(app, "error de permiso", "$uri $it") }.getOrThrow()
+        AppLog.storage(app, "permiso persistente", "lectura/escritura $uri")
         val previous = storedTree(app)
         try {
             layout.forEach { ensureSafDirectory(app, uri, it) }
@@ -143,12 +148,16 @@ object StorageRoot {
             if (previous != null && previous != uri) {
                 val oldRoot = fileRoot(app, previous)
                 val newRoot = fileRoot(app, uri)
-                if (oldRoot != null && newRoot != null) StorageMigration.copyPreviousDownloads(oldRoot, newRoot)
+                if (oldRoot != null && newRoot != null) {
+                    StorageMigration.copyPreviousDownloads(oldRoot, newRoot)
+                    AppLog.storage(app, "migración de descargas", "$oldRoot → $newRoot")
+                }
             }
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(TREE_URI, uri.toString()) }
             refresh(app)
             if (previous != null && previous != uri) releaseGrant(app, previous)
         } catch (error: Exception) {
+            AppLog.storage(app, "error de raíz", "$uri $error")
             if (previous != uri) releaseGrant(app, uri)
             throw error
         }
@@ -265,6 +274,7 @@ object StorageRoot {
         write: (java.io.OutputStream) -> Unit,
     ): Uri {
         requireSafeSegment(name)
+        AppLog.storage(context, "publicando", "$tree/$folder/$name")
         val parent = synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, folder) }
         val lock = safWriteLocks[("$parent/$name".hashCode() and Int.MAX_VALUE) % safWriteLocks.size]
         return synchronized(lock) {
@@ -287,7 +297,10 @@ object StorageRoot {
                 checkNotNull(resolver.openOutputStream(temporary, "w")).use(write)
                 checkNotNull(DocumentsContract.renameDocument(resolver, temporary, destination)) {
                     "Could not publish the finished download"
-                }.also { published = true }
+                }.also {
+                    published = true
+                    AppLog.storage(context, "publicado", "$folder/$destination uri=$it")
+                }
             } finally {
                 if (!published) runCatching { DocumentsContract.deleteDocument(resolver, temporary) }
             }

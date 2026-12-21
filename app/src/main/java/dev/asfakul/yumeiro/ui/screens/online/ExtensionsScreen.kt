@@ -177,7 +177,8 @@ fun ExtensionsScreen(
         ExtensionShelf.Opens.Novels -> onOpenNovels()
         ExtensionShelf.Opens.Here -> Unit
     }
-    var apkOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Available>()) }
+    val apkKind = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.entries.firstOrNull { it.name == media.name }
+    val apkOffers = apkKind?.let { tachi.offers[it] }.orEmpty()
     var novelOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.novel.NovelPlugin>()) }
     var streamOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.online.RemoteExtension>()) }
     var scriptOffers by remember { mutableStateOf(emptyList<Pair<dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.Repo, dev.asfakul.yumeiro.sources.ecosystem.PluginEntry>>()) }
@@ -233,15 +234,16 @@ fun ExtensionsScreen(
     val shelfUpdateBusy = shelfUpdateJob != null
     var shelfRefresh by remember { mutableStateOf(0) }
     var checkingShelf by remember { mutableStateOf(false) }
+    var handledRefresh by remember { mutableStateOf(0) }
     LaunchedEffect(media, tachi.ready, tachi.repos, novelState.repos, novelState.installed.isNotEmpty(), engine.repos, scripts.repos, adult, shelfRefresh) {
-        checkingShelf = true
+        if (apkKind != null && !tachi.ready) return@LaunchedEffect
+        val force = handledRefresh != shelfRefresh
+        handledRefresh = shelfRefresh
+        checkingShelf = apkKind == null || force || apkOffers.isEmpty()
         try {
         when (media) {
-            ExtensionShelf.Media.ANIME, ExtensionShelf.Media.MANGA -> if (tachi.ready) {
-                val kind = if (media == ExtensionShelf.Media.ANIME)
-                    dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.ANIME
-                else dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.MANGA
-                apkOffers = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.available(context, kind, perRepository = true)
+            ExtensionShelf.Media.ANIME, ExtensionShelf.Media.MANGA -> if (apkKind != null) {
+                dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.refresh(context, apkKind, force)
             }
             ExtensionShelf.Media.NOVEL -> {
                 novelOffers = dev.asfakul.yumeiro.sources.novel.NovelSources.available(context, perRepository = true)
@@ -269,13 +271,10 @@ fun ExtensionsScreen(
             checkingShelf = false
         }
     }
-    val shelfUpdates = remember(tachi.installed, apkOffers, novelState.installed, novelOffers) {
+    val shelfUpdates = remember(tachi.installed, tachi.pending, novelState.installed, novelOffers) {
         buildMap {
-            tachi.installed.mapNotNull { installed ->
-                apkOffers.filter { (installed.repoUrl == null || it.repo.url == installed.repoUrl) &&
-                    dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.isUpdate(installed, it) }
-                    .maxByOrNull { it.entry.code }?.let { installed to it }
-            }.forEach { (installed, offer) ->
+            dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.updatesFrom(tachi.installed, tachi.pending)
+                .forEach { (installed, offer) ->
                     put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress ->
                         dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
                             context, offer,
@@ -326,75 +325,79 @@ fun ExtensionsScreen(
         shelfUpdateJob = job
         job.start()
     }
-    val availableRows = buildList {
-        if (media == ExtensionShelf.Media.STREAMING) {
-            val installed = engine.installed.mapTo(HashSet()) { it.key }
-            for (offer in streamOffers) {
-                if (offer.key in installed || (!adult && offer.isNsfw)) continue
-                val row = ExtensionShelf.Row(
-                    "available:cs:${offer.key}", offer.name, "v${offer.version}", ExtensionShelf.Provider.CLOUDSTREAM,
-                    media, offer.iconUrl, offer.language, offer.repoName, offer.repoUrl,
-                    offer.authors.takeIf { it.isNotEmpty() }?.joinToString(", "),
-                )
-                add(row to ShelfUpdate(row.version) { _ ->
-                    runCatching { ExtensionManager.install(context, offer); Unit }
-                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                })
-            }
-            val installedScripts = scripts.installed.mapTo(HashSet()) { Triple(it.ecosystem, it.repoUrl, it.id) }
-            for ((repo, offer) in scriptOffers) {
-                val provider = ExtensionShelf.providerOf(repo.ecosystem) ?: continue
-                if ((!adult && offer.adult) || Triple(repo.ecosystem, repo.url, offer.id) in installedScripts) continue
-                if (provider == ExtensionShelf.Provider.SORA && offer.types.any { it.equals("manga", true) || it.equals("novel", true) }) continue
-                val row = ExtensionShelf.Row(
-                    "available:script:${repo.ecosystem}:${repo.url}:${offer.id}", offer.name, offer.version,
-                    provider, media, offer.icon, offer.lang, repo.name.ifBlank { ExtensionShelf.repoLabel(repo.url) }, repo.url,
-                )
-                add(row to ShelfUpdate(row.version) { _ ->
-                    dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.install(context, repo, offer).map { Unit }
-                })
-            }
-        }
-        val installedPackages = tachi.installed.associateBy { it.pkg }
-        val apkProvider = when (media) {
-            ExtensionShelf.Media.ANIME -> ExtensionShelf.Provider.ANIYOMI
-            ExtensionShelf.Media.MANGA -> ExtensionShelf.Provider.MIHON
-            else -> null
-        }
-        if (apkProvider != null) {
-            for (offer in apkOffers) {
-                if (offer.repo.kind.name != media.name) continue
-                val current = installedPackages[offer.entry.pkg]
-                if (current != null && (offer.entry.code < current.versionCode || offer.repo.url == current.repoUrl ||
-                        (current.repoUrl == null && offer.entry.code == current.versionCode &&
-                            apkOffers.count { it.entry.pkg == current.pkg && it.entry.code == current.versionCode } == 1))) continue
-                val row = ExtensionShelf.Row(
-                    "available:${offer.repo.url}:${offer.entry.pkg}:${offer.entry.code}", offer.displayName,
-                    offer.entry.version, apkProvider, media, offer.iconUrl, offer.entry.lang,
-                    repoName = offer.repo.name.ifBlank { ExtensionShelf.repoLabel(offer.repo.url) },
-                    repoUrl = offer.repo.url,
-                )
-                add(row to ShelfUpdate(row.version) { progress ->
-                    dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
-                        context, offer, onDownloadProgress = progress,
+    val availableRows = remember(
+        media, engine.installed, scripts.installed, streamOffers, scriptOffers, adult, tachi.installed,
+        tachi.pending, apkOffers, novelState.installed, novelOffers, status, providers, query, context,
+    ) {
+        buildList<Pair<ExtensionShelf.Row, ShelfUpdate>> {
+            if (media == ExtensionShelf.Media.STREAMING) {
+                val installed = engine.installed.mapTo(HashSet()) { it.key }
+                for (offer in streamOffers) {
+                    if (offer.key in installed || (!adult && offer.isNsfw)) continue
+                    val row = ExtensionShelf.Row(
+                        "available:cs:${offer.key}", offer.name, "v${offer.version}", ExtensionShelf.Provider.CLOUDSTREAM,
+                        media, offer.iconUrl, offer.language, offer.repoName, offer.repoUrl,
+                        offer.authors.takeIf { it.isNotEmpty() }?.joinToString(", "),
                     )
-                })
+                    add(row to ShelfUpdate(row.version) { _ ->
+                        runCatching { ExtensionManager.install(context, offer); Unit }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    })
+                }
+                val installedScripts = scripts.installed.mapTo(HashSet()) { Triple(it.ecosystem, it.repoUrl, it.id) }
+                for ((repo, offer) in scriptOffers) {
+                    val provider = ExtensionShelf.providerOf(repo.ecosystem) ?: continue
+                    if ((!adult && offer.adult) || Triple(repo.ecosystem, repo.url, offer.id) in installedScripts) continue
+                    if (provider == ExtensionShelf.Provider.SORA && offer.types.any { it.equals("manga", true) || it.equals("novel", true) }) continue
+                    val row = ExtensionShelf.Row(
+                        "available:script:${repo.ecosystem}:${repo.url}:${offer.id}", offer.name, offer.version,
+                        provider, media, offer.icon, offer.lang, repo.name.ifBlank { ExtensionShelf.repoLabel(repo.url) }, repo.url,
+                    )
+                    add(row to ShelfUpdate(row.version) { _ ->
+                        dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.install(context, repo, offer).map { Unit }
+                    })
+                }
             }
-        }
-        if (media == ExtensionShelf.Media.NOVEL) {
-            val installedIds = novelState.installed.associateBy { it.id }
-            for (offer in novelOffers) {
-                val current = installedIds[offer.id]
-                if (current != null && (current.url == offer.url || (current.repoUrl != null && current.repoUrl == offer.repoUrl))) continue
-                val provider = if (offer.formatLabel == "Legado") ExtensionShelf.Provider.LEGADO else ExtensionShelf.Provider.LNREADER
-                val row = ExtensionShelf.Row("available:novel:${offer.repoUrl}:${offer.id}:${offer.version}", offer.name, offer.version, provider, media,
-                    offer.iconUrl, offer.languageCode ?: offer.language, ExtensionShelf.repoLabel(offer.repoUrl ?: offer.url), offer.repoUrl, offer.author)
-                add(row to ShelfUpdate(row.version) { _ -> dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer) })
+            val installedPackages = tachi.installed.associateBy { it.pkg }
+            val apkProvider = when (media) {
+                ExtensionShelf.Media.ANIME -> ExtensionShelf.Provider.ANIYOMI
+                ExtensionShelf.Media.MANGA -> ExtensionShelf.Provider.MIHON
+                else -> null
             }
+            if (apkProvider != null) {
+                for (offer in apkOffers) {
+                    if (offer.repo.kind.name != media.name) continue
+                    val current = installedPackages[offer.entry.pkg]
+                    if (current != null && (offer.entry.code <= current.versionCode || offer.repo.url == current.repoUrl ||
+                            tachi.pending[current.pkg] == offer)) continue
+                    val row = ExtensionShelf.Row(
+                        "available:${offer.repo.url}:${offer.entry.pkg}:${offer.entry.code}", offer.displayName,
+                        offer.entry.version, apkProvider, media, offer.iconUrl, offer.entry.lang,
+                        repoName = offer.repo.name.ifBlank { ExtensionShelf.repoLabel(offer.repo.url) },
+                        repoUrl = offer.repo.url,
+                    )
+                    add(row to ShelfUpdate(row.version) { progress ->
+                        dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
+                            context, offer, onDownloadProgress = progress,
+                        )
+                    })
+                }
+            }
+            if (media == ExtensionShelf.Media.NOVEL) {
+                val installedIds = novelState.installed.associateBy { it.id }
+                for (offer in novelOffers) {
+                    val current = installedIds[offer.id]
+                    if (current != null && (current.url == offer.url || (current.repoUrl != null && current.repoUrl == offer.repoUrl))) continue
+                    val provider = if (offer.formatLabel == "Legado") ExtensionShelf.Provider.LEGADO else ExtensionShelf.Provider.LNREADER
+                    val row = ExtensionShelf.Row("available:novel:${offer.repoUrl}:${offer.id}:${offer.version}", offer.name, offer.version, provider, media,
+                        offer.iconUrl, offer.languageCode ?: offer.language, ExtensionShelf.repoLabel(offer.repoUrl ?: offer.url), offer.repoUrl, offer.author)
+                    add(row to ShelfUpdate(row.version) { _ -> dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer) })
+                }
+            }
+        }.filter { (row, _) ->
+            status == "all" && (providers.isEmpty() || row.provider in providers) &&
+                listOfNotNull(row.name, row.lang, row.repoName, row.author).any { it.contains(query.trim(), ignoreCase = true) }
         }
-    }.filter { (row, _) ->
-        status == "all" && (providers.isEmpty() || row.provider in providers) &&
-            listOfNotNull(row.name, row.lang, row.repoName, row.author).any { it.contains(query.trim(), ignoreCase = true) }
     }
     val sourceSettingsByExtension = remember(tachi.installed, sourceHub.generation) {
         val animeSettings = sourceHub.video.values.flatten()
@@ -436,7 +439,7 @@ fun ExtensionsScreen(
         available = runCatching { ExtensionSources.all(context, force).items }.getOrDefault(available)
         checking = false
     }
-    LaunchedEffect(engine.ready, engine.repos.size) { if (engine.ready) check(false) }
+    LaunchedEffect(showCs, engine.ready, engine.repos.size) { if (showCs && engine.ready) check(false) }
     val updates = remember(available, engine.installed) { ExtensionManager.updatesFrom(available) }
     // r44 N17 (owner: "extensions don't update automatically, they wait for the user"): updates found here go in
     // right away, silently, for every extension with automatic updates on, the same way the background check does.
@@ -740,7 +743,7 @@ fun ExtensionsScreen(
                 if (availableRows.isNotEmpty()) item("available_extensions") {
                     Text(stringResource(R.string.available), color = TextSecondary, fontWeight = FontWeight.SemiBold)
                 }
-                items(availableRows, key = { (row, _) -> row.key }) { (row, offer) ->
+                items(availableRows, key = { (row, _) -> row.key }, contentType = { "offer" }) { (row, offer) ->
                     ShelfRowCard(
                         row = row,
                         onOpen = {},

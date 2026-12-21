@@ -235,6 +235,7 @@ internal fun Category.look(): CategoryLook = when (this) {
     Category.NOTIFICATIONS -> CategoryLook(Icons.Default.Notifications, BrandGold)
     Category.BACKGROUND -> CategoryLook(Icons.Default.BatteryChargingFull, Mint)
     Category.FORK_UPDATES -> CategoryLook(Icons.Default.Notifications, Mint)
+    Category.FORK_LOGS -> CategoryLook(Icons.Default.Notifications, Sky)
     Category.FORK_BACKUP -> CategoryLook(Icons.Default.Restore, Teal)
     Category.NETWORK -> CategoryLook(Icons.Default.Dns, Sky)
     Category.PRIVACY -> CategoryLook(Icons.Default.Shield, Violet)
@@ -251,6 +252,7 @@ internal fun Category.kana(): String = when (this) {
     Category.APPEARANCE -> "彩"; Category.LANGUAGE -> "言葉"; Category.NAVIGATION -> "道"; Category.PROFILES -> "人"; Category.WHOS_WATCHING -> "誰"; Category.STATS -> "数"; Category.TELEGRAM -> "電報"; Category.WEBSITES -> "網"; Category.MANGA_READER -> "読"; Category.PLAYER -> "映"; Category.VIDEO_QUALITY -> "画"; Category.SUBTITLES -> "字幕"; Category.MUSIC -> "音"
     Category.DOWNLOADS -> "保存"; Category.LIBRARY -> "蔵"; Category.YTG_CLOUD -> "雲"; Category.SOURCES -> "源"; Category.ADDONS -> "拡張"; Category.EXTENSIONS -> "拡張機能"; Category.EXTENSION_MARKET -> "市場"
     Category.SOURCE_STATUS -> "診"; Category.TRACKING -> "記録"; Category.AI -> "知"; Category.YOUTUBE -> "動画"; Category.TOGETHER -> "共"
+    Category.FORK_LOGS -> "記"
     Category.NOTIFICATIONS -> "通知"; Category.BACKGROUND -> "電池"; Category.FORK_UPDATES -> "更新"; Category.FORK_BACKUP -> "控"; Category.NETWORK -> "接続"; Category.PRIVACY -> "鍵"
     Category.BACKUP -> "控"; Category.UPDATES -> "新"; Category.SETUP -> "始"; Category.GUIDE -> "案内"; Category.CRASHES -> "記録"; Category.ABOUT -> "夢色"
 }
@@ -500,6 +502,13 @@ private fun CategoryPage(
     onOpenPage: (String) -> Unit, onOpenCategory: (Category) -> Unit,
     focus: String? = null,
 ) {
+    if (c == Category.FORK_LOGS) {
+        Column(Modifier.fillMaxSize().testTag("settings_page_fork_logs")) {
+            SubPageHeader(title = c.title, onBack = onBack, subtitle = c.group.label)
+            LogCenter()
+        }
+        return
+    }
     val look = c.look()
     val context = LocalContext.current
     val pageList = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("settings_" + c.name)

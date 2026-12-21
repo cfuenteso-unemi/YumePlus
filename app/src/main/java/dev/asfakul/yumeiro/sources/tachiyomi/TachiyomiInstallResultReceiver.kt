@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.core.content.IntentCompat
+import dev.asfakul.yumeiro.storage.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,9 +20,11 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != TachiyomiExtensions.ACTION_PACKAGE_OPERATION) return
         val requestId = intent.getIntExtra(TachiyomiExtensions.EXTRA_PACKAGE_OPERATION_ID, -1)
-        if (requestId < 0 || !TachiyomiExtensions.hasPackageOperation(requestId)) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        android.util.Log.d("YuExtensionInstall", "result request=$requestId session=${intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)} status=$status")
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        AppLog.extension(context, "receiver", "request=$requestId session=$session status=$status $reason")
+        if (!TachiyomiExtensions.hasPackageOperation(requestId)) return
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
@@ -32,7 +35,7 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
                         if (TachiyomiExtensions.hasPackageOperation(requestId)) {
                             runCatching { activity.startActivity(confirmation) }
                                 .onSuccess {
-                                    android.util.Log.d("YuExtensionInstall", "confirmation_opened request=$requestId")
+                                    AppLog.extension(context, "confirmación abierta", "request=$requestId")
                                     TachiyomiExtensions.packageDialogOpened(requestId)
                                 }
                                 .onFailure {
@@ -48,7 +51,9 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
             else -> {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?.takeIf { it.isNotBlank() } ?: "Android package operation failed."
-                TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException("Android ($status): $message")))
+                val reasonText = if (status == PackageInstaller.STATUS_FAILURE_ABORTED) "Cancelado" else "Android"
+                TachiyomiExtensions.completePackageOperation(requestId,
+                    Result.failure(TachiyomiExtensions.PackageFailure(status, "$reasonText ($status): $message")))
             }
         }
     }
@@ -60,9 +65,16 @@ class TachiyomiPackageChangedReceiver : BroadcastReceiver() {
         if ((intent.action == Intent.ACTION_PACKAGE_REMOVED) && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
         val known = pkg in TachiyomiExtensions.state.value.installed.map(TachiyomiExtensions.Installed::pkg)
         if (!known && !TachiyomiExtensions.isExtensionPackage(context, pkg)) return
+        AppLog.extension(context, "cambio de paquete", "$pkg ${intent.action}")
+        val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { TachiyomiExtensions.reload(context.applicationContext) }
-                .onFailure { android.util.Log.e("TachiyomiExt", "refresh after package change: $pkg", it) }
+            try {
+                TachiyomiExtensions.reload(context.applicationContext)
+            } catch (e: Exception) {
+                AppLog.extension(context, "error de recarga", "$pkg $e")
+            } finally {
+                pending.finish()
+            }
         }
     }
 }

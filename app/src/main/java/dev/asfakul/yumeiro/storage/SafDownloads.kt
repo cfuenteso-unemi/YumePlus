@@ -33,13 +33,13 @@ internal object SafDownloads {
         val name = "${name(label, item.id)}.${file.extension}"
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
             ?: "application/octet-stream"
-        val video = export { StorageRoot.writeDownloadDocument(context, tree, folder, name, mime) { file.copyInto(it) } }
+        val video = export(context) { StorageRoot.writeDownloadDocument(context, tree, folder, name, mime) { file.copyInto(it) } }
         if (video != null) {
             val siblings = file.parentFile?.list().orEmpty().toList()
             for ((subtitle, language) in DownloadTracks.sidecarsOf(file.name, siblings)) {
                 val sidecar = File(file.parentFile, subtitle)
                 val subtitleName = "${name(label, item.id)}.${name(language, subtitle)}.${sidecar.extension}"
-                export {
+                export(context) {
                     StorageRoot.writeDownloadDocument(context, tree, "$folder/subtitles", subtitleName, DownloadTracks.subtitleMime(subtitle)) {
                         sidecar.copyInto(it)
                     }
@@ -69,14 +69,19 @@ internal object SafDownloads {
         val label = item.episodeLabel ?: item.fileName.substringBeforeLast('.').ifBlank { item.title }
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase(Locale.ROOT)) ?: "application/octet-stream"
         val size = runCatching { resolver.openAssetFileDescriptor(old, "r")?.use { it.length } }.getOrNull() ?: return null
-        val moved = export {
+        val moved = export(context) {
             StorageRoot.writeDownloadDocument(context, tree, folder, "${name(label, item.id)}.$ext", mime) { out ->
                 (resolver.openInputStream(old) ?: error("old copy unreadable")).use { it.copyTo(out, 1 shl 16) }
             }
         } ?: return null
         val written = runCatching { resolver.openAssetFileDescriptor(moved, "r")?.use { it.length } }.getOrNull()
-        if (size >= 0 && written != null && written >= 0 && written != size) return null
+        if (size >= 0 && written != null && written >= 0 && written != size) {
+            AppLog.storage(context, "tamaño incorrecto", "$old → $moved esperado=$size real=$written")
+            return null
+        }
         runCatching { resolver.delete(old, null, null) }
+            .onSuccess { AppLog.storage(context, "migración", "$old → $moved bytes=$written eliminados=$it") }
+            .onFailure { AppLog.storage(context, "original conservado", "$old $it") }
         return moved
     }
 
@@ -117,7 +122,7 @@ internal object SafDownloads {
         val file = validFilename(chapter)
         val id = digest(identity)
         val marker = byteArrayOf(0x55, 0x59, 16, 0) + id.toByteArray(Charsets.US_ASCII)
-        return export {
+        return export(context) {
             StorageRoot.writeDownloadDocument(context, tree, folder, "$file.$extension", mime,
                 alternateName = "$file - $id.$extension", matches = { uri ->
                     runCatching {
@@ -208,11 +213,12 @@ internal object SafDownloads {
     private fun xml(value: String): String = value.filter { it >= ' ' || it == '\n' || it == '\r' || it == '\t' }
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    private inline fun <T> export(write: () -> T): T? = try {
+    private inline fun <T> export(context: Context, write: () -> T): T? = try {
         write()
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
+        AppLog.storage(context, "fallo de publicación", error.toString())
         Log.w("SafDownloads", "Could not publish the download in the selected folder", error)
         null
     }

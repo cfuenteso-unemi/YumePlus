@@ -6,6 +6,9 @@
 package dev.asfakul.yumeiro.sources.tachiyomi
 
 import dev.asfakul.yumeiro.l10n.tr
+import dev.asfakul.yumeiro.storage.AppLog
+import dev.asfakul.yumeiro.addons.AddonManager
+import dev.asfakul.yumeiro.OsCompat
 import dev.asfakul.yumeiro.R
 import android.app.PendingIntent
 import android.annotation.SuppressLint
@@ -92,6 +95,7 @@ object TachiyomiExtensions {
         val lib: String? = null,
     )
 
+    @Serializable
     data class Available(val repo: Repo, val entry: IndexEntry) {
         val apkUrl get() = entry.apkUrl ?: (repo.base() + "/apk/" + entry.apk)
         val iconUrl get() = entry.iconUrl ?: (repo.base() + "/icon/" + entry.pkg + ".png")
@@ -122,6 +126,10 @@ object TachiyomiExtensions {
         val repos: List<Repo> = emptyList(),
         val installed: List<Installed> = emptyList(),
         val ready: Boolean = false,
+        val offers: Map<Kind, List<Available>> = emptyMap(),
+        val pending: Map<String, Available> = emptyMap(),
+        val lastCheckedAt: Map<String, Long> = emptyMap(),
+        val adultEnabled: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -131,7 +139,8 @@ object TachiyomiExtensions {
     private val mutex = Mutex()
     private val packageOperations = ConcurrentHashMap<Int, CompletableDeferred<Result<Unit>>>()
     private val packageDialogs = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
-    private val packageOperationIds = AtomicInteger(System.currentTimeMillis().toInt())
+    private val packageOperationIds = AtomicInteger((System.currentTimeMillis() and 0x3fffffff).toInt())
+    private val installing = ConcurrentHashMap<String, Unit>()
     @Volatile private var started = false
 
     internal val SUPPORTED_ANIME_LIB = listOf(12.0, 13.0, 14.0, 15.0, 16.0, 17.0)
@@ -181,16 +190,19 @@ object TachiyomiExtensions {
             runCatching { reload(app) }.onFailure { Log.e(TAG, "start", it) }
             // G9-2: retried with back-off and on reconnect instead of once per process.
             dev.asfakul.yumeiro.backup.RepairRetry.launch(scope, "tachiyomi") { reinstallAfterRestore(app) }
-            launch { announceAvailableUpdates(app) }
+            launch {
+                runCatching { announceAvailableUpdates(app) }
+                    .onFailure { AppLog.extension(app, "error de comprobación inicial", it.toString()) }
+            }
         }
     }
 
     private suspend fun announceAvailableUpdates(context: Context) {
         val installed = _state.value.installed
         if (installed.isEmpty()) return
-        val offers = Kind.entries.filter { kind -> installed.any { it.kind == kind } }
-            .flatMap { available(context, it) }.associateBy { it.entry.pkg }
-        val updates = updatesFrom(_state.value.installed, offers).sortedBy { it.first.pkg }
+        Kind.entries.filter { kind -> installed.any { it.kind == kind } }.forEach { refresh(context, it) }
+        val current = state.value
+        val updates = updatesFrom(current.installed, current.pending).sortedBy { it.first.pkg }
         if (updates.isEmpty()) return
         val revision = updates.joinToString("|") { (extension, offer) -> "${extension.pkg}:${offer.entry.code}" }
         val preferences = prefs(context)
@@ -265,7 +277,7 @@ object TachiyomiExtensions {
         runCatching {
             val base = normalizeRepo(raw)
             val host = base.substringAfter("://").substringBefore("/")
-            val index = fetchRepoIndex(context, Repo(base, kind, host))
+            val index = fetchRepoIndex(context, Repo(base, kind, host), force = true)
             val count = index.entries.size
             require(count > 0) { "That link has no extensions" }
             val repo = Repo(base, kind, index.meta.name.ifBlank { host }, index.meta.fingerprint)
@@ -274,7 +286,7 @@ object TachiyomiExtensions {
                 val repos = (readRepos(context).filterNot { it.url == base } + repo)
                 saveRepos(context, repos)
                 SCOPE.claim(context, SCOPE.TACHI_REPOS, base)
-                _state.update { it.copy(repos = myRepos(context, repos)) }
+                publish(context, _state.value.copy(repos = myRepos(context, repos)))
             }
             count
         }
@@ -285,7 +297,9 @@ object TachiyomiExtensions {
         val kept = SCOPE.release(context, SCOPE.TACHI_REPOS, url)
         val repos = if (kept) readRepos(context) else readRepos(context).filterNot { it.url == url }
         if (!kept) saveRepos(context, repos)
-        _state.update { it.copy(repos = myRepos(context, repos).filterNot { r -> r.url == url }) }
+        withContext(Dispatchers.IO) {
+            publish(context, _state.value.copy(repos = myRepos(context, repos).filterNot { r -> r.url == url }))
+        }
     }
 
     private val SCOPE = dev.asfakul.yumeiro.profiles.ProfileScope
@@ -304,19 +318,32 @@ object TachiyomiExtensions {
      * store points at its `index_v2`; otherwise `index.min.json` is read, and if that only holds
      * "update your app" stubs the v2 files next to it are tried.
      */
-    suspend fun fetchRepoIndex(context: Context, repo: Repo): TachiyomiIndex.Parsed = withContext(Dispatchers.IO) {
-        TachiyomiRuntime.init(context)
+    suspend fun fetchRepoIndex(context: Context, repo: Repo, force: Boolean = false): TachiyomiIndex.Parsed =
+        withContext(Dispatchers.IO) {
+            TachiyomiRuntime.init(context)
+            ExtensionIndexCache.get(context, repo, force) { downloadIndex(context, repo) }
+        }
+
+    private fun downloadIndex(context: Context, repo: Repo): TachiyomiIndex.Parsed {
         val base = repo.base()
         val http = NetworkClient.get(context)
-        fun bytes(url: String): ByteArray = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) error("Repo answered HTTP ${r.code}")
-            r.body.bytes()
+        fun bytes(url: String): ByteArray {
+            AppLog.extension(context, "GET", url)
+            val call = http.newCall(Request.Builder().url(url).build())
+            call.timeout().timeout(25, java.util.concurrent.TimeUnit.SECONDS)
+            return runCatching {
+                call.execute().use { r ->
+                    AppLog.extension(context, "HTTP ${r.code}", url)
+                    if (!r.isSuccessful) error("Repo answered HTTP ${r.code}")
+                    r.body.bytes()
+                }
+            }.onFailure { AppLog.extension(context, "fallo GET", "$url $it") }.getOrThrow()
         }
         fun v2(url: String, meta: TachiyomiIndex.Meta): TachiyomiIndex.Parsed {
             val raw = bytes(url)
             val list = TachiyomiIndex.extensionListUrl(raw)
             val parsed = if (list != null) {
-                TachiyomiIndex.parseV2(bytes(TachiyomiIndex.resolve(url, list)), TachiyomiIndex.resolve(url, list))
+                TachiyomiIndex.parseV2(bytes(TachiyomiIndex.resolve(url, list)), TachiyomiIndex.resolve(url, list), bareList = true)
                     .let { it.copy(meta = TachiyomiIndex.parseV2(raw, url).meta) }
             } else TachiyomiIndex.parseV2(raw, url)
             return parsed.copy(
@@ -330,15 +357,15 @@ object TachiyomiExtensions {
 
         val meta = runCatching { TachiyomiIndex.parseRepoJson(bytes("$base/repo.json").decodeToString()) }
             .getOrDefault(TachiyomiIndex.Meta())
-        meta.indexV2?.let { url -> runCatching { v2(url, meta) }.getOrNull()?.takeIf { it.entries.isNotEmpty() }?.let { return@withContext it } }
+        meta.indexV2?.let { url -> runCatching { v2(url, meta) }.onFailure { AppLog.extension(context, "índice v2", "$base $it") }.getOrNull()?.takeIf { it.entries.isNotEmpty() }?.let { return it } }
 
         val v1 = runCatching { TachiyomiIndex.parseV1(bytes("$base/index.min.json").decodeToString()) }
-        val v1List = v1.getOrNull()
+        val v1List = v1.onFailure { AppLog.extension(context, "index.min.json", "$base $it") }.getOrNull()
         if (v1List != null && v1List.isNotEmpty() && !TachiyomiIndex.isPlaceholderOnly(v1List)) {
-            return@withContext TachiyomiIndex.Parsed(v1List, meta)
+            return TachiyomiIndex.Parsed(v1List, meta)
         }
         for (file in listOf("index.pb", "index.json")) {
-            runCatching { v2("$base/$file", meta) }.getOrNull()?.takeIf { it.entries.isNotEmpty() }?.let { return@withContext it }
+            runCatching { v2("$base/$file", meta) }.onFailure { AppLog.extension(context, "índice v2", "$base $it") }.getOrNull()?.takeIf { it.entries.isNotEmpty() }?.let { return it }
         }
         if (v1List != null) {
             // Only update stubs and no readable v2 index next to them.
@@ -347,20 +374,69 @@ object TachiyomiExtensions {
         throw v1.exceptionOrNull() ?: IllegalStateException("No extension index found at that link")
     }
 
-    /** Every extension offered by the saved repos of [kind], newest version per package. */
-    suspend fun available(context: Context, kind: Kind, perRepository: Boolean = false): List<Available> = withContext(Dispatchers.IO) {
-        val state = _state.value
-        val installed = state.installed.filter { it.kind == kind }.associateBy { it.pkg }
-        val offers = state.repos.filter { it.kind == kind }.flatMap { repo ->
-            val idx = runCatching { fetchRepoIndex(context, repo) }.getOrNull() ?: return@flatMap emptyList()
-            val r = repo.copy(fingerprint = idx.meta.fingerprint ?: repo.fingerprint)
-            idx.entries.map { Available(r, it) }
-        }.filter { offer ->
-            val lib = libVersion(offer.entry.lib ?: offer.entry.version.substringBeforeLast('.', ""))
-            (lib == null || supportsLibrary(kind, lib)) && (OnlineSettings.adult.value || offer.entry.nsfw == 0)
+    /** Called under mutex on IO. Only installed, profile-visible packages may create pending actions. */
+    private fun publish(context: Context, base: State) {
+        val adult = OnlineSettings.adult.value
+        val snapshots = base.repos.associateWith { ExtensionIndexCache.local(context, it) }
+        val catalogs = Kind.entries.associateWith { kind ->
+            base.repos.filter { it.kind == kind }.flatMap { repo ->
+                val idx = snapshots[repo]?.index ?: return@flatMap emptyList()
+                val source = repo.copy(fingerprint = repo.fingerprint ?: idx.meta.fingerprint)
+                idx.entries.map { Available(source, it) }
+            }.filter { offer ->
+                val lib = libVersion(offer.entry.lib ?: offer.entry.version.substringBeforeLast('.', ""))
+                (lib == null || supportsLibrary(kind, lib)) && (adult || offer.entry.nsfw == 0)
+            }.distinctBy { Triple(it.repo.url, it.entry.pkg, it.entry.code) }.sortedBy { it.displayName.lowercase() }
         }
-        if (perRepository) return@withContext offers.distinctBy { Triple(it.repo.url, it.entry.pkg, it.entry.code) }
-            .sortedBy { it.displayName.lowercase() }
+        val key = "pending:" + dev.asfakul.yumeiro.profiles.Profiles.currentId(context)
+        val serializer = ListSerializer(Available.serializer())
+        val previous = prefs(context).getString(key, null)
+        val saved = previous?.let { runCatching { TachiyomiRuntime.json.decodeFromString(serializer, it) }.getOrNull() }.orEmpty()
+        val byPackage = catalogs.values.flatten().groupBy { it.entry.pkg }
+        val pending = base.installed.mapNotNull { installed ->
+            val candidates = byPackage[installed.pkg].orEmpty() + saved.filter { offer ->
+                offer.entry.pkg == installed.pkg && (adult || offer.entry.nsfw == 0) &&
+                    base.repos.any { it.kind == offer.repo.kind && it.url == offer.repo.url &&
+                        snapshots[it] == null && (it.fingerprint == null || it.fingerprint == offer.repo.fingerprint) }
+            }
+            candidates.filter { isUpdate(installed, it) }.maxByOrNull { it.entry.code }
+                ?.let { installed.pkg to it }
+        }.toMap()
+        val encoded = TachiyomiRuntime.json.encodeToString(serializer, pending.values.toList())
+        if (encoded != previous) prefs(context).edit().putString(key, encoded).apply()
+        val next = base.copy(offers = catalogs, pending = pending, adultEnabled = adult,
+            lastCheckedAt = snapshots.entries.associate { (repo, snapshot) -> repo.url to (snapshot?.lastCheckedAt ?: 0L) })
+        _state.value = next
+        AddonManager.syncApks(next)
+        AppLog.extension(context, "pendientes", "total=${pending.size} ${pending.keys}")
+    }
+
+    suspend fun refresh(context: Context, kind: Kind, force: Boolean = false) = withContext(Dispatchers.IO) {
+        ensureLoaded(context)
+        for (repo in state.value.repos.filter { it.kind == kind }) {
+            try {
+                fetchRepoIndex(context, repo, force)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.extension(context, "consulta fallida", "${repo.url} $e")
+            }
+        }
+        mutex.withLock {
+            val current = state.value
+            if (current.adultEnabled != OnlineSettings.adult.value ||
+                current.repos.any { current.lastCheckedAt[it.url] != ExtensionIndexCache.checkedAt(context, it) }) {
+                publish(context, current)
+            }
+        }
+    }
+
+    suspend fun available(context: Context, kind: Kind, perRepository: Boolean = false): List<Available> = withContext(Dispatchers.IO) {
+        refresh(context, kind)
+        val state = _state.value
+        val installed = state.installed.associateBy { it.pkg }
+        val offers = state.offers[kind].orEmpty()
+        if (perRepository) return@withContext offers
         offers.groupBy { it.entry.pkg }.mapNotNull { (pkg, offers) ->
             val current = installed[pkg]
             val candidates = if (current == null) offers else offers.filter { sameSigner(current, it) }
@@ -398,7 +474,7 @@ object TachiyomiExtensions {
     private fun pruneApkCache(directory: File) {
         var remaining = APK_CACHE_MAX_BYTES
         val now = System.currentTimeMillis()
-        directory.listFiles { file -> file.isFile && file.extension == "apk" }.orEmpty()
+        directory.listFiles { file -> file.isFile && file.extension == "apk" && file.nameWithoutExtension.length == 64 }.orEmpty()
             .sortedByDescending { it.lastModified() }.forEach { file ->
                 val age = now - file.lastModified()
                 val size = file.length()
@@ -409,8 +485,13 @@ object TachiyomiExtensions {
 
     private fun matchesOffer(context: Context, file: File, item: Available): Boolean {
         val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, FLAGS) ?: return false
-        return info.packageName == item.entry.pkg && dev.asfakul.yumeiro.OsCompat.versionCode(info) == item.entry.code &&
-            kindOf(info) == item.repo.kind
+        val signer = signatures(info).lastOrNull()?.let(TachiyomiIndex::cleanFingerprint)
+        val expected = item.repo.fingerprint?.let(TachiyomiIndex::cleanFingerprint)
+        val version = OsCompat.versionCode(info)
+        val valid = info.packageName == item.entry.pkg && version == item.entry.code && version > 0 &&
+            kindOf(info) == item.repo.kind && !signer.isNullOrEmpty() && (expected == null || expected == signer)
+        AppLog.extension(context, "verificación APK", "$file pkg=${info.packageName} code=$version firma=$signer esperado=$expected válido=$valid")
+        return valid
     }
 
     private fun restoreCachedApk(context: Context, cached: File, staged: File, item: Available): Boolean =
@@ -448,25 +529,34 @@ object TachiyomiExtensions {
         modeOverride: InstallMode? = null,
         onDownloadProgress: (Int?) -> Unit = {},
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        val pkg = item.entry.pkg
+        if (installing.putIfAbsent(pkg, Unit) != null) {
+            AppLog.extension(context, "duplicado", pkg)
+            return@withContext Result.failure(IllegalStateException("Instalación en curso: $pkg"))
+        }
         try {
-            val installed = _state.value.installed.firstOrNull { it.pkg == item.entry.pkg }
+            val installed = _state.value.installed.firstOrNull { it.pkg == pkg }
+            if (installed != null && installed.versionCode >= item.entry.code && modeOverride == null) {
+                error("$pkg ya tiene versionCode=${installed.versionCode}")
+            }
             val mode = modeOverride
                 ?: installed?.let { if (it.installedInAndroid) InstallMode.ANDROID else InstallMode.PRIVATE }
                 ?: installMode(context)
             if (mode == InstallMode.ANDROID && !dev.asfakul.yumeiro.update.ApkInstaller.canInstallPackages(context)) {
                 throw InstallPermissionRequiredException()
             }
-            Log.d("YuExtensionInstall", "start package=${item.entry.pkg} version=${item.entry.code} mode=$mode")
+            AppLog.extension(context, "instalar", "$pkg versionCode=${item.entry.code} mode=$mode")
             val cache = File(context.cacheDir, "extension-apks").apply { mkdirs() }
             val tmp = File.createTempFile("tachiyomi-", ".apk", cache)
             try {
                 val cached = cachedApk(context, item)
                 if (!restoreCachedApk(context, cached, tmp, item)) {
+                    AppLog.extension(context, "APK miss", "$pkg url=${item.apkUrl} ruta=$tmp")
                     downloadApk(context, item, tmp, onDownloadProgress)
-                    require(matchesOffer(context, tmp, item)) { "The downloaded APK does not match the repository entry" }
+                    require(matchesOffer(context, tmp, item)) { "$pkg: paquete, versión, tipo o certificado incorrecto" }
                     cacheDownloadedApk(cached, tmp)
                 } else {
-                    Log.d("YuExtensionInstall", "cache_hit package=${item.entry.pkg} bytes=${tmp.length()}")
+                    AppLog.extension(context, "APK hit", "$pkg $cached bytes=${tmp.length()}")
                     onDownloadProgress(99)
                 }
                 installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode, item.repo.url) {
@@ -475,12 +565,20 @@ object TachiyomiExtensions {
             } finally {
                 tmp.delete()
             }
+            val current = state.value.installed.firstOrNull { it.pkg == pkg }
+            check(current?.versionCode == item.entry.code && current.installedInAndroid == (mode == InstallMode.ANDROID)) {
+                "$pkg: no se pudo verificar versionCode=${item.entry.code} en $mode"
+            }
+            AppLog.extension(context, "instalación verificada", "$pkg v${item.entry.code} $mode")
             Result.success(Unit)
         } catch (e: CancellationException) {
+            AppLog.extension(context, "cancelación", "$pkg $e")
             throw e
         } catch (e: Exception) {
-            Log.w("YuExtensionInstall", "install_failed package=${item.entry.pkg}", e)
+            AppLog.extension(context, "fallo de instalación", "$pkg $e")
             Result.failure(e)
+        } finally {
+            installing.remove(pkg)
         }
     }
 
@@ -489,31 +587,45 @@ object TachiyomiExtensions {
         call.timeout().timeout(90, java.util.concurrent.TimeUnit.SECONDS)
         onDownloadProgress(null)
         Log.d("YuExtensionInstall", "download_started package=${item.entry.pkg}")
-        call.execute().use { response ->
-            Log.d("YuExtensionInstall", "download_response package=${item.entry.pkg} http=${response.code}")
-            if (!response.isSuccessful) error("Download failed (HTTP ${response.code})")
-            val total = response.body.contentLength()
-            var written = 0L
-            var last = -1
-            tmp.outputStream().use { output ->
-                val buffer = ByteArray(64 * 1024)
-                val input = response.body.byteStream()
-                while (true) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                    written += count
-                    if (total > 0) {
-                        val percent = ((written * 100) / total).toInt().coerceIn(0, 99)
-                        if (percent >= last + 5) {
-                            last = percent
-                            onDownloadProgress(percent)
-                        }
-                    }
+        kotlinx.coroutines.coroutineScope {
+            // Cancel the blocking OkHttp read even when the network stops sending bytes.
+            val watcher = launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    call.cancel()
                 }
             }
-            Log.d("YuExtensionInstall", "download_finished package=${item.entry.pkg} bytes=$written")
+            try {
+                call.execute().use { response ->
+                    AppLog.extension(context, "descarga HTTP ${response.code}", item.entry.pkg)
+                    if (!response.isSuccessful) error("Download failed (HTTP ${response.code})")
+                    val total = response.body.contentLength()
+                    var written = 0L
+                    var last = -1
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        val input = response.body.byteStream()
+                        while (true) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            written += count
+                            if (total > 0) {
+                                val percent = ((written * 100) / total).toInt().coerceIn(0, 99)
+                                if (percent >= last + 5) {
+                                    last = percent
+                                    onDownloadProgress(percent)
+                                }
+                            }
+                        }
+                    }
+                    AppLog.extension(context, "descarga completa", "${item.entry.pkg} bytes=$written")
+                }
+            } finally {
+                watcher.cancel()
+            }
         }
     }
 
@@ -550,17 +662,21 @@ object TachiyomiExtensions {
         if (old != null) {
             val newSig = signatures(info)
             val oldSig = signatures(old)
-            require(newSig.isNotEmpty() && newSig.containsAll(oldSig)) { "Signature doesn't match the installed version" }
+            require(oldSig.isNotEmpty() && newSig.containsAll(oldSig)) { "Signature doesn't match the installed version" }
         }
         // R28 item 44: the version being replaced is kept so the user can roll back to it.
         if (old != null && target.isFile) runCatching {
             dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, info.packageName, old.versionName.orEmpty(), kind.name, target)
         }
         onInstallReady()
-        target.setWritable(true)
-        target.delete()
-        apk.copyTo(target, overwrite = true)
-        target.setReadOnly() // Android 14+ refuses to load writable dex files.
+        val staged = File.createTempFile("private-", ".tmp", target.parentFile)
+        try {
+            apk.copyTo(staged, overwrite = true)
+            check(staged.setReadOnly()) { "No se pudo proteger $staged" }
+            check(staged.renameTo(target)) { "No se pudo sustituir $target" }
+        } finally {
+            staged.delete()
+        }
         val sig = signatures(info).lastOrNull()
         if (sig != null && repoFingerprint != null && sig.equals(TachiyomiIndex.cleanFingerprint(repoFingerprint), true)) {
             saveTrusted(context, trustedSet(context) + "${info.packageName}:$sig")
@@ -589,7 +705,7 @@ object TachiyomiExtensions {
         if (old != null) {
             val newSig = signatures(archive)
             val oldSig = signatures(old)
-            require(newSig.isNotEmpty() && newSig.containsAll(oldSig)) { "Signature doesn't match the installed version" }
+            require(oldSig.isNotEmpty() && newSig.containsAll(oldSig)) { "Signature doesn't match the installed version" }
             val oldApk = oldInstalled?.applicationInfo?.sourceDir?.let { File(it) }?.takeIf { it.isFile } ?: oldPrivateFile
             oldApk?.let {
                 dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, archive.packageName, old.versionName.orEmpty(), kind.name, it)
@@ -608,6 +724,57 @@ object TachiyomiExtensions {
         }
     }
 
+    internal class PackageFailure(val status: Int, message: String) : IllegalStateException(message)
+
+    private suspend fun installClassic(app: Context, apk: File, id: Int, confirmed: () -> Boolean) {
+        val intent = dev.asfakul.yumeiro.update.ApkInstaller.legacyInstallIntent(app, apk)
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        val opened = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Int>()
+        var launcher: androidx.activity.result.ActivityResultLauncher<Intent>? = null
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                dev.asfakul.yumeiro.update.AppVisibility.whenResumed(id) { activity ->
+                    runCatching {
+                        val host = activity as androidx.activity.ComponentActivity
+                        val contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+                        val registration = host.activityResultRegistry.register("extension-$id", contract) {
+                            returned.complete(it.resultCode)
+                        }
+                        launcher = registration
+                        registration.launch(intent)
+                        opened.complete(Unit)
+                    }.onFailure { opened.completeExceptionally(it) }
+                }
+            }
+            check(kotlinx.coroutines.withTimeoutOrNull(20_000) { opened.await() } != null) {
+                "Timeout al abrir el instalador clásico"
+            }
+            val finished = kotlinx.coroutines.withTimeoutOrNull(90_000) {
+                while (!confirmed() && !returned.isCompleted) kotlinx.coroutines.delay(400)
+                true
+            }
+            check(finished == true) { "Timeout del instalador clásico" }
+            if (returned.isCompleted) {
+                val code = returned.await()
+                AppLog.extension(app, "resultado clásico", "request=$id code=$code")
+                val installed = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                    while (!confirmed()) kotlinx.coroutines.delay(200)
+                    true
+                }
+                check(installed == true) {
+                    if (code == android.app.Activity.RESULT_CANCELED) "Instalación cancelada"
+                    else "Instalador clásico ($code): versión sin confirmar"
+                }
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                launcher?.unregister()
+                dev.asfakul.yumeiro.update.AppVisibility.removeResumeAction(id)
+            }
+        }
+    }
+
     private suspend fun installSystemPackage(
         context: Context,
         apk: File,
@@ -622,58 +789,64 @@ object TachiyomiExtensions {
         val dialog = CompletableDeferred<Unit>()
         packageDialogs[requestId] = dialog
         var sessionId: Int? = null
-        try {
-            sessionId = dev.asfakul.yumeiro.update.ApkInstaller.commitPackage(app, apk, pkg) {
-                Intent(app, TachiyomiInstallResultReceiver::class.java)
-                    .setAction(ACTION_PACKAGE_OPERATION)
-                    .setPackage(app.packageName)
-                    .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
+        fun confirmed(): Boolean {
+            val current = try {
+                app.packageManager.getPackageInfo(pkg, 0)
+            } catch (_: PackageManager.NameNotFoundException) {
+                return false
             }
-            onCommitted()
-            // forkbycarl INSTALL-FIX: never hang. First answer (dialog or result) within 30 s, the result within 90 s
-            // more; otherwise the session is dropped and Chimahon's classic installer (ACTION_INSTALL_PACKAGE on a
-            // content:// copy) is opened instead, and the installed version is watched for.
-            val answered = kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                kotlinx.coroutines.selects.select<Unit> {
-                    result.onAwait { }
-                    dialog.onAwait { }
+            return OsCompat.versionCode(current) == expectedVersion
+        }
+        try {
+            val failure = try {
+                sessionId = dev.asfakul.yumeiro.update.ApkInstaller.commitPackage(app, apk, pkg) {
+                    Intent(app, TachiyomiInstallResultReceiver::class.java)
+                        .setAction(ACTION_PACKAGE_OPERATION)
+                        .setPackage(app.packageName)
+                        .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
                 }
-                true
-            } == true
-            val outcome = if (answered) kotlinx.coroutines.withTimeoutOrNull(90_000) { result.await() } else null
-            if (outcome != null) {
-                outcome.getOrThrow()
-            } else {
-                Log.w("YuExtensionInstall", "session $sessionId gave no result (answered=$answered); classic installer for $pkg")
+                AppLog.extension(app, "sesión enviada", "$pkg request=$requestId session=$sessionId")
+                onCommitted()
+                val outcome = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                    while (!result.isCompleted && !dialog.isCompleted && !confirmed()) kotlinx.coroutines.delay(400)
+                    true
+                }
+                if (outcome == null) IllegalStateException("Timeout de sesión $sessionId")
+                else if (confirmed()) null
+                else {
+                    val response = kotlinx.coroutines.withTimeoutOrNull(90_000) {
+                        while (!result.isCompleted && !confirmed()) kotlinx.coroutines.delay(400)
+                        if (result.isCompleted) result.await() else Result.success(Unit)
+                    }
+                    when {
+                        response == null -> IllegalStateException("Timeout de confirmación $pkg")
+                        response.isFailure -> response.exceptionOrNull()
+                        else -> {
+                            val visible = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                                while (!confirmed()) kotlinx.coroutines.delay(200)
+                                true
+                            }
+                            if (visible == true) null else IllegalStateException("Android no confirmó $pkg v$expectedVersion")
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+            if (failure != null && !confirmed()) {
+                if (failure is PackageFailure && failure.status != android.content.pm.PackageInstaller.STATUS_FAILURE &&
+                    failure.status != android.content.pm.PackageInstaller.STATUS_FAILURE_TIMEOUT) throw failure
+                packageOperations.remove(requestId, result)
                 sessionId?.let { runCatching { app.packageManager.packageInstaller.abandonSession(it) } }
                 sessionId = null
-                val legacy = dev.asfakul.yumeiro.update.ApkInstaller.legacyInstallIntent(app, apk)
-                val opened = CompletableDeferred<Throwable?>()
-                withContext(Dispatchers.Main.immediate) {
-                    dev.asfakul.yumeiro.update.AppVisibility.whenResumed(requestId) { activity ->
-                        opened.complete(runCatching { activity.startActivity(legacy) }.exceptionOrNull())
-                    }
-                }
-                kotlinx.coroutines.withTimeoutOrNull(30_000) { opened.await() }?.let {
-                    error("Android no pudo abrir el instalador: ${it.message ?: it.javaClass.simpleName}")
-                }
-                val done = kotlinx.coroutines.withTimeoutOrNull(150_000) {
-                    while (runCatching { dev.asfakul.yumeiro.OsCompat.versionCode(app.packageManager.getPackageInfo(pkg, 0)) }.getOrNull() != expectedVersion) {
-                        kotlinx.coroutines.delay(500)
-                    }
-                    true
-                } == true
-                check(done) { "El instalador de Android no terminó (ni con la sesión ni con el instalador clásico). Si lo cancelaste, vuelve a intentarlo; si no, prueba el modo de instalación privado." }
+                AppLog.extension(app, "respaldo clásico", "$pkg request=$requestId motivo=$failure")
+                onCommitted()
+                installClassic(app, apk, requestId, ::confirmed)
             }
-            check(kotlinx.coroutines.withTimeoutOrNull(5_000) {
-                var version: Long?
-                do {
-                    val installed = runCatching { app.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
-                    version = installed?.let { dev.asfakul.yumeiro.OsCompat.versionCode(it) }
-                    if (version != expectedVersion) kotlinx.coroutines.delay(200)
-                } while (version != expectedVersion)
-                true
-            } == true) { "La versión esperada de $pkg no aparece después de instalar." }
+            check(confirmed()) { "Android no confirmó $pkg versionCode=$expectedVersion" }
+            AppLog.extension(app, "Android confirmado", "$pkg versionCode=$expectedVersion")
         } catch (error: Exception) {
             sessionId?.let { runCatching { app.packageManager.packageInstaller.abandonSession(it) } }
             throw error
@@ -702,7 +875,8 @@ object TachiyomiExtensions {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
             context.packageManager.packageInstaller.uninstall(pkg, callback.intentSender)
-            result.await().getOrThrow()
+            (kotlinx.coroutines.withTimeoutOrNull(90_000) { result.await() }
+                ?: error("Timeout al desinstalar $pkg")).getOrThrow()
         } finally {
             packageOperations.remove(requestId, result)
         }
@@ -735,10 +909,10 @@ object TachiyomiExtensions {
     }
 
     /** R28 item 44: installed extensions with a newer version in their repositories (both kinds). */
-    suspend fun updates(context: Context): List<Pair<Installed, Available>> = withContext(Dispatchers.IO) {
-        if (!_state.value.ready) runCatching { reload(context) }
-        val offered = Kind.entries.flatMap { k -> runCatching { available(context, k) }.getOrDefault(emptyList()) }.associateBy { it.entry.pkg }
-        updatesFrom(_state.value.installed, offered)
+    suspend fun updates(context: Context, force: Boolean = false): List<Pair<Installed, Available>> = withContext(Dispatchers.IO) {
+        Kind.entries.forEach { refresh(context, it, force) }
+        val current = state.value
+        updatesFrom(current.installed, current.pending)
     }
 
     /** Pure: which installed extensions have a newer version code on offer. Unit-tested. */
@@ -749,6 +923,7 @@ object TachiyomiExtensions {
 
     fun isUpdate(installed: Installed, offer: Available): Boolean =
         installed.pkg == offer.entry.pkg && installed.kind == offer.repo.kind &&
+            (installed.repoUrl == null || installed.repoUrl == offer.repo.url) &&
             installed.versionCode > 0 && offer.entry.code > installed.versionCode && sameSigner(installed, offer)
 
     private fun sameSigner(installed: Installed, offer: Available): Boolean {
@@ -873,7 +1048,8 @@ object TachiyomiExtensions {
                 ApkFile(info.packageName, kind, File(path), installedInAndroid = true)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "scan installed extension packages", e)
+            AppLog.extension(context, "error al leer paquetes instalados", e.toString())
+            if (state.value.ready) throw e
             emptyList()
         }
         val systemByPkg = systemApks.associateBy { it.pkg }
@@ -889,8 +1065,14 @@ object TachiyomiExtensions {
         for (kind in Kind.entries) {
             for (apk in mineFiles.filter { it.kind == kind }) {
                 val result = runCatching { load(context, apk.file, kind, apk.installedInAndroid) }.getOrElse { e ->
-                    Log.w(TAG, "load ${apk.pkg}", e)
-                    LoadResult(Installed(apk.pkg, apk.pkg, kind, "?", 0, null, false, null, false, 0, e.message ?: e.javaClass.simpleName, installedInAndroid = apk.installedInAndroid))
+                    AppLog.extension(context, "error de carga", "${apk.pkg} $e")
+                    val info = runCatching {
+                        if (apk.installedInAndroid) context.packageManager.getPackageInfo(apk.pkg, FLAGS)
+                        else context.packageManager.getPackageArchiveInfo(apk.file.path, FLAGS)
+                    }.getOrNull()
+                    LoadResult(Installed(apk.pkg, apk.pkg, kind, info?.versionName ?: "?",
+                        info?.let { OsCompat.versionCode(it) } ?: 0L, null, false, info?.let { signatures(it).lastOrNull() },
+                        false, 0, e.message ?: e.javaClass.simpleName, installedInAndroid = apk.installedInAndroid))
                 }
                 val languages = (result.anime.map { it.lang } + result.manga.map { it.lang })
                     .filter { it.isNotBlank() }.distinct()
@@ -913,7 +1095,7 @@ object TachiyomiExtensions {
             val name = SourceHub.uniqueName(source.name, source.lang, takenMangaNames).also(takenMangaNames::add)
             MihonMangaProvider(source, MemoStore(File(context.filesDir, "tachiyomi/memo/${source.id}.json")), name)
         })
-        _state.update { State(repos, installed.sortedBy { it.name.lowercase() }, ready = true) }
+        publish(context, State(repos, installed.sortedBy { it.name.lowercase() }, ready = true))
     }
 
     private data class ApkFile(val pkg: String, val kind: Kind, val file: File, val installedInAndroid: Boolean)

@@ -10,7 +10,7 @@ import android.util.Log
 import dev.asfakul.yumeiro.storage.StorageRoot
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
+import dev.asfakul.yumeiro.storage.AppLog
 
 /**
  * Round 12: what was loaded once is kept on the phone for a while, so Yumix, details pages and
@@ -51,7 +51,12 @@ object DataCache {
     }
 
     internal fun memoryCharsForTests(): Long = synchronized(memory) { memoryChars }
-    private val locks = ConcurrentHashMap<String, Any>()
+    private val locks = Array(64) { Any() }
+    private fun lockFor(f: File) = locks[f.path.hashCode() and (locks.size - 1)]
+    @Volatile private var logger: ((String, String) -> Unit)? = null
+    private fun log(step: String, detail: String) {
+        logger?.invoke(step, detail)
+    }
 
     /** User settings (in Settings → Backup, storage & reset). */
     object Settings {
@@ -83,6 +88,10 @@ object DataCache {
         internal var clearedAt: Long
             get() = p?.getLong("cleared_at", 0) ?: 0
             set(v) { p?.edit()?.putLong("cleared_at", v)?.apply() }
+        internal fun invalidated(ns: String) = p?.getLong("invalidated:$ns", 0L) ?: 0L
+        internal fun invalidate(ns: String, stamp: Long) {
+            p?.edit()?.putLong("invalidated:$ns", stamp)?.apply()
+        }
         internal var lastCookieClear: Long
             get() = p?.getLong("last_cookie_clear", 0) ?: 0
             set(v) { p?.edit()?.putLong("last_cookie_clear", v)?.apply() }
@@ -94,12 +103,15 @@ object DataCache {
         Thread(r, "yu-cache-clear").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }
 
+    @Synchronized
     fun init(context: Context) {
         val app = context.applicationContext
+        if (logger == null) logger = { step, detail -> AppLog.cache(app, step, detail) }
         Settings.init(app)
         if (clearedAt == 0L) clearedAt = Settings.clearedAt
         if (root == null) {
-            val target = StorageRoot.folderFile(app, "cache") ?: File(app.filesDir, DIR)
+            val target = StorageRoot.dataCacheFolder(app) ?: File(app.filesDir, DIR)
+            log("raíz", target.path)
             val transient = File(app.cacheDir, DIR)
             if (transient.exists() && transient.canonicalFile != target.canonicalFile) {
                 runCatching { copyMissing(transient, target) }
@@ -110,14 +122,16 @@ object DataCache {
     }
 
     /** Moves cache data to storage that Android's system-level "clear cache" action preserves. */
+    @Synchronized
     fun usePersistentRoot(context: Context) {
         val app = context.applicationContext
-        val target = StorageRoot.folderFile(app, "cache") ?: return
+        val target = StorageRoot.dataCacheFolder(app) ?: File(app.filesDir, DIR)
         val current = root ?: File(app.filesDir, DIR)
         if (current.canonicalFile != target.canonicalFile) {
             copyMissing(current, target)
             copyMissing(File(app.cacheDir, DIR), target)
             root = target
+            log("migración", "$current → $target")
             clearMemory()
         }
     }
@@ -132,11 +146,18 @@ object DataCache {
             source.listFiles()?.filterNot(::isManagedCacheFolder)
                 ?.forEach { child -> copyMissing(child, File(target, child.name)) }
                 ?: error("No se pudo leer ${source.absolutePath}.")
-        } else if (!target.exists()) {
+        } else if (!target.exists() && source.extension == "json" && source.lastModified() > clearedAt) {
             check(target.parentFile?.isDirectory == true || target.parentFile?.mkdirs() == true) {
                 "No se pudo crear la carpeta de ${target.absolutePath}."
             }
-            source.copyTo(target, overwrite = false)
+            val staged = File.createTempFile("migration-", ".tmp", target.parentFile)
+            try {
+                source.copyTo(staged, overwrite = true)
+                check(staged.setLastModified(source.lastModified())) { "Fecha de caché: $target" }
+                if (!target.exists()) check(staged.renameTo(target)) { "Migración de caché: $target" }
+            } finally {
+                staged.delete()
+            }
         }
     }
 
@@ -151,50 +172,86 @@ object DataCache {
         if (!Settings.enabled) return null
         val now = System.currentTimeMillis()
         val mk = "$ns|$key"
-        synchronized(memory) { memory[mk] }?.let { (at, v) -> if (at > clearedAt && now - at in 0..maxAgeMs) return v }
+        fun cached() = synchronized(memory) { memory[mk] }?.let { (at, v) ->
+            v.takeIf { at > maxOf(clearedAt, Settings.invalidated(ns)) && now - at in -1L..maxAgeMs }
+        }
+        cached()?.let { return it }
         val f = fileFor(ns, key) ?: return null
-        return runCatching {
-            if (!f.isFile) return null
-            val at = f.lastModified()
-            if (at <= clearedAt || now - at !in 0..maxAgeMs) return null
-            val text = f.readText()
-            // The key is stored on the first line so a hash collision can never return another page.
-            val nl = text.indexOf('\n')
-            if (nl < 0 || text.substring(0, nl) != key.take(512)) return null
-            val v = text.substring(nl + 1)
-            synchronized(memory) { remember(mk, at, v) }
-            v
-        }.getOrNull()
+        return synchronized(lockFor(f)) {
+            cached()?.let { return it }
+            runCatching {
+                if (!f.isFile) {
+                    log("miss", f.path)
+                    return null
+                }
+                val at = f.lastModified()
+                if (at <= maxOf(clearedAt, Settings.invalidated(ns)) || now - at !in -1L..maxAgeMs) {
+                    log("caducada", "$f edad=${now - at}ms")
+                    return null
+                }
+                val text = f.readText()
+                val nl = text.indexOf('\n')
+                if (nl < 0 || text.substring(0, nl) != key.take(512)) {
+                    log("inválida", f.path)
+                    return null
+                }
+                val value = text.substring(nl + 1)
+                if (at <= maxOf(clearedAt, Settings.invalidated(ns))) return null
+                synchronized(memory) { remember(mk, at, value) }
+                log("lectura local", f.path)
+                value
+            }.onFailure { log("error de lectura", "$f $it") }.getOrNull()
+        }
     }
 
     /** Age of the saved entry in ms, or null when there is none. */
-    fun ageOf(ns: String, key: String): Long? = fileFor(ns, key)?.takeIf { it.isFile && it.lastModified() > clearedAt }?.let { System.currentTimeMillis() - it.lastModified() }
+    fun ageOf(ns: String, key: String): Long? = fileFor(ns, key)?.takeIf { it.isFile && it.lastModified() > maxOf(clearedAt, Settings.invalidated(ns)) }?.let { System.currentTimeMillis() - it.lastModified() }
 
     fun write(ns: String, key: String, value: String) {
         if (!Settings.enabled || value.length > 4 * 1024 * 1024) return
         val f = fileFor(ns, key) ?: return
-        synchronized(memory) { remember("$ns|$key", System.currentTimeMillis(), value) }
-        val lock = locks.getOrPut(f.path) { Any() }
-        runCatching {
-            synchronized(lock) {
+        synchronized(lockFor(f)) {
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            runCatching {
                 f.parentFile?.mkdirs()
-                val tmp = File(f.parentFile, f.name + ".tmp")
                 tmp.writeText(key.take(512) + "\n" + value)
-                if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+                val cutoff = maxOf(clearedAt, Settings.invalidated(ns))
+                if (tmp.lastModified() <= cutoff) check(tmp.setLastModified(cutoff + 1))
+                check(tmp.renameTo(f)) { "No se pudo guardar $f" }
+                synchronized(memory) { remember("$ns|$key", f.lastModified(), value) }
+                log("escritura", "$f chars=${value.length}")
+            }.onFailure {
+                tmp.delete()
+                log("error de escritura", "$f $it")
+                Log.w(TAG, "write $ns", it)
             }
-        }.onFailure { Log.w(TAG, "write $ns", it) }
+        }
     }
 
     fun remove(ns: String, key: String) {
-        synchronized(memory) { memory.remove("$ns|$key")?.let { memoryChars -= it.second.length } }
-        fileFor(ns, key)?.delete()
+        val f = fileFor(ns, key) ?: return
+        synchronized(lockFor(f)) {
+            synchronized(memory) { memory.remove("$ns|$key")?.let { memoryChars -= it.second.length } }
+            log("eliminar", "$f ok=${!f.exists() || f.delete()}")
+        }
     }
 
     /** Drops every saved entry of [ns] (memory now, files on the background thread). FE-7b: account change. */
     fun dropNamespace(ns: String) {
+        val stamp = System.currentTimeMillis()
+        Settings.invalidate(ns, stamp)
         synchronized(memory) { memory.keys.filter { it.startsWith("$ns|") }.forEach { k -> memory.remove(k)?.let { memoryChars -= it.second.length } } }
         val dir = root?.let { File(it, ns.filter { c -> c.isLetterOrDigit() || c == '_' }) } ?: return
-        clearer.execute { runCatching { dir.deleteRecursively() }.onFailure { Log.w(TAG, "drop $ns", it) } }
+        log("invalidar", dir.path)
+        clearer.execute {
+            runCatching {
+                dir.listFiles()?.forEach { f ->
+                    synchronized(lockFor(f)) {
+                        if (f.isFile && f.lastModified() <= stamp) f.delete()
+                    }
+                }
+            }.onFailure { log("error de invalidación", "$dir $it") }
+        }
     }
 
     fun clearMemory() = synchronized(memory) { memory.clear(); memoryChars = 0 }
@@ -203,6 +260,7 @@ object DataCache {
     fun clearAll() {
         clearMemory()
         root?.listFiles()?.filterNot(::isManagedCacheFolder)?.forEach { it.deleteRecursively() }
+        log("limpieza", "$root")
     }
 
     /**
@@ -218,9 +276,12 @@ object DataCache {
         clearedAt = stamp
         Settings.clearedAt = stamp // apply(): saved off the calling thread
         clearMemory()
+        log("invalidación global", "$root stamp=$stamp")
         clearer.execute {
             runCatching {
-                root?.let { dataFiles(it).forEach { f -> if (f.lastModified() <= stamp) f.delete() } }
+                root?.let { dataFiles(it).forEach { f ->
+                    synchronized(lockFor(f)) { if (f.lastModified() <= stamp) f.delete() }
+                } }
             }.onFailure { Log.w(TAG, "clear", it) }
         }
     }
@@ -240,7 +301,7 @@ object DataCache {
      */
     fun purge(keepMs: Long = Settings.keepDays * 86_400_000L, maxBytes: Long = Settings.maxBytes, now: Long = System.currentTimeMillis()): Long {
         val r = root ?: return 0
-        val files = dataFiles(r).toMutableList()
+        val files = dataFiles(r).filterNot { it.extension == "tmp" && now - it.lastModified() <= 60_000L }.toMutableList()
         var freed = 0L
         // G12 X12-2: a fresh .tmp is a write in progress (deleting it lost that page); only stale ones go.
         val gone = clearedAt
@@ -252,7 +313,10 @@ object DataCache {
                 total -= f.length(); freed += f.length(); f.delete()
             }
         }
-        if (freed > 0) clearMemory()
+        if (freed > 0) {
+            clearMemory()
+            log("purga", "$r bytes=$freed")
+        }
         return freed
     }
 

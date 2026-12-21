@@ -328,26 +328,35 @@ object OnlineRepository {
 
     // region home
 
+    private val homeRequests = Array(64) { kotlinx.coroutines.sync.Mutex() }
+
     /** Home rows of [api] (its main page). Cached for a while unless [force]. */
     suspend fun home(api: MainAPI, force: Boolean = false, onRows: ((List<OnlineRow>) -> Unit)? = null): List<OnlineRow> = withContext(ExtensionGuard.dispatcher + ExtensionGuard.coroutineHandler) {
         if (!force) cachedHomeNow(api)?.let { return@withContext it }
         val diskKey = diskKey(api, "home")
-        if (!runCatching { api.hasMainPage }.getOrDefault(false)) return@withContext emptyList()
-        // VERIFY-2: a site whose check pass ran out is passed again in the background while the home loads.
-        warmCheck(api)
-        // E4: every live fetch is timed; failures count towards quarantine (ExtensionSpeed).
-        // A fetch cancelled by a newer one (Retry, leaving the screen) is not the extension's fault.
-        val started = System.currentTimeMillis()
-        val live = try {
-            homeLive(api, diskKey, onRows)
-        } catch (c: kotlinx.coroutines.CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.E4_SPEED_ORDER)) ExtensionSpeed.record(api.name, System.currentTimeMillis() - started, ok = false)
-            throw t
+        val gate = homeRequests[diskKey.hashCode() and (homeRequests.size - 1)]
+        gate.lock()
+        try {
+            if (!force) cachedHomeNow(api)?.let { return@withContext it }
+            if (!runCatching { api.hasMainPage }.getOrDefault(false)) return@withContext emptyList()
+            // VERIFY-2: a site whose check pass ran out is passed again in the background while the home loads.
+            warmCheck(api)
+            // E4: every live fetch is timed; failures count towards quarantine (ExtensionSpeed).
+            // A fetch cancelled by a newer one (Retry, leaving the screen) is not the extension's fault.
+            val started = System.currentTimeMillis()
+            val live = try {
+                homeLive(api, diskKey, onRows)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.E4_SPEED_ORDER)) ExtensionSpeed.record(api.name, System.currentTimeMillis() - started, ok = false)
+                throw t
+            }
+            if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.E4_SPEED_ORDER)) ExtensionSpeed.record(api.name, System.currentTimeMillis() - started, ok = live.isNotEmpty())
+            live
+        } finally {
+            gate.unlock()
         }
-        if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.E4_SPEED_ORDER)) ExtensionSpeed.record(api.name, System.currentTimeMillis() - started, ok = live.isNotEmpty())
-        live
     }
 
     /**

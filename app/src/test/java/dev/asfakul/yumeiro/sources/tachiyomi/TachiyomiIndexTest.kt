@@ -117,6 +117,8 @@ class TachiyomiIndexTest {
         val listUrl = TachiyomiIndex.PbIndex(name = "S", extensionListUrl = "list.pb")
         assertEquals("list.pb", TachiyomiIndex.extensionListUrl(ProtoBuf.encodeToByteArray(listUrl)))
         assertNull(TachiyomiIndex.extensionListUrl(ProtoBuf.encodeToByteArray(idx)))
+        val linked = ProtoBuf.encodeToByteArray(requireNotNull(idx.extensionList))
+        assertEquals(p.entries, TachiyomiIndex.parseV2(linked, "https://h/list.pb", bareList = true).entries)
     }
 
     /** The real Keiyoushi index.pb (fixture fetched Nov 2026). */
@@ -131,6 +133,24 @@ class TachiyomiIndexTest {
         assertEquals("1.6", mdx.lib)
         assertTrue(p.entries.any { it.nsfw == 1 })
         assertTrue(p.entries.all { it.apkUrl!!.endsWith(".apk") })
+    }
+
+    @Test fun onlyConfirmedVersionLeavesPending() {
+        val repo = TachiyomiExtensions.Repo("https://h", TachiyomiExtensions.Kind.MANGA, fingerprint = kei)
+        fun current(pkg: String) = TachiyomiExtensions.Installed(
+            pkg, pkg, repo.kind, "1.6.5", 5L, 1.6, false, kei, true, 1, installedInAndroid = true, repoUrl = repo.url,
+        )
+        fun offer(pkg: String) = TachiyomiExtensions.Available(repo,
+            TachiyomiExtensions.IndexEntry(pkg, pkg, "$pkg.apk", code = 6L, version = "1.6.6"))
+        val a = current("a")
+        val b = current("b")
+        val offers = mapOf("a" to offer("a"), "b" to offer("b"))
+        fun pending(first: TachiyomiExtensions.Installed) =
+            TachiyomiExtensions.updatesFrom(listOf(first, b), offers).map { it.first.pkg }
+        assertEquals(listOf("a", "b"), pending(a.copy(versionName = "1.6.6")))
+        assertEquals(listOf("b"), pending(a.copy(versionCode = 6L)))
+        assertFalse(TachiyomiExtensions.isUpdate(a.copy(repoUrl = "https://other"), offer("a")))
+        assertFalse(TachiyomiExtensions.isUpdate(a.copy(signature = "bad"), offer("a")))
     }
 
     @Test fun normalize() {

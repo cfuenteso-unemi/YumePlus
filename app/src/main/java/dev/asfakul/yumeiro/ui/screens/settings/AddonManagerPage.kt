@@ -68,6 +68,9 @@ internal fun AddonManagerPage() {
     val st by dev.asfakul.yumeiro.sources.stremio.StremioAddons.addons.collectAsState()
     var items by remember { mutableStateOf<List<AddonManager.Item>>(emptyList()) }
     var keptBytes by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.ensureLoaded(context.applicationContext)
+    }
     LaunchedEffect(tick, cs.installed, ty.installed, eco.installed, js.installed, nv.installed, st) {
         items = withContext(Dispatchers.IO) { AddonManager.list(context.applicationContext) }
         keptBytes = withContext(Dispatchers.IO) { AddonBackups.totalBytes(context.applicationContext) }
@@ -105,8 +108,14 @@ internal fun AddonManagerPage() {
                 AddonManager.checkUpdates(context.applicationContext)
                 // r44 N17: what was found installs right away for add-ons with automatic updates on (no Update tap).
                 if (!AddonManager.autoAll(context)) null
-                else AddonManager.updateAll(context.applicationContext, onlyAuto = true).first.takeIf { it.isNotEmpty() }
-                    ?.let { tr(R.string.am_updated_n, "Updated %1\$d", it.size) }
+                else {
+                    val (ok, failed) = AddonManager.updateAll(context.applicationContext, onlyAuto = true)
+                    when {
+                        failed.isNotEmpty() -> tr(R.string.am_failed_list, "Not updated: %1\$s", failed.joinToString())
+                        ok.isNotEmpty() -> tr(R.string.am_updated_n, "Updated %1\$d", ok.size)
+                        else -> null
+                    }
+                }
             } }
             if (pending.isNotEmpty()) {
                 SettingsDivider()
