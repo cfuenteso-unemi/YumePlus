@@ -1108,16 +1108,14 @@ private suspend fun decodeStrips(bytes: ByteArray, width: Int, plan: dev.asfakul
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit) {
-    val library by MangaLibrary.entries.collectAsState()
-    val cover = remember(library, providerId, mangaUrl) { MangaLibrary.get(providerId, mangaUrl)?.cover }
-    dev.asfakul.yumeiro.ui.theme.PosterThemed(cover, tintSurfaces = true) {
-        MangaReaderContent(providerId, mangaUrl, mangaTitle, chapterUrl, chapterName, onBack)
+    var cover by remember(providerId, mangaUrl) {
+        mutableStateOf(
+            MangaDetailMemory.get(providerId, mangaUrl)?.details?.cover?.takeIf { it.isNotBlank() }
+                ?: MangaLibrary.get(providerId, mangaUrl)?.cover,
+        )
     }
-}
-
-@OptIn(kotlinx.coroutines.FlowPreview::class)
-@Composable
-private fun MangaReaderContent(providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit) {
+    val artKey = dev.asfakul.yumeiro.library.TitleArt.mangaKey(providerId, mangaUrl)
+    val poster = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = false, fallback = cover)
     var cur by rememberSaveable { mutableStateOf(chapterUrl to chapterName) }
     var chapters by remember { mutableStateOf<List<MangaChapter>>(emptyList()) }
     val readerContext = LocalContext.current
@@ -1133,6 +1131,7 @@ private fun MangaReaderContent(providerId: String, mangaUrl: String, mangaTitle:
         val memoryChapters = MangaDetailMemory.get(providerId, mangaUrl)?.chapters.orEmpty()
         if (memoryChapters.isNotEmpty()) chapters = memoryChapters
         val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.get(readerContext, providerId, mangaUrl) }
+        if (cover.isNullOrBlank()) cover = kept?.details?.cover ?: MangaLibrary.get(providerId, mangaUrl)?.cover
         kept?.chapters?.takeIf { it.isNotEmpty() }?.let { chapters = it }
         val online = SourceHub.manga(providerId)?.let { p ->
             if (memoryChapters.isNotEmpty() || !kept?.chapters.isNullOrEmpty()) null
@@ -1183,14 +1182,16 @@ private fun MangaReaderContent(providerId: String, mangaUrl: String, mangaTitle:
                 allowed = { !rp.preloadWifiOnly || !dev.asfakul.yumeiro.sources.manga.MangaChapterPreload.metered(readerContext) })
         }
     }
-    androidx.compose.runtime.key(cur.first) {
-        MangaReaderChapter(
-            providerId, mangaUrl, mangaTitle, cur.first, cur.second, onBack,
-            pageListCache = pageListCache,
-            prev = prev, next = next, onGo = { c -> cur = c.url to c.name },
-            // B20: only a known chapter list can say this is the last chapter (completes the title in the taste).
-            isLast = navChapters.size > 1 && next == null && navChapters.any { it.url == cur.first },
-        )
+    dev.asfakul.yumeiro.ui.theme.PosterThemed(poster, tintSurfaces = true) {
+        androidx.compose.runtime.key(cur.first) {
+            MangaReaderChapter(
+                providerId, mangaUrl, mangaTitle, cur.first, cur.second, onBack,
+                pageListCache = pageListCache,
+                prev = prev, next = next, onGo = { c -> cur = c.url to c.name },
+                // B20: only a known chapter list can say this is the last chapter (completes the title in the taste).
+                isLast = navChapters.size > 1 && next == null && navChapters.any { it.url == cur.first },
+            )
+        }
     }
 }
 
@@ -1499,14 +1500,15 @@ private fun MangaReaderChapter(
         }
         // r44 (DeepSync study): dims the pages below the phone's lowest brightness (touches pass through).
         if (rs.dim > 0) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = rs.dim / 100f)).testTag("reader_dim"))
+        val bars = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
         AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.7f))
+            Row(Modifier.fillMaxWidth().background(bars.surfaceContainerHigh)
                 .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)))
                 .padding(4.dp).testTag("reader_top_bar"), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.focusRequester(backButton).testTag("reader_back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+                IconButton(onClick = onBack, modifier = Modifier.focusRequester(backButton).testTag("reader_back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = bars.textPrimary) }
                 Column(Modifier.weight(1f)) {
-                    Text(mangaTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(chapterName, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(mangaTitle, color = bars.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(chapterName, color = bars.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1515,50 +1517,50 @@ private fun MangaReaderChapter(
         // them (the top bar keeps only Back and the titles). Bars and the notch: the panel stays clear of both.
         val chapterWeb = remember(online, chapterUrl) { online?.let { p -> runCatching { p.chapterWebUrl(chapterUrl) }.getOrNull() } }
         AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.7f))
+            Column(Modifier.fillMaxWidth().background(bars.surfaceContainerHigh)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))
                 .testTag("reader_bottom_bar")) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("reader_actions"), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { prev?.let(onGo) }, enabled = prev != null, modifier = Modifier.size(48.dp).testTag("reader_prev")) {
-                        Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_chapter), tint = if (prev != null) Color.White else Color.White.copy(alpha = 0.3f))
+                        Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_chapter), tint = if (prev != null) bars.textPrimary else bars.textPrimary.copy(alpha = 0.3f))
                     }
                     if (tlAllowed) IconButton(onClick = { tlSheet = true }, modifier = Modifier.size(48.dp).testTag("reader_translate")) {
-                        Icon(Icons.Default.Translate, if (tl.on) tr(R.string.translate_pages_on, "Translate pages: on") else tr(R.string.translate_pages_off, "Translate pages: off"), tint = if (tl.on) SpotifyGreen else Color.White)
+                        Icon(Icons.Default.Translate, if (tl.on) tr(R.string.translate_pages_on, "Translate pages: on") else tr(R.string.translate_pages_off, "Translate pages: off"), tint = if (tl.on) SpotifyGreen else bars.textPrimary)
                     }
                     // r62 item 10 (5): one tap between the translation and the original page.
                     if (tlAllowed && tl.on) IconButton(onClick = { tlOriginal = !tlOriginal }, modifier = Modifier.size(48.dp).testTag("reader_tl_original").semantics { selected = tlOriginal }) {
                         Icon(if (tlOriginal) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            tr(R.string.mtl_show_original, "Show the original page"), tint = if (tlOriginal) SpotifyGreen else Color.White)
+                            tr(R.string.mtl_show_original, "Show the original page"), tint = if (tlOriginal) SpotifyGreen else bars.textPrimary)
                     }
                     IconButton(onClick = {
                         val to = if (vertical) MangaReaderControls.Mode.of(context.getSharedPreferences("manga_reader", 0).getString("paged", null))?.takeIf { it.paged } ?: MangaReaderControls.Mode.PAGED_LTR
                             else MangaReaderControls.Mode.WEBTOON
                         changeMode(to, own = MangaReaderPrefs.hasOwnMode(context, providerId, mangaUrl))
                     }, modifier = Modifier.size(48.dp).testTag("reader_mode")) {
-                        Icon(if (vertical) Icons.Default.ViewCarousel else Icons.Default.SwapVert, if (vertical) tr(R.string.paged_mode, "Paged mode") else tr(R.string.vertical_mode, "Vertical mode"), tint = Color.White)
+                        Icon(if (vertical) Icons.Default.ViewCarousel else Icons.Default.SwapVert, if (vertical) tr(R.string.paged_mode, "Paged mode") else tr(R.string.vertical_mode, "Vertical mode"), tint = bars.textPrimary)
                     }
                     IconButton(onClick = { MangaAutoScroll.on = !MangaAutoScroll.on; if (MangaAutoScroll.on) { chrome = false; runCatching { surface.requestFocus() } } },
                         modifier = Modifier.size(48.dp).testTag("reader_autoscroll")) {
                         Icon(if (MangaAutoScroll.on) Icons.Default.Pause else Icons.Default.PlayArrow,
                             if (MangaAutoScroll.on) tr(R.string.rd_auto_stop, "Stop auto scroll") else tr(R.string.rd_auto_start, "Auto scroll"),
-                            tint = if (MangaAutoScroll.on) SpotifyGreen else Color.White)
+                            tint = if (MangaAutoScroll.on) SpotifyGreen else bars.textPrimary)
                     }
                     IconButton(onClick = { settingsOpen = true }, modifier = Modifier.size(48.dp).testTag("reader_settings")) {
-                        Icon(Icons.Default.Tune, tr(R.string.reader_settings, "Reader settings"), tint = Color.White)
+                        Icon(Icons.Default.Tune, tr(R.string.reader_settings, "Reader settings"), tint = bars.textPrimary)
                     }
                     // r48 item 26: this chapter on the source's own website (to read or post comments there).
                     if (chapterWeb != null) IconButton(onClick = { openMangaInBrowser(context, chapterWeb) }, modifier = Modifier.size(48.dp).testTag("reader_open_browser")) {
-                        Icon(Icons.Default.OpenInBrowser, tr(R.string.rd_open_chapter_in_browser, "Open this chapter in the browser"), tint = Color.White)
+                        Icon(Icons.Default.OpenInBrowser, tr(R.string.rd_open_chapter_in_browser, "Open this chapter in the browser"), tint = bars.textPrimary)
                     }
                     IconButton(onClick = { next?.let(onGo) }, enabled = next != null, modifier = Modifier.size(48.dp).testTag("reader_next")) {
-                        Icon(Icons.Default.SkipNext, stringResource(R.string.next_chapter), tint = if (next != null) Color.White else Color.White.copy(alpha = 0.3f))
+                        Icon(Icons.Default.SkipNext, stringResource(R.string.next_chapter), tint = if (next != null) bars.textPrimary else bars.textPrimary.copy(alpha = 0.3f))
                     }
                 }
                 var drag by remember { mutableStateOf<Float?>(null) }
                 if (total > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val shown = drag?.let { it.toInt() + 1 } ?: (current + 1)
-                    Text("$shown / $total", color = Color.White, fontSize = 12.sp, modifier = Modifier.testTag("reader_page_label"))
+                    Text("$shown / $total", color = bars.textPrimary, fontSize = 12.sp, modifier = Modifier.testTag("reader_page_label"))
                     if (total > 1) androidx.compose.runtime.CompositionLocalProvider(
                         androidx.compose.ui.platform.LocalLayoutDirection provides
                             if (mode == MangaReaderControls.Mode.PAGED_RTL) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr,
@@ -1567,20 +1569,20 @@ private fun MangaReaderChapter(
                             value = drag ?: current.toFloat(), valueRange = 0f..(total - 1).toFloat(),
                             onValueChange = { drag = it },
                             onValueChangeFinished = { val to = (drag ?: current.toFloat()).toInt(); drag = null; scope.launch { nav.jump?.invoke(to) } },
-                            colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpotifyGreen, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
+                            colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = bars.textPrimary, activeTrackColor = SpotifyGreen, inactiveTrackColor = bars.textPrimary.copy(alpha = 0.25f)),
                             modifier = Modifier.weight(1f).padding(start = 12.dp).testTag("reader_page_slider"),
                         )
                     }
                 }
             }
         }
-        if (total > 0 && !chrome && rs.pageNumber) Text("${current + 1} / $total", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp,
+        if (total > 0 && !chrome && rs.pageNumber) Text("${current + 1} / $total", color = bars.textPrimary, fontSize = 11.sp,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(6.dp)
-                .background(Color.Black.copy(alpha = 0.45f), yuRound(10)).padding(horizontal = 8.dp, vertical = 2.dp).testTag("reader_page_number"))
+                .background(bars.surfaceContainerHigh, yuRound(10)).padding(horizontal = 8.dp, vertical = 2.dp).testTag("reader_page_number"))
         tlStatus?.let { msg ->
-            Text(msg, color = Color.White, fontSize = 12.sp,
+            Text(msg, color = bars.textPrimary, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = if (chrome) 112.dp else 44.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), yuRound(12)).clickable { if (tlEff.from == tlEff.dst) tlSheet = true else tlTry++ }
+                    .background(bars.surfaceContainerHigh, yuRound(12)).clickable { if (tlEff.from == tlEff.dst) tlSheet = true else tlTry++ }
                     .padding(horizontal = 12.dp, vertical = 6.dp).testTag("tl_status"))
         }
         if (tlSheet) TranslateSheet(tl, MangaTlPlan.fromProvider(provider?.lang), tlStyle, tlOriginal, TlSheetActions(
@@ -1604,12 +1606,12 @@ private fun MangaReaderChapter(
 private fun SavedEndCard() {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
-            .background(Color.White.copy(alpha = 0.08f), yuRound(16)).padding(20.dp).testTag("reader_saved_end"),
+            .background(dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.surfaceContainerHigh, yuRound(16)).padding(20.dp).testTag("reader_saved_end"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.end_of_your_saved_chapters), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.end_of_your_saved_chapters), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
-        Text(stringResource(R.string.connect_to_the_internet_or_save), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+        Text(stringResource(R.string.connect_to_the_internet_or_save), color = TextSecondary, fontSize = 13.sp)
     }
 }
 
@@ -1618,13 +1620,13 @@ private fun SavedEndCard() {
 private fun NextChapterCard(next: MangaChapter, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
-            .background(Color.White.copy(alpha = 0.08f), yuRound(16))
+            .background(dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.surfaceContainerHigh, yuRound(16))
             .clickable(onClick = onClick).padding(20.dp).testTag("reader_next_card"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.end_of_chapter), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+        Text(stringResource(R.string.end_of_chapter), color = TextSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
-        Text(stringResource(R.string.next_2, next.name), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(stringResource(R.string.next_2, next.name), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.SkipNext, null, tint = SpotifyGreen)

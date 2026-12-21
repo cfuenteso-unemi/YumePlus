@@ -154,7 +154,11 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     val dl by androidx.compose.runtime.produceState(emptyList<dev.asfakul.yumeiro.sources.novel.NovelOffline.Book>(), dlGen) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.sources.novel.NovelOffline.books(context) }
     }
-    val savedAll = remember(library, dl) { LibraryShelves.novelUnified(library.values, dl).sortedBy { it.name.lowercase() } }
+    val savedAll = androidx.compose.runtime.produceState<List<NovelLibrary.Entry>?>(null, library, dl) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            LibraryShelves.novelUnified(library.values, dl).sortedBy { it.name.lowercase() }
+        }
+    }.value ?: return
     val downloadedTitles = remember(dl) { dl.mapTo(hashSetOf()) { it.pluginId to it.path } }
     fun item(e: NovelLibrary.Entry) = NovelItem(e.pluginId, e.name, e.path, e.cover)
     // r37 item 7: novel categories are independent from Manga.
@@ -166,7 +170,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::novelCategoryKey, catSel) }
     val tools = dev.asfakul.yumeiro.fork.rememberShelfTools("novel")
     val data = dev.asfakul.yumeiro.fork.rememberShelfData()
-    val listed = tools.apply(if (tools.query.isBlank()) saved else savedAll) { e ->
+    val listed = rememberReadingList(tools, saved, savedAll) { e ->
         val news = data.news[e.pluginId + "|" + e.path].orEmpty()
         val seen = data.novelSeen[e.key]
         val total = seen?.optJSONArray("paths")?.length() ?: 0

@@ -960,6 +960,7 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
     val scope = rememberCoroutineScope()
     val hostView = androidx.compose.ui.platform.LocalView.current
     val density = androidx.compose.ui.platform.LocalDensity.current
+    var savedCover by remember(pluginId, path) { mutableStateOf(NovelLibrary.get(pluginId, path)?.cover) }
     var details by remember { mutableStateOf(NovelSources.cachedDetails(pluginId, path)) }
     var current by rememberSaveable { mutableStateOf(chapterPath) }
     var paras by remember { mutableStateOf<List<NovelText.Para>?>(null) }
@@ -983,14 +984,18 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
 
     LaunchedEffect(pluginId, path) {
         withContext(Dispatchers.IO) { NovelSources.ensureLoaded(context); NovelLibrary.ensureLoaded(context) }
+        savedCover = NovelLibrary.get(pluginId, path)?.cover
         if (details == null) details = runCatching { NovelSources.details(context, pluginId, path) }.getOrNull()
             ?: withContext(Dispatchers.IO) { NovelOffline.details(context, pluginId, path) } // r39 item 31: offline
     }
-    dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(details?.cover)
+    val artKey = dev.asfakul.yumeiro.library.TitleArt.novelKey(pluginId, path)
+    val cover = details?.cover?.takeIf { it.isNotBlank() } ?: savedCover
+    val poster = dev.asfakul.yumeiro.ui.components.rememberTitleArt(artKey, banner = false, fallback = cover)
+    dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(poster)
     val chapters = details?.chapters.orEmpty()
     val index = chapters.indexOfFirst { it.path == current }
     val chapter = chapters.getOrNull(index) ?: NovelChapter(name, current, null, null)
-    val item = NovelItem(pluginId, details?.name ?: name, path, details?.cover)
+    val item = NovelItem(pluginId, details?.name ?: name, path, cover)
     // The chapter loads before the novel's details may arrive: progress always uses the latest of both.
     val where by rememberUpdatedState(Triple(item, chapter, index))
     // B20: the last chapter completes the novel, known only when the whole chapter list is loaded (one page).
@@ -1168,8 +1173,19 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
         scope.launch { list.animateScrollBy(dir * h * 0.85f) }
     }
     val theme = st.theme
-    val bg = if (theme == NovelReaderPrefs.Theme.APP) androidx.compose.ui.graphics.Color.Transparent else androidx.compose.ui.graphics.Color(theme.bg)
-    val fg = if (theme == NovelReaderPrefs.Theme.APP) TextPrimary else androidx.compose.ui.graphics.Color(theme.fg)
+    val palette = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
+    val bg = if (theme == NovelReaderPrefs.Theme.APP) palette.background else androidx.compose.ui.graphics.Color(theme.bg)
+    val fg = if (theme == NovelReaderPrefs.Theme.APP) palette.textPrimary else androidx.compose.ui.graphics.Color(theme.fg)
+    val highlight = remember(bg, fg, palette.accent) {
+        val tint = androidx.compose.ui.graphics.lerp(bg, palette.accent, 0.16f)
+        if (dev.asfakul.yumeiro.ui.theme.InkOn.contrast(fg, tint) >= 4.5) tint else bg
+    }
+    val secondary = remember(bg, fg, highlight) {
+        val ink = androidx.compose.ui.graphics.lerp(bg, fg, 0.75f)
+        if (dev.asfakul.yumeiro.ui.theme.InkOn.contrast(ink, bg) >= 4.5 &&
+            dev.asfakul.yumeiro.ui.theme.InkOn.contrast(ink, highlight) >= 4.5
+        ) ink else fg
+    }
     val family = when (st.font) {
         NovelReaderPrefs.Font.SANS -> androidx.compose.ui.text.font.FontFamily.SansSerif
         NovelReaderPrefs.Font.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
@@ -1238,13 +1254,13 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
                         val tl = translated?.getOrNull(i)?.takeIf { it.isNotBlank() }
                         val text = tl ?: para.text
                         val reading = ttsOn && i == ttsAt
-                        Column(Modifier.fillMaxWidth().then(if (reading) Modifier.background(SpotifyGreen.copy(alpha = 0.16f), yuRound(6)).testTag("novel_tts_para") else Modifier)
+                        Column(Modifier.fillMaxWidth().then(if (reading) Modifier.background(highlight, yuRound(6)).testTag("novel_tts_para") else Modifier)
                             .then(if (ttsOn) Modifier.clickable { ttsAt = i; if (ttsPlaying) startSpeaking(i) } else Modifier)
                             .padding(vertical = (size / 3).dp)) {
                             Text(text, color = fg, fontSize = (if (para.heading) size + 3 else size).sp, lineHeight = (size * st.lineHeight).sp, fontFamily = family,
                                 textAlign = if (st.justify && !para.heading) androidx.compose.ui.text.style.TextAlign.Justify else null,
                                 fontWeight = if (para.heading) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.fillMaxWidth())
-                            if (st.bilingual && tl != null && tl != para.text) Text(para.text, color = fg.copy(alpha = 0.6f), fontSize = (size - 3).coerceAtLeast(12).sp,
+                            if (st.bilingual && tl != null && tl != para.text) Text(para.text, color = secondary, fontSize = (size - 3).coerceAtLeast(12).sp,
                                 lineHeight = ((size - 3) * st.lineHeight).sp, fontFamily = family, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("novel_original"))
                         }
                     }
@@ -1258,34 +1274,34 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
                                 Text(stringResource(R.string.next), fontWeight = FontWeight.Bold); Spacer(Modifier.width(6.dp)); Icon(Icons.Default.SkipNext, null)
                             }
                         }
-                        if (index == chapters.size - 1 && chapters.isNotEmpty()) Text(stringResource(R.string.youve_reached_the_last_chapter_this), color = fg.copy(alpha = 0.6f), fontSize = 12.sp,
+                        if (index == chapters.size - 1 && chapters.isNotEmpty()) Text(stringResource(R.string.youve_reached_the_last_chapter_this), color = secondary, fontSize = 12.sp,
                             modifier = Modifier.fillMaxWidth().padding(top = 10.dp).widthIn(max = 420.dp))
                     }
                 }
             }
             }
-            if (ttsOn) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).background(androidx.compose.ui.graphics.Color(0xF0202020), yuRound(28))
+            if (ttsOn) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).background(palette.surfaceContainerHigh, yuRound(28))
                 .padding(horizontal = 6.dp).testTag("novel_tts_bar"), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { val to = (ttsAt - 1).coerceAtLeast(0); ttsAt = to; if (ttsPlaying) startSpeaking(to) }, modifier = Modifier.testTag("novel_tts_prev")) {
-                    Icon(Icons.Default.SkipPrevious, tr(R.string.novel_tts_prev_para, "Previous paragraph"), tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(Icons.Default.SkipPrevious, tr(R.string.novel_tts_prev_para, "Previous paragraph"), tint = palette.textPrimary)
                 }
                 IconButton(onClick = { if (ttsPlaying || ttsWaiting) ttsPause() else ttsStart() }, modifier = Modifier.testTag("novel_tts_pause")) {
                     Icon(if (ttsPlaying || ttsWaiting) Icons.Default.Pause else Icons.Default.PlayArrow, if (ttsPlaying) tr(R.string.pause, "Pause") else tr(R.string.play, "Play"), tint = SpotifyGreen)
                 }
                 IconButton(onClick = { val to = (ttsAt + 1).coerceAtMost((paras?.size ?: 1) - 1); ttsAt = to; if (ttsPlaying) startSpeaking(to) }, modifier = Modifier.testTag("novel_tts_next")) {
-                    Icon(Icons.Default.SkipNext, tr(R.string.novel_tts_next_para, "Next paragraph"), tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(Icons.Default.SkipNext, tr(R.string.novel_tts_next_para, "Next paragraph"), tint = palette.textPrimary)
                 }
-                Text(tr(R.string.novel_read_aloud, "Read aloud"), color = androidx.compose.ui.graphics.Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
-                IconButton(onClick = { ttsStop() }, modifier = Modifier.testTag("novel_tts_stop")) { Icon(Icons.Default.Close, tr(R.string.stop, "Stop"), tint = androidx.compose.ui.graphics.Color.White) }
+                Text(tr(R.string.novel_read_aloud, "Read aloud"), color = palette.textPrimary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                IconButton(onClick = { ttsStop() }, modifier = Modifier.testTag("novel_tts_stop")) { Icon(Icons.Default.Close, tr(R.string.stop, "Stop"), tint = palette.textPrimary) }
             }
-            if (autoOn) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).background(androidx.compose.ui.graphics.Color(0xF0202020), yuRound(28))
+            if (autoOn) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).background(palette.surfaceContainerHigh, yuRound(28))
                 .padding(horizontal = 6.dp).testTag("novel_auto_bar"), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { update(st.copy(autoSpeed = (st.autoSpeed - 1).coerceAtLeast(NovelReaderPrefs.MIN_AUTO))) }, modifier = Modifier.testTag("novel_as_slower")) {
-                    Icon(Icons.Default.Remove, tr(R.string.novel_slower, "Slower"), tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(Icons.Default.Remove, tr(R.string.novel_slower, "Slower"), tint = palette.textPrimary)
                 }
-                Text(tr(R.string.novel_auto_speed, "Speed %1\$d", st.autoSpeed), color = androidx.compose.ui.graphics.Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp).testTag("novel_as_speed"))
+                Text(tr(R.string.novel_auto_speed, "Speed %1\$d", st.autoSpeed), color = palette.textPrimary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp).testTag("novel_as_speed"))
                 IconButton(onClick = { update(st.copy(autoSpeed = (st.autoSpeed + 1).coerceAtMost(NovelReaderPrefs.MAX_AUTO))) }, modifier = Modifier.testTag("novel_as_faster")) {
-                    Icon(Icons.Default.Add, tr(R.string.novel_faster, "Faster"), tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(Icons.Default.Add, tr(R.string.novel_faster, "Faster"), tint = palette.textPrimary)
                 }
                 IconButton(onClick = { autoOn = false }, modifier = Modifier.testTag("novel_as_stop")) { Icon(Icons.Default.Close, tr(R.string.stop, "Stop"), tint = androidx.compose.ui.graphics.Color.White) }
             }

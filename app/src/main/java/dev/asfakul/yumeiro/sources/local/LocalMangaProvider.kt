@@ -26,9 +26,12 @@ import java.util.zip.ZipInputStream
 
 internal class LocalMangaProvider(
     private val context: Context,
-    private val tree: Uri,
-    private val sourceRoot: Uri = tree,
+    private val folderTree: Uri?,
+    private val sourceRoot: Uri? = folderTree,
+    private val files: List<Uri> = emptyList(),
 ) : MangaProvider {
+    private val tree: Uri get() = checkNotNull(folderTree) { "La carpeta local ya no está configurada." }
+
     override val id = ID
     override val name = "Local"
     override val lang = "other"
@@ -41,20 +44,22 @@ internal class LocalMangaProvider(
     override suspend fun latest(page: Int): MangaListPage = list(page, latest = true)
 
     override suspend fun search(query: String, page: Int): MangaListPage = withContext(Dispatchers.IO) {
-        val titles = titleDirectories()
+        val titles = titles()
             .filter { it.name.contains(query.trim(), ignoreCase = true) }
             .sortedWith { a, b -> LocalTree.compareNames(a.name, b.name) }
         titles.page(page)
     }
 
     override suspend fun details(url: String): MangaDetails = withContext(Dispatchers.IO) {
-        val title = LocalTree.find(context, tree, Uri.parse(url))
-        val metadata = seriesComicInfo(title.uri)
+        val uri = Uri.parse(url)
+        val selectedFile = uri in files
+        val title = if (selectedFile) LocalTree.document(context, uri) else LocalTree.find(context, tree, uri)
+        val metadata = if (selectedFile) comicInfo(title) else seriesComicInfo(title.uri)
         MangaDetails(
             providerId = id,
             url = url,
-            title = metadata["Series"] ?: title.name,
-            cover = cover(title.uri),
+            title = metadata["Series"] ?: titleName(title),
+            cover = cover(title),
             author = listOfNotNull(metadata["Writer"], metadata["Penciller"]).distinct()
                 .joinToString(", ").ifEmpty { null },
             description = metadata["Summary"],
@@ -65,6 +70,11 @@ internal class LocalMangaProvider(
 
     override suspend fun chapters(url: String): List<MangaChapter> = withContext(Dispatchers.IO) {
         val titleUri = Uri.parse(url)
+        if (titleUri in files) {
+            val file = LocalTree.document(context, titleUri)
+            val metadata = comicInfo(file)
+            return@withContext listOf(MangaChapter(url, metadata["Title"] ?: titleName(file), 1f))
+        }
         val entries = LocalTree.children(context, tree, titleUri)
             .filter { !it.name.startsWith('.') }
         val chapterEntries = entries.filter { it.directory || LocalMediaRules.isArchive(it.name) }
@@ -88,11 +98,14 @@ internal class LocalMangaProvider(
 
     override suspend fun pages(chapterUrl: String): List<MangaPageRef> = withContext(Dispatchers.IO) {
         val chapter = Uri.parse(chapterUrl)
-        val name = runCatching { LocalTree.find(context, tree, chapter).name }.getOrDefault("")
+        val selectedFile = chapter.takeIf { it in files }?.let { LocalTree.document(context, it) }
+        val name = selectedFile?.name ?: LocalTree.find(context, tree, chapter).name
         if (LocalMediaRules.isArchive(name)) {
             archiveImages(chapter).mapIndexed { index, entry ->
                 MangaPageRef(index, chapterUrl, "zip:$entry")
             }
+        } else if (selectedFile != null) {
+            listOf(MangaPageRef(0, chapterUrl, chapterUrl))
         } else {
             LocalTree.images(context, tree, chapter).mapIndexed { index, entry ->
                 MangaPageRef(index, chapterUrl, entry.uri.toString())
@@ -119,19 +132,29 @@ internal class LocalMangaProvider(
         }
         val input = context.contentResolver.openInputStream(Uri.parse(imageUrl))
             ?: error("No se pudo abrir la imagen local.")
-        MangaImage(input.use { it.readLimited() }, mimeFor(imageUrl))
+        val mime = mimeFor(imageUrl) ?: context.contentResolver.getType(Uri.parse(imageUrl))
+        MangaImage(input.use { it.readLimited() }, mime)
     }
 
     private suspend fun list(page: Int, latest: Boolean): MangaListPage = withContext(Dispatchers.IO) {
-        val titles = titleDirectories().let { entries ->
+        val titles = titles().let { entries ->
             if (latest) entries.sortedByDescending { it.modified }
             else entries.sortedWith { a, b -> LocalTree.compareNames(a.name, b.name) }
         }
         titles.page(page)
     }
 
-    private fun titleDirectories(): List<LocalTree.Entry> =
-        LocalTree.children(context, tree, sourceRoot)
+    private fun titles(): List<LocalTree.Entry> {
+        val documents = files.mapNotNull { uri ->
+            runCatching { LocalTree.document(context, uri) }.getOrNull()?.takeIf(LocalMediaRules::isMangaFile)
+        }
+        val folders = if (documents.isEmpty()) titleDirectories() else runCatching { titleDirectories() }.getOrDefault(emptyList())
+        return folders + documents
+    }
+
+    private fun titleDirectories(): List<LocalTree.Entry> {
+        val root = sourceRoot ?: return emptyList()
+        return LocalTree.children(context, tree, root)
             .filter { it.directory && !it.name.startsWith('.') }
             .filter { entry ->
                 LocalTree.children(context, tree, entry.uri).any { child ->
@@ -144,17 +167,23 @@ internal class LocalMangaProvider(
                     }
                 }
             }
+    }
+
+    private fun titleName(entry: LocalTree.Entry): String =
+        if (entry.directory) entry.name else LocalMediaRules.withoutExtension(entry.name)
 
     private fun List<LocalTree.Entry>.page(page: Int): MangaListPage {
         val start = (page.coerceAtLeast(1) - 1) * PAGE_SIZE
         val selected = drop(start).take(PAGE_SIZE)
         return MangaListPage(
-            items = selected.map { entry -> MangaItem(id, entry.uri.toString(), entry.name, cover(entry.uri)) },
+            items = selected.map { entry -> MangaItem(id, entry.uri.toString(), titleName(entry), cover(entry)) },
             hasNext = start + selected.size < size,
         )
     }
 
-    private fun cover(title: Uri): String? {
+    private fun cover(entry: LocalTree.Entry): String? {
+        val title = entry.uri
+        if (!entry.directory) return title.toString().takeUnless { LocalMediaRules.isArchive(entry.name) }
         val direct = LocalTree.images(context, tree, title).firstOrNull()
         if (direct != null) return direct.uri.toString()
         val firstChapter = LocalTree.children(context, tree, title)

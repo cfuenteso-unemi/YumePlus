@@ -194,15 +194,15 @@ internal fun <T> androidx.compose.foundation.lazy.LazyListScope.shelfSection(
     if (list.isEmpty()) return
     val cols = ShelfLayout.effectiveColumns(spec.columns, available)
     val gap = shelfGap(spec.card)
-    if (spec.scroll == ShelfLayout.Scroll.HORIZONTAL) item(key = tag) {
+    if (spec.scroll == ShelfLayout.Scroll.HORIZONTAL) item(key = tag, contentType = "shelf_section") {
         val w = ShelfLayout.shelfPosterWidth(available - 12.dp, cols, gap)
         LibraryShelf(title, count, tag, onSeeAll, gap, header) {
-            items(list, key = { "$tag:" + key(it) }) { e -> card(e, w) }
+            items(list, key = { "$tag:" + key(it) }, contentType = { "shelf_card" }) { e -> card(e, w) }
         }
     } else {
         // r41 item 55: without a header there is no header item at all (an empty item still took the list's spacing,
         // 32 dp between the tabs and the posters); the section tag moves to the first row.
-        if (header) item(key = tag) { Box(Modifier.testTag(tag)) { ShelfHeader(title, count, tag, onSeeAll) } }
+        if (header) item(key = tag, contentType = "shelf_header") { Box(Modifier.testTag(tag)) { ShelfHeader(title, count, tag, onSeeAll) } }
         shelfGrid(list, cols, gap, "$tag:", key, firstRowTag = if (header) null else tag) { e -> card(e, null) }
     }
 }

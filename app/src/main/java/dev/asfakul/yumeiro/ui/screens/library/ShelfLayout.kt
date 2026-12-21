@@ -51,7 +51,7 @@ import dev.asfakul.yumeiro.ui.theme.LocalMtPalette
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
-import androidx.compose.foundation.lazy.items
+
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -201,12 +201,24 @@ internal fun <T> androidx.compose.foundation.lazy.LazyListScope.shelfGrid(
     firstRowTag: String? = null,
     content: @Composable (T) -> Unit,
 ) {
-    val rows = list.chunked(columns.coerceAtLeast(1))
-    items(rows, key = { r -> keyPrefix + r.joinToString { key(it) } }) { row ->
-        val m = if (firstRowTag != null && row === rows.first()) Modifier.fillMaxWidth().testTag(firstRowTag) else Modifier.fillMaxWidth()
+    val cols = columns.coerceAtLeast(1)
+    // Anchor each row to its first title. Only materialize cells requested by LazyColumn.
+    items(
+        count = (list.size + cols - 1) / cols,
+        key = { row -> keyPrefix + key(list[row * cols]) },
+        contentType = { "shelf_grid_$cols" },
+    ) { row ->
+        val m = if (firstRowTag != null && row == 0) Modifier.fillMaxWidth().testTag(firstRowTag) else Modifier.fillMaxWidth()
         androidx.compose.foundation.layout.Row(m, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap)) {
-            row.forEach { e -> Box(Modifier.weight(1f)) { content(e) } }
-            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            val start = row * cols
+            val end = minOf(start + cols, list.size)
+            for (index in start until end) {
+                val entry = list[index]
+                androidx.compose.runtime.key(key(entry)) {
+                    Box(Modifier.weight(1f)) { content(entry) }
+                }
+            }
+            repeat(cols - (end - start)) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

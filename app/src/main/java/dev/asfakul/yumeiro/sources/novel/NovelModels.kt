@@ -26,7 +26,7 @@ data class NovelPlugin(
     val author: String? = null,
 ) {
     /** Where the user manages it: the label of the screen that installed it, or null for Novels' own sources. */
-    val formatLabel: String get() = when (format) { NovelBackends.LEGADO -> "Legado"; NovelBackends.SORA -> "Sora"; NovelBackends.MANGAYOMI -> "Mangayomi"; NovelBackends.WEBSITE -> "Website"; else -> "LNReader" }
+    val formatLabel: String get() = when (format) { NovelBackends.LEGADO -> "Legado"; NovelBackends.SORA -> "Sora"; NovelBackends.MANGAYOMI -> "Mangayomi"; NovelBackends.WEBSITE -> "Website"; LOCAL -> "Local"; else -> "LNReader" }
     /** LNReader writes languages with a left-to-right mark in front (`\u200eالعربية`). */
     val language: String get() = lang.replace("\u200e", "").trim()
 
@@ -42,6 +42,8 @@ data class NovelPlugin(
         + (author?.let { mapOf("author" to JsonPrimitive(it)) } ?: emptyMap()))
 
     companion object {
+        internal const val LOCAL = "local"
+
         /** The language names LNReader's index uses. */
         private val LANGS = mapOf(
             "english" to "en", "español" to "es", "spanish" to "es", "português" to "pt", "portuguese" to "pt", "français" to "fr", "french" to "fr",

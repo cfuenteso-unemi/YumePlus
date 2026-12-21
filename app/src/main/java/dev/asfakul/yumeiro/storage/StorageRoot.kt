@@ -14,6 +14,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.content.edit
 import dev.asfakul.yumeiro.BuildConfig
+import dev.asfakul.yumeiro.sources.local.LocalSources
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -151,6 +152,7 @@ object StorageRoot {
             if (previous != uri) releaseGrant(app, uri)
             throw error
         }
+        LocalSources.start(app)
     }
 
     /** forkbycarl REPAIR-LOG: the download folders (anime, streaming, music, manga, novels…) that do not exist in the selected tree. */
@@ -350,11 +352,10 @@ object StorageRoot {
         )?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     private fun releaseGrant(context: Context, uri: Uri) {
+        val flags = if (LocalSources.usesFolderGrant(context, uri)) Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching {
-            context.contentResolver.releasePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
+            context.contentResolver.releasePersistableUriPermission(uri, flags)
         }.onFailure { Log.w(TAG, "Couldn't release previous storage root grant", it) }
     }
 

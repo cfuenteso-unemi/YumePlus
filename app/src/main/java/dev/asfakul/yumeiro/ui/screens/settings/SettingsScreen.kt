@@ -130,7 +130,7 @@ import dev.asfakul.yumeiro.youtube.YtAccount
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
 /**
- * Settings home: header search and six groups of categories (R31 §7: no top shortcuts; statuses sit on the rows). Each category
+ * Settings home: header search and grouped categories with row statuses. Each category
  * opens its own focused page (inside this screen) or an existing full screen via [onOpenPage].
  */
 @Composable
@@ -347,8 +347,8 @@ private fun SettingsHome(
                         GlassGroup(Modifier.testTag("settings_group_${group.name.lowercase()}")) { CategoryList(cats, statuses, onOpen) }
                     }
                 }
-                // Support sits between the everyday groups and the account/system ones, where people scroll past it.
-                if (group == SettingsCatalog.Group.DOWNLOADS) item("support") { dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(Modifier.padding(top = 6.dp)) }
+                // Keep support beside the app information.
+                if (group == SettingsCatalog.Group.ABOUT) item("support") { dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(Modifier.padding(top = 6.dp)) }
             }
             item("made_in") { MadeInBangladesh(Modifier.fillMaxWidth().padding(top = 8.dp)) }
         }
@@ -417,7 +417,7 @@ private fun SettingsGroupBar(groups: List<SettingsCatalog.Group>, listState: and
             when {
                 atEnd -> groups.lastOrNull()
                 firstKey?.startsWith("g_") == true -> groups.firstOrNull { "g_${it.name}" == firstKey }
-                firstKey == "support" -> SettingsCatalog.Group.DOWNLOADS
+                firstKey == "support" -> SettingsCatalog.Group.ABOUT
                 else -> groups.firstOrNull { g -> info.visibleItemsInfo.any { it.key == "g_${g.name}" } }
             }
         }
@@ -465,7 +465,7 @@ internal fun groupIndex(g: SettingsCatalog.Group): Int {
     var idx = 1
     for (x in groups) {
         if (x == g) return idx
-        idx += 1 + if (x == SettingsCatalog.Group.DOWNLOADS) 1 else 0
+        idx += 1 + if (x == SettingsCatalog.Group.ABOUT) 1 else 0
     }
     return 0
 }
@@ -528,6 +528,41 @@ private fun CategoryPage(
             when (c) {
                 Category.APPEARANCE -> item("c") { AppearanceSettingsCard() }
                 Category.LANGUAGE -> item("c") { SettingsCard { LanguageRow() } }
+                Category.PRIVACY -> {
+                    item("lock") { PrivacyLockSections() }
+                    item("perm") { GroupLabel(tr(R.string.permissions, "Permissions")); PermissionsCard(onMediaGranted = onRescanClick) }
+                    item("data") { GroupLabel(tr(R.string.clear_data, "Clear data")); PrivacyDataCard(onClearWatchHistory = onClearWatchHistory, onClearListeningHistory = onClearListeningHistory) }
+                }
+                Category.PROFILES -> {
+                    item("p") {
+                        GroupLabel(tr(R.string.whos_watching_2, "Who's watching"))
+                        SettingsCard { dev.asfakul.yumeiro.ui.screens.profiles.ProfilesSettings(context as? android.app.Activity) }
+                    }
+                    item("adult") { GroupLabel(tr(R.string.t_18_content_this_profile, "18+ content (this profile)")); OnlineSettingsCard(OnlinePart.ADULT) }
+                }
+                Category.WHOS_WATCHING -> item("ww") { SettingsCard { dev.asfakul.yumeiro.ui.screens.profiles.WhosWatchingSettings(context as? android.app.Activity) } }
+                Category.NETWORK -> {
+                    item("c") { NetworkSettingsCard() }
+                    if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.APP_PROXY)) item("proxy") { GroupLabel(tr(R.string.proxy, "Proxy")); ProxySettingsCard() }
+                    // r58 item 33 (network parity): the user's own WireGuard config and the modern TLS engine.
+                    item("wireguard") { GroupLabel("WireGuard"); WireGuardSettingsCard() }
+                    item("tls") { GroupLabel(tr(R.string.secure_connections, "Secure connections")); ModernTlsCard() }
+                }
+                Category.ADDONS -> item("c") { AddonManagerPage() }
+                Category.NOTIFICATIONS -> {
+                    item("c") { NotificationSettingsCard() }
+                    item("push") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { GroupLabel(tr(R.string.on_time_alerts, "On-time alerts")) }
+                                GuideHelpButton(SetupGuides.unifiedPush)
+                            }
+                            PushAlertsCard()
+                        }
+                    }
+                }
+                Category.BACKGROUND -> item("c") { BackgroundActivityCard(onOpenPage) }
+                Category.CRASHES -> item("c") { CrashReportsCard() }
                 Category.MANGA_READER -> item("reader") {
                     SettingsCard { dev.asfakul.yumeiro.ui.screens.manga.MangaReaderDefaults() }
                 }
@@ -537,15 +572,6 @@ private fun CategoryPage(
                     item("controls") { GroupLabel(tr(R.string.player_controls, "Player controls")); SettingsCard { PlayerControlsCard() } }
                     item("info") { GroupLabel(tr(R.string.player_info_overlay, "Player info overlay")); PlayerInfoOverlayCard() }
                 }
-                Category.NAVIGATION -> item("c") { NavigationBarSettingsCard() }
-                Category.PROFILES -> {
-                    item("p") {
-                        GroupLabel(tr(R.string.whos_watching_2, "Who's watching"))
-                        SettingsCard { dev.asfakul.yumeiro.ui.screens.profiles.ProfilesSettings(context as? android.app.Activity) }
-                    }
-                    item("adult") { GroupLabel(tr(R.string.t_18_content_this_profile, "18+ content (this profile)")); OnlineSettingsCard(OnlinePart.ADULT) }
-                }
-                Category.WHOS_WATCHING -> item("ww") { SettingsCard { dev.asfakul.yumeiro.ui.screens.profiles.WhosWatchingSettings(context as? android.app.Activity) } }
                 Category.VIDEO_QUALITY -> {
                     item("q") { QualityAndAudioCard() }
                     item("torrent") { GroupLabel(tr(R.string.torrent_streaming, "Torrent streaming")); TorrServerCard() }
@@ -574,10 +600,6 @@ private fun CategoryPage(
                         }
                     }
                 }
-                Category.DOWNLOADS -> {
-                    item("c") { DownloadSettingsCard() }
-                    item("v") { GroupLabel(tr(R.string.private_downloads, "Private downloads")); SettingsCard { PrivateDownloadsRows() } }
-                }
                 Category.LIBRARY -> item("c") {
                     SettingsCard {
                         SettingsActionRow(tr(R.string.rescan_this_device, "Rescan this device"), tr(R.string.look_for_new_music_and_videos, "Look for new music and videos right now"), "setting_manual_rescan") { onRescanClick() }
@@ -585,44 +607,22 @@ private fun CategoryPage(
                             color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
                     }
                 }
-                Category.NOTIFICATIONS -> {
-                    item("c") { NotificationSettingsCard() }
-                    item("push") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) { GroupLabel(tr(R.string.on_time_alerts, "On-time alerts")) }
-                                GuideHelpButton(SetupGuides.unifiedPush)
-                            }
-                            PushAlertsCard()
-                        }
-                    }
+                Category.DOWNLOADS -> {
+                    item("c") { DownloadSettingsCard() }
+                    item("v") { GroupLabel(tr(R.string.private_downloads, "Private downloads")); SettingsCard { PrivateDownloadsRows() } }
                 }
-                Category.BACKGROUND -> item("c") { BackgroundActivityCard(onOpenPage) }
-                Category.FORK_UPDATES -> {
-                    item("c") { ForkUpdatesCard(onOpenPage) }
-                    item("download_folder_repair") { DownloadFolderRepairSettings() }
-                }
-                Category.NETWORK -> {
-                    item("c") { NetworkSettingsCard() }
-                    if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.APP_PROXY)) item("proxy") { GroupLabel(tr(R.string.proxy, "Proxy")); ProxySettingsCard() }
-                    // r58 item 33 (network parity): the user's own WireGuard config and the modern TLS engine.
-                    item("wireguard") { GroupLabel("WireGuard"); WireGuardSettingsCard() }
-                    item("tls") { GroupLabel(tr(R.string.secure_connections, "Secure connections")); ModernTlsCard() }
-                }
-                Category.PRIVACY -> {
-                    item("lock") { PrivacyLockSections() }
-                    item("perm") { GroupLabel(tr(R.string.permissions, "Permissions")); PermissionsCard(onMediaGranted = onRescanClick) }
-                    item("data") { GroupLabel(tr(R.string.clear_data, "Clear data")); PrivacyDataCard(onClearWatchHistory = onClearWatchHistory, onClearListeningHistory = onClearListeningHistory) }
-                }
-                Category.UPDATES -> item("c") { UpdateSettingsCard() }
-                Category.ADDONS -> item("c") { AddonManagerPage() }
-                Category.CRASHES -> item("c") { CrashReportsCard() }
                 Category.ABOUT -> {
                     item("dev") { DeveloperCard() }
                     item("social") { GroupLabel(tr(R.string.community, "Community")); SocialMediaCard() }
                     item("support") { GroupLabel(tr(R.string.support_yumeiro, "Support Yumeiro")); dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(full = true) }
                     item("guide") { UserGuideEntryCard(onOpen = { onOpenCategory(Category.GUIDE) }) }
                     item("credits") { GroupLabel(tr(R.string.data_credits, "Data credits")); DataCreditsCard() }
+                }
+                Category.UPDATES -> item("c") { UpdateSettingsCard() }
+                Category.NAVIGATION -> item("c") { NavigationBarSettingsCard() }
+                Category.FORK_UPDATES -> {
+                    item("c") { ForkUpdatesCard(onOpenPage) }
+                    item("download_folder_repair") { DownloadFolderRepairSettings() }
                 }
                 // Categories with their own screens never open here; offer the jump just in case.
                 else -> item("c") {

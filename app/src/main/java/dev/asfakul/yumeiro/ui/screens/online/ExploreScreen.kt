@@ -7,6 +7,8 @@ package dev.asfakul.yumeiro.ui.screens.online
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -33,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -81,6 +85,7 @@ import dev.asfakul.yumeiro.online.OnlineItem
 import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.online.OnlineSettings
 import dev.asfakul.yumeiro.sources.SourceHub
+import dev.asfakul.yumeiro.sources.local.LocalSources
 import dev.asfakul.yumeiro.sources.manga.MangaItem
 import dev.asfakul.yumeiro.sources.manga.MangaLibrary
 import dev.asfakul.yumeiro.sources.manga.MangaProvider
@@ -92,6 +97,7 @@ import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.FilterPill
 import dev.asfakul.yumeiro.ui.components.StateMessage
 import dev.asfakul.yumeiro.ui.components.SubPageHeader
+import dev.asfakul.yumeiro.ui.components.TsukiDialog
 import dev.asfakul.yumeiro.ui.screens.library.CategoryPickSheet
 import dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey
 import dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey
@@ -761,51 +767,62 @@ fun ExploreScreen(
         }
         androidx.compose.material3.HorizontalDivider(color = DarkOutline)
         if (section == ExploreSection.SEARCH || section == ExploreSection.SOURCES) {
-        OutlinedTextField(
-            value = if (section == ExploreSection.SEARCH) query else sourceQuery,
-            onValueChange = { value ->
-                if (section == ExploreSection.SEARCH) query = value.take(120) else sourceQuery = value.take(120)
-            },
-            placeholder = {
-                Text(
-                    if (section == ExploreSection.SEARCH) "Anime, manga, series o novelas" else tr(R.string.name_language_or_source, "Name, language or source"),
-                    color = TextTertiary,
-                    fontSize = 13.sp,
-                )
-            },
-            leadingIcon = { Icon(Icons.Default.Search, null, tint = SpotifyGreen, modifier = Modifier.size(20.dp)) },
-            trailingIcon = {
-                val value = if (section == ExploreSection.SEARCH) query else sourceQuery
-                if (value.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            if (section == ExploreSection.SEARCH) { query = ""; submitted = "" } else sourceQuery = ""
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = if (section == ExploreSection.SEARCH) query else sourceQuery,
+                    onValueChange = { value ->
+                        if (section == ExploreSection.SEARCH) query = value.take(120) else sourceQuery = value.take(120)
+                    },
+                    placeholder = {
+                        Text(
+                            if (section == ExploreSection.SEARCH) "Anime, manga, series o novelas" else tr(R.string.name_language_or_source, "Name, language or source"),
+                            color = TextTertiary,
+                            fontSize = 13.sp,
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Default.Search, null, tint = SpotifyGreen, modifier = Modifier.size(20.dp)) },
+                    trailingIcon = {
+                        val value = if (section == ExploreSection.SEARCH) query else sourceQuery
+                        if (value.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    if (section == ExploreSection.SEARCH) { query = ""; submitted = "" } else sourceQuery = ""
+                                },
+                            ) {
+                                Icon(Icons.Default.Close, tr(R.string.clear, "Clear"), tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = yuRound(24),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (section == ExploreSection.SEARCH) submitted = query.trim()
+                            keyboard?.hide()
                         },
-                    ) {
-                        Icon(Icons.Default.Close, tr(R.string.clear, "Clear"), tint = TextSecondary)
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SpotifyGreen,
+                        unfocusedBorderColor = DarkOutline,
+                        focusedContainerColor = GlassFill,
+                        unfocusedContainerColor = GlassFill,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                    ),
+                    modifier = Modifier.weight(1f)
+                        .testTag(if (section == ExploreSection.SEARCH) "explore_search_input" else "explore_source_search_input"),
+                )
+                if (section == ExploreSection.SOURCES && fixedKind == null) {
+                    LocalSourceAddButton { media ->
+                        kind = if (media == LocalSources.Media.NOVEL) ExploreKind.NOVELS else ExploreKind.MANGA
+                        sourceQuery = ""
                     }
                 }
-            },
-            singleLine = true,
-            shape = yuRound(24),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(
-                onSearch = {
-                    if (section == ExploreSection.SEARCH) submitted = query.trim()
-                    keyboard?.hide()
-                },
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = SpotifyGreen,
-                unfocusedBorderColor = DarkOutline,
-                focusedContainerColor = GlassFill,
-                unfocusedContainerColor = GlassFill,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-            ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                .testTag(if (section == ExploreSection.SEARCH) "explore_search_input" else "explore_source_search_input"),
-        )
+            }
         }
 
         if (selectionMode) {
@@ -1190,6 +1207,80 @@ private fun addExploreBatch(
             })
         }
     }
+}
+
+@Composable
+private fun LocalSourceAddButton(onAdded: (LocalSources.Media) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingFolder by rememberSaveable { mutableStateOf<LocalSources.Media?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    fun save(media: LocalSources.Media, action: () -> Unit) {
+        saving = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { action() }
+                onAdded(media)
+                AppMessages.success(context, "Fuente local añadida")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                AppMessages.error(context, OnlineErrors.friendly(error))
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val media = pendingFolder
+        pendingFolder = null
+        if (uri != null && media != null) save(media) { LocalSources.setFolder(context, media, uri) }
+    }
+    val filesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) save(LocalSources.Media.MANGA) { LocalSources.addMangaFiles(context, uris) }
+    }
+
+    IconButton(onClick = { showDialog = true }, enabled = !saving, modifier = Modifier.testTag("explore_add_local")) {
+        Icon(Icons.Default.Add, "Añadir", tint = SpotifyGreen)
+    }
+    if (!showDialog) return
+
+    fun chooseFolder(media: LocalSources.Media) {
+        showDialog = false
+        pendingFolder = media
+        folderPicker.launch(null)
+    }
+
+    TsukiDialog(
+        onDismissRequest = { showDialog = false },
+        title = { Text("Añadir") },
+        text = {
+            Column {
+                ListItem(
+                    headlineContent = { Text("Manga Folder") },
+                    supportingContent = { Text("Carpeta con subcarpetas de series. Admite imágenes, ZIP y CBZ.") },
+                    modifier = Modifier.clickable { chooseFolder(LocalSources.Media.MANGA) },
+                )
+                ListItem(
+                    headlineContent = { Text("Manga Files") },
+                    supportingContent = { Text("Selecciona imágenes, ZIP o CBZ. Cada archivo aparece como un título.") },
+                    modifier = Modifier.clickable {
+                        showDialog = false
+                        filesPicker.launch(arrayOf("*/*"))
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("Novel") },
+                    supportingContent = { Text("Carpeta con novelas en archivos TXT (UTF-8).") },
+                    modifier = Modifier.clickable { chooseFolder(LocalSources.Media.NOVEL) },
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { showDialog = false }) { Text(tr(R.string.cancel, "Cancel")) } },
+    )
 }
 
 @Composable

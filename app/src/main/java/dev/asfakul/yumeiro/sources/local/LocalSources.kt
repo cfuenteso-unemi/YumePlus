@@ -12,7 +12,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.content.edit
 import dev.asfakul.yumeiro.sources.SourceHub
-import dev.asfakul.yumeiro.sources.manga.MangaProvider
+import dev.asfakul.yumeiro.sources.novel.NovelSources
 import dev.asfakul.yumeiro.storage.StorageRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,16 +27,21 @@ object LocalSources {
     private const val PREFS = "local_sources"
     private const val MANGA_TREE = "manga_tree"
     private const val ANIME_TREE = "anime_tree"
+    private const val NOVEL_TREE = "novel_tree"
+    private const val MANGA_FILES = "manga_files"
 
     data class State(
         val mangaTree: String? = null,
         val animeTree: String? = null,
+        val novelTree: String? = null,
+        val mangaFiles: Set<String> = emptySet(),
     )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
     @Volatile private var loaded = false
     private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val publishLock = Any()
 
     @Synchronized
     fun ensureLoaded(context: Context) {
@@ -45,63 +50,121 @@ object LocalSources {
         _state.value = State(
             mangaTree = prefs.getString(MANGA_TREE, null),
             animeTree = prefs.getString(ANIME_TREE, null),
+            novelTree = prefs.getString(NOVEL_TREE, null),
+            mangaFiles = prefs.getStringSet(MANGA_FILES, emptySet()).orEmpty().toSet(),
         )
         loaded = true
     }
 
     fun start(context: Context) {
         val app = context.applicationContext
-        ensureLoaded(app)
-        val configured = _state.value
-        refreshScope.launch {
-            val root = StorageRoot.rootUri(app)
-            val manga = configured.mangaTree?.let { uri -> LocalMangaProvider(app, Uri.parse(uri)) }
-                ?: root?.let { tree -> StorageRoot.folderUri(app, "local")?.let { LocalMangaProvider(app, tree, it) } }
-            SourceHub.publishManga(BRIDGE, listOfNotNull(manga))
-            val anime = configured.animeTree?.let { uri -> LocalAnimeProvider(app, Uri.parse(uri)) }
-                ?: root?.let { tree -> StorageRoot.folderUri(app, "localanime")?.let { LocalAnimeProvider(app, tree, it) } }
-            SourceHub.publishVideo(BRIDGE, SourceHub.Ecosystem.LOCAL, listOfNotNull(anime))
-        }
+        if (!loaded) ensureLoaded(app)
+        refreshScope.launch { synchronized(publishLock) { publish(app) } }
     }
 
+    private fun publish(app: Context) {
+        val configured = _state.value
+        val root = StorageRoot.rootUri(app)
+        fun folder(selected: String?, path: String): Pair<Uri, Uri>? {
+            selected?.let { return Uri.parse(it).let { tree -> tree to tree } }
+            val tree = root ?: return null
+            return runCatching { StorageRoot.folderUri(app, path)?.let { tree to it } }
+                .onFailure { Log.w(TAG, "Couldn't open local folder $path", it) }.getOrNull()
+        }
+
+        val mangaFolder = folder(configured.mangaTree, "local")
+        val manga = if (mangaFolder != null || configured.mangaFiles.isNotEmpty()) {
+            LocalMangaProvider(app, mangaFolder?.first, mangaFolder?.second, configured.mangaFiles.map(Uri::parse))
+        } else null
+        SourceHub.publishManga(BRIDGE, listOfNotNull(manga))
+
+        val anime = folder(configured.animeTree, "localanime")?.let { (tree, directory) ->
+            LocalAnimeProvider(app, tree, directory)
+        }
+        SourceHub.publishVideo(BRIDGE, SourceHub.Ecosystem.LOCAL, listOfNotNull(anime))
+
+        val novel = folder(configured.novelTree, "localnovel")?.let { (tree, directory) ->
+            LocalNovelProvider.plugin to LocalNovelProvider(app, tree, directory)
+        }
+        NovelSources.publishExternal(BRIDGE, listOfNotNull(novel))
+    }
+
+    @Synchronized
     fun setFolder(context: Context, media: Media, tree: Uri) {
         val app = context.applicationContext
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        app.contentResolver.takePersistableUriPermission(tree, flags)
         ensureLoaded(app)
-        val key = if (media == Media.MANGA) MANGA_TREE else ANIME_TREE
-        val previous = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
-        if (previous != null && previous != tree.toString()) {
-            runCatching {
-                app.contentResolver.releasePersistableUriPermission(Uri.parse(previous), flags)
-            }.onFailure { Log.w(TAG, "Couldn't release previous $media folder grant", it) }
-        }
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(key, tree.toString()) }
-        _state.value = if (media == Media.MANGA) _state.value.copy(mangaTree = tree.toString())
-        else _state.value.copy(animeTree = tree.toString())
-        start(app)
+        app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        updateFolder(app, media, tree.toString())
     }
 
+    @Synchronized
     fun clearFolder(context: Context, media: Media) {
         val app = context.applicationContext
         ensureLoaded(app)
-        val key = if (media == Media.MANGA) MANGA_TREE else ANIME_TREE
-        val previous = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
-        if (previous != null) {
-            runCatching {
-                app.contentResolver.releasePersistableUriPermission(
-                    Uri.parse(previous),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }.onFailure { Log.w(TAG, "Couldn't release $media folder grant", it) }
+        updateFolder(app, media, null)
+    }
+
+    private fun updateFolder(app: Context, media: Media, value: String?) {
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = prefs.getString(media.key, null)
+        prefs.edit { putString(media.key, value) }
+        _state.value = when (media) {
+            Media.MANGA -> _state.value.copy(mangaTree = value)
+            Media.ANIME -> _state.value.copy(animeTree = value)
+            Media.NOVEL -> _state.value.copy(novelTree = value)
         }
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { remove(key) }
-        _state.value = if (media == Media.MANGA) _state.value.copy(mangaTree = null)
-        else _state.value.copy(animeTree = null)
+        if (previous != null && previous != value) {
+            val uri = Uri.parse(previous)
+            if (!usesFolderGrant(app, uri) && StorageRoot.rootUri(app) != uri) releaseReadGrant(app, uri)
+        }
         start(app)
     }
 
-    enum class Media { MANGA, ANIME }
+    @Synchronized
+    fun addMangaFiles(context: Context, uris: List<Uri>) {
+        val app = context.applicationContext
+        ensureLoaded(app)
+        val current = _state.value.mangaFiles
+        val existing = app.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri }.toSet()
+        val selected = uris.distinct().filter { it.toString() !in current || it !in existing }
+        if (selected.isEmpty()) return
+        selected.forEach { uri ->
+            val entry = LocalTree.document(app, uri)
+            require(LocalMediaRules.isMangaFile(entry)) {
+                "Formato de manga incompatible: ${entry.name}. Elige imágenes, ZIP o CBZ."
+            }
+        }
+
+        val acquired = mutableListOf<Uri>()
+        try {
+            selected.forEach { uri ->
+                if (uri !in existing) {
+                    app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    acquired += uri
+                }
+            }
+        } catch (error: Exception) {
+            acquired.forEach { releaseReadGrant(app, it) }
+            throw error
+        }
+        val files = current + selected.map(Uri::toString)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putStringSet(MANGA_FILES, files) }
+        _state.value = _state.value.copy(mangaFiles = files)
+        start(app)
+    }
+
+    internal fun usesFolderGrant(context: Context, uri: Uri): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return Media.entries.any { prefs.getString(it.key, null) == uri.toString() }
+    }
+
+    private fun releaseReadGrant(context: Context, uri: Uri) {
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.onFailure { Log.w(TAG, "Couldn't release local read grant", it) }
+    }
+
+    enum class Media(internal val key: String) { MANGA(MANGA_TREE), ANIME(ANIME_TREE), NOVEL(NOVEL_TREE) }
 
     private const val BRIDGE = "local-files"
 }
@@ -119,6 +182,10 @@ internal object LocalMediaRules {
         mime?.startsWith("video/", ignoreCase = true) == true || extension(name) in VIDEO_EXTENSIONS
 
     fun isArchive(name: String): Boolean = extension(name) in ARCHIVE_EXTENSIONS
+    fun isMangaFile(entry: LocalTree.Entry): Boolean =
+        !entry.directory && (isArchive(entry.name) || extension(entry.name) in IMAGE_EXTENSIONS ||
+            (extension(entry.name).isEmpty() && isImage(entry.name, entry.mime)))
+
     fun withoutExtension(name: String): String = name.substringBeforeLast('.', name)
 }
 
@@ -164,7 +231,10 @@ internal object LocalTree {
 
     fun find(context: Context, tree: Uri, uri: Uri): Entry {
         val id = DocumentsContract.getDocumentId(uri)
-        val documentUri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+        return document(context, DocumentsContract.buildDocumentUriUsingTree(tree, id))
+    }
+
+    fun document(context: Context, documentUri: Uri): Entry {
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,

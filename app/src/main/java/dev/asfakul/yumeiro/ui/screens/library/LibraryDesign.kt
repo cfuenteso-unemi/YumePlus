@@ -424,6 +424,30 @@ internal fun VideoLibraryHero(historyCount: Int, savedCount: Int, downloadCount:
     }
 }
 
+// The unified list and its category subsets are already alphabetical.
+// Observe the tool state (including the private shuffle seed) only when it affects the result.
+@Composable
+internal fun <T> rememberReadingList(
+    tools: dev.asfakul.yumeiro.fork.ShelfTools,
+    saved: List<T>,
+    savedAll: List<T>,
+    row: (T) -> dev.asfakul.yumeiro.fork.ShelfRow,
+): List<T> {
+    val listed by remember(tools, saved, savedAll, row) {
+        androidx.compose.runtime.derivedStateOf {
+            val searching = tools.query.isNotBlank()
+            if (!searching && tools.sort == dev.asfakul.yumeiro.fork.ShelfSort.TITLE &&
+                tools.filter == dev.asfakul.yumeiro.fork.ShelfFilter.ALL
+            ) {
+                if (tools.reversed) saved.asReversed() else saved
+            } else {
+                tools.apply(if (searching) savedAll else saved, row)
+            }
+        }
+    }
+    return listed
+}
+
 /** Reading tab: saved manga and continue reading. */
 @Composable
 fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () -> Unit, modifier: Modifier = Modifier, onResume: ((MangaLibrary.Entry) -> Unit)? = null) {
@@ -435,7 +459,11 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val dl by androidx.compose.runtime.produceState(emptyList<dev.asfakul.yumeiro.sources.manga.MangaOffline.Saved>(), dlGen) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.sources.manga.MangaOffline.list(context) }
     }
-    val savedAll = remember(entries, dl) { LibraryShelves.mangaUnified(entries, dl).sortedBy { it.title.lowercase() } }
+    val savedAll = androidx.compose.runtime.produceState<List<MangaLibrary.Entry>?>(null, entries, dl) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            LibraryShelves.mangaUnified(entries, dl).sortedBy { it.title.lowercase() }
+        }
+    }.value ?: return
     val downloadedTitles = remember(dl) { dl.mapTo(hashSetOf()) { it.providerId to it.mangaUrl } }
     // r37 item 7: Reading categories over the saved manga; a long-press sets a title's categories.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
@@ -448,8 +476,20 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val data = dev.asfakul.yumeiro.fork.rememberShelfData()
     val sel = dev.asfakul.yumeiro.fork.rememberShelfSelection()
     var calendar by remember { mutableStateOf(false) }
-    // forkbycarl: a search looks in every category.
-    val listed = tools.apply(if (tools.query.isBlank()) saved else savedAll) { e ->
+    // Count exact unread URLs once per library/checkpoint update, outside card composition.
+    val unreadCounts = androidx.compose.runtime.produceState(emptyMap<String, Int>(), savedAll, data.seen) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            buildMap {
+                for (entry in savedAll) {
+                    val urls = data.seen[entry.key]?.optJSONArray("urls") ?: continue
+                    val read = entry.readChapters.toHashSet()
+                    val count = (0 until urls.length()).count { urls.optString(it) !in read }
+                    if (count > 0) put(entry.key, count)
+                }
+            }
+        }
+    }
+    val listed = rememberReadingList(tools, saved, savedAll) { e ->
         val seen = data.seen[e.key]
         val news = data.news[e.key].orEmpty()
         val total = seen?.optJSONArray("urls")?.length() ?: 0
@@ -519,8 +559,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
                 dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize(), mangaUrl = e.url)
                 if (sel.active) dev.asfakul.yumeiro.fork.SelectionMark(e.key in sel.keys)
                 // forkbycarl: unread chapters, known after the first library update.
-                val urls = data.seen[e.key]?.optJSONArray("urls")
-                val unread = if (urls == null) 0 else (0 until urls.length()).count { urls.optString(it) !in e.readChapters }
+                val unread = unreadCounts.value[e.key] ?: 0
                 if (unread > 0) Text(
                     unread.toString(), color = OnAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(6.dp).clip(yuRound(8)).background(SpotifyGreen).padding(horizontal = 6.dp, vertical = 2.dp),

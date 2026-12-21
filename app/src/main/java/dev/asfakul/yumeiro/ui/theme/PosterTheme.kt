@@ -50,8 +50,9 @@ object PosterTheme {
      * until it passes 4.5:1 on the page and its surfaces; then saturation gives way if needed. Null if none passes.
      */
     fun solveAccent(p: MtPalette, poster: Color, hueShift: Float = 0f, satScale: Float = 1f): Color? {
-        val h = (hsv(poster)[0] + hueShift + 360f) % 360f
-        val s0 = (hsv(poster)[1] * satScale).coerceIn(0.40f, 0.78f)
+        val hsv = hsv(poster)
+        val h = (hsv[0] + hueShift + 360f) % 360f
+        val s0 = (hsv[1] * satScale).coerceIn(0.40f, 0.78f)
         val bgs = listOf(p.background, p.surface, p.surfaceContainer, p.surfaceContainerHigh, p.surfaceVariant, p.bgTop, p.bgMid, p.bgBottom)
         var s = s0
         while (s >= 0.20f) {
@@ -72,18 +73,23 @@ object PosterTheme {
         if (poster == null) return p
         // The wash: the top of the page leans toward the poster; kept only while body text still reads on it, and
         // the accent is solved on the washed top (not the plain one), so accent text passes 4.5:1 where it is drawn.
-        val wash = lerp(p.bgTop, Color.hsv(hsv(poster)[0], 0.55f, if (p.isDark) 0.55f else 0.92f), if (p.isDark) 0.16f else 0.10f)
+        val hue = hsv(poster)[0]
+        val wash = lerp(p.bgTop, Color.hsv(hue, 0.55f, if (p.isDark) 0.55f else 0.92f), if (p.isDark) 0.16f else 0.10f)
         val washOk = ok(p.textPrimary, listOf(wash)) && ok(p.textSecondary, listOf(wash))
         val washed = if (washOk) p.copy(bgTop = wash) else p
+        val colour = Color.hsv(hue, 0.58f, if (p.isDark) 0.35f else 0.98f)
+        val inks = listOf(p.textPrimary, p.textSecondary, p.textTertiary)
         fun tint(fill: Color, amount: Float): Color {
-            val colour = Color.hsv(hsv(poster)[0], 0.58f, if (p.isDark) 0.35f else 0.98f)
-            val candidate = lerp(fill, colour, amount)
-            val inks = listOf(p.textPrimary, p.textSecondary, p.textTertiary)
-            return candidate.takeIf {
-                inks.all { ink ->
-                    InkOn.contrast(ink, candidate) >= minOf(4.5, InkOn.contrast(ink, fill))
+            // Try a softer tint on palettes with little contrast to spare.
+            var strength = amount
+            repeat(3) {
+                val candidate = lerp(fill, colour, strength)
+                if (inks.all { InkOn.contrast(it, candidate) >= minOf(4.5, InkOn.contrast(it, fill)) }) {
+                    return candidate
                 }
-            } ?: fill
+                strength *= 0.5f
+            }
+            return fill
         }
         val tinted = if (tintSurfaces) washed.copy(
             background = tint(p.background, 0.22f),
@@ -94,12 +100,11 @@ object PosterTheme {
             surfaceContainerHigh = tint(p.surfaceContainerHigh, 0.38f),
             surfaceVariant = tint(p.surfaceVariant, 0.32f),
         ) else washed
-        val base = when {
-            solveAccent(tinted, poster) != null -> tinted
-            solveAccent(washed, poster) != null -> washed
-            else -> p
-        }
-        val accent = solveAccent(base, poster) ?: return p
+        var base = tinted
+        val accent = solveAccent(base, poster)
+            ?: (if (tinted !== washed) solveAccent(washed, poster)?.also { base = washed } else null)
+            ?: (if (washed !== p) solveAccent(p, poster)?.also { base = p } else null)
+            ?: return p
         val bright = (if (p.isDark) solveAccent(base, poster, satScale = 0.78f)?.let { lerp(it, Color.White, 0.18f) } else accent)
             ?.takeIf { ok(it, listOf(base.background, base.surface, base.surfaceContainerHigh, base.bgTop)) } ?: accent
         val second = solveAccent(base, poster, hueShift = 28f, satScale = 0.85f) ?: accent
