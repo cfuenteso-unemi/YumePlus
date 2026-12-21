@@ -117,6 +117,8 @@ import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.online.ExtensionManager
 import dev.asfakul.yumeiro.online.OnlineHistory
 import dev.asfakul.yumeiro.online.OnlineSession
+import dev.asfakul.yumeiro.online.SourceTrace
+import kotlinx.coroutines.flow.map
 import dev.asfakul.yumeiro.ui.screens.watch.WatchScreenStatus
 import androidx.compose.foundation.layout.heightIn
 import dev.asfakul.yumeiro.ui.theme.OnAccent
@@ -141,13 +143,39 @@ private fun sourceCaption(api: String): String {
     if (api == OnlineSession.SAVED_VIA) return api
     val family = ExtensionManager.provider(api)?.let(dev.asfakul.yumeiro.online.SourceTrace::family)
         ?: "Streaming"
-    return "$family · $api"
+    return SourceTrace.caption(api, family)
 }
 
-private val resolutionSuffix = Regex("""(?i)\b\d{3,4}p\b""")
+@Composable
+private fun OriginStatus(state: OnlineSession.State, onSearch: () -> Unit) {
+    val api = state.api
+    val trace = state.trace
+    val row = if (trace == null) null else remember(trace, api) {
+        trace.changes.map { trace.row(api) }
+    }.collectAsState(initial = trace.row(api)).value
+    val hasVideo = remember(state.links, state.held, api) {
+        fun fromOrigin(link: dev.asfakul.yumeiro.online.OnlineLink) =
+            (link.via ?: api) == api && !link.audioOnly
+        state.links.any(::fromOrigin) || state.held.any(::fromOrigin)
+    }
+    if (hasVideo || (row?.count ?: 0) > 0 || state.data == null || ExtensionManager.provider(api) == null) return
+    dev.asfakul.yumeiro.ui.screens.watch.OriginRetryCard(
+        name = row?.caption ?: sourceCaption(api),
+        pending = if (row != null) row.elapsed == null else !state.linksDone && !state.ownDone,
+        searching = state.ownSearching,
+        onSearch = onSearch,
+    )
+}
 
-private fun serverName(link: dev.asfakul.yumeiro.online.OnlineLink): String =
-    resolutionSuffix.replace(link.name, "").trim(' ', '·', '-', '[', ']').ifBlank { link.source }
+private val resolutionSuffix = Regex("""(?i)\b(?:\d{3,4}p|4k)\b""")
+private val serverAudioTag = Regex("""(?i)\b(?:sub|dub)\b""")
+private val serverSeparators = charArrayOf(' ', '·', '-', '[', ']', '(', ')', '|', ':')
+
+private fun serverName(link: dev.asfakul.yumeiro.online.OnlineLink): String {
+    fun clean(text: String) = serverAudioTag.replace(resolutionSuffix.replace(text, ""), "")
+        .trim(*serverSeparators)
+    return clean(link.name).ifBlank { clean(link.source) }
+}
 
 private fun serverOrder(state: OnlineSession.State, indices: List<Int>): List<Int> =
     indices.groupBy { index ->
@@ -156,7 +184,7 @@ private fun serverOrder(state: OnlineSession.State, indices: List<Int>): List<In
     }.values.flatMap { group -> group.sortedByDescending { state.links[it].quality } }
 
 private fun serverTitle(link: dev.asfakul.yumeiro.online.OnlineLink, audio: String?): String =
-    listOfNotNull(audio, serverName(link), link.qualityLabel).filter { it.isNotBlank() }.joinToString(" · ")
+    listOfNotNull(audio, serverName(link), link.qualityLabel).filter { it.isNotBlank() }.distinctBy { it.lowercase() }.joinToString(" · ")
 
 /** Over-video panel fill: the dark theme surface (player runs in ForceDarkTheme). */
 private val PanelColor: Color @Composable @androidx.compose.runtime.ReadOnlyComposable get() = dev.asfakul.yumeiro.ui.theme.PlayerPanelTone
@@ -493,7 +521,8 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
     val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
     val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
     val allGroups = remember(visibleLinks, state.version, audioPref) {
-        split.groups(visibleLinks.map { it.audioText }, state.version, audioPref, unknown = visibleLinks.indices.filterTo(HashSet()) { visibleLinks[it].audioUnknown })
+        split.groups(visibleLinks.map { it.audioText }, state.version, audioPref,
+            audioVersions = visibleLinks.map { it.audioVersion(state.version) })
     }
     val activeAudio = audioPref?.takeIf { sel -> audioOptions.any { it.key == sel } }
     val groups = allGroups.filter { activeAudio == null || allGroups.size == 1 || it.key == activeAudio }
@@ -551,7 +580,7 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
                 Column(Modifier.weight(1f)) {
                     Text(serverTitle(l, kind?.name), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val facts = remember(l, state.version) { dev.asfakul.yumeiro.online.SourceFacts.of(l, l.audioVersion(state.version)) }
-                    Text(listOf(sourceCaption(l.via ?: state.api), facts.line, if (failed) "didn't work" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                    Text(listOf(sourceCaption(l.via ?: state.api), facts.line, if (failed) "Falló" else "").filter { it.isNotBlank() }.joinToString(" · "),
                         color = when { failed -> errInk; facts.low -> dev.asfakul.yumeiro.ui.theme.WarnTone; else -> ink.copy(alpha = 0.55f) }, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("online_player_source_detail"))
                 }
@@ -935,13 +964,14 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
             val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
             val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
-            val rows = remember(state.api, state.links, context, visibleLinks, indices, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
+            val rows = remember(state.api, state.links, context, visibleLinks, indices, state.linkIndex, state.version, state.episode, versions, audioPref) { versions.flatMap { v ->
                 val isCurrent = v == state.version || versions.size == 1
                 if (isCurrent) {
                     if (state.links.isEmpty()) return@flatMap emptyList()
                     // Round 9: grouped per audio language ("Sub · original audio", "Dub · English",
                     // "Dub · Hindi"…), so dubs in different languages no longer pile into one row.
-                    val groups = split.groups(visibleLinks.map { l -> l.audioText }, v, audioPref, onlyVersion = versions.size == 1, unknown = visibleLinks.indices.filterTo(HashSet()) { visibleLinks[it].audioUnknown })
+                    val groups = split.groups(visibleLinks.map { it.audioText }, v, audioPref,
+                        onlyVersion = versions.size == 1, audioVersions = visibleLinks.map { it.audioVersion(state.version) })
                     groups.map { g ->
                         dev.asfakul.yumeiro.ui.screens.watch.WatchServerRow(
                             g.label,
@@ -955,9 +985,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                             },
                             filterKey = if (groups.size > 1) g.key else null,
                             // r44 N6: inside the group, one dropdown per extension, the title's own (d.api) first.
-                            origin = sourceCaption(d.api),
-                            onSearchOrigin = { OnlineSession.searchOwnAgain(context, pos()) },
-                            originSearching = state.ownSearching,
+                            origin = sourceCaption(state.api),
                         )
                     }
                 } else {
@@ -978,7 +1006,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                 hint = tr(R.string.stuck_on_black_tap_another_source, "Stuck on black? Tap another source. Yumeiro already retries refused ones with fresh links and headers."),
                 rows = rows,
                 sourceStatus = {
-                        SourceTracePanel(state.trace, !state.linksDone || state.ownSearching, dev.asfakul.yumeiro.ui.theme.TextSecondary)
+                    SourceTracePanel(state.trace, !state.linksDone || state.ownSearching, dev.asfakul.yumeiro.ui.theme.TextSecondary)
                     if (state.pendingHosters.isNotEmpty()) {
                         PendingAniyomiHosters(state, dev.asfakul.yumeiro.ui.theme.TextSecondary)
                     } else if (state.trace == null && (!state.linksDone || state.ownSearching)) {
@@ -987,12 +1015,8 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                             Spacer(Modifier.width(8.dp))
                             Text(tr(R.string.finding_sources, "Finding sources…"), color = dev.asfakul.yumeiro.ui.theme.TextSecondary, fontSize = 12.sp)
                         }
-                    } else if (state.links.isEmpty() && state.linksDone && !state.ownSearching) {
-                        androidx.compose.material3.TextButton(
-                            onClick = { OnlineSession.searchOwnAgain(context, pos()) },
-                            modifier = Modifier.padding(horizontal = 12.dp).testTag("online_server_wait"),
-                        ) { Text(tr(R.string.no_sources, "No sources") + " · " + tr(R.string.fk_search_again, "Search again")) }
                     }
+                    OriginStatus(state) { OnlineSession.searchOwnAgain(context, pos()) }
                 },
                 audioOptions = audioOptions, audioSelected = audioPref,
                 onAudioSelect = { k -> pickAudio(context, state, k) { key -> player?.selectAudio?.invoke(key) == true } },

@@ -54,15 +54,17 @@ private fun SourceRows(trace: SourceTrace, ink: Color) {
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
         items(rows, contentType = { "provider" }, key = { it.name }) { row ->
+            val links = if (row.count == 1) "1 enlace" else "${row.count} enlaces"
             val status = when {
-                row.count > 0 -> if (row.count == 1) "1 enlace" else "${row.count} enlaces"
+                row.elapsed == null && row.count > 0 -> "Buscando... · $links"
+                row.elapsed == null -> if (row.searching) "Buscando..." else "En cola"
+                row.count > 0 -> links
                 row.reason != null -> "Error · ${row.reason}"
-                row.elapsed != null -> "Sin fuentes"
-                row.searching -> "Buscando…"
-                else -> "En cola"
+                else -> "Sin fuentes"
             }
             val duration = row.elapsed ?: (now - row.since).coerceAtLeast(0)
-            Text("${row.name} · ${row.family}\n$status · $duration ms",
+            val time = if (duration < 1000) "$duration ms" else "${duration / 1000},${duration % 1000 / 100} s"
+            Text("${row.caption}\n$status · $time",
                 color = ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
         }
     }

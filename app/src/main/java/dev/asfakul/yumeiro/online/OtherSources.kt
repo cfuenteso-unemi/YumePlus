@@ -221,7 +221,7 @@ object OtherSources {
         val api: String
         data class Matched(override val api: String, val title: String, val url: String = "") : Hit
         /** [audioUnknown] (r50 item 11): the other title has no Sub / Dub split, so its links' audio isn't the version's. */
-        data class Event(override val api: String, val event: LinkEvent, val audioUnknown: Boolean = false) : Hit
+        data class Event(override val api: String, val event: LinkEvent, val audioUnknown: Boolean = false, val providerVersion: String? = null) : Hit
     }
 
     /**
@@ -339,6 +339,7 @@ object OtherSources {
             if (!sameRelease(detail, other, isAniyomi(api))) continue
             val data = dataFor(other, version, episode) ?: continue
             val shared = audioUnknownFor(version, other.versions)
+            val providerVersion = versionFor(version, other.versions).orEmpty()
             var playable = false
             val pendingMedia = mutableListOf<LinkEvent>()
             extractions.withPermit {
@@ -348,11 +349,11 @@ object OtherSources {
                         if (!playable && event is LinkEvent.Link && !event.link.audioOnly) {
                             playable = true
                             send(Hit.Matched(apiName, candidate.name, candidate.url))
-                            pendingMedia.forEach { send(Hit.Event(apiName, it, shared)) }
+                            pendingMedia.forEach { send(Hit.Event(apiName, it, shared, providerVersion)) }
                             pendingMedia.clear()
                         }
                         when {
-                            playable || event is LinkEvent.Skipped -> send(Hit.Event(apiName, event, shared))
+                            playable || event is LinkEvent.Skipped -> send(Hit.Event(apiName, event, shared, providerVersion))
                             event is LinkEvent.Subtitle || event is LinkEvent.Link -> {
                                 pendingMedia.add(event)
                             }

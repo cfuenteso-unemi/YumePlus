@@ -30,7 +30,10 @@ object AudioLanguages {
     enum class Kind(val label: String) { SUB("Sub"), DUB("Dub") }
 
     /** [language] is an ISO 639-1 code ("en", "hi", "es") or "multi" for dual/multi audio. */
-    data class Audio(val kind: Kind?, val language: String?)
+    data class Audio(val kind: Kind?, val language: String?, val region: String? = null)
+
+    const val LATINO = "es-419"
+    const val CASTELLANO = "es-ES"
 
     const val MULTI = "multi"
 
@@ -72,9 +75,16 @@ object AudioLanguages {
     private val ORIGINAL_AUDIO = setOf("ja", "ko", "zh")
 
     private fun word(p: String) = Regex("(?<![\\p{L}\\p{N}])(?:$p)(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
-    private val dubWord = word("dub|dubs|dubbed|dubbing|dublado|dublada|doblado|doblaje|doublage|dual[ -]?audio|multi[ -]?audio|dual|latino|castellano")
+    private val dubWord = word("dub|dubs|dubbed|dubbing|dublado|dublada|doblado|doblaje|doublage|dual[ -]?audio|multi[ -]?audio|dual")
+    private val latino = word("lat(?:ino(?:americano)?|ina|am)?|es[-_ ]?(?:419|mx|la|latam)")
+    private val castellano = word("castellano|cast(?!\\s+server)|es[-_ ]?es|espa[ñn]a")
+    private fun spanishRegion(text: String): String? = when {
+        latino.containsMatchIn(text) -> LATINO
+        castellano.containsMatchIn(text) -> CASTELLANO
+        else -> null
+    }
     private val multiWord = word("dual[ -]?audio|multi[ -]?audio|dual|multi")
-    private val subWord = word("sub|subs|subbed|subtitled|softsub|hardsub|soft[ -]?sub|hard[ -]?sub|raw|vostfr|vost|legendado|vietsub|sub[ -]?esp|sub[ -]?eng")
+    private val subWord = word("sub|subs|subtitulad[oa]s?|sub[ _-]?lat(?:ino)?|subt[ií]tulos?|original|vo|vose|sub[ _-]?es|sub[ _-]?spa|subbed|subtitled|softsub|hardsub|soft[ -]?sub|hard[ -]?sub|raw|vostfr|vost|legendado|vietsub|sub[ _-]?esp|sub[ -]?eng")
     private val spellings: List<Pair<String, Regex>> = LANGS.flatMap { (code, names) -> names.map { code to word(Regex.escape(it)) } }
     private val bracketCode = Regex("[\\[(|·\\-_/]\\s*([A-Za-z]{2})\\s*(?=[\\])|·\\-_/]|$)")
     // Round 13: compiled once. These used to be rebuilt on every call, and sorting 100+ links
@@ -115,9 +125,10 @@ object AudioLanguages {
     }
 
     private fun classifyUncached(linkText: String, version: String): Audio {
-        val lang = languageOf(linkText)
-        val explicitDub = dubWord.containsMatchIn(linkText)
-        val explicitSub = !explicitDub && subWord.containsMatchIn(linkText)
+        val explicitSub = subWord.containsMatchIn(linkText)
+        val region = if (explicitSub) null else spanishRegion(linkText)
+        val explicitDub = region != null || dubWord.containsMatchIn(linkText)
+        val lang = if (region != null && !multiWord.containsMatchIn(linkText)) "es" else languageOf(linkText)
         val kind = when {
             explicitDub -> Kind.DUB
             explicitSub -> Kind.SUB
@@ -131,19 +142,22 @@ object AudioLanguages {
             kind == Kind.SUB && lang != null && lang !in ORIGINAL_AUDIO && !explicitDub -> null
             else -> lang ?: if (kind == Kind.DUB) languageOf(version) else null
         }
-        return Audio(kind, language)
+        val variant = region ?: if (kind == Kind.DUB && (lang == null || lang == "es")) spanishRegion(version) else null
+        return if (variant != null && language != MULTI) Audio(kind, "es", variant) else Audio(kind, language)
     }
 
     private fun versionKind(version: String): Kind? = when {
         version.isBlank() -> null
         dubWord.containsMatchIn(version) -> Kind.DUB
         subWord.containsMatchIn(version) -> Kind.SUB
+        spanishRegion(version) != null || languageOf(version) == "es" -> Kind.DUB
         else -> null
     }
 
     /** Filter key for one link: the audio language, "orig" for Sub, "" when unknown. */
     fun filterKey(a: Audio): String = when {
         a.kind == Kind.SUB -> ORIG
+        a.region != null -> a.region
         a.language != null -> a.language
         a.kind == Kind.DUB -> DUB_OTHER
         else -> ""
@@ -159,6 +173,7 @@ object AudioLanguages {
         DUB_OTHER -> a.kind == Kind.DUB || a.language == MULTI
         MULTI -> a.language == MULTI
         "" -> false
+        LATINO, CASTELLANO -> a.region == key
         else -> a.language == key
     }
 
@@ -206,6 +221,9 @@ object AudioLanguages {
             ORIG -> codes.indexOfFirst { it in ORIGINAL_AUDIO }
             DUB_OTHER -> codes.indexOfFirst { it != null && it !in ORIGINAL_AUDIO }
             MULTI, "" -> -1
+            LATINO, CASTELLANO -> languages.indexOfFirst { tag ->
+                tag != null && spanishRegion(tag) == key
+            }.takeIf { it >= 0 } ?: languages.indexOfFirst { it.equals("es", true) || it.equals("spa", true) }
             else -> codes.indexOfFirst { it == key }
         }
     }
@@ -215,14 +233,17 @@ object AudioLanguages {
 
     /** Human label for a filter key. */
     fun keyLabel(key: String): String = when (key) {
-        ORIG -> tr(R.string.original_sub, "Original · Sub")
+        ORIG -> "Original / Sub"
         DUB_OTHER -> "Dub"
         MULTI -> tr(R.string.multi_audio, "Multi audio")
-        "" -> "Unlabelled"
+        "" -> "Sin etiqueta"
         else -> displayName(key)
     }
 
     fun displayName(code: String): String = when (code) {
+        LATINO -> "Latino"
+        CASTELLANO -> "Castellano"
+        "es" -> "Español"
         MULTI -> tr(R.string.multi_audio, "Multi audio")
         else -> Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).ifBlank { code.uppercase() }
     }

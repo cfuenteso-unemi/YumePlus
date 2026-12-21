@@ -5,7 +5,7 @@
  */
 package dev.asfakul.yumeiro.ui.screens.watch
 
-import dev.asfakul.yumeiro.l10n.trPlural
+
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.ui.res.stringResource
@@ -164,27 +164,23 @@ fun visibleServerCount(total: Int, playingIndex: Int, pages: Int): Int =
 data class WatchServerRow(
     val label: String, val icon: ImageVector, val servers: List<WatchServer>, val startExpanded: Boolean? = null, val filterKey: String? = null,
     /**
-     * r44 N6 (owner): the extension the title was opened from. When set, the group lists its sources under one
-     * dropdown per extension, this one always first (even with no source of its own), the others after it.
+     * Group actual sources by extension, with the origin first when present.
      */
     val origin: String? = null,
-    /** forkbycarl PLAY-2: manual "Search again" for the own extension when it has no source; [originSearching] while it waits. */
-    val onSearchOrigin: (() -> Unit)? = null,
-    val originSearching: Boolean = false,
+
 )
 
 /** r44 N6: one extension's sources inside a group; [index] is the first source's place in the group. */
 data class WatchExtensionSources(val name: String, val servers: List<WatchServer>, val isOrigin: Boolean)
 
 /**
- * r44 N6: a group's sources by extension: [origin] first (empty when it has none), then each other extension in
- * the order its first source arrived (the fast-play order). Pure.
+ * A group's actual sources by extension, with the origin first. Empty state is per lookup.
  */
 fun extensionSources(servers: List<WatchServer>, origin: String): List<WatchExtensionSources> {
     val by = LinkedHashMap<String, MutableList<WatchServer>>()
     by[origin] = mutableListOf()
     servers.forEach { s -> by.getOrPut(s.extension?.takeIf { it.isNotBlank() } ?: origin) { mutableListOf() } += s }
-    return by.map { (n, l) -> WatchExtensionSources(n, l, n == origin) }
+    return by.filterValues { it.isNotEmpty() }.map { (n, l) -> WatchExtensionSources(n, l, n == origin) }
 }
 
 /** Round 9: one audio-language filter chip ("Original · Sub 4", "English 3"). */
@@ -227,18 +223,23 @@ object AudioSplit {
      * language (most sources first; [preferred] first of all), unlabelled dubs, then the rest.
      * One group only when the links don't say anything different.
      */
-    fun groups(texts: List<String>, version: String, preferred: String? = null, onlyVersion: Boolean = true, unknown: Set<Int> = emptySet()): List<Group> {
-        // r50 item 11: a link in [unknown] (audio not tied to the version) is judged by its own text only.
-        val audio = texts.mapIndexed { i, t -> AL.classify(t, if (i in unknown) "" else version) }
+    fun groups(
+        texts: List<String>, version: String, preferred: String? = null, onlyVersion: Boolean = true,
+        unknown: Set<Int> = emptySet(), audioVersions: List<String>? = null,
+    ): List<Group> {
+        val audio = texts.mapIndexed { i, text ->
+            AL.classify(text, audioVersions?.get(i) ?: if (i in unknown) "" else version)
+        }
         val byKey = texts.indices.groupBy { AL.filterKey(audio[it]) }
         if (byKey.size <= 1) {
             val key = byKey.keys.firstOrNull().orEmpty()
             val a = audio.firstOrNull()
             val kind = null.of(a?.kind)
             val base = when {
+                key == "" || key == AL.LATINO || key == AL.CASTELLANO -> AL.keyLabel(key)
+                key == AL.ORIG && onlyVersion -> AL.keyLabel(key)
                 kind == Kind.DUB && a?.language != null -> "${label(version, kind)} · ${AL.displayName(a.language)}"
-                // A version called "Sub" whose links say nothing: don't promise subtitles only.
-                onlyVersion && kind == Kind.SUB && explicit(version) == Kind.SUB && texts.none { AL.classify(it).kind != null } -> tr(R.string.sub_dub, "Sub & Dub")
+
                 else -> label(version.ifBlank { tr(R.string.as_sources, "Sources") }, kind)
             }
             return listOf(Group(kind, a?.language, key, base, texts.indices.toList()))
@@ -250,9 +251,10 @@ object AudioSplit {
         return order.map { k ->
             val idx = byKey.getValue(k)
             when (k) {
-                AL.ORIG -> Group(Kind.SUB, null, k, tr(R.string.sub_original_audio, "Sub · original audio"), idx)
+                AL.ORIG -> Group(Kind.SUB, null, k, AL.keyLabel(k), idx)
+                AL.LATINO, AL.CASTELLANO -> Group(Kind.DUB, k, k, AL.keyLabel(k), idx)
                 AL.DUB_OTHER -> Group(Kind.DUB, null, k, tr(R.string.dub_other, "Dub · other"), idx)
-                "" -> Group(null, null, k, tr(R.string.more_sources, "More sources"), idx)
+                "" -> Group(null, null, k, AL.keyLabel(k), idx)
                 else -> Group(Kind.DUB, k, k, tr(R.string.dub, "Dub · %1\$s", AL.displayName(k)), idx)
             }
         }
@@ -493,10 +495,8 @@ private fun ServerGroup(row: WatchServerRow, single: Boolean, brush: Brush, init
             Column(Modifier.weight(1f)) {
                 Text(row.label, color = ink.copy(alpha = 0.88f), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val count = row.servers.size
-                val meta = when {
-                    !open && playing != null -> trPlural(R.plurals.playing_sources, count, "Playing %1\$s · %2\$d source", "Playing %1\$s · %2\$d sources", playing.label, count)
-                    else -> "$count source${if (count == 1) "" else "s"}"
-                }
+                val meta = if (!open && playing != null) "Reproduciendo ${playing.label} · ${sourceCount(count)}"
+                    else sourceCount(count)
                 Text(meta, color = ink.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(Icons.Default.ExpandMore, null, tint = ink.copy(alpha = 0.6f), modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = turn })
@@ -511,7 +511,11 @@ private fun ServerGroup(row: WatchServerRow, single: Boolean, brush: Brush, init
                 val exts = remember(row.servers, row.origin) { extensionSources(row.servers, row.origin) }
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val openExt = exts.indexOfFirst { e -> e.servers.any { it.selected } }.takeIf { it >= 0 } ?: 0
-                    exts.forEachIndexed { i, e -> ExtensionSourceGroup(row.label, e, brush, initiallyOpen = i == openExt, onSearch = row.onSearchOrigin.takeIf { e.isOrigin && e.servers.isEmpty() }, searching = row.originSearching) }
+                    exts.forEachIndexed { i, e ->
+                        androidx.compose.runtime.key(e.name) {
+                            ExtensionSourceGroup(row.label, e, brush, initiallyOpen = i == openExt)
+                        }
+                    }
                 }
             } else {
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -545,12 +549,18 @@ private fun ServerTiles(servers: List<WatchServer>, key: String, brush: Brush) {
     }
 }
 
-/**
- * r44 N6: one extension inside a Dub / Sub group, a dropdown of its own sources. The one playing is lit (gold rim,
- * "Playing" state) and open; the title's own extension is marked and always listed first, even with no source.
- */
+private fun sourceCount(count: Int) = if (count == 1) "1 fuente" else "$count fuentes"
+
+/** One retry action for the whole lookup, independent of language and pagination. */
 @Composable
-private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush: Brush, initiallyOpen: Boolean, onSearch: (() -> Unit)? = null, searching: Boolean = false) {
+internal fun OriginRetryCard(name: String, pending: Boolean, searching: Boolean, onSearch: () -> Unit) {
+    ExtensionSourceGroup("origin", WatchExtensionSources(name, emptyList(), true),
+        dev.asfakul.yumeiro.ui.theme.rememberSignatureBrush(), initiallyOpen = false,
+        onSearch = onSearch, searching = searching, pending = pending)
+}
+
+@Composable
+private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush: Brush, initiallyOpen: Boolean, onSearch: (() -> Unit)? = null, searching: Boolean = false, pending: Boolean = false) {
     val p = LocalMtPalette.current
     val ink = dev.asfakul.yumeiro.ui.theme.PageInk
     val playing = e.servers.any { it.selected }
@@ -583,7 +593,12 @@ private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush:
                 Text(e.name, color = if (playing) p.accent else ink.copy(alpha = 0.88f), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("watch_ext_name"))
                 val n = e.servers.size
                 Text(
-                    if (n == 0) tr(R.string.no_sources, "No sources") else trPlural(R.plurals.r44_ext_sources, n, "%1\$d source", "%1\$d sources", n),
+                    when {
+                        n > 0 -> sourceCount(n)
+                        searching -> "Reintentando"
+                        pending -> "Buscando..."
+                        else -> "Sin fuentes"
+                    },
                     color = ink.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1,
                 )
             }
@@ -592,7 +607,7 @@ private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush:
                 if (searching) {
                     androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = p.accent, strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text(tr(R.string.fk_searching, "Searching…"), color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Buscando...", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 } else {
                     Row(
                         Modifier.clip(yuRound(12)).border(1.dp, p.accent.copy(alpha = 0.5f), yuRound(12)).clickable(onClick = onSearch)
@@ -601,7 +616,7 @@ private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush:
                     ) {
                         Icon(Icons.Default.Refresh, null, tint = p.accent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(tr(R.string.fk_search_again, "Search again"), color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Buscar de nuevo", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

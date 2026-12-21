@@ -15,17 +15,34 @@ class SourceTrace {
         val count: Int = 0,
         val elapsed: Long? = null,
         val reason: String? = null,
-    )
+        val manual: Boolean = false,
+    ) {
+        val caption: String get() = SourceTrace.caption(name, family)
+    }
 
     private val rows = linkedMapOf<String, Row>()
     private val revision = MutableStateFlow(0)
     val changes = revision.asStateFlow()
 
+    @Synchronized fun row(name: String): Row? = rows[name]
+
     @Synchronized fun snapshot(): List<Row> = rows.values.toList()
 
+    private var existingCounts: Map<String, Int> = emptyMap()
+
+    @Synchronized fun seedCounts(counts: Map<String, Int>) {
+        existingCounts = counts
+    }
+
     @Synchronized fun queue(apis: List<MainAPI>) {
-        for (api in apis) rows[api.name] = Row(api.name, family(api))
+        for (api in apis) {
+            rows.putIfAbsent(api.name, Row(api.name, family(api), count = existingCounts[api.name] ?: 0))
+        }
         revision.value++
+    }
+
+    @Synchronized fun restart(api: MainAPI, count: Int) {
+        put(Row(api.name, family(api), searching = true, count = count, manual = true))
     }
 
     @Synchronized fun start(name: String) {
@@ -38,9 +55,9 @@ class SourceTrace {
         put(old.copy(count = old.count + 1))
     }
 
-    @Synchronized fun finish(name: String, reason: String? = null) {
+    @Synchronized fun finish(name: String, reason: String? = null, manual: Boolean = false) {
         val old = rows[name] ?: return
-        if (old.elapsed == null) put(old.copy(elapsed = SystemClock.elapsedRealtime() - old.since,
+        if (old.elapsed == null && old.manual == manual) put(old.copy(searching = false, elapsed = SystemClock.elapsedRealtime() - old.since,
             reason = reason?.let(::shortReason)))
     }
 
@@ -54,6 +71,7 @@ class SourceTrace {
     }
 
     companion object {
+        fun caption(name: String, family: String) = "$name · $family"
         fun family(api: MainAPI) = if (OtherSources.isAniyomi(api)) "Aniyomi" else "Streaming"
 
         internal fun shortReason(message: String): String = when {

@@ -168,12 +168,12 @@ data class OnlineLink(
     val raw: ExtractorLink? = null,
     /** Separate audio files that play together with this video (url → headers). */
     val audioTracks: List<Pair<String, Map<String, String>>> = emptyList(),
-    /** B17: the other extension this link came from (null = the title's own extension). Not compared. */
+    /** B17: the other extension this link came from (null = the title's own extension). */
     val via: String? = null,
     /**
      * r50 item 11 (owner: "in source, sub and dub show the same source"): true when the link's audio is not tied to
      * the Sub / Dub version that is playing (stream add-ons, another extension's title with one unnamed version).
-     * Such a link is labelled only by what its own name says, never by the version. Not compared.
+     * The provider's own version and explicit audio tags can still identify it.
      */
     val audioUnknown: Boolean = false,
     /**
@@ -181,14 +181,30 @@ data class OnlineLink(
      * link's own license server, or ClearKey with the key the source itself supplies. Null = a clear stream. Not compared.
      */
     val drm: OnlineDrm? = null,
+    /** Version selected on the other provider, independent of the playing title's version. */
+    val providerVersion: String? = null,
 ) {
-    /** r50 item 11: the version a link's audio is judged by: [version], or "" when the link isn't tied to it. */
-    fun audioVersion(version: String): String = if (audioUnknown) "" else version
+    // Keep signed URLs out of the classifier cache. Only use explicit path tags as a last resort.
+    private val pathAudio = if (audioUnknown || providerVersion.isNullOrBlank()) {
+        val path = url.substringBefore('?').substringBefore('#').substringAfter("://").substringAfter('/', "")
+        audioTag.find(path)?.groupValues?.get(1)
+    } else null
+
+    fun audioVersion(version: String): String {
+        val selected = providerVersion ?: if (audioUnknown) "" else version
+        return selected.ifBlank { pathAudio.orEmpty() }
+    }
+
+    private companion object {
+        val audioTag = Regex("""(?i)(?:^|[/_.-])(latino|latam|castellano|es[-_](?:419|mx|es)|vose|sub(?:titulado|esp)?)(?=$|[/_.-])""")
+    }
+
     /** What the link says about itself (name + source), the text its audio is read from. */
     val audioText: String get() = "$name $source"
     override fun equals(other: Any?): Boolean = other is OnlineLink && other.url == url && other.name == name && other.source == source &&
-        other.referer == referer && other.quality == quality && other.isHls == isHls && other.isDash == isDash && other.headers == headers
-    override fun hashCode(): Int = listOf(name, source, url, referer, quality, isHls, isDash, headers).hashCode()
+        other.referer == referer && other.quality == quality && other.isHls == isHls && other.isDash == isDash && other.headers == headers &&
+        other.via == via && other.audioUnknown == audioUnknown && other.providerVersion == providerVersion
+    override fun hashCode(): Int = listOf(name, source, url, referer, quality, isHls, isDash, headers, via, audioUnknown, providerVersion).hashCode()
     val qualityLabel: String get() = when (quality) {
         0 -> "Auto"; 400, -1 -> ""; 2160 -> "4K"; in 1..4320 -> "${quality}p"; else -> ""
     }
