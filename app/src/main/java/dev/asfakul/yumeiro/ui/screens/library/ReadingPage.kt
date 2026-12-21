@@ -99,9 +99,11 @@ fun ReadingPage(
     onOpenManga: (MangaItem) -> Unit, onOpenMangaSources: () -> Unit, onResumeManga: ((MangaLibrary.Entry) -> Unit)?,
     onOpenNovel: (NovelItem) -> Unit, onOpenNovelSources: () -> Unit, onResumeNovel: ((NovelLibrary.Entry) -> Unit)?,
     modifier: Modifier = Modifier,
+    fixedTab: ReadingTab? = null,
 ) {
     // r31c item 14: Reading opens on Manga every time; Novels shows only while it is picked (not stored).
-    var tab by rememberSaveable { mutableStateOf(ReadingTab.MANGA) }
+    var chosenTab by rememberSaveable { mutableStateOf(ReadingTab.MANGA) }
+    val tab = fixedTab ?: chosenTab
     // r36 B3 (#62-3): Continuing / History sits behind the clock icon at the top right; Back closes it.
     var history by rememberSaveable { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = history) { history = false }
@@ -110,7 +112,9 @@ fun ReadingPage(
     androidx.compose.runtime.LaunchedEffect(Unit) { dev.asfakul.yumeiro.sources.reading.ReadingBackfill.runOnce(ctx) }
     Column(modifier.fillMaxSize().testTag("reading_page")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { ReadingTabs(tab) { t -> tab = t } }
+            Box(Modifier.weight(1f)) {
+                if (fixedTab == null) ReadingTabs(tab) { chosenTab = it }
+            }
             // r36 B12: the same layout sheet as the Library's Video tab (hidden while History is open).
             androidx.compose.animation.AnimatedVisibility(!history) { ShelfLayoutButton(ShelfLayout.Page.READING) }
             val on = history
@@ -124,7 +128,10 @@ fun ReadingPage(
                 )
             }
         }
-        dev.asfakul.yumeiro.ui.components.TabSwap(history to tab, { (if (it.first) 2 else 0) + it.second.ordinal }, Modifier.fillMaxSize().tabSwipe(tab.ordinal, ReadingTab.entries.size, { tab = ReadingTab.entries[it] }), label = "reading_tab_swap") { (h, t) ->
+        val swipe = if (fixedTab == null) {
+            Modifier.tabSwipe(tab.ordinal, ReadingTab.entries.size, { chosenTab = ReadingTab.entries[it] })
+        } else Modifier
+        dev.asfakul.yumeiro.ui.components.TabSwap(history to tab, { (if (it.first) 2 else 0) + it.second.ordinal }, Modifier.fillMaxSize().then(swipe), label = "reading_tab_swap") { (h, t) ->
             when {
                 h && t == ReadingTab.MANGA -> MangaHistoryList(onOpenTitle = onOpenManga, onResume = onResumeManga)
                 h -> NovelHistoryList(onOpenNovel = onOpenNovel, onResume = onResumeNovel)
@@ -148,6 +155,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.sources.novel.NovelOffline.books(context) }
     }
     val savedAll = remember(library, dl) { LibraryShelves.novelUnified(library.values, dl).sortedBy { it.name.lowercase() } }
+    val downloadedTitles = remember(dl) { dl.mapTo(hashSetOf()) { it.pluginId to it.path } }
     fun item(e: NovelLibrary.Entry) = NovelItem(e.pluginId, e.name, e.path, e.cover)
     // r37 item 7: novel categories are independent from Manga.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL)
@@ -168,7 +176,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
             checked = seen?.optLong("at") ?: 0L, total = total,
             remaining = (total - e.readChapters.size).coerceAtLeast(0),
             started = e.chapterPath != null, hasNew = news.any { it.chapterUrl !in e.readChapters },
-            downloaded = dl.any { it.pluginId == e.pluginId && it.path == e.path },
+            downloaded = (e.pluginId to e.path) in downloadedTitles,
         )
     }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL) { catEditing = false }

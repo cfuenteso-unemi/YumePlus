@@ -521,7 +521,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     }
 }
 
-private fun extensionLanguageLabel(raw: String): String {
+internal fun extensionLanguageLabel(raw: String): String {
     val key = dev.asfakul.yumeiro.fork.ExploreSourceSections.languageKey(raw)
     return listOfNotNull(
         dev.asfakul.yumeiro.fork.ExploreSourceSections.flag(key).takeIf { it.isNotBlank() },

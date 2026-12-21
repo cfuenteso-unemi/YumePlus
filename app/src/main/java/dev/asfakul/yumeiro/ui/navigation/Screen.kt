@@ -39,6 +39,9 @@ sealed class Screen(val route: String) {
     data object OnlineSearch : Screen("videos/online/search")
     /** Global search across manga, video and novel sources. */
     data object Explore : Screen("explore")
+    data object Anime : Screen("explore/anime")
+    data object Streaming : Screen("explore/streaming")
+    data object More : Screen("more")
     data object OnlineTitle : Screen("videos/online/title?api={api}&url={url}") {
         const val ARG_API = "api"
         const val ARG_URL = "url"
@@ -92,6 +95,8 @@ sealed class Screen(val route: String) {
     }
     /** Saved manga and continue reading (was Library's "Reading" tab). */
     data object ReadingLibrary : Screen("library/reading")
+    data object MangaLibrary : Screen("library/manga")
+    data object NovelLibrary : Screen("library/novels")
     data object Extensions : Screen("videos/online/extensions")
     data object ExtensionMarket : Screen("videos/online/market")
     /** Aniyomi / Mihon / Stremio / JavaScript / home servers. */

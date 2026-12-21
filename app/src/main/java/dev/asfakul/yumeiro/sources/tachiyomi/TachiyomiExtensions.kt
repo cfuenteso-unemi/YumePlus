@@ -348,17 +348,20 @@ object TachiyomiExtensions {
     }
 
     /** Every extension offered by the saved repos of [kind], newest version per package. */
-    suspend fun available(context: Context, kind: Kind): List<Available> = withContext(Dispatchers.IO) {
+    suspend fun available(context: Context, kind: Kind, perRepository: Boolean = false): List<Available> = withContext(Dispatchers.IO) {
         val state = _state.value
         val installed = state.installed.filter { it.kind == kind }.associateBy { it.pkg }
-        state.repos.filter { it.kind == kind }.flatMap { repo ->
+        val offers = state.repos.filter { it.kind == kind }.flatMap { repo ->
             val idx = runCatching { fetchRepoIndex(context, repo) }.getOrNull() ?: return@flatMap emptyList()
             val r = repo.copy(fingerprint = idx.meta.fingerprint ?: repo.fingerprint)
             idx.entries.map { Available(r, it) }
         }.filter { offer ->
             val lib = libVersion(offer.entry.lib ?: offer.entry.version.substringBeforeLast('.', ""))
             (lib == null || supportsLibrary(kind, lib)) && (OnlineSettings.adult.value || offer.entry.nsfw == 0)
-        }.groupBy { it.entry.pkg }.mapNotNull { (pkg, offers) ->
+        }
+        if (perRepository) return@withContext offers.distinctBy { Triple(it.repo.url, it.entry.pkg, it.entry.code) }
+            .sortedBy { it.displayName.lowercase() }
+        offers.groupBy { it.entry.pkg }.mapNotNull { (pkg, offers) ->
             val current = installed[pkg]
             val candidates = if (current == null) offers else offers.filter { sameSigner(current, it) }
             candidates.maxByOrNull { it.entry.code }
@@ -600,7 +603,11 @@ object TachiyomiExtensions {
         val requestId = packageOperationIds.incrementAndGet()
         val result = CompletableDeferred<Result<Unit>>()
         packageOperations[requestId] = result
-        if (onConfirmation != null) packageConfirmations[requestId] = onConfirmation
+        val confirmReceived = java.util.concurrent.atomic.AtomicBoolean(false)
+        if (onConfirmation != null) packageConfirmations[requestId] = { intent ->
+            confirmReceived.set(true)
+            onConfirmation(intent)
+        }
         try {
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
@@ -621,7 +628,9 @@ object TachiyomiExtensions {
                 )
                 session.commit(callback.intentSender)
             }
-            awaitInstalledVersion(context, pkg, expectedVersion, result)
+            awaitInstalledVersion(context, pkg, expectedVersion, result) {
+                onConfirmation == null || confirmReceived.get()
+            }
         } catch (e: CancellationException) {
             runCatching { installer.abandonSession(sessionId) }
             throw e
@@ -639,7 +648,9 @@ object TachiyomiExtensions {
         pkg: String,
         expectedVersion: Long,
         result: CompletableDeferred<Result<Unit>>,
+        confirmationReceived: () -> Boolean,
     ) {
+        val confirmationDeadline = android.os.SystemClock.elapsedRealtime() + 45_000
         kotlinx.coroutines.withTimeoutOrNull(180_000) {
             while (true) {
                 val callback = kotlinx.coroutines.withTimeoutOrNull(1500) { result.await() }
@@ -647,6 +658,9 @@ object TachiyomiExtensions {
                 val installed = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
                 if (installed != null && dev.asfakul.yumeiro.OsCompat.versionCode(installed) == expectedVersion) {
                     return@withTimeoutOrNull true
+                }
+                if (callback == null && !confirmationReceived() && android.os.SystemClock.elapsedRealtime() >= confirmationDeadline) {
+                    error("Android no abrió la confirmación del instalador ni devolvió un resultado en 45 segundos.")
                 }
                 if (callback != null) kotlinx.coroutines.delay(250)
             }

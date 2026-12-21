@@ -26,13 +26,13 @@ class GroupR31SettingsTest {
 
     @Test fun b_everyPageSitsInItsGroup() {
         val want = mapOf(
-            "Profile & feel" to listOf(Category.PROFILES, Category.WHOS_WATCHING, Category.STATS, Category.APPEARANCE, Category.LANGUAGE, Category.NAVIGATION, Category.PRIVACY),
+            "Profile & feel" to listOf(Category.PROFILES, Category.WHOS_WATCHING, Category.STATS, Category.APPEARANCE, Category.LANGUAGE, Category.PRIVACY),
             "Providers & extensions" to listOf(Category.EXTENSION_MARKET, Category.SOURCES, Category.ADDONS, Category.SOURCE_STATUS, Category.TELEGRAM, Category.WEBSITES, Category.NETWORK),
             "Video & music" to listOf(Category.MUSIC),
             "Download & library" to listOf(Category.DOWNLOADS, Category.LIBRARY, Category.BACKUP),
             "Account & social" to listOf(Category.TRACKING, Category.YOUTUBE, Category.NOTIFICATIONS),
             "About & developer" to listOf(Category.BACKGROUND, Category.UPDATES, Category.SETUP, Category.GUIDE, Category.CRASHES, Category.ABOUT),
-            "Yumeiro Plus" to listOf(Category.MANGA_READER, Category.PLAYER, Category.VIDEO_QUALITY, Category.SUBTITLES, Category.YTG_CLOUD, Category.EXTENSIONS, Category.AI, Category.TOGETHER, Category.FORK_UPDATES, Category.FORK_BACKUP),
+            "Yumeiro Plus" to listOf(Category.NAVIGATION, Category.MANGA_READER, Category.PLAYER, Category.VIDEO_QUALITY, Category.SUBTITLES, Category.YTG_CLOUD, Category.EXTENSIONS, Category.AI, Category.TOGETHER, Category.FORK_UPDATES, Category.FORK_BACKUP),
         )
         assertEquals(want, SettingsCatalog.byGroup().associate { (g, c) -> g.label to c })
         assertEquals("no page dropped", Category.entries.size, want.values.sumOf { it.size })

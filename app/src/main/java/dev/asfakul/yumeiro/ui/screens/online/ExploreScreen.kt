@@ -235,6 +235,8 @@ internal object ExploreSourceFilter {
 }
 
 /** Global search across the installed manga, video and novel sources. */
+enum class ExploreVideoCatalog { ANIME, STREAMING }
+
 @Composable
 fun ExploreScreen(
     onBack: () -> Unit,
@@ -251,6 +253,7 @@ fun ExploreScreen(
     onOpenMigration: () -> Unit = {},
     extensionsContent: (@Composable (kind: String, onBack: () -> Unit) -> Unit)? = null,
     migrationContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
+    videoCatalog: ExploreVideoCatalog? = null,
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -258,9 +261,15 @@ fun ExploreScreen(
     val (_, _, sourceHubGeneration) = SourceHub.state.collectAsState().value
     val adult by OnlineSettings.adult.collectAsState()
     val (_, installedNovelPlugins) = NovelSources.state.collectAsState().value
-    var section by rememberSaveable { mutableStateOf(ExploreSection.SEARCH) }
-    BackHandler(enabled = section != ExploreSection.SEARCH) { section = ExploreSection.SEARCH }
-    var kind by rememberSaveable { mutableStateOf(ExploreKind.MANGA) }
+    val fixedKind = when (videoCatalog) {
+        ExploreVideoCatalog.ANIME -> ExploreKind.VIDEO
+        ExploreVideoCatalog.STREAMING -> ExploreKind.STREAMING
+        null -> null
+    }
+    val homeSection = if (fixedKind == null) ExploreSection.SEARCH else ExploreSection.SOURCES
+    var section by rememberSaveable(videoCatalog) { mutableStateOf(homeSection) }
+    BackHandler(enabled = section != homeSection) { section = homeSection }
+    var kind by rememberSaveable(videoCatalog) { mutableStateOf(fixedKind ?: ExploreKind.MANGA) }
     var query by rememberSaveable { mutableStateOf("") }
     var sourceQuery by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
@@ -667,16 +676,16 @@ fun ExploreScreen(
     Column(Modifier.fillMaxSize().imePadding().testTag("explore_screen")) {
         if (section == ExploreSection.SEARCH || section == ExploreSection.SOURCES) {
             SubPageHeader(
-                title = tr(R.string.explore, "Explore"),
-                onBack = { if (selectionMode) clearSelection() else if (section == ExploreSection.SEARCH) onBack() else section = ExploreSection.SEARCH },
+                title = fixedKind?.label ?: tr(R.string.explore, "Explore"),
+                onBack = { if (selectionMode) clearSelection() else if (section == homeSection) onBack() else section = homeSection },
             )
         }
-        if (section != ExploreSection.MIGRATION) {
+        if (section != ExploreSection.MIGRATION && (fixedKind == null || section == ExploreSection.SEARCH || (section == ExploreSection.NEWS && selectedSourceActive))) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(ExploreKind.entries.filter { section != ExploreSection.EXTENSIONS || it != ExploreKind.ALL }, key = { it.name }) { item ->
+                items(ExploreKind.entries.filter { fixedKind == null && (section != ExploreSection.EXTENSIONS || it != ExploreKind.ALL) }, key = { it.name }) { item ->
                     FilterPill(
                         item.label,
                         selected = kind == item,
@@ -721,7 +730,7 @@ fun ExploreScreen(
                 Triple(ExploreSection.MIGRATION, "Migrar", "explore_tab_migration"),
                 Triple(ExploreSection.SEARCH, tr(R.string.search, "Search"), "explore_tab_search"),
             )
-            items(tabs, key = { it.third }) { (tab, label, tag) ->
+            items(tabs.filter { fixedKind == null || it.first != ExploreSection.MIGRATION }, key = { it.third }) { (tab, label, tag) ->
                 androidx.compose.material3.Tab(
                     selected = section == tab,
                     onClick = {

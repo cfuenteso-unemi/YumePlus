@@ -376,7 +376,8 @@ fun NewsPage(
                 days.forEach { (label, list) ->
                     item(key = "day_$label") {
                         Text(
-                            label, color = palette.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                            listOf(label, list.size).joinToString(" · "),
+                            color = palette.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
                         )
                     }

@@ -69,7 +69,7 @@ object SettingsCatalog {
         LANGUAGE(Group.PROFILE, tr(R.string.l10n_language, "Language"), tr(R.string.lang_page_summary, "The language Yumeiro speaks, with regional variants, or follow the device"),
             listOf("language", "lang", "locale", "translation", "bangla", "bengali", "english", "hindi", "urdu", "arabic", "spanish", "french", "japanese", "chinese", "ভাষা", "भाषा", "لغة", "idioma", "langue", "言語", "语言"),
             settings = listOf(tr(R.string.l10n_device_language, "Device language"))),
-        NAVIGATION(Group.PROFILE, tr(R.string.navigation_bar, "Navigation bar"), tr(R.string.choose_the_tabs_and_add_up, "Choose the tabs and add up to two shortcuts"),
+        NAVIGATION(Group.FORK, tr(R.string.navigation_bar, "Navigation bar"), tr(R.string.choose_the_tabs_and_add_up, "Choose the tabs and add up to two shortcuts"),
             listOf("bottom bar", "tabs", "taskbar", "nav", "shortcut", "menu", "dock"),
             settings = listOf(tr(R.string.reset_to_default, "Reset to default"))),
 

@@ -19,10 +19,16 @@ import kotlinx.coroutines.CancellationException
 
 /** Final documents are streamed to SAF. Local staging remains usable by the existing offline readers. */
 internal object SafDownloads {
-    fun anime(context: Context, item: OnlineDownloads.Item, file: File): Uri? {
-        if (item.hidden || item.kind != OnlineDownloads.Kind.EPISODE) return null
+    fun publishVideo(context: Context, item: OnlineDownloads.Item, file: File): Uri? {
+        if (item.hidden || !file.isFile || file.length() <= 0) return null
         val tree = StorageRoot.rootUri(context) ?: return null
-        val folder = folder("anime", item.profile, item.api, item.title, item.titleUrl)
+        val media = when {
+            item.kind == OnlineDownloads.Kind.YT_AUDIO -> "music"
+            dev.asfakul.yumeiro.sources.SourceHub.state.value.video["aniyomi"].orEmpty()
+                .any { it.name.equals(item.api, ignoreCase = true) } -> "anime"
+            else -> "streaming"
+        }
+        val folder = folder(media, item.profile, item.api, item.title, item.titleUrl.ifBlank { item.title })
         val label = item.episodeLabel ?: file.nameWithoutExtension
         val name = "${name(label, item.id)}.${file.extension}"
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))

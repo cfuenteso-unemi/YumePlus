@@ -82,7 +82,8 @@ class GroupB13NavActiveTest {
                 Screen.WebSites.route, Screen.Telegram.route, Screen.Reddit.route, Screen.Sports.route, Screen.OnlineLibrary.route, Screen.OnlineHistory.route,
                 Screen.ExtensionMarket.route, Screen.SourceHealth.route, Screen.Equalizer.route, Screen.WatchTogether.route,
                 Screen.Settings.route, Screen.Tracking.route, Screen.Stats.route, Screen.OnlineUpcoming.route, Screen.ReadingLibrary.route, Screen.Assistant.route(),
-                Screen.Cloud.route,
+                Screen.Cloud.route, Screen.Anime.route, Screen.Streaming.route, Screen.More.route,
+                Screen.MangaLibrary.route, Screen.NovelLibrary.route,
             ).map { State(it, "online", "device") }
         dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.entries
             .filter { it != dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.INBOX }

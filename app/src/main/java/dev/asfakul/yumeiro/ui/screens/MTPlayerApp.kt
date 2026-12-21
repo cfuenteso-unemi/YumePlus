@@ -915,6 +915,9 @@ fun MTPlayerApp(
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.YOUTUBE -> openVideos(dev.asfakul.yumeiro.ui.screens.online.VideoSource.YOUTUBE)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.SEARCH -> navigateSub(Screen.OnlineSearch.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.EXPLORE -> navigateSub(Screen.Explore.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.ANIME -> navigateSub(Screen.Anime.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.STREAMING -> navigateSub(Screen.Streaming.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.MORE -> navigateSub(Screen.More.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.WEBSITES -> navigateSub(Screen.WebSites.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.TELEGRAM -> navigateSub(Screen.Telegram.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.REDDIT -> navigateSub(Screen.Reddit.route)
@@ -939,6 +942,8 @@ fun MTPlayerApp(
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.STATS -> navigateSub(Screen.Stats.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.UPCOMING -> navigateSub(Screen.OnlineUpcoming.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.READING -> navigateSub(Screen.ReadingLibrary.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.MANGA_LIBRARY -> navigateSub(Screen.MangaLibrary.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NOVEL_LIBRARY -> navigateSub(Screen.NovelLibrary.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.TRACKING -> navigateSub(Screen.Tracking.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.ASSISTANT -> openAssistant(null)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.CLOUD -> navigateSub(Screen.Cloud.route)
@@ -993,7 +998,8 @@ fun MTPlayerApp(
     // r31 §4: on a main destination the whole dock; elsewhere only the music bar while a song plays.
     val subNavOn = subDockAllowed && onMainDestination
     val subBarOn = subDockAllowed && (onMainDestination || playbackState.currentTrack != null)
-    val subRunsUnderDock = subNavOn && (currentRoute == Screen.ReadingLibrary.route || currentRoute == Screen.Settings.route)
+    val subRunsUnderDock = subNavOn && (currentRoute == Screen.ReadingLibrary.route || currentRoute == Screen.MangaLibrary.route ||
+        currentRoute == Screen.NovelLibrary.route || currentRoute == Screen.Settings.route)
     Box(modifier = Modifier.fillMaxSize().pageBackground()
         // r46: a remote key pressed while focus is behind the open player brings focus into the player.
         .onPreviewKeyEvent { e ->
@@ -1448,48 +1454,79 @@ fun MTPlayerApp(
                         )
                         }
                     }
-                    page(subPad, Screen.Explore.route) {
+                    listOf(
+                        Screen.Explore to null,
+                        Screen.Anime to dev.asfakul.yumeiro.ui.screens.online.ExploreVideoCatalog.ANIME,
+                        Screen.Streaming to dev.asfakul.yumeiro.ui.screens.online.ExploreVideoCatalog.STREAMING,
+                    ).forEach { (destination, videoCatalog) ->
+                        page(subPad, destination.route) {
+                            OpaquePage {
+                                dev.asfakul.yumeiro.ui.screens.online.ExploreScreen(
+                                    onBack = popSub,
+                                    videoCatalog = videoCatalog,
+                                    onOpenVideo = openOnline,
+                                    onOpenManga = { item -> navigateSub(Screen.MangaTitle.route(item.providerId, item.url, item.title, item.cover)) },
+                                    onOpenNovel = { item -> navigateSub(Screen.NovelTitle.route(item.pluginId, item.path, item.name, item.cover)) },
+                                    onOpenExtensions = { navigateSub(Screen.Extensions.route) },
+                                    onOpenMangaSources = { navigateSub(Screen.SourcesHub.route(1)) },
+                                    onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
+                                    onOpenMigration = { navigateSub(Screen.Manga.route) },
+                                    extensionsContent = { category, close ->
+                                        ExtensionsScreen(
+                                            onBack = close,
+                                            onOpenMarket = { navigateSub(Screen.ExtensionMarket.route) },
+                                            onOpenSources = { navigateSub(Screen.SourcesHub.route()) },
+                                            onOpenScriptRepos = { navigateSub(Screen.SourcesHub.route(5)) },
+                                            onOpenHubTab = { navigateSub(Screen.SourcesHub.route(it)) },
+                                            onOpenNovels = { navigateSub(Screen.NovelSources.route) },
+                                            embedded = true,
+                                            mediaFilter = when (category) {
+                                                "VIDEO" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
+                                                "STREAMING" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.STREAMING
+                                                "MANGA" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.MANGA
+                                                "NOVELS" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.NOVEL
+                                                else -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
+                                            },
+                                        )
+                                    },
+                                    migrationContent = { close ->
+                                        dev.asfakul.yumeiro.fork.MigrationBrowser(onBack = close)
+                                    },
+                                    // forkbycarl: a source tapped in Explore › Sources opens its own catalog.
+                                    onBrowseManga = { id ->
+                                        context.getSharedPreferences("manga_home", 0).edit().putString("source", id).apply()
+                                        navigateSub(Screen.Manga.route)
+                                    },
+                                    onBrowseNovel = { id ->
+                                        context.getSharedPreferences("novel_reader", 0).edit().putString("source", id).apply()
+                                        navigateSub(Screen.Novels.route)
+                                    },
+                                    onBrowseVideo = { api, pageName, pageData -> navigateSub(Screen.OnlineRow.route(api, api, pageName, pageData)) },
+                                )
+                            }
+                        }
+                    }
+                    page(subPad, Screen.More.route) {
                         OpaquePage {
-                            dev.asfakul.yumeiro.ui.screens.online.ExploreScreen(
+                            MoreScreen(
                                 onBack = popSub,
-                                onOpenVideo = openOnline,
-                                onOpenManga = { item -> navigateSub(Screen.MangaTitle.route(item.providerId, item.url, item.title, item.cover)) },
-                                onOpenNovel = { item -> navigateSub(Screen.NovelTitle.route(item.pluginId, item.path, item.name, item.cover)) },
-                                onOpenExtensions = { navigateSub(Screen.Extensions.route) },
-                                onOpenMangaSources = { navigateSub(Screen.SourcesHub.route(1)) },
-                                onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
-                                onOpenMigration = { navigateSub(Screen.Manga.route) },
-                                extensionsContent = { category, close ->
-                                    ExtensionsScreen(
-                                        onBack = close,
-                                        onOpenMarket = { navigateSub(Screen.ExtensionMarket.route) },
-                                        onOpenSources = { navigateSub(Screen.SourcesHub.route()) },
-                                        onOpenScriptRepos = { navigateSub(Screen.SourcesHub.route(5)) },
-                                        onOpenHubTab = { navigateSub(Screen.SourcesHub.route(it)) },
-                                        onOpenNovels = { navigateSub(Screen.NovelSources.route) },
-                                        embedded = true,
-                                        mediaFilter = when (category) {
-                                            "VIDEO" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
-                                            "STREAMING" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.STREAMING
-                                            "MANGA" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.MANGA
-                                            "NOVELS" -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.NOVEL
-                                            else -> dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media.ANIME
-                                        },
-                                    )
-                                },
-                                migrationContent = { close ->
-                                    dev.asfakul.yumeiro.fork.MigrationBrowser(onBack = close)
-                                },
-                                // forkbycarl: a source tapped in Explore › Sources opens its own catalog.
-                                onBrowseManga = { id ->
-                                    context.getSharedPreferences("manga_home", 0).edit().putString("source", id).apply()
-                                    navigateSub(Screen.Manga.route)
-                                },
-                                onBrowseNovel = { id ->
-                                    context.getSharedPreferences("novel_reader", 0).edit().putString("source", id).apply()
-                                    navigateSub(Screen.Novels.route)
-                                },
-                                onBrowseVideo = { api, pageName, pageData -> navigateSub(Screen.OnlineRow.route(api, api, pageName, pageData)) },
+                                links = listOf(
+                                    "Cola de descargas" to { navigateSub(Screen.Downloads.route) },
+                                    "Actualizaciones" to { navigateSub(Screen.News.route) },
+                                    "Estadísticas" to { navigateSub(Screen.Stats.route) },
+                                    "Errores de actualización" to { navigateSub(Screen.UpdateErrors.route) },
+                                    "Datos y almacenamiento" to { navigateSub(Screen.Backup.route) },
+                                    "Historial" to { navigateSub(Screen.OnlineHistory.route) },
+                                    "Ajustes" to { navigateSub(Screen.Settings.route) },
+                                    "Acerca de" to {
+                                        dev.asfakul.yumeiro.ui.screens.settings.SettingsLaunch.request(dev.asfakul.yumeiro.ui.screens.settings.SettingsCatalog.Category.ABOUT)
+                                        navigateSub(Screen.Settings.route)
+                                    },
+                                    "Ayuda" to {
+                                        dev.asfakul.yumeiro.ui.screens.settings.SettingsLaunch.request(dev.asfakul.yumeiro.ui.screens.settings.SettingsCatalog.Category.GUIDE)
+                                        navigateSub(Screen.Settings.route)
+                                    },
+                                ),
                             )
                         }
                     }
@@ -1505,7 +1542,7 @@ fun MTPlayerApp(
                         // the loaded page's poster when it was opened from a link).
                         val posterApi = entry.arguments?.getString(Screen.OnlineTitle.ARG_API).orEmpty()
                         val posterUrlArg = entry.arguments?.getString(Screen.OnlineTitle.ARG_URL).orEmpty()
-                        dev.asfakul.yumeiro.ui.theme.PosterThemed(dev.asfakul.yumeiro.online.OnlineRepository.previews["$posterApi|$posterUrlArg"]?.posterUrl) {
+                        dev.asfakul.yumeiro.ui.theme.PosterThemed(dev.asfakul.yumeiro.online.OnlineRepository.previews["$posterApi|$posterUrlArg"]?.posterUrl, tintSurfaces = true) {
                         OpaquePage {
                         androidx.compose.runtime.CompositionLocalProvider(dev.asfakul.yumeiro.ui.screens.intel.LocalRecOpener provides openRec) {
                         OnlineDetailScreen(
@@ -1667,7 +1704,7 @@ fun MTPlayerApp(
                     page(subPad, Screen.NovelTitle.route, arguments = listOf("p", "u", "t", "i").map { a -> navArgument(a) { type = NavType.StringType; defaultValue = "" } }) { entry ->
                         val a = entry.arguments
                         androidx.compose.runtime.CompositionLocalProvider(dev.asfakul.yumeiro.ui.screens.intel.LocalRecOpener provides openRec) {
-                        dev.asfakul.yumeiro.ui.theme.PosterThemed(a?.getString("i")) {
+                        dev.asfakul.yumeiro.ui.theme.PosterThemed(a?.getString("i"), tintSurfaces = true) {
                         OpaquePage {
                             dev.asfakul.yumeiro.ui.screens.novel.NovelDetailScreen(
                                 pluginId = a?.getString("p").orEmpty(), path = a?.getString("u").orEmpty(), name = a?.getString("t").orEmpty(),
@@ -1680,11 +1717,13 @@ fun MTPlayerApp(
                     }
                     page(subPad, Screen.NovelReader.route, arguments = listOf("p", "u", "t", "c").map { a -> navArgument(a) { type = NavType.StringType; defaultValue = "" } }) { entry ->
                         val a = entry.arguments
-                        OpaquePage {
-                            dev.asfakul.yumeiro.ui.screens.novel.NovelReaderScreen(
-                                pluginId = a?.getString("p").orEmpty(), path = a?.getString("u").orEmpty(), name = a?.getString("t").orEmpty(),
-                                chapterPath = a?.getString("c").orEmpty(), onBack = popSub,
-                            )
+                        dev.asfakul.yumeiro.ui.theme.PosterThemed(null, tintSurfaces = true) {
+                            OpaquePage {
+                                dev.asfakul.yumeiro.ui.screens.novel.NovelReaderScreen(
+                                    pluginId = a?.getString("p").orEmpty(), path = a?.getString("u").orEmpty(), name = a?.getString("t").orEmpty(),
+                                    chapterPath = a?.getString("c").orEmpty(), onBack = popSub,
+                                )
+                            }
                         }
                     }
                     page(subPad, Screen.WebSites.route) {
@@ -1712,7 +1751,7 @@ fun MTPlayerApp(
                     page(subPad, Screen.MangaTitle.route, arguments = listOf("p", "u", "t", "i").map { a -> navArgument(a) { type = NavType.StringType; defaultValue = "" } }) { entry ->
                         val a = entry.arguments
                         androidx.compose.runtime.CompositionLocalProvider(dev.asfakul.yumeiro.ui.screens.intel.LocalRecOpener provides openRec) {
-                        dev.asfakul.yumeiro.ui.theme.PosterThemed(a?.getString("i")) {
+                        dev.asfakul.yumeiro.ui.theme.PosterThemed(a?.getString("i"), tintSurfaces = true) {
                         OpaquePage {
                             dev.asfakul.yumeiro.ui.screens.manga.MangaDetailScreen(
                                 providerId = a?.getString("p").orEmpty(), url = a?.getString("u").orEmpty(), title = a?.getString("t").orEmpty(),
@@ -1856,9 +1895,25 @@ fun MTPlayerApp(
                         }
                     }
 
-                    page(subPad, Screen.ReadingLibrary.route) {
+                    listOf(Screen.ReadingLibrary, Screen.MangaLibrary, Screen.NovelLibrary).forEach { shelf ->
+                    page(subPad, shelf.route) {
                         OpaquePage {
-                            val readingOnBar = barItemsShown.any { it.route == dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX + "reading" }
+                            val readingTab = when (shelf) {
+                                Screen.MangaLibrary -> dev.asfakul.yumeiro.ui.screens.library.ReadingTab.MANGA
+                                Screen.NovelLibrary -> dev.asfakul.yumeiro.ui.screens.library.ReadingTab.NOVELS
+                                else -> null
+                            }
+                            val readingTitle = when (readingTab) {
+                                dev.asfakul.yumeiro.ui.screens.library.ReadingTab.MANGA -> tr(R.string.manga, "Manga")
+                                dev.asfakul.yumeiro.ui.screens.library.ReadingTab.NOVELS -> tr(R.string.novels, "Novels")
+                                null -> tr(R.string.reading, "Reading")
+                            }
+                            val shortcutId = when (readingTab) {
+                                dev.asfakul.yumeiro.ui.screens.library.ReadingTab.MANGA -> "manga_library"
+                                dev.asfakul.yumeiro.ui.screens.library.ReadingTab.NOVELS -> "novel_library"
+                                null -> "reading"
+                            }
+                            val readingOnBar = barItemsShown.any { it.route == dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX + shortcutId }
                             // r32 item 18: like the tabs, Reading's top nav slides away on scroll and returns at the top.
                             val navAway by androidx.compose.animation.core.animateFloatAsState(
                                 if (readingOnBar && !tvLayout && chromeHidden) 1f else 0f,
@@ -1871,8 +1926,8 @@ fun MTPlayerApp(
                                     val pl = m.measure(c)
                                     val h = (pl.height * (1f - navAway)).toInt()
                                     layout(pl.width, h) { pl.placeRelative(0, h - pl.height) }
-                                }.graphicsLayer { alpha = 1f - navAway }.testTag("app_top_nav")) { pageTopBar(tr(R.string.reading, "Reading")) }
-                                else dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar(tr(R.string.reading, "Reading"), onBack = popSub)
+                                }.graphicsLayer { alpha = 1f - navAway }.testTag("app_top_nav")) { pageTopBar(readingTitle) }
+                                else dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar(readingTitle, onBack = popSub)
                                 // r31 §8 (F2): Reading = Manga + Novels tabs.
                                 dev.asfakul.yumeiro.ui.screens.library.ReadingPage(
                                     onOpenManga = { navigateSub(Screen.MangaTitle.route(it.providerId, it.url, it.title, it.cover)) },
@@ -1881,10 +1936,13 @@ fun MTPlayerApp(
                                     onOpenNovel = { navigateSub(Screen.NovelTitle.route(it.pluginId, it.path, it.name, it.cover)) },
                                     onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
                                     onResumeNovel = { e -> navigateSub(Screen.NovelReader.route(e.pluginId, e.path, e.name, e.chapterPath.orEmpty())) },
+                                    fixedTab = readingTab,
                                 )
                             }
                             }
                         }
+                    }
+
                     }
 
                     page(

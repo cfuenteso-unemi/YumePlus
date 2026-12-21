@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MusicNote
@@ -128,11 +129,48 @@ internal object PlayerDownload {
     fun wantsSheet(episodes: List<OnlineEpisode>): Boolean = episodes.size > 1
 }
 
+@Composable
+internal fun currentSavedDownload(state: dev.asfakul.yumeiro.online.OnlineSession.State): OnlineDownloads.Item? {
+    val context = LocalContext.current
+    val items by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
+    val candidate = remember(items, state.api, state.detail.url, state.data, state.version, state.index) {
+        OnlineDownloads.savedEpisode(state.api, state.detail.url, state.data, state.version.ifBlank { null }, state.episode?.label)
+    }
+    val verified by androidx.compose.runtime.produceState<OnlineDownloads.Item?>(null, candidate) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            candidate?.takeIf { dev.asfakul.yumeiro.online.OnlineSession.savedLink(context, it) != null }
+        }
+    }
+    return verified?.takeIf { it == candidate }
+}
+
 /** r34 item 18: shows [EpisodeDownloadSheet] for what plays when [PlayerDownload.open] is set. One per player. */
 @Composable
 internal fun PlayerDownloadSheetHost(state: dev.asfakul.yumeiro.online.OnlineSession.State) {
     val open by PlayerDownload.open.collectAsState()
+    val context = LocalContext.current
+    val saved = currentSavedDownload(state)
     if (!open) return
+    if (saved != null && state.index in state.episodes.indices) {
+        dev.asfakul.yumeiro.ui.components.TsukiDialog(
+            onDismissRequest = { PlayerDownload.open.value = false },
+            title = { Text(stringResource(R.string.downloaded_2)) },
+            text = { Text(saved.episodeLabel ?: saved.title) },
+            confirmButton = {
+                TextButton(onClick = {
+                    PlayerDownload.open.value = false
+                    dev.asfakul.yumeiro.online.OnlineSession.playEpisode(context, state.index)
+                }) { Text(stringResource(R.string.play)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    PlayerDownload.open.value = false
+                    OnlineDownloads.delete(context, saved.id)
+                }) { Text(stringResource(R.string.delete)) }
+            },
+        )
+        return
+    }
     val plan = remember(state.episodes, state.index) { PlayerDownload.plan(state.episodes, state.index) }
     val folder = remember(state.detail, state.version) { DownloadNaming.seriesFolder(state.detail.name, state.api, state.version) }
     EpisodeDownloadSheet(state.detail, state.version, state.episodes, plan.season, plan.seasonNo?.let { tr(R.string.season, "Season %1\$s", it) }, folder, state.index.takeIf { it >= 0 }, null) {

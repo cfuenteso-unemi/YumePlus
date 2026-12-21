@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Translate
@@ -154,6 +155,7 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
     val state = s ?: return
     val positionMs = player.positionMs
     var panel by remember { mutableStateOf<Panel?>(null) }
+    val savedDownload = currentSavedDownload(state)
     PlayerDownloadSheetHost(state)
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { PlayerDownload.open.value = false } }
 
@@ -253,7 +255,12 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
                     "online_player_sources") { panel = Panel.SOURCES })
                 if (other != null) add(PlayerAction(PlayerActions.VERSION, Icons.Default.RecordVoiceOver, "${state.version.ifBlank { "Default" }} → ${other.ifBlank { "Default" }}", "online_player_version") { OnlineSession.switchVersion(context, other) })
                 if (castOk && state.link != null) add(PlayerAction(PlayerActions.CAST, Icons.Default.Cast, tr(R.string.cast, "Cast"), "online_player_cast") { castCurrent(context, state, player) })
-                if (state.link != null && state.detail.kind != dev.asfakul.yumeiro.online.OnlineKind.LIVE) add(PlayerAction(PlayerActions.DOWNLOAD, Icons.Default.Download, tr(R.string.download, "Download"), "online_player_download") { askDownloadCurrent(context, state) })
+                if (state.link != null && state.detail.kind != dev.asfakul.yumeiro.online.OnlineKind.LIVE) add(PlayerAction(PlayerActions.DOWNLOAD,
+                    if (savedDownload != null) Icons.Default.DownloadDone else Icons.Default.Download,
+                    if (savedDownload != null) tr(R.string.downloaded_2, "Downloaded") else tr(R.string.download, "Download"),
+                    "online_player_download") {
+                    if (savedDownload != null) PlayerDownload.open.value = true else askDownloadCurrent(context, state)
+                })
             }
             if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.PLAYER_ACTION_ROW)) {
                 // r44 N14: Sources, Subtitles, Version, Cast and Download stay level with the title; Episodes and Next
@@ -794,6 +801,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
         item(key = "tabs") {
             val castOk by androidx.compose.runtime.remember { dev.asfakul.yumeiro.cast.CastSupport.ready(context) }.collectAsState()
             val canCast = castOk && state.link != null && player != null
+            val savedOnDevice = currentSavedDownload(state)
             val canDownload = state.link != null && d.kind != dev.asfakul.yumeiro.online.OnlineKind.LIVE
             // r32 item 20: one full-width segmented bar: Details, Subtitles, Download (out of the menu, after
             // Subtitles), Like, then More. Every segment takes an even share, so nothing leaves a hole at the end.
@@ -809,8 +817,10 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                     selected = tab == WatchTab.SUBTITLES, role = androidx.compose.ui.semantics.Role.Tab,
                 ) { tabId = WatchTab.SUBTITLES.id }
                 if (canDownload) WatchBarSegment(
-                    Icons.Default.Download, tr(R.string.download, "Download"), "online_watch_download",
-                ) { askDownloadCurrent(context, state) }
+                    if (savedOnDevice != null) Icons.Default.DownloadDone else Icons.Default.Download,
+                    if (savedOnDevice != null) tr(R.string.downloaded_2, "Downloaded") else tr(R.string.download, "Download"),
+                    "online_watch_download",
+                ) { if (savedOnDevice != null) PlayerDownload.open.value = true else askDownloadCurrent(context, state) }
                 // r60 (owner): add the title to My List from the watch page; a title already there shows its status.
                 WatchMyListSegment(d)
                 // r32 item 21: once a rating is picked the Like segment stays filled (the picked rating's icon).

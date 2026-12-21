@@ -58,7 +58,24 @@ object PhoneCopy {
      * failed, and the app copy stays and keeps playing). Off the main thread (a full file copy).
      */
     fun ensure(context: Context, item: OnlineDownloads.Item, file: File = OnlineDownloads.fileOf(context, item)): Uri? {
-        if (!wanted(item, file.isFile && file.length() > 0)) return null
+        val hasFile = file.isFile && file.length() > 0
+        if (item.hidden || item.publicUri != null || !hasFile) return null
+        if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) != null) {
+            val uri = dev.asfakul.yumeiro.storage.SafDownloads.publishVideo(context, item, file)
+                ?: return null.also { Log.w(TAG, "Selected folder could not be used for ${item.id}; retained offline file") }
+            val storedBytes = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+            }.getOrNull()
+            if (storedBytes == null || (storedBytes >= 0 && storedBytes != file.length())) {
+                Log.w(TAG, "Selected-folder copy could not be verified for ${item.id}; retained offline file")
+                return null
+            }
+            OnlineDownloads.replace(item.id) { it.copy(publicUri = uri.toString()) }
+            // Providers that cannot report length keep the local copy as a safety fallback.
+            if (storedBytes >= 0 && OnlineDownloads.get(item.id)?.publicUri == uri.toString()) file.delete()
+            return uri
+        }
+        if (!wanted(item, hasFile)) return null
         val music = item.kind == OnlineDownloads.Kind.YT_AUDIO
         val uri = YtDownloads.publish(context, file, displayName(item, file.name), mimeOf(item, file.name), music, item.profile, subFolder(item))
             ?: return null.also { Log.w(TAG, "phone copy failed for ${item.id}; the app copy stays") }

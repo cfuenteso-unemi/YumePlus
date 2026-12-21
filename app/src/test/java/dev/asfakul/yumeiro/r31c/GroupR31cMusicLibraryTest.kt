@@ -89,6 +89,7 @@ class GroupR31cMusicLibraryTest {
         val settings = app.lines().firstOrNull { "onSettingsClick =" in it }.orEmpty()
         assertTrue("Settings on the top bar only when the dock has no Settings", settings.isEmpty() || ("barItems.none" in settings && "LocalTvMode" in settings))
         assertFalse("a second (Scaffold) dock for sub-pages", "bottomBar = {" in app)
-        assertTrue("Reading wears the tabs' top nav as a bar page", "pageTopBar(tr(R.string.reading" in app)
+        assertTrue("Reading wears the tabs' top nav as a bar page",
+            "if (readingOnBar)" in app && "pageTopBar(readingTitle)" in app && "null -> tr(R.string.reading" in app)
     }
 }

@@ -169,7 +169,8 @@ private fun AnimeMigrationBrowser(onBack: () -> Unit) {
     var origin by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var selection by remember { mutableStateOf<List<OnlineItem>>(emptyList()) }
-    var countOrder by remember { mutableStateOf(false) }
+    var countOrder by rememberSaveable { mutableStateOf(false) }
+    var descending by rememberSaveable { mutableStateOf(false) }
     var onlyMissing by rememberSaveable { mutableStateOf(false) }
     val availableOrigins = remember(hub.generation) {
         SourceHub.providers().filter { it is AniyomiProvider || it is LocalAnimeProvider }
@@ -178,10 +179,12 @@ private fun AnimeMigrationBrowser(onBack: () -> Unit) {
         availableOrigins.filterIsInstance<AniyomiProvider>().filter { adult || !AdultContent.isAdultApi(it.name) }
     }
     val known = remember(availableOrigins) { availableOrigins.mapTo(HashSet()) { it.name } }
-    val grouped = (bookmarks.map { it.toItem() } + history.map { it.toItem() })
-        .distinctBy { it.key }
-        .filter { (it.api in known || it.type?.startsWith("Anime", true) == true) && (adult || !AdultContent.isAdult(it.api, it.type)) }
-        .groupBy { it.api }
+    val grouped = remember(bookmarks, history, known, adult) {
+        (bookmarks.map { it.toItem() } + history.map { it.toItem() })
+            .distinctBy { it.key }
+            .filter { (it.api in known || it.type?.startsWith("Anime", true) == true) && (adult || !AdultContent.isAdult(it.api, it.type)) }
+            .groupBy { it.api }
+    }
 
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
@@ -202,12 +205,17 @@ private fun AnimeMigrationBrowser(onBack: () -> Unit) {
         }
         YuSearchField(query, { query = it }, if (origin == null) "Buscar fuentes" else "Buscar títulos", "anime_migration_search", Modifier.padding(vertical = 6.dp))
         if (origin == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterPill("Sin fuente", onlyMissing, { onlyMissing = !onlyMissing })
-                FilterPill(if (countOrder) "Por cantidad" else "Por nombre", countOrder, { countOrder = !countOrder })
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { FilterPill("Sin fuente", onlyMissing, { onlyMissing = !onlyMissing }) }
+                item { FilterPill(if (countOrder) "Por cantidad" else "Por nombre", countOrder, { countOrder = !countOrder }) }
+                item { FilterPill(if (descending) "Descendente" else "Ascendente", descending, { descending = !descending }) }
             }
-            val rows = grouped.entries.filter { (name, _) -> name.contains(query.trim(), true) && (!onlyMissing || name !in known) }
-                .let { if (countOrder) it.sortedByDescending { group -> group.value.size } else it.sortedBy { group -> group.key.lowercase() } }
+            val rows = remember(grouped, query, known, onlyMissing, countOrder, descending) {
+                val byName = compareBy<Map.Entry<String, List<OnlineItem>>> { it.key.lowercase() }
+                val order = if (countOrder) compareBy<Map.Entry<String, List<OnlineItem>>> { it.value.size }.then(byName) else byName
+                grouped.entries.filter { (name, _) -> name.contains(query.trim(), true) && (!onlyMissing || name !in known) }
+                    .sortedWith(if (descending) order.reversed() else order)
+            }
             if (rows.isEmpty()) Text("No hay anime guardado o visto para este filtro.", color = palette.textSecondary)
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(rows, key = { it.key }) { (name, titles) ->
@@ -218,7 +226,9 @@ private fun AnimeMigrationBrowser(onBack: () -> Unit) {
                                 Text("No instalada", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        Text(titles.size.toString(), color = palette.accent)
+                        androidx.compose.material3.Surface(color = palette.accent.copy(alpha = 0.18f), shape = MaterialTheme.shapes.small) {
+                            Text(titles.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = palette.accent)
+                        }
                     }
                 }
             }

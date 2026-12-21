@@ -161,11 +161,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             runCatching { OfflineSkips.save(client, OnlineDownloads.get(id) ?: item, out) }
             YtDownloads.afterDownload(applicationContext, item, out)
             // r46 Q2: a Permanent download goes to the phone's Movies/Yumeiro (gallery, file manager); Offline stays here.
-            OnlineDownloads.get(id)?.let { now ->
-                val safVideo = dev.asfakul.yumeiro.storage.SafDownloads.anime(applicationContext, now, out)
-                if (safVideo != null) OnlineDownloads.replace(id) { it.copy(publicUri = safVideo.toString()) }
-                else runCatching { PhoneCopy.ensure(applicationContext, now, out) }
-            }
+            OnlineDownloads.get(id)?.let { now -> runCatching { PhoneCopy.ensure(applicationContext, now, out) } }
             OnlineDownloads.finished(id, bytes)
             done(id, notifId, label, if (OnlineDownloads.get(id)?.keep == true) tr(R.string.saved_permanent_tap_to_open_downloads, "Saved · Permanent · tap to open Downloads") else tr(R.string.saved_offline_tap_to_open_downloads, "Saved · Offline · tap to open Downloads"))
             return Result.success()
@@ -447,7 +443,11 @@ class DownloadCleanupWorker(context: Context, params: WorkerParameters) : Corout
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         runCatching { OnlineDownloads.cleanup(applicationContext) }
         // r46 Q2: Permanent downloads still only in the app (pinned before r46) get their phone copy.
-        runCatching { PhoneCopy.sweep(applicationContext) }
+        if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(applicationContext) != null) {
+            runCatching { dev.asfakul.yumeiro.storage.DownloadFolderRepair.run(applicationContext) }
+        } else {
+            runCatching { PhoneCopy.sweep(applicationContext) }
+        }
         Result.success()
     }
 }

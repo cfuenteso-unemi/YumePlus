@@ -62,6 +62,8 @@ object ExtensionShelf {
         val media: Media,
         val iconUrl: String? = null,
         val lang: String? = null,
+        val repoName: String? = null,
+        val repoUrl: String? = null,
     )
 
     data class Repo(val url: String, val name: String, val provider: Provider, val media: Media?)

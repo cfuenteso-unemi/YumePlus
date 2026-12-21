@@ -535,6 +535,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     val context = LocalContext.current
     val provider = remember(providerId) { SourceHub.manga(providerId) }
     var details by remember { mutableStateOf<MangaDetails?>(null) }
+    dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(details?.cover ?: cover)
     var chapters by remember { mutableStateOf<List<MangaChapter>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var newestFirst by rememberSaveable { mutableStateOf(true) }
@@ -1107,6 +1108,16 @@ private suspend fun decodeStrips(bytes: ByteArray, width: Int, plan: dev.asfakul
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit) {
+    val library by MangaLibrary.entries.collectAsState()
+    val cover = remember(library, providerId, mangaUrl) { MangaLibrary.get(providerId, mangaUrl)?.cover }
+    dev.asfakul.yumeiro.ui.theme.PosterThemed(cover, tintSurfaces = true) {
+        MangaReaderContent(providerId, mangaUrl, mangaTitle, chapterUrl, chapterName, onBack)
+    }
+}
+
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+@Composable
+private fun MangaReaderContent(providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit) {
     var cur by rememberSaveable { mutableStateOf(chapterUrl to chapterName) }
     var chapters by remember { mutableStateOf<List<MangaChapter>>(emptyList()) }
     val readerContext = LocalContext.current

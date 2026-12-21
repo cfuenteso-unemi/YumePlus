@@ -436,6 +436,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.sources.manga.MangaOffline.list(context) }
     }
     val savedAll = remember(entries, dl) { LibraryShelves.mangaUnified(entries, dl).sortedBy { it.title.lowercase() } }
+    val downloadedTitles = remember(dl) { dl.mapTo(hashSetOf()) { it.providerId to it.mangaUrl } }
     // r37 item 7: Reading categories over the saved manga; a long-press sets a title's categories.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
     var catPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -463,7 +464,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
             remaining = (total - e.readChapters.size).coerceAtLeast(0),
             started = e.lastChapterUrl != null || e.readChapters.isNotEmpty(),
             hasNew = news.any { it.chapterUrl !in e.readChapters },
-            downloaded = dl.any { it.providerId == e.providerId && it.mangaUrl == e.url },
+            downloaded = (e.providerId to e.url) in downloadedTitles,
         )
     }
     if (catEditing) CategoryEditSheet(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA) { catEditing = false }

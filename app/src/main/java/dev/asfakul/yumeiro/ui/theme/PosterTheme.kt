@@ -52,7 +52,7 @@ object PosterTheme {
     fun solveAccent(p: MtPalette, poster: Color, hueShift: Float = 0f, satScale: Float = 1f): Color? {
         val h = (hsv(poster)[0] + hueShift + 360f) % 360f
         val s0 = (hsv(poster)[1] * satScale).coerceIn(0.40f, 0.78f)
-        val bgs = listOf(p.background, p.surface, p.surfaceContainerHigh, p.bgTop)
+        val bgs = listOf(p.background, p.surface, p.surfaceContainer, p.surfaceContainerHigh, p.surfaceVariant, p.bgTop, p.bgMid, p.bgBottom)
         var s = s0
         while (s >= 0.20f) {
             if (p.isDark) {
@@ -68,25 +68,47 @@ object PosterTheme {
     }
 
     /** [p] recoloured from [poster]; [p] itself when the poster has no usable colour. Pure. */
-    fun apply(p: MtPalette, poster: Color?): MtPalette {
+    fun apply(p: MtPalette, poster: Color?, tintSurfaces: Boolean = false): MtPalette {
         if (poster == null) return p
         // The wash: the top of the page leans toward the poster; kept only while body text still reads on it, and
         // the accent is solved on the washed top (not the plain one), so accent text passes 4.5:1 where it is drawn.
         val wash = lerp(p.bgTop, Color.hsv(hsv(poster)[0], 0.55f, if (p.isDark) 0.55f else 0.92f), if (p.isDark) 0.16f else 0.10f)
         val washOk = ok(p.textPrimary, listOf(wash)) && ok(p.textSecondary, listOf(wash))
         val washed = if (washOk) p.copy(bgTop = wash) else p
-        val base = if (solveAccent(washed, poster) != null) washed else p
+        fun tint(fill: Color, amount: Float): Color {
+            val colour = Color.hsv(hsv(poster)[0], 0.58f, if (p.isDark) 0.35f else 0.98f)
+            val candidate = lerp(fill, colour, amount)
+            val inks = listOf(p.textPrimary, p.textSecondary, p.textTertiary)
+            return candidate.takeIf {
+                inks.all { ink ->
+                    InkOn.contrast(ink, candidate) >= minOf(4.5, InkOn.contrast(ink, fill))
+                }
+            } ?: fill
+        }
+        val tinted = if (tintSurfaces) washed.copy(
+            background = tint(p.background, 0.22f),
+            bgMid = tint(p.bgMid, 0.26f),
+            bgBottom = tint(p.bgBottom, 0.22f),
+            surface = tint(p.surface, 0.30f),
+            surfaceContainer = tint(p.surfaceContainer, 0.35f),
+            surfaceContainerHigh = tint(p.surfaceContainerHigh, 0.38f),
+            surfaceVariant = tint(p.surfaceVariant, 0.32f),
+        ) else washed
+        val base = when {
+            solveAccent(tinted, poster) != null -> tinted
+            solveAccent(washed, poster) != null -> washed
+            else -> p
+        }
         val accent = solveAccent(base, poster) ?: return p
         val bright = (if (p.isDark) solveAccent(base, poster, satScale = 0.78f)?.let { lerp(it, Color.White, 0.18f) } else accent)
-            ?.takeIf { ok(it, listOf(p.background, p.surface)) } ?: accent
+            ?.takeIf { ok(it, listOf(base.background, base.surface, base.surfaceContainerHigh, base.bgTop)) } ?: accent
         val second = solveAccent(base, poster, hueShift = 28f, satScale = 0.85f) ?: accent
         val on = InkOn.readable(accent, listOf(if (p.isDark) Color(0xFF15110C) else Color.White, Color.Black, Color.White))
         val chipIsAccent = p.chipSelected == p.accent
-        return p.copy(
+        return base.copy(
             accent = accent, accentBright = bright, accent2 = second, onAccent = on,
             chipSelected = if (chipIsAccent) accent else p.chipSelected,
             onChipSelected = if (chipIsAccent) on else p.onChipSelected,
-            bgTop = base.bgTop,
         )
     }
 
@@ -107,14 +129,16 @@ object PosterTheme {
  * the colour in 450 ms in the draw phase only, so nothing re-lays out while it moves.
  */
 @Composable
-fun PosterThemed(posterUrl: String?, content: @Composable () -> Unit) {
+fun PosterThemed(posterUrl: String?, tintSurfaces: Boolean = false, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val on by PosterTheme.enabled
     val reported = remember { mutableStateOf<String?>(null) }
-    val url = posterUrl?.takeIf { it.isNotBlank() } ?: reported.value
-    val colour by produceState<Color?>(null, url, on) { value = if (on && url != null) AmbientColor.extract(ctx, url) else null }
+    val url = reported.value ?: posterUrl?.takeIf { it.isNotBlank() }
+    val colour by androidx.compose.runtime.key(url, on) {
+        produceState<Color?>(null) { value = if (on && url != null) AmbientColor.extract(ctx, url) else null }
+    }
     val base = LocalMtPalette.current
-    val palette = remember(base, colour) { PosterTheme.apply(base, colour) }
+    val palette = remember(base, colour, tintSurfaces) { PosterTheme.apply(base, colour, tintSurfaces) }
     val glow = animateColorAsState(colour ?: base.accent, tween(450), label = "poster_glow")
     val ambientBefore = LocalAmbientColor.current
     // One tree shape whether or not a colour is known: switching shape would rebuild the page (and the player).

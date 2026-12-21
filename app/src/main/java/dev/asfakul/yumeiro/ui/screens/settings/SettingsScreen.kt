@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.ui.screens.settings
 
+import androidx.compose.foundation.verticalScroll
+
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.ui.res.stringResource
 import dev.asfakul.yumeiro.R
@@ -586,7 +588,10 @@ private fun CategoryPage(
                     }
                 }
                 Category.BACKGROUND -> item("c") { BackgroundActivityCard(onOpenPage) }
-                Category.FORK_UPDATES -> item("c") { ForkUpdatesCard(onOpenPage) }
+                Category.FORK_UPDATES -> {
+                    item("c") { ForkUpdatesCard(onOpenPage) }
+                    item("download_folder_repair") { DownloadFolderRepairSettings() }
+                }
                 Category.NETWORK -> {
                     item("c") { NetworkSettingsCard() }
                     if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.APP_PROXY)) item("proxy") { GroupLabel(tr(R.string.proxy, "Proxy")); ProxySettingsCard() }
@@ -687,4 +692,48 @@ object SettingsLaunch {
     fun request(category: SettingsCatalog.Category) { _pending.value = category.name }
     fun take(): String? = _pending.value.also { _pending.value = null }
     fun consume(name: String) { _pending.compareAndSet(name, null) }
+}
+
+private const val REPAIR_FOLDER_LABEL = "Reparar carpeta seleccionada"
+private const val REPAIR_LOG_LABEL = "Registro de reparadores"
+
+
+@Composable
+private fun DownloadFolderRepairSettings() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<String?>(null) }
+    val scroll = androidx.compose.foundation.rememberScrollState()
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        androidx.compose.material3.TextButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                try {
+                    report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val result = dev.asfakul.yumeiro.storage.DownloadFolderRepair.run(context)
+                        result + "\n\n" + dev.asfakul.yumeiro.storage.DownloadFolderRepair.history(context)
+                    }
+                } finally {
+                    busy = false
+                }
+            }
+        }) { Text(REPAIR_FOLDER_LABEL) }
+        androidx.compose.material3.TextButton(onClick = {
+            scope.launch {
+                report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    dev.asfakul.yumeiro.storage.DownloadFolderRepair.history(context).ifBlank { "El registro de reparadores está vacío." }
+                }
+            }
+        }) { Text(REPAIR_LOG_LABEL) }
+    }
+    report?.let { detail ->
+        dev.asfakul.yumeiro.ui.components.TsukiDialog(
+            onDismissRequest = { report = null },
+            title = { Text(REPAIR_LOG_LABEL) },
+            text = { Text(detail, modifier = Modifier.heightIn(max = 320.dp).verticalScroll(scroll)) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { report = null }) { Text(stringResource(R.string.done)) } },
+        )
+    }
 }

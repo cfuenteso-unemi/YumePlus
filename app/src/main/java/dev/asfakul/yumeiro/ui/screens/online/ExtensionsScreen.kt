@@ -179,7 +179,7 @@ fun ExtensionsScreen(
         ExtensionShelf.Opens.Novels -> onOpenNovels()
         ExtensionShelf.Opens.Here -> Unit
     }
-    var apkOffers by remember { mutableStateOf(emptyMap<String, dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Available>()) }
+    var apkOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Available>()) }
     var novelOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.novel.NovelPlugin>()) }
     var shelfUpdateJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var updatingRow by remember { mutableStateOf<ExtensionShelf.Row?>(null) }
@@ -193,7 +193,11 @@ fun ExtensionsScreen(
     fun openInstaller(intent: android.content.Intent) {
         runCatching { installerLauncher.launch(intent) }
             .onSuccess { openedConfirmation = intent }
-            .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+            .onFailure { error ->
+                confirmation = null
+                shelfUpdateJob?.cancel()
+                AppMessages.error(context, error.localizedMessage ?: OnlineErrors.friendly(error))
+            }
     }
     LaunchedEffect(confirmation, lifecycleState) {
         val pending = confirmation ?: return@LaunchedEffect
@@ -212,8 +216,7 @@ fun ExtensionsScreen(
                 val kind = if (media == ExtensionShelf.Media.ANIME)
                     dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.ANIME
                 else dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.MANGA
-                apkOffers = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.available(context, kind)
-                    .associateBy { it.entry.pkg }
+                apkOffers = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.available(context, kind, perRepository = true)
             }
             ExtensionShelf.Media.NOVEL -> {
                 novelOffers = dev.asfakul.yumeiro.sources.novel.NovelSources.available(context)
@@ -226,8 +229,10 @@ fun ExtensionsScreen(
     }
     val shelfUpdates = remember(tachi.installed, apkOffers, novelState.installed, novelOffers) {
         buildMap {
-            dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.updatesFrom(tachi.installed, apkOffers)
-                .forEach { (installed, offer) ->
+            tachi.installed.mapNotNull { installed ->
+                apkOffers.filter { dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.isUpdate(installed, it) }
+                    .maxByOrNull { it.entry.code }?.let { installed to it }
+            }.forEach { (installed, offer) ->
                     put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress, confirm ->
                         dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
                             context, offer,
@@ -286,9 +291,14 @@ fun ExtensionsScreen(
             else -> null
         }
         if (apkProvider != null) {
-            for (offer in apkOffers.values) {
+            for (offer in apkOffers) {
                 if (offer.entry.pkg in installedPackages || offer.repo.kind.name != media.name) continue
-                val row = ExtensionShelf.Row("available:${offer.entry.pkg}", offer.displayName, offer.entry.version, apkProvider, media, offer.iconUrl, offer.entry.lang)
+                val row = ExtensionShelf.Row(
+                    "available:${offer.repo.url}:${offer.entry.pkg}:${offer.entry.code}", offer.displayName,
+                    offer.entry.version, apkProvider, media, offer.iconUrl, offer.entry.lang,
+                    repoName = offer.repo.name.ifBlank { android.net.Uri.parse(offer.repo.url).host ?: offer.repo.url },
+                    repoUrl = offer.repo.url,
+                )
                 add(row to ShelfUpdate(row.version) { progress, confirm ->
                     dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
                         context, offer, onDownloadProgress = progress, onConfirmation = confirm,
@@ -465,8 +475,10 @@ fun ExtensionsScreen(
                     Icon(Icons.Default.Refresh, stringResource(R.string.check_for_update), tint = TextPrimary)
                 }
             }
-            // Search opens from the tools sheet; while it is open the header carries its close button.
-            if (searchOpen || query.isNotEmpty()) dev.asfakul.yumeiro.ui.components.SearchIconButton(true, { searchOpen = false; query = "" }, "extensions_search_toggle")
+            dev.asfakul.yumeiro.ui.components.SearchIconButton(searchOpen || query.isNotEmpty(), {
+                searchOpen = !searchOpen
+                if (!searchOpen) query = ""
+            }, "extensions_search_toggle")
             IconButton(onClick = onOpenMarket, modifier = Modifier.testTag("extensions_market")) { Icon(Icons.Default.Storefront, tr(R.string.browse_market, "Browse market"), tint = TextPrimary) }
             IconButton(onClick = { toolsOpen = true }, modifier = Modifier.testTag("extensions_tools")) {
                 Icon(dev.asfakul.yumeiro.ui.icons.HugeIcons.SlidersHorizontal, tr(R.string.ext_tools, "Tools"), tint = if (status != "all" || providers.isNotEmpty()) SpotifyGreen else TextPrimary)
@@ -715,7 +727,14 @@ fun ExtensionsScreen(
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(row.name, color = TextPrimary)
-                            Text(listOfNotNull(row.lang, row.version).filter { it.isNotBlank() }.joinToString(" · "), color = TextSecondary)
+                            Text(listOfNotNull(row.lang?.let { dev.asfakul.yumeiro.ui.screens.sources.extensionLanguageLabel(it) },
+                                row.version, row.repoName?.let { "@$it" }).filter { it.isNotBlank() }.joinToString(" · "), color = TextSecondary)
+                        }
+                        row.repoUrl?.let { url ->
+                            IconButton(onClick = {
+                                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                                    .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+                            }) { Icon(Icons.Default.Storefront, stringResource(R.string.extension_market)) }
                         }
                         TextButton(
                             onClick = { applyShelfUpdates(listOf(row), mapOf(row.key to offer)) },

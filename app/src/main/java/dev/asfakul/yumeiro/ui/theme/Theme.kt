@@ -198,7 +198,7 @@ fun ForceDarkTheme(posterUrl: String? = null, content: @Composable () -> Unit) {
         // r41 item 64: the player takes the playing title's poster colours (seek bar, buttons, selected chips).
         MTPlayerTheme(palette = playerPaletteFor(current)) {
             CompositionLocalProvider(LocalPlayerPoster provides posterUrl?.takeIf { it.isNotBlank() }) {
-                if (posterUrl != null) PosterThemed(posterUrl, content) else content()
+                if (posterUrl != null) PosterThemed(posterUrl, content = content) else content()
             }
         }
     }
@@ -217,5 +217,5 @@ fun AppThemeLayer(content: @Composable () -> Unit) {
     val app = LocalAppPalette.current ?: LocalMtPalette.current
     val poster = LocalPlayerPoster.current
     // One tree shape with or without a poster, so the page isn't rebuilt when the colour arrives.
-    MTPlayerTheme(palette = app) { PosterThemed(poster.orEmpty(), content) }
+    MTPlayerTheme(palette = app) { PosterThemed(poster.orEmpty(), content = content) }
 }

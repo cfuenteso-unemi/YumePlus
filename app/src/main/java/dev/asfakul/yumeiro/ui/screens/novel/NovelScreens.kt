@@ -689,6 +689,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
         } finally { pulling = false }
     }
     val d = details
+    dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(d?.cover ?: cover)
     val offlineGen by NovelOffline.changes.collectAsState()
     val saving by NovelOffline.progress.collectAsState()
     val savedPaths by produceState(emptySet<String>(), offlineGen, pluginId, path) {
@@ -985,6 +986,7 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
         if (details == null) details = runCatching { NovelSources.details(context, pluginId, path) }.getOrNull()
             ?: withContext(Dispatchers.IO) { NovelOffline.details(context, pluginId, path) } // r39 item 31: offline
     }
+    dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(details?.cover)
     val chapters = details?.chapters.orEmpty()
     val index = chapters.indexOfFirst { it.path == current }
     val chapter = chapters.getOrNull(index) ?: NovelChapter(name, current, null, null)

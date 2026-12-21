@@ -48,6 +48,9 @@ object NavActive {
             NavPrefs.Shortcut.SOURCES -> under("sources") && !r.startsWith(Screen.SourceHealth.route)
             NavPrefs.Shortcut.SEARCH -> r == Screen.OnlineSearch.route
             NavPrefs.Shortcut.EXPLORE -> r == Screen.Explore.route
+            NavPrefs.Shortcut.ANIME -> r == Screen.Anime.route
+            NavPrefs.Shortcut.STREAMING -> r == Screen.Streaming.route
+            NavPrefs.Shortcut.MORE -> r == Screen.More.route
             NavPrefs.Shortcut.WEBSITES -> r == Screen.WebSites.route
             NavPrefs.Shortcut.TELEGRAM -> r == Screen.Telegram.route
             NavPrefs.Shortcut.REDDIT -> r == Screen.Reddit.route
@@ -63,6 +66,8 @@ object NavActive {
             NavPrefs.Shortcut.STATS -> r == Screen.Stats.route
             NavPrefs.Shortcut.UPCOMING -> r == Screen.OnlineUpcoming.route
             NavPrefs.Shortcut.READING -> r == Screen.ReadingLibrary.route
+            NavPrefs.Shortcut.MANGA_LIBRARY -> r == Screen.MangaLibrary.route
+            NavPrefs.Shortcut.NOVEL_LIBRARY -> r == Screen.NovelLibrary.route
             NavPrefs.Shortcut.INBOX -> false // a sheet over the page, not a route
             NavPrefs.Shortcut.CLOUD -> r == Screen.Cloud.route
         }

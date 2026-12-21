@@ -28,6 +28,8 @@ object StorageRoot {
         "autobackup",
         "downloads",
         "downloads/anime",
+        "downloads/streaming",
+        "downloads/music",
         "downloads/manga",
         "downloads/novels",
         "local",
@@ -142,6 +144,19 @@ object StorageRoot {
             if (previous != uri) releaseGrant(app, uri)
             throw error
         }
+    }
+
+    fun repairDownloadFolders(context: Context) {
+        val app = context.applicationContext
+        val tree = storedTree(app) ?: error("Selecciona una carpeta para las descargas.")
+        check(app.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission }) {
+            "Android retiró el acceso a la carpeta seleccionada. Vuelve a elegirla."
+        }
+        synchronized(safDirectoryLock) {
+            layout.filter { it == "downloads" || it.startsWith("downloads/") }
+                .forEach { ensureSafDirectory(app, tree, it) }
+        }
+        refresh(app)
     }
 
     fun activate(context: Context): File? {
