@@ -30,8 +30,8 @@ object SettingsCatalog {
         DOWNLOADS(tr(R.string.sg_download_library, "Download & library")),
         PROVIDERS(tr(R.string.sg_providers_extensions, "Providers & extensions")),
         ACCOUNT(tr(R.string.sg_account_social, "Account & social")),
-        ABOUT(tr(R.string.sg_about_developer, "About & developer")),
         FORK("Yumeiro Plus"),
+        ABOUT(tr(R.string.sg_about_developer, "About & developer")),
     }
 
     enum class Category(
@@ -71,11 +71,11 @@ object SettingsCatalog {
             settings = listOf(tr(R.string.ww_ask, "Ask who's watching at start"), tr(R.string.ww_lock, "Locked profiles ask to unlock"))),
         STATS(Group.PROFILE, tr(R.string.your_statistics, "Your statistics"), tr(R.string.watch_and_listen_totals_streaks_and, "Watch and listen totals, streaks and the activity map"),
             listOf("stats", "streak", "activity", "totals", "milestones", "insights", "wrapped", "top artists"), route = "stats"),
-        NETWORK(Group.PROFILE, tr(R.string.network, "Network"), tr(R.string.smart_dns_dns_fallback_proxy_and, "Smart DNS, DNS fallback, proxy and VPN"),
+        NETWORK(Group.PROVIDERS, tr(R.string.network, "Network"), tr(R.string.smart_dns_dns_fallback_proxy_and, "Smart DNS, DNS fallback, proxy and VPN"),
             listOf("dns", "doh", "vpn", "blocked", "proxy", "socks", "cloudflare", "quad9", "internet", "tls", "conscrypt", "wireguard"),
             settings = listOf(tr(R.string.get_around_blocked_sites_automatically, "Get around blocked sites automatically"), tr(R.string.only_when_system_dns_fails, "Only when system DNS fails"), tr(R.string.automatic_dns_fallback, "Automatic DNS fallback"), tr(R.string.modern_tls_engine, "Modern TLS engine"), tr(R.string.use_wireguard, "Use WireGuard"))),
         // R28 item 44: one page for every plugin, add-on, filter list, engine and built-in library.
-        ADDONS(Group.PROFILE, tr(R.string.am_title, "Add-ons & libraries"), tr(R.string.am_summary, "Update, roll back, delete or clear the data of extensions, add-ons, engines and filter lists"),
+        ADDONS(Group.PROVIDERS, tr(R.string.am_title, "Add-ons & libraries"), tr(R.string.am_summary, "Update, roll back, delete or clear the data of extensions, add-ons, engines and filter lists"),
             listOf("addons", "add-ons", "plugins", "extensions", "update", "auto update", "rollback", "roll back", "downgrade", "clear data", "cache",
                 "libraries", "tdlib", "libtorrent", "torrent engine", "filter list", "easylist", "ublock"),
             settings = listOf(tr(R.string.am_auto_all, "Update add-ons automatically"), tr(R.string.am_check, "Check add-ons for updates"), tr(R.string.am_update_all, "Update all add-ons"),
@@ -86,7 +86,7 @@ object SettingsCatalog {
         BACKGROUND(Group.PROFILE, tr(R.string.background_battery, "Background & battery"), tr(R.string.background_checks_wi_fi_only_battery, "Background checks, Wi-Fi only, battery optimisation"),
             listOf("battery", "doze", "worker", "auto start", "autostart", "killed", "optimisation", "optimization"),
             settings = listOf(tr(R.string.background_checks, "Background checks"), tr(R.string.wi_fi_only, "Wi-Fi only"))),
-        CRASHES(Group.PROFILE, tr(R.string.crash_reports, "Crash reports"), tr(R.string.saved_on_this_phone_read_copy, "Saved on this phone. Read, copy or share one with the developer"),
+        CRASHES(Group.ABOUT, tr(R.string.crash_reports, "Crash reports"), tr(R.string.saved_on_this_phone_read_copy, "Saved on this phone. Read, copy or share one with the developer"),
             listOf("crash", "log", "logs", "bug", "error", "freeze", "anr", "report", "diagnostics")),
 
         MANGA_READER(Group.MEDIA, "Lector de manga", "Modo de lectura, controles, desplazamiento y color",
@@ -139,9 +139,7 @@ object SettingsCatalog {
         YOUTUBE(Group.ACCOUNT, tr(R.string.yt_set_title, "YouTube"), tr(R.string.yt_set_catalog_line, "Autoplay next, background play, download codec and audio rate, optional sign-in"),
             listOf("google", "login", "sign in", "bot", "age", "cookies", "cookie", "paste", "token", "youtube music", "autoplay", "next", "background", "codec", "vp9", "av1", "h264", "audio", "khz", "hz", "download"), route = "youtube",
             settings = listOf(tr(R.string.yt_set_autonext, "Autoplay next"), tr(R.string.yt_set_background, "Keep playing in the background"), tr(R.string.yt_set_codec, "Video codec"), tr(R.string.yt_set_audio_rate, "Audio sample rate"), tr(R.string.yt_set_audio_format, "Audio format"), tr(R.string.youtube_account, "YouTube account"))),
-        BACKUP(Group.ACCOUNT, tr(R.string.backup_restore, "Backup & restore"), tr(R.string.save_everything_to_a_file_you, "Save everything to a file you control"),
-            listOf("export", "import", "restore", "transfer", "phone"), route = "backup",
-            settings = listOf(tr(R.string.back_up_automatically, "Back up automatically"), tr(R.string.save_loaded_pages_on_the_phone, "Save loaded pages on the phone"), tr(R.string.reset_settings, "Reset settings"), tr(R.string.erase_everything_2, "Erase everything"))),
+
 
         ABOUT(Group.ABOUT, tr(R.string.about_developer, "About & developer"), tr(R.string.version_source_code_the_developer_and, "Version, source code, the developer and support"),
             listOf("github", "license", "credits", "donate", "support", "social", "contact")),
@@ -152,17 +150,18 @@ object SettingsCatalog {
         GUIDE(Group.ABOUT, tr(R.string.user_guide, "User guide"), tr(R.string.how_every_part_of_yumeiro_works, "How every part of Yumeiro works"),
             listOf("help", "how to", "tutorial", "faq", "manual"), route = "guide"),
 
-        NAVIGATION(Group.FORK, tr(R.string.navigation_bar, "Navigation bar"), tr(R.string.choose_the_tabs_and_add_up, "Choose the tabs and add up to two shortcuts"),
+        NAVIGATION(Group.FORK, tr(R.string.navigation_bar, "Navigation bar"), "Pestañas, orden y accesos directos",
             listOf("bottom bar", "tabs", "taskbar", "nav", "shortcut", "menu", "dock"),
             settings = listOf(tr(R.string.reset_to_default, "Reset to default"))),
-        FORK_UPDATES(Group.FORK, "Actualizaciones y novedades", "Intervalo, categorías, errores y opciones de tu fork",
+        FORK_UPDATES(Group.FORK, "Actualizaciones y novedades", "Biblioteca, categorías, frecuencia y reparación de descargas",
             listOf("carl", "fork", "actualizar", "novedades", "capítulos"), settings = listOf("Actualizar biblioteca cada", "Saltar capítulos duplicados", "Actualizar portadas al revisar")),
         FORK_LOGS(Group.FORK, "Logs", "Diagnóstico local por categoría",
             listOf("registros", "errores", "extensiones", "APK", "caché", "descargas", "SAF", "biblioteca"),
             settings = listOf("Copiar", "Exportar", "Limpiar categoría", "Limpiar todo")),
-        FORK_BACKUP(Group.FORK, "Respaldos y migración", "Copia ZIP de Yumeiro e importación y exportación Tachibk",
-            listOf("fork", "respaldo", "backup", "tachibk", "migrar", "mihon", "chimahon", "importar", "exportar"), route = "backup",
-            settings = listOf("Backup de Yumeiro", "Importar respaldo Mihon o Chimahon", "Exportar Tachibk")),
+        FORK_BACKUP(Group.FORK, "Datos, respaldos y migración", "Copia ZIP de Yumeiro e importación y exportación Tachibk",
+            listOf("almacenamiento", "restore", "transfer", "phone", "respaldo", "backup", "tachibk", "migrar", "mihon", "chimahon", "importar", "exportar"), route = "backup",
+            settings = listOf(tr(R.string.back_up_automatically, "Back up automatically"), tr(R.string.save_loaded_pages_on_the_phone, "Save loaded pages on the phone"), tr(R.string.reset_settings, "Reset settings"), tr(R.string.erase_everything_2, "Erase everything"),
+                "Backup de Yumeiro", "Importar respaldo Mihon o Chimahon", "Exportar Tachibk")),
         // r53 item 27: Telegram as a cloud drive for downloads.
         YTG_CLOUD(Group.FORK, tr(R.string.ytg_cloud, "YTG Cloud"), tr(R.string.ytg_cloud_summary, "Save downloads to your own Telegram and play them from there"),
             listOf("cloud", "drive", "telegram drive", "upload", "saved messages", "tdenc2", "encrypt", "passphrase", "storage", "folder", "file name", "template"), route = "cloud",
@@ -174,7 +173,11 @@ object SettingsCatalog {
             listOf("ai", "assistant", "gemini", "openrouter", "groq", "cloudflare", "ollama", "llm", "chatgpt", "api key", "translate", "recommend"), route = "ai",
             settings = listOf(tr(R.string.assistant, "Assistant"), tr(R.string.subtitle_translation, "Subtitle translation"), tr(R.string.search_the_web, "Search the web"), tr(R.string.chat, "Chat"), tr(R.string.recommendations, "Recommendations"), tr(R.string.keep_honorifics, "Keep honorifics"))),
         TOGETHER(Group.FORK, tr(R.string.watch_together, "Watch together"), tr(R.string.sync_playback_with_people_on_the, "Sync playback with people on the same Wi-Fi"),
-            listOf("party", "sync", "friends", "share"), route = "together"),
+            listOf("party", "sync", "friends", "share"), route = "together");
+
+        companion object {
+            val BACKUP get() = FORK_BACKUP
+        }
     }
 
     fun byGroup(): List<Pair<Group, List<Category>>> =
@@ -204,7 +207,7 @@ object SettingsCatalog {
         }.sortedWith(compareByDescending<Pair<Category, Int>> { it.second }.thenBy { it.first.ordinal }).map { it.first }
     }
 
-    fun fromName(name: String?): Category? = Category.entries.firstOrNull { it.name == name }
+    fun fromName(name: String?): Category? = Category.entries.firstOrNull { it.name == (if (name == "BACKUP") "FORK_BACKUP" else name) }
 
     /** R28 item 17: one search result: a page, or one setting on a page ([setting] is its row title). */
     data class Hit(val category: Category, val setting: String? = null)

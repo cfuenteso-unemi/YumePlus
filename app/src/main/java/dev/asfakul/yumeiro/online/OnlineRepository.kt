@@ -527,6 +527,7 @@ object OnlineRepository {
         lane: Int = PriorityGate.PICKED,
         preserveOrder: Boolean = false,
         force: Boolean = false,
+        onSearching: ((String) -> Unit)? = null,
     ): Flow<SearchUpdate> = channelFlow {
         val q = query.trim()
         if (q.isEmpty()) return@channelFlow
@@ -545,6 +546,7 @@ object OnlineRepository {
                 if (failMemory && !retry) searchFails[failKey]?.takeIf { System.currentTimeMillis() - it.at < SEARCH_FAIL_MS }
                     ?.let { send(SearchUpdate(api.name, emptyList(), it.value)); return@launch }
                 val update = parallel.withPermit {
+                onSearching?.invoke(api.name)
                     val started = System.currentTimeMillis()
                     runCatching {
                         // FE-S4: measured sites get a timeout from their own speed; Retry and unknown sites the full 25 s.
@@ -707,15 +709,15 @@ object OnlineRepository {
         if (force || !dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FAST_TITLE_OPEN)) return loadOnce(api, url, force)
         val key = "${api.name}|$url"
         detailCache[key]?.takeIf { System.currentTimeMillis() - it.at < CACHE_MS }?.let { return it.value }
-        val running = loadsInFlight[key]
-        if (running != null && running.isActive) return running.await()
-        val d = loadScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { loadOnce(api, url, false) }
-        val prev = loadsInFlight.putIfAbsent(key, d)
-        if (prev != null && prev.isActive) { d.cancel(); return prev.await() }
-        if (prev != null) loadsInFlight[key] = d
-        d.invokeOnCompletion { loadsInFlight.remove(key, d) }
-        d.start()
-        return d.await()
+        // A LAZY deferred isn't active until started. Awaiting it also starts it atomically.
+        val request = loadScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { loadOnce(api, url, false) }
+        val existing = loadsInFlight.putIfAbsent(key, request)
+        if (existing != null) {
+            request.cancel()
+            return existing.await()
+        }
+        request.invokeOnCompletion { loadsInFlight.remove(key, request) }
+        return request.await()
     }
 
     internal fun loadsRunning(): Int = loadsInFlight.size

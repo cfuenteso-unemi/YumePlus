@@ -239,7 +239,7 @@ internal fun Category.look(): CategoryLook = when (this) {
     Category.FORK_BACKUP -> CategoryLook(Icons.Default.Restore, Teal)
     Category.NETWORK -> CategoryLook(Icons.Default.Dns, Sky)
     Category.PRIVACY -> CategoryLook(Icons.Default.Shield, Violet)
-    Category.BACKUP -> CategoryLook(Icons.Default.Restore, Teal)
+
     Category.UPDATES -> CategoryLook(Icons.Default.SystemUpdate, BrandAmber)
     Category.SETUP -> CategoryLook(Icons.Filled.Explore, BrandGold)
     Category.GUIDE -> CategoryLook(Icons.AutoMirrored.Filled.MenuBook, BrandGold)
@@ -254,7 +254,7 @@ internal fun Category.kana(): String = when (this) {
     Category.SOURCE_STATUS -> "診"; Category.TRACKING -> "記録"; Category.AI -> "知"; Category.YOUTUBE -> "動画"; Category.TOGETHER -> "共"
     Category.FORK_LOGS -> "記"
     Category.NOTIFICATIONS -> "通知"; Category.BACKGROUND -> "電池"; Category.FORK_UPDATES -> "更新"; Category.FORK_BACKUP -> "控"; Category.NETWORK -> "接続"; Category.PRIVACY -> "鍵"
-    Category.BACKUP -> "控"; Category.UPDATES -> "新"; Category.SETUP -> "始"; Category.GUIDE -> "案内"; Category.CRASHES -> "記録"; Category.ABOUT -> "夢色"
+    Category.UPDATES -> "新"; Category.SETUP -> "始"; Category.GUIDE -> "案内"; Category.CRASHES -> "記録"; Category.ABOUT -> "夢色"
 }
 
 /** Live status shown as a chip on a category row (null = no chip). */
@@ -303,19 +303,33 @@ private fun SettingsHome(
     val statuses = rememberStatuses()
     val results = remember(query) { SettingsCatalog.searchSettings(query) }
     val listState = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("settings_home")
-    val groups = remember { SettingsCatalog.byGroup().map { it.first } }
+    val nav by dev.asfakul.yumeiro.ui.navigation.NavPrefs.config.collectAsState()
+    val sections = remember(nav) {
+        val pinned = nav.routes.mapNotNull { route -> route.removePrefix(dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX).takeIf { it != route } }.toSet()
+        SettingsCatalog.byGroup().map { (group, categories) ->
+            group to categories.filterNot { category ->
+                when (category) {
+                    Category.STATS -> "stats" in pinned || "more" in pinned
+                    Category.TOGETHER -> "watch_together" in pinned
+                    Category.EXTENSIONS, Category.EXTENSION_MARKET, Category.SOURCES,
+                    Category.TRACKING, Category.SOURCE_STATUS, Category.TELEGRAM,
+                    Category.WEBSITES -> category.route.orEmpty() in pinned
+                    else -> false
+                }
+            }
+        }.filter { it.second.isNotEmpty() }
+    }
+    val groups = remember(sections) { sections.map { it.first } }
 
     Column(Modifier.fillMaxSize()) {
-        SubPageHeader(title = "Settings", onBack = onBack, subtitle = "Yumeiro ${BuildConfig.VERSION_NAME}", handleBack = false, modifier = Modifier.testTag("settings_back_button")) {
+        SubPageHeader(title = stringResource(R.string.settings), onBack = onBack, subtitle = "YumePlus ${BuildConfig.VERSION_NAME}", handleBack = false, modifier = Modifier.testTag("settings_back_button")) {
             dev.asfakul.yumeiro.ui.components.SearchIconButton(searchOpen || query.isNotEmpty(), {
                 if (searchOpen || query.isNotEmpty()) { searchOpen = false; query = "" } else searchOpen = true
             }, "settings_search_open", tr(R.string.search_settings, "Search settings"))
             if (onHome != null && dev.asfakul.yumeiro.ui.tv.LocalTvMode.current) IconButton(onClick = onHome, modifier = Modifier.testTag("settings_home_button")) {
                 Icon(Icons.Default.Home, stringResource(R.string.home), tint = TextPrimary)
             }
-            IconButton(onClick = { onOpen(Category.GUIDE) }, modifier = Modifier.testTag("open_user_guide")) {
-                Icon(Icons.AutoMirrored.Filled.MenuBook, stringResource(R.string.user_guide), tint = BrandGold)
-            }
+
         }
         dev.asfakul.yumeiro.ui.components.HeaderSearchField(searchOpen || query.isNotEmpty(), query, { query = it }, tr(R.string.search_settings, "Search settings"), "settings_search")
         // R28 item 17: a group bar under the header jumps straight to a group and shows which one you are in.
@@ -342,15 +356,14 @@ private fun SettingsHome(
                 return@LazyColumn
             }
 
-            SettingsCatalog.byGroup().forEach { (group, cats) ->
+            sections.forEach { (group, cats) ->
                 item("g_${group.name}") {
                     Column {
                         GroupLabel(group.label)
                         GlassGroup(Modifier.testTag("settings_group_${group.name.lowercase()}")) { CategoryList(cats, statuses, onOpen) }
                     }
                 }
-                // Keep support beside the app information.
-                if (group == SettingsCatalog.Group.ABOUT) item("support") { dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(Modifier.padding(top = 6.dp)) }
+
             }
             item("made_in") { MadeInBangladesh(Modifier.fillMaxWidth().padding(top = 8.dp)) }
         }
@@ -411,7 +424,7 @@ private fun ResultList(hits: List<SettingsCatalog.Hit>, statuses: Map<Category, 
 private fun SettingsGroupBar(groups: List<SettingsCatalog.Group>, listState: androidx.compose.foundation.lazy.LazyListState) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val reduced = dev.asfakul.yumeiro.ui.components.reducedMotion()
-    val active by remember(listState) {
+    val active by remember(listState, groups) {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
             val firstKey = info.visibleItemsInfo.firstOrNull { it.offset + it.size / 3 >= 0 }?.key as? String
@@ -419,7 +432,7 @@ private fun SettingsGroupBar(groups: List<SettingsCatalog.Group>, listState: and
             when {
                 atEnd -> groups.lastOrNull()
                 firstKey?.startsWith("g_") == true -> groups.firstOrNull { "g_${it.name}" == firstKey }
-                firstKey == "support" -> SettingsCatalog.Group.ABOUT
+
                 else -> groups.firstOrNull { g -> info.visibleItemsInfo.any { it.key == "g_${g.name}" } }
             }
         }
@@ -449,7 +462,7 @@ private fun SettingsGroupBar(groups: List<SettingsCatalog.Group>, listState: and
                     .border(1.dp, if (on) Color.Transparent else BrandGold.copy(alpha = 0.22f), yuRound(18))
                     .clickable(role = androidx.compose.ui.semantics.Role.Tab) {
                         scope.launch {
-                            val idx = listState.layoutInfo.totalItemsCount.let { _ -> groupIndex(g) }
+                        val idx = i + 1
                             if (reduced) listState.scrollToItem(idx) else listState.animateScrollToItem(idx)
                         }
                     }
@@ -461,16 +474,9 @@ private fun SettingsGroupBar(groups: List<SettingsCatalog.Group>, listState: and
     }
 }
 
-/** Index of a group's item in the home list: hero, then one item per group with "support" after Download & library. */
-internal fun groupIndex(g: SettingsCatalog.Group): Int {
-    val groups = SettingsCatalog.byGroup().map { it.first }
-    var idx = 1
-    for (x in groups) {
-        if (x == g) return idx
-        idx += 1 + if (x == SettingsCatalog.Group.ABOUT) 1 else 0
-    }
-    return 0
-}
+/** Hero precedes the category groups. */
+internal fun groupIndex(g: SettingsCatalog.Group): Int =
+    SettingsCatalog.byGroup().indexOfFirst { it.first == g } + 1
 
 @Composable
 private fun CategoryList(cats: List<Category>, statuses: Map<Category, Status>, onOpen: (Category) -> Unit) {
@@ -624,7 +630,7 @@ private fun CategoryPage(
                     item("dev") { DeveloperCard() }
                     item("social") { GroupLabel(tr(R.string.community, "Community")); SocialMediaCard() }
                     item("support") { GroupLabel(tr(R.string.support_yumeiro, "Support Yumeiro")); dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(full = true) }
-                    item("guide") { UserGuideEntryCard(onOpen = { onOpenCategory(Category.GUIDE) }) }
+
                     item("credits") { GroupLabel(tr(R.string.data_credits, "Data credits")); DataCreditsCard() }
                 }
                 Category.UPDATES -> item("c") { UpdateSettingsCard() }

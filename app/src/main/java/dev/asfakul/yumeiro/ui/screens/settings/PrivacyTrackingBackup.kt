@@ -119,13 +119,16 @@ fun PrivacyScreen(onBack: () -> Unit) {
 internal fun PrivacyLockSections() {
     val context = LocalContext.current
     val activity = context as? Activity
-    val incognito by Privacy.incognito.collectAsState()
+    val nav by dev.asfakul.yumeiro.ui.navigation.NavPrefs.config.collectAsState()
     val lock by Privacy.lockEnabled.collectAsState()
     val after by Privacy.lockAfter.collectAsState()
     val hide by Privacy.hideInRecents.collectAsState()
     Column(Modifier.testTag("privacy_lock_sections")) {
-        Section(tr(R.string.incognito_mode, "Incognito mode"), tr(R.string.while_on_nothing_you_watch_read, "While on, nothing you watch, read or listen to is saved: no history, no Continue watching, no tracker updates.")) {
-            SettingsToggleRow(tr(R.string.incognito, "Incognito"), if (incognito) tr(R.string.on_history_is_paused, "On — history is paused") else tr(R.string.off, "Off"), incognito, { Privacy.setIncognito(context, it) }, "privacy_incognito")
+        if ("more" !in nav.pinnedIds) {
+            val incognito by Privacy.incognito.collectAsState()
+            Section(tr(R.string.incognito_mode, "Incognito mode"), tr(R.string.while_on_nothing_you_watch_read, "While on, nothing you watch, read or listen to is saved: no history, no Continue watching, no tracker updates.")) {
+                SettingsToggleRow(tr(R.string.incognito, "Incognito"), if (incognito) tr(R.string.on_history_is_paused, "On — history is paused") else tr(R.string.off, "Off"), incognito, { Privacy.setIncognito(context, it) }, "privacy_incognito")
+            }
         }
         Section(tr(R.string.app_lock, "App lock"), tr(R.string.ask_for_your_fingerprint_face_or, "Ask for your fingerprint, face or screen lock when Yumeiro opens.")) {
             SettingsToggleRow(tr(R.string.lock_yumeiro, "Lock Yumeiro"), if (Privacy.canAuthenticate(context)) tr(R.string.uses_the_devices_own_lock, "Uses the device's own lock") else tr(R.string.set_a_screen_lock_in_android, "Set a screen lock in Android settings first"), lock, { on ->

@@ -123,6 +123,9 @@ object NavPrefs {
         val hidden: Set<String> = emptySet(),
     ) {
         val size get() = routes.size
+        val pinnedIds: Set<String> get() = routes.mapNotNull { route ->
+            route.takeIf { it.startsWith(SHORTCUT_PREFIX) }?.removePrefix(SHORTCUT_PREFIX)
+        }.toSet()
         /** Bar routes in bar order: Yumix, the middle in the person's order, Settings. */
         val routes: List<String> get() {
             val custom = shortcuts.map { SHORTCUT_PREFIX + it.id }

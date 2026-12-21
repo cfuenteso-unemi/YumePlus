@@ -175,25 +175,30 @@ fun NewsPage(
 
     val anime = tab == 1
     val novel = tab == 2
-    val entries = state.entries.filter {
-        it.anime == anime && it.novel == novel && (sourceIdFilter == null || it.sourceId == sourceIdFilter)
+    val entries = remember(state.entries, anime, novel, sourceIdFilter) {
+        state.entries.filter {
+            it.anime == anime && it.novel == novel && (sourceIdFilter == null || it.sourceId == sourceIdFilter)
+        }
     }
     val badgeContext = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(state) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NewsBadge.markSeen(badgeContext) }
     }
     val checked = when { anime -> state.checkedAnime; novel -> state.checkedNovel; else -> state.checkedManga }
-    val types = remember(entries, hub.generation, novelSources, sourcesReady) {
+    val types = remember(entries, anime, novel, hub.generation, novelSources, sourcesReady) {
         entries.map { it.sourceId }.distinct().associateWith { sourceType(anime, novel, it) }
     }
-    val typeNames = types.values.distinct().sorted()
+    val counts = remember(entries, types) { entries.groupingBy { types[it.sourceId] }.eachCount() }
+    val typeNames = remember(types) { types.values.distinct().sorted() }
+    val mangaIndex = remember(library) { library.associateBy { it.providerId to it.url } }
+    val animeIndex = remember(bookmarks) { bookmarks.associateBy { it.api to it.url } }
     val activeType = typeFilter?.takeIf { it in typeNames }
     fun unreadOf(e: NewsHistory.Entry): Boolean = when {
         e.novel -> novels[NovelLibrary.key(e.sourceId, e.url)]?.readChapters?.contains(e.chapterUrl) != true
-        !e.anime -> library.firstOrNull { it.providerId == e.sourceId && it.url == e.url }?.readChapters?.contains(e.chapterUrl) != true
+        !e.anime -> mangaIndex[e.sourceId to e.url]?.readChapters?.contains(e.chapterUrl) != true
         e.data != null -> OnlineHistory.progressOf(e.sourceId, e.data)?.finished != true
         // No episode numbers: unread until the title is opened.
-        else -> (bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url }?.newEpisodes ?: 0) > 0
+        else -> (animeIndex[e.sourceId to e.url]?.newEpisodes ?: 0) > 0
     }
     val unreadIds = remember(entries, library, watched, bookmarks, novels) { entries.filter { unreadOf(it) }.mapTo(HashSet()) { it.id } }
     val downloadedIds by produceState(emptySet<String>(), entries, onlyDownloaded, savedChanges, novelChanges, downloads) {
@@ -210,12 +215,14 @@ fun NewsPage(
         }
     }
     val kindKey = when { anime -> "anime"; novel -> "novel"; else -> "manga" }
-    val tabFailures = failures.filter { it.kind == kindKey }
-    val shown = entries.filter {
-        (activeType == null || types[it.sourceId] == activeType) &&
-            (!onlyUnread || it.id in unreadIds) && (!onlyDownloaded || it.id in downloadedIds)
+    val tabFailures = remember(failures, kindKey) { failures.filter { it.kind == kindKey } }
+    val shown = remember(entries, activeType, types, onlyUnread, unreadIds, onlyDownloaded, downloadedIds) {
+        entries.filter {
+            (activeType == null || types[it.sourceId] == activeType) &&
+                (!onlyUnread || it.id in unreadIds) && (!onlyDownloaded || it.id in downloadedIds)
+        }
     }
-    val days = shown.sortedByDescending { it.at }.groupBy { day(context, it.at) }
+    val days = remember(shown, context) { shown.sortedByDescending { it.at }.groupBy { day(context, it.at) } }
 
     val expandedGroups = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var selectedIds by remember(profile, tab, sourceIdFilter) { mutableStateOf(emptySet<String>()) }
@@ -297,7 +304,7 @@ fun NewsPage(
                 }
                 items(typeNames, key = { it }) { name ->
                     FilterPill(
-                        "$name · ${entries.count { types[it.sourceId] == name }}", activeType == name,
+                        "$name · ${counts[name] ?: 0}", activeType == name,
                         { typeFilter = name }, testTag = "fork_news_type_$name",
                     )
                 }
@@ -324,7 +331,7 @@ fun NewsPage(
             // it and the arrow shows them all, each with its own read / mark / download.
             @Composable
             fun EntryRow(e: NewsHistory.Entry) {
-                        val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
+                        val bookmark = if (e.anime) animeIndex[e.sourceId to e.url] else null
                         val unread = e.id in unreadIds
                         NewsRow(
                             title = e.title, label = e.label, unread = unread,
@@ -403,7 +410,7 @@ fun NewsPage(
                             item(key = gk) {
                                 val open = gk in expandedGroups
                                 val e = g[0]
-                                val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
+                                val bookmark = if (e.anime) animeIndex[e.sourceId to e.url] else null
                                 NewsRow(
                                     title = e.title, label = NewsGroups.label(g), unread = g.any { it.id in unreadIds },
                                     selected = g.all { it.id in selectedIds },

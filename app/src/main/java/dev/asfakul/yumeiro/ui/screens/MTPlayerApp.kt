@@ -1521,26 +1521,19 @@ fun MTPlayerApp(
                     }
                     page(subPad, Screen.More.route) {
                         OpaquePage {
-                            MoreScreen(
-                                onBack = popSub,
-                                links = listOf(
-                                    "Cola de descargas" to { navigateSub(Screen.Downloads.route) },
-                                    "Actualizaciones" to { navigateSub(Screen.News.route) },
-                                    "Estadísticas" to { navigateSub(Screen.Stats.route) },
-                                    "Errores de actualización" to { navigateSub(Screen.UpdateErrors.route) },
-                                    "Datos y almacenamiento" to { navigateSub(Screen.Backup.route) },
-                                    "Historial" to { navigateSub(Screen.OnlineHistory.route) },
-                                    "Ajustes" to { navigateSub(Screen.Settings.route) },
-                                    "Acerca de" to {
-                                        dev.asfakul.yumeiro.ui.screens.settings.SettingsLaunch.request(dev.asfakul.yumeiro.ui.screens.settings.SettingsCatalog.Category.ABOUT)
-                                        navigateSub(Screen.Settings.route)
-                                    },
-                                    "Ayuda" to {
-                                        dev.asfakul.yumeiro.ui.screens.settings.SettingsLaunch.request(dev.asfakul.yumeiro.ui.screens.settings.SettingsCatalog.Category.GUIDE)
-                                        navigateSub(Screen.Settings.route)
-                                    },
-                                ),
-                            )
+                    val pinned = barItemsShown.map { it.route }.toSet()
+                    fun visible(id: String) = dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX + id !in pinned
+                    MoreScreen(
+                        onBack = popSub,
+                        links = buildList<Pair<String, () -> Unit>> {
+                            add("Cola de descargas" to { navigateSub(Screen.Downloads.route) })
+                            if (visible("news")) add("Actualizaciones" to { navigateSub(Screen.News.route) })
+                            if (visible("update_errors")) add("Errores de actualización" to { navigateSub(Screen.UpdateErrors.route) })
+                            if (visible("history")) add("Historial" to { navigateSub(Screen.OnlineHistory.route) })
+                            if (visible("stats")) add("Estadísticas" to { navigateSub(Screen.Stats.route) })
+                            if (visible("settings")) add("Ajustes" to { navigateSub(Screen.Settings.route) })
+                        },
+                    )
                         }
                     }
                     page(
@@ -2313,8 +2306,38 @@ fun MTPlayerApp(
                     }
                     else -> null
                 }
+                val titleScope = androidx.compose.runtime.rememberCoroutineScope()
+                var titleJob by remember(video.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                androidx.compose.runtime.DisposableEffect(video.id) {
+                    onDispose { titleJob?.cancel() }
+                }
                 VideoPlayerModal(
                     video = video,
+                    onOpenTitle = if (video.id.startsWith("online:") || video.id.startsWith("download:")) ({
+                        if (titleJob?.isActive != true) titleJob = titleScope.launch {
+                            val item = try {
+                                dev.asfakul.yumeiro.online.PlayerTitle.resolve(context, video)
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (latestPlaying.value?.id != video.id) return@launch
+                            if (item == null) {
+                                dev.asfakul.yumeiro.ui.components.AppMessages.show(context, "No se encontró la ficha de este título")
+                                return@launch
+                            }
+                            dev.asfakul.yumeiro.online.OnlineRepository.previews[item.key] = item
+                            val current = navController.currentBackStackEntry
+                            if (current?.destination?.route != Screen.OnlineTitle.route ||
+                                current.arguments?.getString(Screen.OnlineTitle.ARG_API) != item.api ||
+                                current.arguments?.getString(Screen.OnlineTitle.ARG_URL) != item.url
+                            ) {
+                                navController.navigate(Screen.OnlineTitle.route(item.api, item.url))
+                            }
+                            videoMinimized = true
+                        }
+                    }) else null,
                     onClose = if (online != null) closePlayer else if (isYt) closeYt else viewModel::closeVideoPlayer,
                     onProgressUpdate = if (online != null) { id, pos, dur -> dev.asfakul.yumeiro.online.OnlineSession.onProgress(context, id, pos, dur) } else viewModel::updateVideoPlaybackProgress,
                     nextVideo = when { online != null -> nextEpisode; streamNextItem != null -> streamNextItem; isYt -> ytNextItem; else -> nextVideo },

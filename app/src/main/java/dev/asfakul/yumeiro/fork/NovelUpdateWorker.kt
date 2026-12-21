@@ -138,7 +138,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         running.withLock {
             val ctx = applicationContext
             NovelLibrary.ensureLoaded(ctx)
-            val library = NovelLibrary.saved()
+            val library = NovelLibrary.saved().distinctBy { it.key }
             LibraryHealer.pruneOrphanedFilterCategories(ctx)
             val repair = inputData.getBoolean("repair", false)
             val repairIds = if (repair) UpdateRepair.ids(ctx, KIND) else emptySet()
@@ -187,28 +187,24 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             val seenLock = Any()
             val pendingNotifications = java.util.concurrent.CopyOnWriteArrayList<Pair<NovelLibrary.Entry, List<NovelChapter>>>()
             try {
-                SourceReady.await(ctx) { false }
+                NovelSources.ensureLoaded(ctx)
                 val gate = Semaphore(PARALLEL_SOURCES)
                 val sourceGates = java.util.concurrent.ConcurrentHashMap<String, Semaphore>()
                 val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
                 val lastMessages = java.util.concurrent.ConcurrentHashMap<String, String>()
                 val batches = byCategory(ctx, order)
-                for ((catLabel, group) in batches) {
-                    if (isStopped || UpdateProgress.cancelRequested) { complete.set(false); break }
-                    if (batches.size > 1) log("CATEGORÍA · «$catLabel» (${group.size} obras)")
-                    coroutineScope {
-                        group.map { entry ->
+                coroutineScope {
+                    batches.flatMap { it.second }.map { entry ->
                             async {
                                 val srcGate = sourceGates.getOrPut(entry.pluginId) { Semaphore(PER_SOURCE_PARALLEL) }
-                                gate.withPermit {
-                                    srcGate.withPermit {
+                                srcGate.withPermit {
+                                    gate.withPermit {
                                         checkEntry(ctx, entry, seen, seenLock, file, progress, complete, pendingNotifications, streaks, lastMessages)
                                     }
                                 }
                             }
                         }.awaitAll()
                     }
-                }
             } finally {
                 log(UpdateLog.endLine((System.currentTimeMillis() - started) / 1000, order.size, okCount.get(), errCount.get(), 0, freshCount.get()) +
                     (if (isStopped) " · detenida: " + UpdateLog.stopReason(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) runCatching { stopReason }.getOrDefault(-1) else -1) else "") + (if (UpdateProgress.cancelRequested) " · cancelada" else ""))
@@ -274,8 +270,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
             if (all.isEmpty()) { fail(ctx, entry, "La fuente no devolvió capítulos"); return }
             streak.set(0)
-                UpdateFailures.clear(ctx, KIND, entry.key)
-                progress.ok(); okCount.incrementAndGet()
+
                 // forkbycarl CACHE-ALL: the update renews the kept novel page (latestChapters just loaded it), so it
                 // opens up to date with no reload. Novels whose list is split in pages keep theirs (only the ends load here).
                 NovelSources.cachedDetails(entry.pluginId, entry.path)?.takeIf { it.totalPages <= 1 }?.let { d ->
@@ -296,7 +291,7 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     val fresh = all.filter { it.path !in oldPaths && it.path !in entry.readChapters }
                     freshFound = fresh.size
                     if (fresh.isNotEmpty()) {
-                        freshCount.incrementAndGet()
+
                         NewsHistory.addNovelChapters(ctx, entry, fresh)
                         pendingNotifications.add(entry to fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, entry, fresh)
@@ -307,10 +302,11 @@ class NovelUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val latestAt = all.mapNotNull { novelReleaseTimestamp(it.released, checkedAt) }.maxOrNull() ?: 0L
                 val now = JSONObject().put("at", checkedAt).put("latest", maxOf(previousLatest, latestAt))
                     .put("paths", JSONArray((oldPaths + all.map { it.path }).toList()))
-                synchronized(seenLock) {
-                    seen.put(entry.key, now)
-                    SafeJsonFile.write(file, seen.toString())
-                }
+            synchronized(seenLock) { seen.put(entry.key, now) }
+            UpdateFailures.clear(ctx, KIND, entry.key)
+            progress.ok()
+            okCount.incrementAndGet()
+            if (freshFound > 0) freshCount.incrementAndGet()
                 log("OK · ${entry.name} [${NovelSources.plugin(entry.pluginId)?.name ?: entry.pluginId}] · ${all.size} capítulos" +
                     (if (first) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {

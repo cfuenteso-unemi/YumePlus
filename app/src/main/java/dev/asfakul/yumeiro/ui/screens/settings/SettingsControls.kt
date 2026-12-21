@@ -450,14 +450,17 @@ fun ForkUpdatesCard(onOpenPage: (String) -> Unit = {}) {
             android.widget.Toast.makeText(context, "Buscando novedades…", android.widget.Toast.LENGTH_SHORT).show()
         })
         SettingsDivider()
-        // forkbycarl: the titles the update could not check, grouped by error (like Mihon's "Update errors").
-        val errTick by dev.asfakul.yumeiro.fork.UpdateFailures.changes.collectAsState()
-        val errCount by androidx.compose.runtime.produceState(0, errTick) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.fork.UpdateFailures.read(context).size }
+        val nav by dev.asfakul.yumeiro.ui.navigation.NavPrefs.config.collectAsState()
+        val prefix = dev.asfakul.yumeiro.ui.navigation.NavPrefs.SHORTCUT_PREFIX
+        if (nav.routes.none { it == prefix + "more" || it == prefix + "update_errors" }) {
+            val errTick by dev.asfakul.yumeiro.fork.UpdateFailures.changes.collectAsState()
+            val errCount by androidx.compose.runtime.produceState(0, errTick) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.fork.UpdateFailures.read(context).size }
+            }
+            SettingsActionRow("Errores de actualización", "Títulos que no se pudieron revisar y por qué", "fork_update_errors",
+                status = if (errCount == 0) "Ninguno" else errCount.toString(), onClick = { onOpenPage("updateerrors") })
+            SettingsDivider()
         }
-        SettingsActionRow("Errores de actualización", "Títulos que no se pudieron revisar y por qué", "fork_update_errors",
-            status = if (errCount == 0) "Ninguno" else errCount.toString(), onClick = { onOpenPage("updateerrors") })
-        SettingsDivider()
         // forkbycarl: categories to include in / exclude from the update.
         var catKind by remember { mutableStateOf<dev.asfakul.yumeiro.fork.UpdateFilter.Kind?>(null) }
         var catTick by remember { mutableIntStateOf(0) }
@@ -484,7 +487,7 @@ fun ForkUpdatesCard(onOpenPage: (String) -> Unit = {}) {
         }
         SettingsDivider()
         val repairScope = rememberCoroutineScope()
-        SettingsActionRow("Reparar biblioteca y portadas", "Corrige portadas rotas (NHentai, caché offline) y limpia filtros huérfanos", "fork_repair_all", onClick = {
+        SettingsActionRow("Reparar biblioteca y portadas", "Corrige portadas dañadas y limpia filtros huérfanos", "fork_repair_all", onClick = {
             repairScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 val summary = dev.asfakul.yumeiro.fork.LibraryHealer.repairAll(context)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {

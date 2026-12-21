@@ -92,9 +92,14 @@ object UpdateProgress {
 
     /** One worker's part of the update. Call [checking] before each title, [done] after it, and [end] once at the end. */
     class Run internal constructor(private val app: Context, private val category: String?) {
+        private val startedAt = android.os.SystemClock.elapsedRealtime()
+        private val processed = java.util.concurrent.atomic.AtomicInteger()
         private var ended = false
         fun checking(title: String) = checking(app, title)
-        fun done() = advance(app)
+        fun done() {
+            processed.incrementAndGet()
+            advance(app)
+        }
         /** forkbycarl UPD-LOG: the title really was asked to its source (it answered, with or without news). */
         fun ok() = synchronized(lock) { checkedOk++ }
         /** forkbycarl UPD-LOG: the title was not checked (its source isn't loaded); said in the summary, not hidden. */
@@ -102,6 +107,9 @@ object UpdateProgress {
         suspend fun end(showSummary: Boolean = true) {
             if (ended) return
             ended = true
+            val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+            dev.asfakul.yumeiro.storage.AppLog.library(app, "duración",
+                "categoría=$category procesados=${processed.get()} duración=${elapsed}ms cancelado=$cancelRequested")
             end(app, category, showSummary && !cancelRequested)
         }
     }

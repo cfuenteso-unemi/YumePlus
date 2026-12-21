@@ -84,7 +84,7 @@ object MarketProbe {
      */
     fun sweep(
         context: Context, detail: OnlineDetail, version: String, episode: OnlineEpisode?, adult: Boolean,
-        begun: Long, anyPlayable: () -> Boolean, loaded: (ExtensionManager.Probe) -> Unit,
+        begun: Long, anyPlayable: () -> Boolean, trace: SourceTrace? = null, loaded: (ExtensionManager.Probe) -> Unit,
     ): Flow<OtherSources.Hit> = flow {
         while (true) {
             if (anyPlayable()) return@flow
@@ -103,7 +103,7 @@ object MarketProbe {
         }
         probes.forEach(loaded)
         if (probes.isEmpty() || anyPlayable()) return@flow
-        emitAll(OtherSources.sweep(detail, version, episode, probes.flatMap { it.apis }))
+        emitAll(OtherSources.sweep(detail, version, episode, probes.flatMap { it.apis }, trace = trace))
     }.flowOn(Dispatchers.IO)
 
     private const val TAG = "MarketProbe"

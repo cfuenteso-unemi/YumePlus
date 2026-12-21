@@ -18,7 +18,7 @@ class GroupR31SettingsTest {
 
     @Test fun a_settingsGroupsInTheWrittenOrder() {
         assertEquals(
-            listOf("Profile & feel", "Providers & extensions", "Video & music", "Download & library", "Account & social", "About & developer", "Yumeiro Plus"),
+            listOf("Profile & feel", "Video & music", "Download & library", "Providers & extensions", "Account & social", "Yumeiro Plus", "About & developer"),
             SettingsCatalog.Group.entries.map { it.label },
         )
         assertEquals("every group has pages", 7, SettingsCatalog.byGroup().size)
@@ -26,13 +26,13 @@ class GroupR31SettingsTest {
 
     @Test fun b_everyPageSitsInItsGroup() {
         val want = mapOf(
-            "Profile & feel" to listOf(Category.PROFILES, Category.WHOS_WATCHING, Category.STATS, Category.APPEARANCE, Category.LANGUAGE, Category.PRIVACY),
-            "Providers & extensions" to listOf(Category.EXTENSION_MARKET, Category.SOURCES, Category.ADDONS, Category.SOURCE_STATUS, Category.TELEGRAM, Category.WEBSITES, Category.NETWORK),
-            "Video & music" to listOf(Category.MUSIC),
-            "Download & library" to listOf(Category.DOWNLOADS, Category.LIBRARY, Category.BACKUP),
-            "Account & social" to listOf(Category.TRACKING, Category.YOUTUBE, Category.NOTIFICATIONS),
-            "About & developer" to listOf(Category.BACKGROUND, Category.UPDATES, Category.SETUP, Category.GUIDE, Category.CRASHES, Category.ABOUT),
-            "Yumeiro Plus" to listOf(Category.NAVIGATION, Category.MANGA_READER, Category.PLAYER, Category.VIDEO_QUALITY, Category.SUBTITLES, Category.YTG_CLOUD, Category.EXTENSIONS, Category.AI, Category.TOGETHER, Category.FORK_UPDATES, Category.FORK_BACKUP),
+            "Profile & feel" to listOf(Category.APPEARANCE, Category.LANGUAGE, Category.PRIVACY, Category.PROFILES, Category.WHOS_WATCHING, Category.STATS, Category.NOTIFICATIONS, Category.BACKGROUND),
+            "Video & music" to listOf(Category.MANGA_READER, Category.PLAYER, Category.VIDEO_QUALITY, Category.SUBTITLES, Category.MUSIC),
+            "Download & library" to listOf(Category.LIBRARY, Category.DOWNLOADS),
+            "Providers & extensions" to listOf(Category.NETWORK, Category.ADDONS, Category.EXTENSIONS, Category.EXTENSION_MARKET, Category.SOURCES, Category.SOURCE_STATUS, Category.TELEGRAM, Category.WEBSITES),
+            "Account & social" to listOf(Category.TRACKING, Category.YOUTUBE),
+            "Yumeiro Plus" to listOf(Category.NAVIGATION, Category.FORK_UPDATES, Category.FORK_LOGS, Category.FORK_BACKUP, Category.YTG_CLOUD, Category.AI, Category.TOGETHER),
+            "About & developer" to listOf(Category.CRASHES, Category.ABOUT, Category.UPDATES, Category.SETUP, Category.GUIDE),
         )
         assertEquals(want, SettingsCatalog.byGroup().associate { (g, c) -> g.label to c })
         assertEquals("no page dropped", Category.entries.size, want.values.sumOf { it.size })
@@ -45,8 +45,14 @@ class GroupR31SettingsTest {
     }
 
     @Test fun d_groupBarJumpsToTheRightItem() {
-        // Home list: hero, then one item per group with the support card after Download & library.
+        // One hero, followed by one list item per group.
         val idx = SettingsCatalog.Group.entries.map { dev.asfakul.yumeiro.ui.screens.settings.groupIndex(it) }
-        assertEquals(listOf(1, 2, 3, 4, 6, 7, 8), idx)
+        assertEquals((1..7).toList(), idx)
+    }
+
+    @Test fun backupHasOneDestinationAndKeepsLegacyName() {
+        assertEquals(Category.FORK_BACKUP, SettingsCatalog.fromName("BACKUP"))
+        assertEquals(Category.FORK_BACKUP, Category.entries.single { it.route == "backup" })
+        assertEquals(Category.FORK_BACKUP, SettingsCatalog.search("tachibk").single())
     }
 }

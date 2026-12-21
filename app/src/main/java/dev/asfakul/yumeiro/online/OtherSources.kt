@@ -137,7 +137,7 @@ object OtherSources {
     fun isAniyomi(api: MainAPI): Boolean {
         val plugin = api.sourcePlugin.orEmpty()
         val name = api.name
-        return plugin.contains("aniyomi", ignoreCase = true) || name.contains("aniyomi", ignoreCase = true)
+        return api is dev.asfakul.yumeiro.sources.tachiyomi.AniyomiProvider || plugin.contains("aniyomi", ignoreCase = true) || name.contains("aniyomi", ignoreCase = true)
     }
 
     /** The search result that is the same title as [name] / [year] / [series], or null. Same cleaned name only. */
@@ -228,7 +228,7 @@ object OtherSources {
      * The sweep for [detail]'s [episode] in [version]: searches [apis] together, loads the matching titles
      * ([LOADS] at a time) and streams their links. Waits for [start] first ("When needed" mode): true searches, false skips.
      */
-    fun sweep(detail: OnlineDetail, version: String, episode: OnlineEpisode?, apis: List<MainAPI>, start: CompletableDeferred<Boolean>? = null, lane: Int = PriorityGate.PICKED): Flow<Hit> = channelFlow {
+    fun sweep(detail: OnlineDetail, version: String, episode: OnlineEpisode?, apis: List<MainAPI>, start: CompletableDeferred<Boolean>? = null, lane: Int = PriorityGate.PICKED, trace: SourceTrace? = null, sharedSlots: Semaphore = Semaphore(LOADS)): Flow<Hit> = channelFlow {
         if (start?.await() == false) return@channelFlow
         if (apis.isEmpty()) return@channelFlow
         val series = seriesOf(detail.type) ?: when (detail.kind) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> if (episode == null) false else null }
@@ -240,6 +240,7 @@ object OtherSources {
         val animeExtractions = if (mixed) Semaphore(concurrency) else streamingExtractions
         val byName = apis.associateBy { it.name }
         val q = queryFor(detail.name)
+        val animeOrigin = ExtensionManager.provider(detail.api)?.let(::isAniyomi) == true
         // forkbycarl SRC-4: other names of the title (romaji, Japanese, synonyms) for the Aniyomi sources, which often
         // list it under another name; looked up in the background (the title's own alt names, else AniList).
         val streamingRetries = Semaphore(concurrency)
@@ -247,19 +248,25 @@ object OtherSources {
         val knownNames = detail.altTitles.map(::queryFor).filter { it.isNotBlank() && !it.equals(q, true) }
             .distinctBy { it.lowercase() }.take(ALT_QUERIES)
         Log.i(TAG, "Looking for alternatives in ${apis.size} sources")
+        trace?.queue(apis)
         withTimeoutOrNull(SWEEP_MS) {
             coroutineScope {
                 var aliases: kotlinx.coroutines.Deferred<List<String>>? = null
-                OnlineRepository.search(q, apis, lane = lane, preserveOrder = true).collect { update ->
+                OnlineRepository.search(q, apis, lane = lane, preserveOrder = true, onSearching = { trace?.start(it) }).collect { update ->
                     val api = byName[update.api] ?: return@collect
-                    if (update.error != null) return@collect
+                    trace?.start(update.api)
+                    if (update.error != null) {
+                        trace?.finish(update.api, update.error)
+                        return@collect
+                    }
                     val anime = isAniyomi(api)
                     // Aniyomi search labels films as Anime. The loaded detail still has to expose one playable film.
+                    val matchAliases = anime || animeOrigin
                     val expectedSeries = if (anime && series == false) null else series
                     val first = (picks(detail.name, detail.year, expectedSeries, update.items) +
-                        if (anime) knownNames.flatMap { picks(it, detail.year, expectedSeries, update.items) } else emptyList())
+                        if (matchAliases) knownNames.flatMap { picks(it, detail.year, expectedSeries, update.items) } else emptyList())
                         .distinctBy { it.url }.take(MAX_TRIES)
-                    val animeAliases = if (first.isEmpty() && anime) {
+                    val animeAliases = if (first.isEmpty() && matchAliases) {
                         aliases ?: async {
                             try {
                                 altQueries(detail, q)
@@ -271,73 +278,92 @@ object OtherSources {
                         }.also { aliases = it }
                     } else null
                     launch {
-                        val retries = if (anime) animeRetries else streamingRetries
-                        suspend fun searchNames(names: List<String>): OnlineItem? = retries.withPermit {
-                            names.firstNotNullOfOrNull { alias ->
-                                pick(alias, detail.year, expectedSeries, OnlineRepository.searchPage(api, alias, 1))
+                        try {
+                            val retries = if (anime) animeRetries else streamingRetries
+                            suspend fun searchNames(names: List<String>): OnlineItem? = retries.withPermit {
+                                names.firstNotNullOfOrNull { alias ->
+                                    pick(alias, detail.year, expectedSeries, OnlineRepository.searchPage(api, alias, 1))
+                                }
                             }
-                        }
-                        val match = if (first.isEmpty() && anime) {
-                            searchNames(knownNames)
-                                ?: searchNames(animeAliases?.await().orEmpty().filterNot { it in knownNames })
-                        } else null
-                        val selected = when {
-                            first.isNotEmpty() -> first
-                            match != null -> listOf(match)
-                            update.items.size >= FULL_PAGE -> retries.withPermit {
-                                picks(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2)).take(MAX_TRIES)
+                            val match = if (first.isEmpty() && matchAliases) {
+                                searchNames(knownNames)
+                                    ?: searchNames(animeAliases?.await().orEmpty().filterNot { it in knownNames })
+                            } else null
+                            val selected = when {
+                                first.isNotEmpty() -> first
+                                match != null -> listOf(match)
+                                update.items.size >= FULL_PAGE -> retries.withPermit {
+                                    picks(detail.name, detail.year, expectedSeries, OnlineRepository.searchPage(api, q, 2)).take(MAX_TRIES)
+                                }
+                                else -> emptyList()
                             }
-                            else -> emptyList()
+                            if (selected.isNotEmpty()) follow(
+                                api, update.api, selected, detail, version, episode,
+                                if (anime) animeLoads else streamingLoads,
+                                if (anime) animeExtractions else streamingExtractions, trace, sharedSlots,
+                            )
+                            trace?.finish(update.api)
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (error: Exception) {
+                            trace?.finish(update.api, error.message.orEmpty())
+                            Log.w(TAG, "Lookup failed: ${api.name} (${error.javaClass.simpleName})")
                         }
-                        if (selected.isNotEmpty()) follow(
-                            api, update.api, selected, detail, version, episode,
-                            if (anime) animeLoads else streamingLoads,
-                            if (anime) animeExtractions else streamingExtractions,
-                        )
                     }
                 }
             }
         }
+        trace?.finishPending(byName.keys)
     }
 
     /** Try same-named results until the matching release yields a playable video. */
-    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, candidates: List<OnlineItem>, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore) {
+    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, candidates: List<OnlineItem>, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore, trace: SourceTrace?, slots: Semaphore) {
+        var error: String? = null
         for (candidate in candidates) {
-            val other = loads.withPermit {
-                withTimeoutOrNull(LOAD_MS) {
-                    try {
-                        OnlineRepository.load(api, candidate.url)
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        null
+            val other = try {
+                loads.withPermit {
+                    slots.withPermit {
+                        withTimeoutOrNull(LOAD_MS) { OnlineRepository.load(api, candidate.url) }
                     }
                 }
-            } ?: continue
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                error = failure.message.orEmpty()
+                continue
+            }
+            if (other == null) {
+                error = "timeout"
+                continue
+            }
             if (!sameRelease(detail, other, isAniyomi(api))) continue
             val data = dataFor(other, version, episode) ?: continue
             val shared = audioUnknownFor(version, other.versions)
             var playable = false
             val pendingMedia = mutableListOf<LinkEvent>()
             extractions.withPermit {
-                OnlineRepository.links(api, data).collect { event ->
-                    if (!playable && event is LinkEvent.Link && !event.link.audioOnly) {
-                        playable = true
-                        send(Hit.Matched(apiName, candidate.name, candidate.url))
-                        pendingMedia.forEach { send(Hit.Event(apiName, it, shared)) }
-                        pendingMedia.clear()
-                    }
-                    when {
-                        playable || event is LinkEvent.Skipped -> send(Hit.Event(apiName, event, shared))
-                        event is LinkEvent.Subtitle || event is LinkEvent.Link -> {
-                            pendingMedia.add(event)
+                slots.withPermit {
+                    OnlineRepository.links(api, data).collect { event ->
+                        if (event is LinkEvent.Done && event.error != null) error = event.error
+                        if (!playable && event is LinkEvent.Link && !event.link.audioOnly) {
+                            playable = true
+                            send(Hit.Matched(apiName, candidate.name, candidate.url))
+                            pendingMedia.forEach { send(Hit.Event(apiName, it, shared)) }
+                            pendingMedia.clear()
                         }
-                        else -> Unit
+                        when {
+                            playable || event is LinkEvent.Skipped -> send(Hit.Event(apiName, event, shared))
+                            event is LinkEvent.Subtitle || event is LinkEvent.Link -> {
+                                pendingMedia.add(event)
+                            }
+                            else -> Unit
+                        }
                     }
                 }
             }
             if (playable) return
         }
+        trace?.finish(apiName, error)
         Log.i(TAG, "$apiName: no playable video for this release and episode")
     }
 

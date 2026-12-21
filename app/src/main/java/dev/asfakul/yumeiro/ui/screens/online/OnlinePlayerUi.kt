@@ -137,6 +137,27 @@ private fun animeSourceIndices(state: OnlineSession.State): List<Int> {
     return state.links.indices.filter { (state.links[it].via ?: state.api) in names }
 }
 
+private fun sourceCaption(api: String): String {
+    if (api == OnlineSession.SAVED_VIA) return api
+    val family = ExtensionManager.provider(api)?.let(dev.asfakul.yumeiro.online.SourceTrace::family)
+        ?: "Streaming"
+    return "$family · $api"
+}
+
+private val resolutionSuffix = Regex("""(?i)\b\d{3,4}p\b""")
+
+private fun serverName(link: dev.asfakul.yumeiro.online.OnlineLink): String =
+    resolutionSuffix.replace(link.name, "").trim(' ', '·', '-', '[', ']').ifBlank { link.source }
+
+private fun serverOrder(state: OnlineSession.State, indices: List<Int>): List<Int> =
+    indices.groupBy { index ->
+        val link = state.links[index]
+        (link.via ?: state.api) to serverName(link)
+    }.values.flatMap { group -> group.sortedByDescending { state.links[it].quality } }
+
+private fun serverTitle(link: dev.asfakul.yumeiro.online.OnlineLink, audio: String?): String =
+    listOfNotNull(audio, serverName(link), link.qualityLabel).filter { it.isNotBlank() }.joinToString(" · ")
+
 /** Over-video panel fill: the dark theme surface (player runs in ForceDarkTheme). */
 private val PanelColor: Color @Composable @androidx.compose.runtime.ReadOnlyComposable get() = dev.asfakul.yumeiro.ui.theme.PlayerPanelTone
 private val ChipColor = Color.White.copy(alpha = 0.14f)
@@ -451,7 +472,7 @@ private fun PendingAniyomiHosters(state: OnlineSession.State, ink: Color) {
 private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Boolean = { false }, onPick: (Int) -> Unit) {
     val ink = LocalPanelInk.current
     val errInk = ErrorColor
-    if (!state.linksDone) {
+    if (!state.linksDone && state.trace == null) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(8.dp))
@@ -472,14 +493,18 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
     val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
     val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
     val allGroups = remember(visibleLinks, state.version, audioPref) {
-        split.groups(visibleLinks.map { it.audioText }, state.version, audioPref, unknown = visibleLinks.indices.filterTo(HashSet()) { visibleLinks[it].audioUnknown }).let { g -> if (g.size == 1) listOf(g[0].copy(kind = null)) else g }
+        split.groups(visibleLinks.map { it.audioText }, state.version, audioPref, unknown = visibleLinks.indices.filterTo(HashSet()) { visibleLinks[it].audioUnknown })
     }
     val activeAudio = audioPref?.takeIf { sel -> audioOptions.any { it.key == sel } }
     val groups = allGroups.filter { activeAudio == null || allGroups.size == 1 || it.key == activeAudio }
+    val ordered = remember(state.links, state.api, indices, allGroups) {
+        allGroups.associate { it.key to serverOrder(state, it.indices.map(indices::get)) }
+    }
     val folded = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.listSaver(save = { it.toList() }, restore = { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(it) } })) { androidx.compose.runtime.mutableStateListOf<String>() }
     // Round 12: only the group that's playing starts open; long groups show a page at a time.
     val defaultOpen = (groups.firstOrNull { indices.indexOf(state.linkIndex) in it.indices } ?: groups.firstOrNull())?.key?.ifBlank { "all" }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item(key = "source_trace", contentType = "trace") { SourceTracePanel(state.trace, !state.linksDone || state.ownSearching, ink) }
         if (state.pendingHosters.isNotEmpty()) item(key = "pending_hosters") { PendingAniyomiHosters(state, ink) }
         if (animeIndices.isNotEmpty() && animeIndices.size < state.links.size) item(key = "source_families") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -492,7 +517,7 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
         }
         groups.forEach { g ->
         val kind = g.kind
-        val idx = g.indices.map(indices::get)
+            val idx = ordered.getValue(g.key)
         val gk = g.key.ifBlank { "all" }
         // r50 item 11: sources not tied to Sub or Dub ("More sources", kind null) get their own header when other
         // groups are shown; without one they looked like part of the Dub (or Sub) group above them.
@@ -511,8 +536,10 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
                 Icon(if (isFolded) Icons.Default.ExpandMore else Icons.Default.ExpandLess, null, tint = ink.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
             }
         }
-        val shown = idx.size
-        if (!isFolded) items(idx.take(shown), key = { i -> state.links[i].url + "#" + i }) { i ->
+            if (!isFolded) items(idx, contentType = { "source" }, key = { i ->
+                val link = state.links[i]
+                "${link.via ?: state.api}\u0000${link.url}"
+            }) { i ->
             val l = state.links[i]
             val current = i == state.linkIndex
             val failed = l.url in state.failed
@@ -522,9 +549,9 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(l.name.ifBlank { l.source }, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val facts = remember(l) { dev.asfakul.yumeiro.online.SourceFacts.of(l, l.audioVersion(state.version)) }
-                    Text(listOf(facts.line, l.source.takeIf { it != l.name }.orEmpty(), l.via?.takeIf { it != dev.asfakul.yumeiro.online.OnlineSession.SAVED_VIA }?.let { "from $it" }.orEmpty(), if (failed) "didn't work" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                    Text(serverTitle(l, kind?.name), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val facts = remember(l, state.version) { dev.asfakul.yumeiro.online.SourceFacts.of(l, l.audioVersion(state.version)) }
+                    Text(listOf(sourceCaption(l.via ?: state.api), facts.line, if (failed) "didn't work" else "").filter { it.isNotBlank() }.joinToString(" · "),
                         color = when { failed -> errInk; facts.low -> dev.asfakul.yumeiro.ui.theme.WarnTone; else -> ink.copy(alpha = 0.55f) }, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("online_player_source_detail"))
                 }
@@ -908,7 +935,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             val indices = if (showingAnime) animeIndices.take(state.shownLinks) else (0 until state.shownLinks).toList()
             val visibleLinks = remember(state.links, indices) { indices.map(state.links::get) }
             val audioOptions = remember(visibleLinks, state.version) { audioOptionsFor(visibleLinks, state.version) }
-            val rows = remember(visibleLinks, indices, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
+            val rows = remember(state.api, state.links, context, visibleLinks, indices, state.linkIndex, state.version, state.episode, state.linksDone, state.ownSearching, versions, audioPref) { versions.flatMap { v ->
                 val isCurrent = v == state.version || versions.size == 1
                 if (isCurrent) {
                     if (state.links.isEmpty()) return@flatMap emptyList()
@@ -919,17 +946,16 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                         dev.asfakul.yumeiro.ui.screens.watch.WatchServerRow(
                             g.label,
                             when (g.kind) { dev.asfakul.yumeiro.ui.screens.watch.AudioSplit.Kind.DUB -> Icons.Default.Mic; dev.asfakul.yumeiro.ui.screens.watch.AudioSplit.Kind.SUB -> Icons.Default.ClosedCaption; else -> iconFor(v) },
-                            g.indices.map { visibleIndex ->
-                                val i = indices[visibleIndex]
+                            serverOrder(state, g.indices.map(indices::get)).map { i ->
                                 val l = state.links[i]
-                                val name = l.name.ifBlank { l.source }.ifBlank { tr(R.string.source_3, "Source %1\$s", i + 1) }.let { if (it.length > 40) it.take(39) + "…" else it }
+                                val name = serverTitle(l, g.kind?.name)
                                 // Round 12: quality, release, format, size and audio under every source.
                                 val facts = dev.asfakul.yumeiro.online.SourceFacts.of(l, l.audioVersion(v))
-                                dev.asfakul.yumeiro.ui.screens.watch.WatchServer(name, i == state.linkIndex, "online_server", detail = facts.line.ifBlank { null }, low = facts.low, extension = l.via) { OnlineSession.switchSource(context, i, pos()) }
+                                dev.asfakul.yumeiro.ui.screens.watch.WatchServer(name, i == state.linkIndex, "online_server", detail = facts.line.ifBlank { null }, low = facts.low, extension = l.via?.let(::sourceCaption)) { OnlineSession.switchSource(context, i, pos()) }
                             },
                             filterKey = if (groups.size > 1) g.key else null,
                             // r44 N6: inside the group, one dropdown per extension, the title's own (d.api) first.
-                            origin = d.api.ifBlank { null },
+                            origin = sourceCaption(d.api),
                             onSearchOrigin = { OnlineSession.searchOwnAgain(context, pos()) },
                             originSearching = state.ownSearching,
                         )
@@ -952,15 +978,16 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                 hint = tr(R.string.stuck_on_black_tap_another_source, "Stuck on black? Tap another source. Yumeiro already retries refused ones with fresh links and headers."),
                 rows = rows,
                 sourceStatus = {
+                        SourceTracePanel(state.trace, !state.linksDone || state.ownSearching, dev.asfakul.yumeiro.ui.theme.TextSecondary)
                     if (state.pendingHosters.isNotEmpty()) {
                         PendingAniyomiHosters(state, dev.asfakul.yumeiro.ui.theme.TextSecondary)
-                    } else if (!state.linksDone || state.ownSearching) {
+                    } else if (state.trace == null && (!state.linksDone || state.ownSearching)) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(tr(R.string.finding_sources, "Finding sources…"), color = dev.asfakul.yumeiro.ui.theme.TextSecondary, fontSize = 12.sp)
                         }
-                    } else if (state.links.isEmpty()) {
+                    } else if (state.links.isEmpty() && state.linksDone && !state.ownSearching) {
                         androidx.compose.material3.TextButton(
                             onClick = { OnlineSession.searchOwnAgain(context, pos()) },
                             modifier = Modifier.padding(horizontal = 12.dp).testTag("online_server_wait"),

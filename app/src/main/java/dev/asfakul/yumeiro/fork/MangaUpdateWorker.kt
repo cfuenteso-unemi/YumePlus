@@ -117,7 +117,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val ctx = applicationContext
         MangaLibrary.load(ctx)
         LibraryHealer.pruneOrphanedFilterCategories(ctx)
-        val all = MangaLibrary.entries.value.filter { it.saved }
+        val all = MangaLibrary.entries.value.filter { it.saved }.distinctBy { it.key }
         val only = if (inputData.getBoolean("only", false)) {
             ctx.getSharedPreferences("fork_only", Context.MODE_PRIVATE).getStringSet("keys", emptySet()).orEmpty()
         } else null
@@ -179,39 +179,39 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         val pendingNotifications = java.util.concurrent.CopyOnWriteArrayList<Pair<MangaLibrary.Entry, List<MangaChapter>>>()
         var retryPending = false
         try {
-            // Starts the source bridges (Mihon, Aniyomi, JS...) and waits for them: up to 2 minutes, less when they are all there.
-            SourceReady.await(ctx) { order.any { SourceHub.manga(it.providerId) == null } }
-            // Category by category (in the user's category order, never excluded ones), running up to PARALLEL_SOURCES
-            // titles at once and up to PER_SOURCE_PARALLEL per source so large extensions don't bottleneck the run.
+            val providers = order.map { it.providerId }.distinct()
+            // Acquire per-provider permits first so a busy provider never blocks other sites.
             val gate = Semaphore(PARALLEL_SOURCES)
             val sourceGates = java.util.concurrent.ConcurrentHashMap<String, Semaphore>()
             val streaks = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
             val lastMessages = java.util.concurrent.ConcurrentHashMap<String, String>()
             val batches = byCategory(ctx, order)
-            for ((catLabel, group) in batches) {
-                if (isStopped || UpdateProgress.cancelRequested) {
-                    log("CORTE · ${if (isStopped) "Android detuvo la tarea" else "cancelada"} antes de categoría «$catLabel»")
-                    break
-                }
-                if (batches.size > 1) log("CATEGORÍA · «$catLabel» (${group.size} obras)")
-                coroutineScope {
-                    group.map { entry ->
-                        async {
-                            val srcGate = sourceGates.getOrPut(entry.providerId) { Semaphore(PER_SOURCE_PARALLEL) }
-                            try {
-                                gate.withPermit {
-                                    srcGate.withPermit {
-                                        checkEntry(ctx, entry, seen, seenLock, file, progress, pending, pendingNotifications, streaks, lastMessages)
-                                    }
-                                }
-                            } catch (e: Throwable) {
-                                val alive = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive ?: true
-                                if (e is kotlinx.coroutines.CancellationException && !alive) throw e
-                                log("FALLO · ${entry.title} [${entry.providerId}] · ${e.javaClass.name}: ${e.message.orEmpty().take(200)}")
-                            }
+            coroutineScope {
+                // Only missing providers wait for registry startup. They hold no network permit.
+                val ready = async {
+                    if (providers.any { SourceHub.manga(it) == null }) {
+                        SourceReady.await(ctx) {
+                            !isStopped && !UpdateProgress.cancelRequested && providers.any { SourceHub.manga(it) == null }
                         }
-                    }.awaitAll()
+                    }
                 }
+                batches.flatMap { it.second }.map { entry ->
+                    async {
+                        if (SourceHub.manga(entry.providerId) == null) ready.await()
+                        val srcGate = sourceGates.getOrPut(entry.providerId) { Semaphore(PER_SOURCE_PARALLEL) }
+                        try {
+                            srcGate.withPermit {
+                                gate.withPermit {
+                                    checkEntry(ctx, entry, seen, seenLock, file, progress, pending, pendingNotifications, streaks, lastMessages)
+                                }
+                            }
+                        } catch (e: Throwable) {
+                            val alive = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive ?: true
+                            if (e is kotlinx.coroutines.CancellationException && !alive) throw e
+                            log("FALLO · ${entry.title} [${entry.providerId}] · ${e.javaClass.name}: ${e.message.orEmpty().take(200)}")
+                        }
+                    }
+                }.awaitAll()
             }
             if (okCount.get() + errCount.get() + skipCount.get() == 0 && !isStopped && !UpdateProgress.cancelRequested) {
                 log("AVISO · terminó sin revisar ninguna obra de las ${order.size} previstas: mira las líneas FALLO de arriba")
@@ -290,14 +290,16 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 fail(ctx, entry, provider.name, lastMessages[entry.providerId] ?: "La fuente falló repetidamente")
                 return
             }
-            kotlinx.coroutines.delay(150)
+            var retryDetails: dev.asfakul.yumeiro.sources.manga.MangaDetails? = null
             val all = UpdateGuard.limit(TIMEOUT_MS) {
                 try {
                     provider.chapters(entry.url)
                 } catch (e: Throwable) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     // Fallback like MangaScreens: refresh details/session first and retry chapters once.
-                    runCatching { provider.details(entry.url) }
+                    retryDetails = try { provider.details(entry.url) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { null }
                     provider.chapters(entry.url)
                 }
             }
@@ -310,9 +312,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
             if (all.isEmpty()) { fail(ctx, entry, provider.name, "La fuente no devolvió capítulos"); return }
             streak.set(0)
-                UpdateFailures.clear(ctx, KIND, entry.key)
-                progress.ok(); okCount.incrementAndGet()
-                val meta = if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry) else null
+            val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
                 val old = synchronized(seenLock) { seen.optJSONObject(entry.key) }
                     ?: UpdateBaseline.read(ctx, UpdateBaseline.MANGA, entry.key)
                 val oldUrls = strings(old?.optJSONArray("urls"))
@@ -321,19 +321,18 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val baseline = old == null || all.none { it.url in oldUrls }
                 var freshFound = 0
                 if (!baseline) {
-                    val visible = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
                     val fresh = visible.filter {
                         it.url !in oldUrls && it.url !in entry.readChapters &&
                             (it.number < 0 || it.number.toString() !in oldNumbers)
                     }.distinctBy { if (it.number < 0) it.url else it.number.toString() }
                     freshFound = fresh.size
                     if (fresh.isNotEmpty()) {
-                        freshCount.incrementAndGet()
                         NewsHistory.addChapters(ctx, entry, fresh)
                         pendingNotifications.add(entry to fresh)
                         if (UpdateOptions.Opt.AUTO_DOWNLOAD.get(ctx)) download(ctx, provider, entry, fresh)
                     }
                 }
+            val meta = if (UpdateOptions.refreshMeta(ctx)) refreshMeta(ctx, provider, entry, retryDetails) else null
                 // forkbycarl CACHE-ALL: the update renews the kept title page (chapters, and the details when it
                 // refreshes them), so the page opens up to date with no reload. A title never opened gets its page on the
                 // first open (no extra request per title here).
@@ -353,7 +352,7 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                 // Like the Chimahon list: whatever the source published this week and is unread shows up, even when the
                 // title was already recorded. NewsHistory drops repeats. No alert for these.
                 val since = System.currentTimeMillis() - RECENT_MS
-                val recent = MangaScanlators.filter(all, MangaScanlators.hidden(ctx, entry.providerId, entry.url))
+            val recent = visible
                     .filter { it.dateUpload >= since && it.url !in entry.readChapters }
                     .distinctBy { if (it.number < 0) it.url else it.number.toString() }
                     .sortedByDescending { it.dateUpload }
@@ -366,10 +365,11 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     .put("dates", JSONArray(all.map { it.dateUpload }.filter { it > 0 }.distinct().sortedDescending().take(30)))
                     .put("urls", JSONArray((oldUrls + all.map { it.url }).toList()))
                     .put("numbers", JSONArray((oldNumbers + all.filter { it.number >= 0 }.map { it.number.toString() }).toList()))
-                synchronized(seenLock) {
-                    seen.put(entry.key, now)
-                    save(file, seen)
-                }
+            synchronized(seenLock) { seen.put(entry.key, now) }
+            UpdateFailures.clear(ctx, KIND, entry.key)
+            progress.ok()
+            okCount.incrementAndGet()
+            if (freshFound > 0) freshCount.incrementAndGet()
                 log("OK · ${entry.title} [${provider.name}] · ${all.size} capítulos" +
                     (if (baseline) " · primera revisión (se guarda como punto de partida)" else " · $freshFound nuevos"))
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -425,8 +425,8 @@ class MangaUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     /** A new cover of the title, if the source has one (the title page is asked once per update). */
-    private suspend fun refreshMeta(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry): dev.asfakul.yumeiro.sources.manga.MangaDetails? {
-        val details = UpdateGuard.limit(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return null
+    private suspend fun refreshMeta(ctx: Context, provider: MangaProvider, entry: MangaLibrary.Entry, cached: dev.asfakul.yumeiro.sources.manga.MangaDetails?): dev.asfakul.yumeiro.sources.manga.MangaDetails? {
+        val details = cached ?: UpdateGuard.limit(20_000) { runCatching { provider.details(entry.url) }.getOrNull() } ?: return null
         MangaLibrary.refreshMeta(ctx, entry.providerId, entry.url, null, details.cover)
         return details
     }

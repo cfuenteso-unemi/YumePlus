@@ -130,7 +130,11 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
     LaunchedEffect(Unit) { ExtensionManager.start(context) }
     val preview = remember(api, url) { OnlineRepository.previews["$api|$url"] }
 
-    var state by remember(api, url) { mutableStateOf<DetailState>(DetailState.Loading) }
+    var state by remember(api, url) {
+        val playing = dev.asfakul.yumeiro.online.OnlineSession.state.value?.detail
+            ?.takeIf { it.api == api && it.url == url }
+        mutableStateOf<DetailState>(playing?.let { DetailState.Ready(it) } ?: DetailState.Loading)
+    }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     // B4 (Group M): the title page failed on the site's check; once the check is passed it loads again by itself.
@@ -146,7 +150,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         if (provider == null) {
             // r39 item 38: the extension was removed, but the title has downloads: its kept page still opens in full.
             val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.online.download.OfflineMeta.snapshot(api, url) }
-            state = if (kept != null) DetailState.Ready(kept) else DetailState.MissingSource(api)
+            state = if (kept != null) DetailState.Ready(kept) else (state as? DetailState.Ready) ?: DetailState.MissingSource(api)
             return@LaunchedEffect
         }
         if (state !is DetailState.Ready) state = DetailState.Loading

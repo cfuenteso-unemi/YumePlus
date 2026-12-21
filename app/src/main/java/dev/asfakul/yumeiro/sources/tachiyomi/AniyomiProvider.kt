@@ -186,7 +186,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
         val preferences = kotlinx.coroutines.currentCoroutineContext()[AniyomiPlaybackPreferences]
         channelFlow {
             val delivered = java.util.concurrent.atomic.AtomicBoolean()
-            suspend fun emitVideo(raw: Video) {
+            suspend fun emitVideo(raw: Video, hoster: String?) {
                 val api = http
                 val video = if (api != null && !raw.initialized) {
                     tryServer { api.resolveVideo(raw) } ?: raw
@@ -197,20 +197,20 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                 val preferred = raw.preferred || video.preferred
                 preferences?.record(name, url, preferred)
                 if (preferred) AniyomiPlaybackPreferences.savePreferred(name, url)
-                send(video to url)
+                send(Triple(video, url, hoster))
                 delivered.set(true)
             }
 
-            suspend fun emitVideos(videos: List<Video>) = coroutineScope {
+            suspend fun emitVideos(videos: List<Video>, hoster: String? = null) = coroutineScope {
                 val sorted = tryServer { http?.run { videos.sortVideos() } } ?: videos
                 val (ready, pending) = sorted.sortedByDescending { it.preferred }.partition { it.initialized && hasVideoUrl(it.videoUrl) }
                 val sourceName = name
                 preferences?.registerPending(sourceName, pending.count { it.preferred })
-                ready.forEach { emitVideo(it) }
+                ready.forEach { emitVideo(it, hoster) }
                 pending.forEach { video ->
                     launch {
                         try {
-                            emitVideo(video)
+                            emitVideo(video, hoster)
                         } finally {
                             if (video.preferred) preferences?.finishPending(sourceName)
                         }
@@ -229,7 +229,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                         launch {
                             try {
                                 val videos = hoster.videoList ?: tryServer { source.getVideoList(hoster) }.orEmpty()
-                                emitVideos(videos)
+                                emitVideos(videos, hoster.hosterName)
                             } finally {
                                 onHoster(index, hoster.hosterName, false)
                             }
@@ -240,10 +240,15 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
             if (!delivered.get()) {
                 emitVideos(tryServer { source.getVideoList(episode) }.orEmpty())
             }
-        }.collect { (video, url) ->
+        }.collect { (video, url, hoster) ->
             val type = if (url.contains(".m3u8", true)) ExtractorLinkType.M3U8 else if (url.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.VIDEO
             val headers = (video.headers ?: http?.headers)?.toMap().orEmpty()
-            callback(newExtractorLink(name, video.videoTitle.ifBlank { name }, url, type) {
+            val label = when {
+                hoster.isNullOrBlank() || video.videoTitle.contains(hoster, ignoreCase = true) -> video.videoTitle.ifBlank { name }
+                video.videoTitle.isBlank() -> hoster
+                else -> "$hoster · ${video.videoTitle}"
+            }
+            callback(newExtractorLink(name, label, url, type) {
                 this.headers = headers
                 referer = headers["Referer"] ?: headers["referer"] ?: ""
                 quality = video.resolution ?: qualityOf(video.videoTitle)

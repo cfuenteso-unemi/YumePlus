@@ -32,6 +32,7 @@ object UpdateOptions {
     /** Off by default. */
     enum class Opt(val key: String, val title: String, val subtitle: String) {
         SKIP_COMPLETED("skip_completed", "Omitir completados", "Manga y novelas en la categoría Completados no se revisan (el anime completado ya se omite siempre)"),
+        SKIP_PAUSED("skip_paused", "Omitir anime en pausa", "Respeta los avisos activados explícitamente para la serie"),
         SKIP_NOT_STARTED("skip_not_started", "Omitir sin empezar", "No revisa los títulos de los que no has leído ni visto nada"),
         SKIP_PENDING("skip_pending", "Omitir con pendientes", "No revisa los títulos que todavía tienen capítulos o episodios sin leer"),
         SKIP_OUTSIDE_RELEASE("skip_outside_release", "Intervalo inteligente de publicación", "Omite obras de manga que aún están fuera de su ventana estimada de lanzamiento"),
@@ -93,15 +94,27 @@ object UpdateOptions {
         }
     }
 
-    /** Anime: Completed and Dropped are already skipped by the app's own check, so only the other two apply. */
+    /** Prioritize watching titles and preserve explicit notification requests. */
     fun skipAnime(c: Context, list: List<OnlineBookmarks.Bookmark>): List<OnlineBookmarks.Bookmark> {
         val notStarted = Opt.SKIP_NOT_STARTED.get(c)
         val pending = Opt.SKIP_PENDING.get(c)
-        if (!notStarted && !pending) return list
+        val paused = Opt.SKIP_PAUSED.get(c)
+
         if (notStarted) OnlineHistory.ensureLoaded(c)
-        return list.filter { b ->
+        val eligible = list.distinctBy { it.key }.filter { b ->
+            !(paused && b.status == OnlineBookmarks.Status.ON_HOLD && !b.notify) &&
             !(notStarted && OnlineHistory.entry(b.api, b.url) == null) &&
                 !(pending && b.newEpisodes > 0)
+        }
+        // Interleave providers within each priority so the five worker slots serve different sites.
+        return eligible.groupBy { it.status == OnlineBookmarks.Status.WATCHING }.values.flatMap { titles ->
+            val queues = titles.groupBy { it.api }.values.map { ArrayDeque(it) }.toMutableList()
+            buildList {
+                while (queues.isNotEmpty()) {
+                    queues.forEach { add(it.removeFirst()) }
+                    queues.removeAll { it.isEmpty() }
+                }
+            }
         }
     }
 }
