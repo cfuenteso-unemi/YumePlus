@@ -77,6 +77,13 @@ object StorageRoot {
     fun offlineFolder(context: Context, media: String, profile: String): File? =
         folderFile(context, "downloads/$media/$profile")?.takeIf { it.isDirectory && it.canWrite() }
 
+    internal fun existingOfflineFolder(context: Context, media: String, profile: String): File? {
+        requireSafeSegment(media)
+        requireSafeSegment(profile)
+        val tree = storedTree(context) ?: return null
+        return fileRoot(context, tree)?.let { File(it, "downloads/$media/$profile") }?.takeIf { it.isDirectory }
+    }
+
     internal const val CACHE_ASSETS = "assets"
     internal const val CACHE_VIDEO = "video"
 
@@ -251,13 +258,24 @@ object StorageRoot {
         folder: String,
         name: String,
         mime: String,
+        alternateName: String? = null,
+        matches: ((Uri) -> Boolean)? = null,
         write: (java.io.OutputStream) -> Unit,
     ): Uri {
         requireSafeSegment(name)
         val parent = synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, folder) }
         val lock = safWriteLocks[("$parent/$name".hashCode() and Int.MAX_VALUE) % safWriteLocks.size]
         return synchronized(lock) {
-            findDirectory(context, tree, parent, name, directory = false)?.let { return@synchronized it }
+            val existing = findDirectory(context, tree, parent, name, directory = false)
+            if (existing != null && (matches == null || matches(existing))) return@synchronized existing
+            val destination = if (existing == null) name else checkNotNull(alternateName)
+            requireSafeSegment(destination)
+            if (destination != name) {
+                findDirectory(context, tree, parent, destination, directory = false)?.let {
+                    check(matches?.invoke(it) == true) { "Ya existe otro archivo llamado $destination" }
+                    return@synchronized it
+                }
+            }
             val resolver = context.contentResolver
             val temporary = checkNotNull(DocumentsContract.createDocument(
                 resolver, parent, mime, ".pending-${java.util.UUID.randomUUID()}",
@@ -265,7 +283,7 @@ object StorageRoot {
             var published = false
             try {
                 checkNotNull(resolver.openOutputStream(temporary, "w")).use(write)
-                checkNotNull(DocumentsContract.renameDocument(resolver, temporary, name)) {
+                checkNotNull(DocumentsContract.renameDocument(resolver, temporary, destination)) {
                     "Could not publish the finished download"
                 }.also { published = true }
             } finally {

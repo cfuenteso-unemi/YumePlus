@@ -48,6 +48,7 @@ object AppNotifier {
         EPISODES("yumeiro_episodes_v3", tr(R.string.new_episodes, "New episodes"), tr(R.string.saved_series_with_new_episodes, "Saved series with new episodes"), NotificationManager.IMPORTANCE_DEFAULT),
         DISCOVER("yumeiro_discover_v3", tr(R.string.new_extensions_streams, "New extensions & streams"), tr(R.string.new_extensions_in_the_market_and, "New extensions in the market and new stream playlists"), NotificationManager.IMPORTANCE_DEFAULT),
         NEWS("yumeiro_news_v3", tr(R.string.whats_new, "What's new"), tr(R.string.new_features_releases_and_announcements, "New features, releases and announcements"), NotificationManager.IMPORTANCE_DEFAULT),
+        MANGA_DOWNLOAD("yumeiro_manga_download", "Descargas de manga", "Progreso y resultado de capítulos descargados", NotificationManager.IMPORTANCE_LOW),
         NUDGE("yumeiro_suggestions_v3", "Suggestions", "An occasional idea for something to watch or listen to", NotificationManager.IMPORTANCE_LOW),
         ALERTS("yumeiro_alerts_v3", tr(R.string.service_alerts, "Service alerts"), tr(R.string.maintenance_outages_and_messages_for_this, "Maintenance, outages and messages for this device"), NotificationManager.IMPORTANCE_HIGH),
     }
@@ -74,6 +75,65 @@ object AppNotifier {
             }
         }
         OLD_CHANNELS.forEach { id -> runCatching { if (nm.getNotificationChannel(id) != null) nm.deleteNotificationChannel(id) } }
+    }
+
+    internal suspend fun mangaDownloadArtwork(c: Context, provider: String, cover: String?): android.graphics.Bitmap? {
+        if (cover.isNullOrBlank() || !systemAllowed(c)) return null
+        val item = Inbox.Item("manga-download", Inbox.Kind.INFO, "", "", 0, imageUrl = cover)
+        return chapterArtwork(c, item, emptyMap(), dev.asfakul.yumeiro.ui.image.SourceCover(provider, cover))
+    }
+
+    internal enum class DownloadNotice { RUNNING, PAUSED, DONE, FAILED }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    internal fun mangaDownload(
+        context: Context, id: String, title: String, link: String, notice: DownloadNotice,
+        completed: Int, total: Int, artwork: android.graphics.Bitmap?, failure: String? = null,
+    ) {
+        if (!systemAllowed(context) || !NotifySettings.get(context, NotifySettings.Key.ENABLED)) return
+        ensureChannels(context)
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
+            .setAction(ACTION_OPEN_INBOX).setData(Uri.parse("yumeiro-download://manga/$id")).putExtra(EXTRA_LINK, link)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val active = notice == DownloadNotice.RUNNING || notice == DownloadNotice.PAUSED
+        val progress = if (total > 0) " ($completed/$total)" else ""
+        val text = when (notice) {
+            DownloadNotice.RUNNING -> "Descargando$progress"
+            DownloadNotice.PAUSED -> "Descarga pausada$progress"
+            DownloadNotice.DONE -> "Descarga completada"
+            DownloadNotice.FAILED -> failure ?: "No se pudo descargar el capítulo"
+        }
+        val builder = NotificationCompat.Builder(context, Channel.MANGA_DOWNLOAD.id)
+            .setSmallIcon(R.drawable.ic_stat_yumeiro).setContentTitle(title).setContentText(text)
+            .setContentIntent(open).setSilent(true).setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOngoing(active).setAutoCancel(!active)
+        if (artwork != null) builder.setLargeIcon(artwork)
+        if (active) builder.setProgress(total, completed, total <= 0)
+        fun action(action: String, label: String) {
+            val intent = Intent(context, MangaDownloadReceiver::class.java).setAction(action)
+                .setData(Uri.parse("yumeiro-download://manga/$id")).putExtra(MangaDownloadReceiver.EXTRA_ID, id)
+            val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            builder.addAction(0, label, pending)
+        }
+        when (notice) {
+            DownloadNotice.RUNNING -> action(MangaDownloadReceiver.PAUSE, "Pausar")
+            DownloadNotice.PAUSED -> action(MangaDownloadReceiver.RESUME, "Reanudar")
+            DownloadNotice.FAILED -> action(MangaDownloadReceiver.RETRY, "Reintentar")
+            DownloadNotice.DONE -> Unit
+        }
+        builder.addAction(0, "Ver la obra", open)
+        val manager = NotificationManagerCompat.from(context)
+        runCatching {
+            if (!active) manager.cancel("manga-download-progress:$id", 0)
+            manager.notify(if (active) "manga-download-progress:$id" else "manga-download-result:$id", 0, builder.build())
+        }.onFailure { Log.w(TAG, "Manga download notification", it) }
+    }
+
+    internal fun clearMangaDownload(context: Context, id: String) {
+        val manager = NotificationManagerCompat.from(context)
+        manager.cancel("manga-download-progress:$id", 0)
+        manager.cancel("manga-download-result:$id", 0)
     }
 
     /** True when Android lets Yumeiro show notifications at all. */

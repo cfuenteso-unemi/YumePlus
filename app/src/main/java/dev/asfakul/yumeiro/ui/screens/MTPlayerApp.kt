@@ -499,6 +499,18 @@ fun MTPlayerApp(
         }
     }
 
+    LaunchedEffect(startupPermissionsDone) {
+        if (!startupPermissionsDone || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
+        var requested = false
+        dev.asfakul.yumeiro.sources.manga.MangaOffline.notificationRequests.collect {
+            if (!requested && dev.asfakul.yumeiro.ui.screens.extras.PermissionCenter.shouldPromptNotifications(context)) {
+                requested = true
+                permissionAskedAt = SystemClock.elapsedRealtime()
+                permissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            }
+        }
+    }
+
     // Videos opens on Hues when there is a network, otherwise on device videos. It follows the
     // connection until the user picks a source themselves; from then on their choice sticks.
     var videoSourcePicked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }

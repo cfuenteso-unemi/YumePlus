@@ -59,12 +59,18 @@ object NovelOffline {
     private fun hash(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
     fun chapterKey(pluginId: String, chapterPath: String) = "n_" + hash("$pluginId|$chapterPath")
     /** r42: per profile, like manga ([Profiles.file]). */
-    private fun legacyRoot(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
-    private fun root(c: Context): File {
-        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c.applicationContext)
-        return StorageRoot.offlineFolder(c, "novels", profile) ?: legacyRoot(c)
+    private fun roots(c: Context, profile: String): List<File> {
+        val app = c.applicationContext
+        val privateRoot = if (profile == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) File(app.filesDir, DIR)
+        else File(File(dev.asfakul.yumeiro.profiles.Profiles.root(app), profile), DIR)
+        return listOfNotNull(privateRoot, StorageRoot.existingOfflineFolder(c, "novels", profile))
     }
-    private fun bookDir(c: Context, pluginId: String, path: String) = File(root(c), "b_" + hash("$pluginId|$path"))
+
+    private fun bookDir(c: Context, pluginId: String, path: String): File {
+        val key = "b_" + hash("$pluginId|$path")
+        val dirs = roots(c, dev.asfakul.yumeiro.profiles.Profiles.currentId(c)).map { File(it, key) }
+        return dirs.firstOrNull { it.isDirectory } ?: dirs.first()
+    }
     private fun chapterFile(dir: File, chapterPath: String) = File(dir, hash(chapterPath) + ".html")
     /** r55 item 27: the saved file of one chapter (for the YTG Cloud .zip), or null. */
     internal fun savedFile(c: Context, pluginId: String, path: String, chapterPath: String): File? =
@@ -89,9 +95,24 @@ object NovelOffline {
     } }
 
     /** Every novel with at least one saved chapter, newest change first. */
-    fun books(c: Context): List<Book> = root(c).listFiles { f -> f.isDirectory }
-        ?.mapNotNull { d -> book(d)?.takeIf { it.saved.isNotEmpty() }?.let { it to d.lastModified() } }
-        ?.sortedByDescending { it.second }?.map { it.first }.orEmpty()
+    fun books(c: Context): List<Book> = indexed(c, dev.asfakul.yumeiro.profiles.Profiles.currentId(c))
+        .sortedByDescending { it.first.lastModified() }.map { it.second }
+
+    private fun indexed(c: Context, profile: String): List<Pair<File, Book>> = roots(c, profile)
+        .flatMap { root -> root.listFiles { f -> f.isDirectory }.orEmpty().mapNotNull { dir ->
+            book(dir)?.takeIf { it.saved.isNotEmpty() }?.let { dir to it }
+        } }.distinctBy { (_, book) -> book.pluginId to book.path }
+
+    internal fun publishIndexed(c: Context, profile: String): Boolean {
+        var success = true
+        for ((dir, book) in indexed(c, profile)) {
+            for (chapter in book.chapters.filter { it.path in book.saved }) {
+                if (dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, book.pluginId, book.name, book.path,
+                        chapter.name, chapter.path, chapterFile(dir, chapter.path)) == null) success = false
+            }
+        }
+        return success
+    }
 
     private fun book(dir: File): Book? = runCatching {
         val f = File(dir, "book.json").takeIf { it.isFile } ?: return null

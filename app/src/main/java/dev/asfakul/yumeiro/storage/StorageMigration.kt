@@ -14,7 +14,7 @@ import java.io.File
 object StorageMigration {
     private const val TAG = "StorageMigration"
     private const val PREFS = "storage_root"
-    private const val MIGRATED_ROOT = "migrated_root_v2"
+    private const val MIGRATED_ROOT = "migrated_root_v3"
 
     /**
      * Copies existing app-managed files into the selected root without deleting or overwriting data.
@@ -28,18 +28,18 @@ object StorageMigration {
 
         return try {
             val downloads = StorageRoot.folderFile(app, "downloads")
-                ?: error("No se puede acceder a la carpeta de descargas elegida.")
             val oldDownloads = File(
                 app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir,
                 "Downloads",
             )
-            copyMissing(oldDownloads, downloads)
+            if (downloads != null) copyMissing(oldDownloads, downloads)
 
             for (profile in Profiles.all(app)) {
-                migrateProfileFolder(app, profile.id, "manga", "manga_offline")
-                migrateProfileFolder(app, profile.id, "novels", "novel_offline")
+                recoverLegacyIndex(app, profile.id, "manga_offline")
+                recoverLegacyIndex(app, profile.id, "novel_offline")
+                check(publishReading(app, profile.id)) { "No se pudieron publicar todos los capítulos de ${profile.id}." }
                 val logs = File(profileDirectory(app, profile.id), "update_logs")
-                if (logs.isDirectory) {
+                if (downloads != null && logs.isDirectory) {
                     val destination = StorageRoot.folderFile(app, "logs/${profile.id}")
                         ?: error("No se puede crear el destino de los registros.")
                     copyMissing(logs, destination)
@@ -68,14 +68,15 @@ object StorageMigration {
         copyMissing(source, target)
     }
 
-    private fun migrateProfileFolder(context: Context, profile: String, media: String, name: String) {
-        val privateFiles = File(profileDirectory(context, profile), name)
-        val hiddenFiles = StorageRoot.folderFile(context, "downloads/.profiles/$profile")?.let { File(it, name) }
-        if (!privateFiles.exists() && hiddenFiles?.exists() != true) return
-        val target = StorageRoot.offlineFolder(context, media, profile)
-            ?: error("No se puede crear el destino de $name.")
-        hiddenFiles?.let { copyMissing(it, target) }
-        copyMissing(privateFiles, target)
+    internal fun publishReading(context: Context, profile: String): Boolean {
+        val manga = dev.asfakul.yumeiro.sources.manga.MangaOffline.publishIndexed(context, profile)
+        val novels = dev.asfakul.yumeiro.sources.novel.NovelOffline.publishIndexed(context, profile)
+        return manga && novels
+    }
+
+    private fun recoverLegacyIndex(context: Context, profile: String, name: String) {
+        val hidden = StorageRoot.folderFile(context, "downloads")?.let { File(it, ".profiles/$profile/$name") }
+        if (hidden?.isDirectory == true) copyMissing(hidden, File(profileDirectory(context, profile), name))
     }
 
     private fun profileDirectory(context: Context, profile: String): File =

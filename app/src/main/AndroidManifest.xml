@@ -275,6 +275,8 @@
             </intent-filter>
         </receiver>
 
+        <receiver android:name=".notify.MangaDownloadReceiver" android:exported="false" />
+
         <!-- Updater: PackageInstaller session result (explicit PendingIntent, not exported). -->
         <receiver
             android:name=".update.InstallResultReceiver"

@@ -456,13 +456,18 @@ object TachiyomiExtensions {
             if (mode == InstallMode.ANDROID && !dev.asfakul.yumeiro.update.ApkInstaller.canInstallPackages(context)) {
                 throw InstallPermissionRequiredException()
             }
-            val tmp = File.createTempFile("tachiyomi-", ".apk", context.cacheDir)
+            Log.d("YuExtensionInstall", "start package=${item.entry.pkg} version=${item.entry.code} mode=$mode")
+            val cache = File(context.cacheDir, "extension-apks").apply { mkdirs() }
+            val tmp = File.createTempFile("tachiyomi-", ".apk", cache)
             try {
                 val cached = cachedApk(context, item)
                 if (!restoreCachedApk(context, cached, tmp, item)) {
                     downloadApk(context, item, tmp, onDownloadProgress)
                     require(matchesOffer(context, tmp, item)) { "The downloaded APK does not match the repository entry" }
                     cacheDownloadedApk(cached, tmp)
+                } else {
+                    Log.d("YuExtensionInstall", "cache_hit package=${item.entry.pkg} bytes=${tmp.length()}")
+                    onDownloadProgress(99)
                 }
                 installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode, item.repo.url) {
                     onDownloadProgress(100)
@@ -474,6 +479,7 @@ object TachiyomiExtensions {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.w("YuExtensionInstall", "install_failed package=${item.entry.pkg}", e)
             Result.failure(e)
         }
     }
@@ -482,7 +488,9 @@ object TachiyomiExtensions {
         val call = NetworkClient.get(context).newCall(Request.Builder().url(item.apkUrl).build())
         call.timeout().timeout(90, java.util.concurrent.TimeUnit.SECONDS)
         onDownloadProgress(null)
+        Log.d("YuExtensionInstall", "download_started package=${item.entry.pkg}")
         call.execute().use { response ->
+            Log.d("YuExtensionInstall", "download_response package=${item.entry.pkg} http=${response.code}")
             if (!response.isSuccessful) error("Download failed (HTTP ${response.code})")
             val total = response.body.contentLength()
             var written = 0L
@@ -505,6 +513,7 @@ object TachiyomiExtensions {
                     }
                 }
             }
+            Log.d("YuExtensionInstall", "download_finished package=${item.entry.pkg} bytes=$written")
         }
     }
 
@@ -646,6 +655,9 @@ object TachiyomiExtensions {
         } finally {
             packageOperations.remove(requestId, result)
             packageDialogs.remove(requestId, dialog)
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                dev.asfakul.yumeiro.update.AppVisibility.removeResumeAction(requestId)
+            }
         }
     }
 

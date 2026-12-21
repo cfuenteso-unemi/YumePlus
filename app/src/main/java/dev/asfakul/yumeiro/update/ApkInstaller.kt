@@ -101,7 +101,7 @@ internal object ApkInstaller {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                setRequireUserAction(if (releaseUpdate) PackageInstaller.SessionParams.USER_ACTION_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 // PACKAGE_SOURCE_OTHER (not DOWNLOADED_FILE): a self-update from the official signed
@@ -111,6 +111,7 @@ internal object ApkInstaller {
             }
         }
         val sessionId = installer.createSession(params)
+        android.util.Log.d("YuExtensionInstall", "session_created package=$packageName session=$sessionId bytes=${apk.length()}")
         try {
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
@@ -125,6 +126,7 @@ internal object ApkInstaller {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
                 session.commit(pending.intentSender)
+                android.util.Log.d("YuExtensionInstall", "session_committed package=$packageName session=$sessionId")
             }
         } catch (error: Exception) {
             runCatching { installer.abandonSession(sessionId) }

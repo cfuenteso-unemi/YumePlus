@@ -20,10 +20,14 @@ internal object DownloadFolderRepair {
             StorageRoot.repairDownloadFolders(app)
             if (missing.isEmpty()) record(RepairLog.FOLDERS, "Validar estructura", "Permisos y carpetas", "Correctos")
             else missing.forEach { record(RepairLog.FOLDERS, "Crear carpeta", it, "Creada") }
+            val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(app)
+            val readingPublished = StorageMigration.publishReading(app, profile)
+            record(RepairLog.DOWNLOADS, "Publicar lectura", "Índices de manga y novelas",
+                if (readingPublished) "Correctos" else "Quedaron capítulos pendientes")
             OnlineDownloads.ensureLoaded(app)
             val completed = OnlineDownloads.allItems().filter {
                 it.status == OnlineDownloads.Status.DONE && !it.hidden &&
-                    it.profile == dev.asfakul.yumeiro.profiles.Profiles.currentId(app)
+                    it.profile == profile
             }
             var restored = 0
             var unavailable = 0

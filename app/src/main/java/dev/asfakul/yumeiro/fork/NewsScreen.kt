@@ -10,6 +10,7 @@ import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -216,6 +218,14 @@ fun NewsPage(
     val days = shown.sortedByDescending { it.at }.groupBy { day(context, it.at) }
 
     val expandedGroups = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var selectedIds by remember(profile, tab, sourceIdFilter) { mutableStateOf(emptySet<String>()) }
+    val selection = shown.filter { it.id in selectedIds }
+    val selecting = selection.isNotEmpty()
+    fun toggleSelection(rows: List<NewsHistory.Entry>) {
+        val ids = rows.mapTo(HashSet()) { it.id }
+        selectedIds = if (ids.all { it in selectedIds }) selectedIds - ids else selectedIds + ids
+    }
+    androidx.activity.compose.BackHandler(enabled = selecting) { selectedIds = emptySet() }
     Column(Modifier.fillMaxSize().testTag("fork_news")) {
         if (forcedTab == null) {
             SegmentedTabs(
@@ -318,8 +328,10 @@ fun NewsPage(
                         val unread = e.id in unreadIds
                         NewsRow(
                             title = e.title, label = e.label, unread = unread,
+                            selected = e.id in selectedIds,
+                            onLongClick = { toggleSelection(listOf(e)) },
                             mark = {
-                                if (e.url.isNotBlank() && (e.novel || e.chapterUrl != null || (e.anime && e.data != null))) {
+                                if (!selecting && e.url.isNotBlank() && (e.novel || e.chapterUrl != null || (e.anime && e.data != null))) {
                                     IconButton(onClick = { scope.markEntry(context, e, read = unread) }) {
                                         Icon(
                                             if (unread) Icons.Default.DoneAll else Icons.Default.RemoveDone,
@@ -334,11 +346,12 @@ fun NewsPage(
                                 else if (e.novel) PosterImage(e.cover, NovelImageHeaders.of(e.sourceId), size, Icons.AutoMirrored.Filled.MenuBook)
                                 else MangaCoverImage(e.sourceId, e.cover, size)
                             },
-                            onCoverClick = if (!e.anime && !e.novel && e.url.isNotBlank()) {
+                            onCoverClick = if (!selecting && !e.anime && !e.novel && e.url.isNotBlank()) {
                                 { onOpenManga(e.sourceId, e.url, e.title, e.cover) }
                             } else null,
                             onClick = {
                                 when {
+                                    selecting -> toggleSelection(listOf(e))
                                     e.url.isBlank() -> Toast.makeText(context, "Es una entrada de prueba.", Toast.LENGTH_SHORT).show()
                                     e.novel -> onReadNovel(e.sourceId, e.url, e.title, e.chapterUrl.orEmpty())
                                     e.anime -> onOpenTitle(OnlineItem(e.title, e.url, e.sourceId, e.cover, bookmark?.posterHeaders.orEmpty(), bookmark?.type))
@@ -347,7 +360,9 @@ fun NewsPage(
                                 }
                             },
                         ) {
-                            if (e.anime && e.data != null) {
+                            if (selecting) {
+                                androidx.compose.material3.Checkbox(checked = e.id in selectedIds, onCheckedChange = { toggleSelection(listOf(e)) })
+                            } else if (e.anime && e.data != null) {
                                 val item = downloads.firstOrNull { it.api == e.sourceId && it.titleUrl == e.url && it.data == e.data }
                                 DownloadButton(
                                     done = item?.status == OnlineDownloads.Status.DONE,
@@ -372,7 +387,7 @@ fun NewsPage(
                             }
                         }
             }
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.weight(1f)) {
                 days.forEach { (label, list) ->
                     item(key = "day_$label") {
                         Text(
@@ -391,6 +406,8 @@ fun NewsPage(
                                 val bookmark = if (e.anime) bookmarks.firstOrNull { it.api == e.sourceId && it.url == e.url } else null
                                 NewsRow(
                                     title = e.title, label = NewsGroups.label(g), unread = g.any { it.id in unreadIds },
+                                    selected = g.all { it.id in selectedIds },
+                                    onLongClick = { toggleSelection(g) },
                                     mark = {},
                                     cover = {
                                         val size = Modifier.width(48.dp).height(68.dp).clip(yuRound(8))
@@ -398,12 +415,18 @@ fun NewsPage(
                                         else if (e.novel) PosterImage(e.cover, NovelImageHeaders.of(e.sourceId), size, Icons.AutoMirrored.Filled.MenuBook)
                                         else MangaCoverImage(e.sourceId, e.cover, size)
                                     },
-                                    onCoverClick = if (!e.anime && !e.novel && e.url.isNotBlank()) {
+                                    onCoverClick = if (!selecting && !e.anime && !e.novel && e.url.isNotBlank()) {
                                         { onOpenManga(e.sourceId, e.url, e.title, e.cover) }
                                     } else null,
-                                    onClick = { if (open) expandedGroups.remove(gk) else expandedGroups.add(gk) },
+                                    onClick = {
+                                        if (selecting) toggleSelection(g)
+                                        else if (open) expandedGroups.remove(gk) else expandedGroups.add(gk)
+                                    },
                                 ) {
-                                    IconButton(onClick = { if (open) expandedGroups.remove(gk) else expandedGroups.add(gk) }, modifier = Modifier.testTag("fork_news_expand")) {
+                                    IconButton(onClick = {
+                                        if (selecting) toggleSelection(g)
+                                        else if (open) expandedGroups.remove(gk) else expandedGroups.add(gk)
+                                    }, modifier = Modifier.testTag("fork_news_expand")) {
                                         Icon(
                                             if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                             if (open) "Ocultar capítulos" else "Ver capítulos", tint = palette.textPrimary,
@@ -418,6 +441,31 @@ fun NewsPage(
                     }
                 }
             }
+            if (selecting) {
+                androidx.compose.material3.Surface(color = palette.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { selectedIds = emptySet() }) { Text(stringResource(dev.asfakul.yumeiro.R.string.cancel)) }
+                        Text(selection.size.toString(), modifier = Modifier.weight(1f), color = palette.textPrimary)
+                        IconButton(onClick = { toggleSelection(shown) }) {
+                            Icon(Icons.Default.DoneAll, "Seleccionar todo", tint = palette.textPrimary)
+                        }
+                        TextButton(onClick = {
+                            selection.forEach { scope.markEntry(context, it, read = true) }
+                            selectedIds = emptySet()
+                        }) { Text(stringResource(dev.asfakul.yumeiro.R.string.mark_as_read)) }
+                        IconButton(onClick = {
+                            selection.forEach {
+                                when {
+                                    it.anime -> scope.downloadEpisode(context, it)
+                                    it.novel -> scope.downloadNovel(context, it)
+                                    else -> downloadChapter(context, it)
+                                }
+                            }
+                            selectedIds = emptySet()
+                        }) { Icon(Icons.Default.Download, stringResource(dev.asfakul.yumeiro.R.string.download), tint = palette.accent) }
+                    }
+                }
+            }
         }
     }
 }
@@ -426,11 +474,15 @@ fun NewsPage(
 private fun NewsRow(
     title: String, label: String, unread: Boolean,
     cover: @Composable () -> Unit, onClick: () -> Unit, mark: @Composable () -> Unit,
-    onCoverClick: (() -> Unit)? = null, action: @Composable () -> Unit,
+    onCoverClick: (() -> Unit)? = null,
+    selected: Boolean = false, onLongClick: (() -> Unit)? = null, action: @Composable () -> Unit,
 ) {
     val palette = LocalMtPalette.current
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth()
+            .then(if (selected) Modifier.background(palette.surfaceContainerHigh) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

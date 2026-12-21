@@ -17,7 +17,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import dev.asfakul.yumeiro.notify.AppNotifier
+import dev.asfakul.yumeiro.notify.TitleLinks
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,17 +62,47 @@ object MangaOffline {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
     private val jobs = HashMap<String, Job>()
+    private val tasks = HashMap<String, Task>()
+    private val _notificationRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val notificationRequests = _notificationRequests.asSharedFlow()
+
+    private class Task(
+        val context: Context, val profile: String, val provider: MangaProvider,
+        val item: MangaItem, val chapter: MangaChapter, val done: (Throwable?) -> Unit,
+    ) {
+        val key = folderName(provider.id, chapter.url)
+        val id = "$profile:$key"
+        val paused = MutableStateFlow(false)
+        @Volatile var counts = 0 to 0
+        @Volatile var artwork: android.graphics.Bitmap? = null
+        @Volatile var failed = false
+
+        fun post(notice: AppNotifier.DownloadNotice, failure: String? = null) {
+            val (completed, total) = counts
+            AppNotifier.mangaDownload(context, id, "${item.title} - ${chapter.name}",
+                TitleLinks.manga("${item.providerId}|${item.url}"), notice, completed, total, artwork, failure)
+        }
+    }
 
     fun folderName(providerId: String, chapterUrl: String): String =
         "c_" + MessageDigest.getInstance("SHA-256").digest("$providerId|$chapterUrl".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 
     /** r42 (owner: downloads showed in every profile): the open profile's own folder ([Profiles.file]); removed with it. */
-    private fun legacyRoot(c: Context) = dev.asfakul.yumeiro.profiles.Profiles.file(c.applicationContext, DIR)
-    private fun root(c: Context): File {
-        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c.applicationContext)
-        return StorageRoot.offlineFolder(c, "manga", profile) ?: legacyRoot(c)
+    private fun root(c: Context, profile: String): File {
+        val app = c.applicationContext
+        return if (profile == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT) File(app.filesDir, DIR)
+        else File(File(dev.asfakul.yumeiro.profiles.Profiles.root(app), profile), DIR)
     }
-    private fun folder(c: Context, providerId: String, chapterUrl: String) = File(root(c), folderName(providerId, chapterUrl))
+
+    private fun roots(c: Context, profile: String): List<File> =
+        listOfNotNull(root(c, profile), StorageRoot.existingOfflineFolder(c, "manga", profile))
+
+    private fun folder(c: Context, providerId: String, chapterUrl: String,
+        profile: String = dev.asfakul.yumeiro.profiles.Profiles.currentId(c),
+    ): File {
+        val key = folderName(providerId, chapterUrl)
+        return roots(c, profile).map { File(it, key) }.firstOrNull { read(it) != null } ?: File(root(c, profile), key)
+    }
     private fun pageFile(dir: File, i: Int) = File(dir, String.format(java.util.Locale.ROOT, "%04d.img", i))
     /** r55 item 27: the page files of a saved chapter in order (for the YTG Cloud .cbz); empty when not saved. */
     internal fun pageFiles(c: Context, providerId: String, chapterUrl: String): List<File> =
@@ -93,32 +127,55 @@ object MangaOffline {
         MangaChapterOrder.newestFirst(list(c).filter { it.providerId == providerId && it.mangaUrl == mangaUrl }.map { it.chapter() })
 
     /** Every saved chapter, newest download first. */
-    fun list(c: Context): List<Saved> = root(c).listFiles { f -> f.isDirectory && !f.name.endsWith(".part") }
-        ?.mapNotNull(::read)?.sortedByDescending { it.savedAt }.orEmpty()
+    fun list(c: Context): List<Saved> = indexed(c, dev.asfakul.yumeiro.profiles.Profiles.currentId(c))
+        .map { it.second }.sortedByDescending { it.savedAt }
+
+    private fun indexed(c: Context, profile: String): List<Pair<File, Saved>> =
+        roots(c, profile).flatMap { root ->
+            root.listFiles { file -> file.isDirectory && !file.name.endsWith(".part") }
+                .orEmpty().mapNotNull { dir -> read(dir)?.let { dir to it } }
+        }.distinctBy { (_, saved) -> saved.providerId to saved.chapterUrl }
+
+    internal fun publishIndexed(c: Context, profile: String): Boolean {
+        var success = true
+        for ((dir, item) in indexed(c, profile)) {
+            if (dev.asfakul.yumeiro.storage.SafDownloads.manga(c, profile, item.providerId, item.mangaTitle,
+                    item.mangaUrl, item.chapterName, item.chapterUrl, (0 until item.pages).map { pageFile(dir, it) }) == null) {
+                success = false
+            }
+        }
+        return success
+    }
 
     fun delete(c: Context, providerId: String, chapterUrl: String): Boolean {
-        val dir = folder(c, providerId, chapterUrl)
-        val had = dir.exists()
-        dir.deleteRecursively()
-        File(dir.path + ".part").deleteRecursively()
+        val key = folderName(providerId, chapterUrl)
+        val dirs = roots(c, dev.asfakul.yumeiro.profiles.Profiles.currentId(c)).map { File(it, key) }
+        val had = dirs.any { it.exists() }
+        dirs.forEach { dir ->
+            dir.deleteRecursively()
+            File(dir.path + ".part").deleteRecursively()
+        }
         if (had) _changes.value++
         return had
     }
 
     /** Downloads every page of [chapter] now (suspends until done); throws when a page fails. */
-    suspend fun save(c: Context, provider: MangaProvider, item: MangaItem, chapter: MangaChapter): Saved = withContext(Dispatchers.IO) {
-        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
+    suspend fun save(c: Context, provider: MangaProvider, item: MangaItem, chapter: MangaChapter): Saved =
+        save(c, provider, item, chapter, dev.asfakul.yumeiro.profiles.Profiles.currentId(c), null)
+
+    private suspend fun save(c: Context, provider: MangaProvider, item: MangaItem, chapter: MangaChapter, profile: String, task: Task?): Saved =
+        withContext(Dispatchers.IO) {
         val key = folderName(provider.id, chapter.url)
-        val dir = folder(c, provider.id, chapter.url)
+        val dir = folder(c, provider.id, chapter.url, profile)
         read(dir)?.let { existing ->
             dev.asfakul.yumeiro.storage.SafDownloads.manga(
                 c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
-                (0 until existing.pages).map { pageFile(dir, it) },
+                (0 until existing.pages).map { pageFile(dir, it) }, provider.name, provider.lang,
             )
             return@withContext existing
         }
-        root(c).mkdirs()
-        if (root(c).usableSpace in 1 until MIN_FREE_BYTES) error("Not enough free space on this device")
+        root(c, profile).mkdirs()
+        if (root(c, profile).usableSpace in 1 until MIN_FREE_BYTES) error("Not enough free space on this device")
         val part = File(dir.path + ".part")
         part.deleteRecursively(); part.mkdirs()
         try {
@@ -126,7 +183,10 @@ object MangaOffline {
             if (refs.isEmpty()) error("This chapter has no pages")
             var bytes = 0L
             var completed = 0
+            task?.counts = 0 to refs.size
+            task?.post(if (task.paused.value) AppNotifier.DownloadNotice.PAUSED else AppNotifier.DownloadNotice.RUNNING)
             for (batch in refs.indices.chunked(3)) {
+                task?.paused?.first { !it }
                 ensureActive()
                 bytes += coroutineScope {
                     batch.map { index ->
@@ -138,8 +198,11 @@ object MangaOffline {
                     }.awaitAll().sum()
                 }
                 completed += batch.size
+                task?.counts = completed to refs.size
+                task?.post(if (task.paused.value) AppNotifier.DownloadNotice.PAUSED else AppNotifier.DownloadNotice.RUNNING)
                 _progress.value = _progress.value + (key to completed.toFloat() / refs.size)
             }
+            task?.paused?.first { !it }
             val saved = Saved(provider.id, item.url, item.title, chapter.url, chapter.name, refs.size, bytes, System.currentTimeMillis(),
                 MangaChapterOrder.numberOf(chapter))
             File(part, "meta.json").writeText(JSONObject().put("provider", saved.providerId).put("manga", saved.mangaUrl)
@@ -149,7 +212,7 @@ object MangaOffline {
             if (!part.renameTo(dir)) error("Couldn't save the chapter")
             dev.asfakul.yumeiro.storage.SafDownloads.manga(
                 c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
-                refs.indices.map { pageFile(dir, it) },
+                refs.indices.map { pageFile(dir, it) }, provider.name, provider.lang,
             )
             _changes.value++
             saved
@@ -163,24 +226,93 @@ object MangaOffline {
 
     /** Queues [save] in the background, one chapter at a time; [onDone] gets null on success or the error. */
     fun enqueue(c: Context, provider: MangaProvider, item: MangaItem, chapter: MangaChapter, onDone: (Throwable?) -> Unit = {}) {
-        val key = folderName(provider.id, chapter.url)
         val app = c.applicationContext
-        synchronized(jobs) {
-            if (jobs[key]?.isActive == true) return
-            _progress.value = _progress.value + (key to 0f)
-            jobs[key] = scope.launch {
-                val r = runCatching { gate.withLock { save(app, provider, item, chapter) } }
-                r.exceptionOrNull()?.let { if (it !is kotlinx.coroutines.CancellationException) Log.w(TAG, "save: ${it.message}") }
-                _progress.value = _progress.value - key
-                synchronized(jobs) { jobs.remove(key) }
-                withContext(Dispatchers.Main) { onDone(r.exceptionOrNull()) }
+        val task = Task(app, dev.asfakul.yumeiro.profiles.Profiles.currentId(app), provider, item, chapter, onDone)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
+                app, android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED) _notificationRequests.tryEmit(Unit)
+        start(task)
+    }
+
+    private fun start(task: Task) = synchronized(jobs) {
+        if (jobs[task.id]?.isActive == true) return@synchronized
+        task.failed = false
+        task.paused.value = false
+        task.counts = 0 to 0
+        tasks[task.id] = task
+        _progress.value = _progress.value + (task.key to 0f)
+        jobs[task.id] = scope.launch {
+            var error: Throwable? = null
+            try {
+                gate.withLock {
+                    AppNotifier.clearMangaDownload(task.context, task.id)
+                    task.post(AppNotifier.DownloadNotice.RUNNING)
+                    val artwork = launch {
+                        task.artwork = AppNotifier.mangaDownloadArtwork(task.context, task.provider.id, task.item.cover)
+                    }
+                    try {
+                        task.paused.first { !it }
+                        save(task.context, task.provider, task.item, task.chapter, task.profile, task)
+                    } finally {
+                        artwork.cancel()
+                    }
+                    task.post(AppNotifier.DownloadNotice.DONE)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                synchronized(jobs) {
+                    if (tasks[task.id] === task) AppNotifier.clearMangaDownload(task.context, task.id)
+                }
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure
+                task.failed = true
+                Log.w(TAG, "save", failure)
+                task.post(AppNotifier.DownloadNotice.FAILED, failure.localizedMessage)
+            } finally {
+                synchronized(jobs) {
+                    if (tasks[task.id] === task) {
+                        jobs.remove(task.id)
+                        if (!task.failed) tasks.remove(task.id)
+                    }
+                }
+                _progress.value = _progress.value - task.key
             }
+            withContext(Dispatchers.Main) { task.done(error) }
+        }
+    }
+
+    internal fun notificationAction(context: Context, id: String, action: String) {
+        val task = synchronized(jobs) { tasks[id] } ?: return
+        if (task.profile != dev.asfakul.yumeiro.profiles.Profiles.currentId(context)) return
+        when (action) {
+            dev.asfakul.yumeiro.notify.MangaDownloadReceiver.PAUSE -> if (!task.failed) {
+                task.paused.value = true
+                task.post(AppNotifier.DownloadNotice.PAUSED)
+            }
+            dev.asfakul.yumeiro.notify.MangaDownloadReceiver.RESUME -> if (!task.failed) {
+                task.paused.value = false
+                task.post(AppNotifier.DownloadNotice.RUNNING)
+            }
+            dev.asfakul.yumeiro.notify.MangaDownloadReceiver.RETRY -> if (task.failed) start(task)
+        }
+    }
+
+    internal fun queuedTitle(context: Context, key: String): MangaItem? {
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(context)
+        return synchronized(jobs) {
+            tasks.values.firstOrNull { it.profile == profile && "${it.item.providerId}|${it.item.url}" == key }?.item
         }
     }
 
     fun cancel(providerId: String, chapterUrl: String) {
         val key = folderName(providerId, chapterUrl)
-        synchronized(jobs) { jobs.remove(key)?.cancel() }
+        synchronized(jobs) {
+            tasks.values.filter { it.key == key }.forEach { task ->
+                tasks.remove(task.id)
+                jobs.remove(task.id)?.cancel()
+                AppNotifier.clearMangaDownload(task.context, task.id)
+            }
+        }
         _progress.value = _progress.value - key
     }
 

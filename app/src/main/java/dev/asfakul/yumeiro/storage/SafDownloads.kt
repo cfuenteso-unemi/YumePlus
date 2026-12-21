@@ -49,34 +49,73 @@ internal object SafDownloads {
         return video
     }
 
-    fun manga(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, pages: List<File>) {
-        val tree = StorageRoot.rootUri(context) ?: return
-        val folder = folder("manga", profile, source, title, titleUrl)
-        export {
-            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(chapter, chapterUrl)}.cbz", "application/vnd.comicbook+zip") { output ->
+    fun manga(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, pages: List<File>, sourceName: String? = null, sourceLanguage: String? = null): Uri? {
+        val provider = dev.asfakul.yumeiro.sources.SourceHub.manga(source)
+        return readingDocument(context, "manga", profile, sourceName ?: provider?.name ?: source,
+            sourceLanguage ?: provider?.lang, title, chapter, "cbz", "application/vnd.comicbook+zip", "$source|$titleUrl|$chapterUrl") { output, identity ->
                 ZipOutputStream(output.buffered()).use { zip ->
                     zip.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
                     pages.forEachIndexed { index, page ->
-                        zip.putNextEntry(ZipEntry(String.format(Locale.ROOT, "%04d.%s", index + 1, CloudArchive.imageExt(page))))
+                        zip.putNextEntry(ZipEntry(String.format(Locale.ROOT, "%04d.%s", index + 1, CloudArchive.imageExt(page))).apply {
+                            if (index == 0) extra = identity
+                        })
                         page.copyInto(zip)
                         zip.closeEntry()
                     }
                 }
-            }
         }
     }
 
-    fun novel(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, html: File) {
-        val tree = StorageRoot.rootUri(context) ?: return
-        val folder = folder("novels", profile, source, title, titleUrl)
-        export {
-            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(chapter, chapterUrl)}.epub", "application/epub+zip") { output ->
-                writeEpub(output, "$title - $chapter", "$source|$titleUrl|$chapterUrl", html)
-            }
+    fun novel(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, html: File): Uri? {
+        val plugin = dev.asfakul.yumeiro.sources.novel.NovelSources.plugin(source)
+        val identity = "$source|$titleUrl|$chapterUrl"
+        return readingDocument(context, "novels", profile, plugin?.name ?: source, plugin?.languageCode,
+            title, chapter, "epub", "application/epub+zip", identity) { output, marker ->
+            writeEpub(output, "$title - $chapter", identity, html, marker)
         }
     }
 
-    private fun writeEpub(output: OutputStream, title: String, identity: String, html: File) {
+    private fun readingDocument(
+        context: Context, media: String, profile: String, source: String, language: String?, title: String,
+        chapter: String, extension: String, mime: String, identity: String, write: (OutputStream, ByteArray) -> Unit,
+    ): Uri? {
+        val tree = StorageRoot.rootUri(context) ?: return null
+        val lang = language?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT) ?: "UND"
+        val folder = listOfNotNull("downloads", media, profile.takeUnless { it == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT },
+            validFilename("$source ($lang)"), validFilename(title)).joinToString("/")
+        val file = validFilename(chapter)
+        val id = digest(identity)
+        val marker = byteArrayOf(0x55, 0x59, 16, 0) + id.toByteArray(Charsets.US_ASCII)
+        return export {
+            StorageRoot.writeDownloadDocument(context, tree, folder, "$file.$extension", mime,
+                alternateName = "$file - $id.$extension", matches = { uri ->
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            java.util.zip.ZipInputStream(input.buffered()).use { archive ->
+                                if (extension == "epub") archive.nextEntry
+                                archive.nextEntry?.extra?.contentEquals(marker) == true
+                            }
+                        } == true
+                    }.getOrDefault(false)
+                }) { output -> write(output, marker) }
+        }
+    }
+
+    private fun validFilename(label: String): String {
+        val safe = label.map { if (it < ' ' || it in "\\/:*?\"<>|") '_' else it }.joinToString("").trim(' ', '.')
+        val limit = 180
+        var end = 0
+        var bytes = 0
+        while (end < safe.length) {
+            val point = safe.codePointAt(end)
+            bytes += String(Character.toChars(point)).toByteArray(Charsets.UTF_8).size
+            if (bytes > limit) break
+            end += Character.charCount(point)
+        }
+        return safe.substring(0, end).trimEnd(' ', '.').ifBlank { "_" }
+    }
+
+    private fun writeEpub(output: OutputStream, title: String, identity: String, html: File, marker: ByteArray) {
         val heading = xml(title)
         val identifier = "urn:yumeplus:${digest(identity)}"
         val modified = java.time.Instant.ofEpochMilli(html.lastModified()).toString().substringBefore('.').removeSuffix("Z") + "Z"
@@ -92,7 +131,7 @@ internal object SafDownloads {
             zip.closeEntry()
             zip.text("META-INF/container.xml", """<?xml version="1.0" encoding="UTF-8"?>
                 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-                <rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""".trimIndent())
+                <rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""".trimIndent(), marker)
             zip.text("EPUB/book.opf", """<?xml version="1.0" encoding="UTF-8"?>
                 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
                 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">$identifier</dc:identifier>
@@ -115,8 +154,8 @@ internal object SafDownloads {
         }
     }
 
-    private fun ZipOutputStream.text(path: String, content: String) {
-        putNextEntry(ZipEntry(path))
+    private fun ZipOutputStream.text(path: String, content: String, marker: ByteArray? = null) {
+        putNextEntry(ZipEntry(path).apply { if (marker != null) extra = marker })
         write(content.toByteArray())
         closeEntry()
     }

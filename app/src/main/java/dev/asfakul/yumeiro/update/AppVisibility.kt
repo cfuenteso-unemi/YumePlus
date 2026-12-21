@@ -18,6 +18,15 @@ object AppVisibility : Application.ActivityLifecycleCallbacks {
     @Volatile private var installed = false
 
     val isForeground: Boolean get() = started > 0
+    private var resumed = java.lang.ref.WeakReference<Activity>(null)
+    private val onResumeActions = mutableMapOf<Int, (Activity) -> Unit>()
+
+    fun whenResumed(id: Int, action: (Activity) -> Unit) {
+        val activity = resumed.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+        if (activity != null) action(activity) else onResumeActions[id] = action
+    }
+
+    fun removeResumeAction(id: Int) { onResumeActions.remove(id) }
 
     private val catchUpThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "yu-catch-up").apply { isDaemon = true } }
 
@@ -47,8 +56,15 @@ object AppVisibility : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-    override fun onActivityResumed(activity: Activity) {}
-    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityResumed(activity: Activity) {
+        resumed = java.lang.ref.WeakReference(activity)
+        val actions = onResumeActions.values.toList()
+        onResumeActions.clear()
+        actions.forEach { it(activity) }
+    }
+    override fun onActivityPaused(activity: Activity) {
+        if (resumed.get() === activity) resumed.clear()
+    }
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
     override fun onActivityDestroyed(activity: Activity) {}
 }

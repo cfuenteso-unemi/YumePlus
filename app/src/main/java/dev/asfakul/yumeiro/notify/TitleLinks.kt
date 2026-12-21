@@ -42,6 +42,11 @@ object TitleLinks {
                 MangaLibrary.load(c)
                 MangaLibrary.entries.value.firstOrNull { it.key == key }
                     ?.let { Target.Route(Screen.MangaTitle.route(it.providerId, it.url, it.title, it.cover)) }
+                    ?: dev.asfakul.yumeiro.sources.manga.MangaOffline.queuedTitle(c, key)
+                        ?.let { Target.Route(Screen.MangaTitle.route(it.providerId, it.url, it.title, it.cover)) }
+                    ?: dev.asfakul.yumeiro.sources.manga.MangaOffline.list(c)
+                        .firstOrNull { "${it.providerId}|${it.mangaUrl}" == key }
+                        ?.let { Target.Route(Screen.MangaTitle.route(it.providerId, it.mangaUrl, it.mangaTitle, null)) }
             }
             'n' -> {
                 NovelLibrary.ensureLoaded(c)
