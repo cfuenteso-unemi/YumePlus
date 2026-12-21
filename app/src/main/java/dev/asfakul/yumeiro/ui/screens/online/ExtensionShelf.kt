@@ -117,7 +117,7 @@ object ExtensionShelf {
     fun soraMedia(k: SoraAdapter.Kind): Media = when (k) { SoraAdapter.Kind.MANGA -> Media.MANGA; SoraAdapter.Kind.NOVEL -> Media.NOVEL; else -> Media.STREAMING }
 
     /** Everything installed, from each manager's current state (no network). */
-    fun rows(): List<Row> {
+    fun rows(tachi: TachiyomiExtensions.State = TachiyomiExtensions.state.value): List<Row> {
         val out = ArrayList<Row>()
         runCatching {
             ExtensionManager.state.value.installed.forEach { e ->
@@ -126,10 +126,19 @@ object ExtensionShelf {
             }
         }
         runCatching {
-            TachiyomiExtensions.state.value.installed.forEach { e ->
+            val configured = tachi.repos.associateBy { it.kind to it.url }
+            tachi.installed.forEach { e ->
                 val anime = e.kind == TachiyomiExtensions.Kind.ANIME
-                out += Row("ty:" + e.pkg, e.name, e.versionName, if (anime) Provider.ANIYOMI else Provider.MIHON, if (anime) Media.ANIME else Media.MANGA, e.iconUrl,
-                    e.languages.singleOrNull(), e.repoUrl?.let { url -> TachiyomiExtensions.state.value.repos.firstOrNull { it.url == url }?.name?.takeIf(String::isNotBlank) ?: repoLabel(url) }, e.repoUrl,
+                val offer = tachi.origins[e.pkg]
+                val repoUrl = e.repoUrl ?: offer?.repo?.url
+                val repoName = repoUrl?.let { url ->
+                    configured[e.kind to url]?.name?.takeIf(String::isNotBlank)
+                        ?: offer?.repo?.name?.takeIf(String::isNotBlank)
+                        ?: repoLabel(url)
+                } ?: "Local"
+                out += Row("ty:" + e.pkg, e.name, e.versionName, if (anime) Provider.ANIYOMI else Provider.MIHON,
+                    if (anime) Media.ANIME else Media.MANGA, e.iconUrl ?: offer?.iconUrl,
+                    e.languages.singleOrNull() ?: offer?.entry?.lang, repoName, repoUrl,
                     androidPackage = e.pkg.takeIf { e.installedInAndroid })
             }
         }
@@ -217,6 +226,14 @@ object ExtensionShelf {
             Provider.LNREADER, Provider.LEGADO -> NovelSources.removeRepo(c, r.url)
             else -> EcosystemRegistry.removeRepo(c, r.url)
         }
+    }
+
+    internal fun originLabel(repoName: String?, repoUrl: String?, author: String?): String {
+        val repo = repoName?.takeIf(String::isNotBlank)
+            ?: repoUrl?.takeIf(String::isNotBlank)?.let(::repoLabel)
+            ?: "Local"
+        return listOfNotNull(repo, author?.takeIf(String::isNotBlank))
+            .map { it.removePrefix("@") }.distinct().joinToString(" · ") { "@$it" }
     }
 
     internal fun repoLabel(url: String): String = when (host(url).lowercase()) {

@@ -23,7 +23,9 @@ import dev.asfakul.yumeiro.sources.stremio.StremioAddons
 import dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions
 import dev.asfakul.yumeiro.stream.PlaylistStore
 import dev.asfakul.yumeiro.stream.torrent.TorrentEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -248,6 +250,15 @@ object AddonManager {
         running.withLock {
             _checking.value = true
             try {
+                val apkCheck = launch {
+                    try {
+                        TachiyomiExtensions.updates(c, force)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "tachiyomi: ${e.message}")
+                    }
+                }
                 val found = LinkedHashMap<String, Pending>()
                 runCatching {
                     val available = ExtensionSources.all(c, true)
@@ -255,9 +266,6 @@ object AddonManager {
                         found["${Kind.CLOUDSTREAM.name}:${ext.key}"] = Pending("${Kind.CLOUDSTREAM.name}:${ext.key}", ext.name, ext.version.toString(), remote.version.toString()) { ctx -> cloudstream(ctx, remote) }
                     }
                 }.onFailure { Log.w(TAG, "cloudstream: ${it.message}") }
-                runCatching {
-                    TachiyomiExtensions.updates(c, force)
-                }.onFailure { Log.w(TAG, "tachiyomi: ${it.message}") }
                 runCatching {
                     EcosystemRegistry.updates(c).forEach { (p, offer) ->
                         val id = "${Kind.SCRIPT.name}:${p.key}"
@@ -276,6 +284,7 @@ object AddonManager {
                         found[id] = Pending(id, i.name, i.version, p.version) { ctx -> novel(ctx, p) }
                     }
                 }.onFailure { Log.w(TAG, "novel: ${it.message}") }
+                apkCheck.join()
                 _pending.update { current -> found + current.filterKeys(::isApk) }
                 _pending.value
             } finally { _checking.value = false }

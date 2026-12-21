@@ -23,7 +23,6 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-        AppLog.extension(context, "receiver", "request=$requestId session=$session status=$status $reason")
         if (!TachiyomiExtensions.hasPackageOperation(requestId)) return
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -32,11 +31,10 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
                     TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException("Android did not provide an installation confirmation screen.")))
                 } else {
                     dev.asfakul.yumeiro.update.AppVisibility.whenResumed(requestId) { activity ->
-                        if (TachiyomiExtensions.hasPackageOperation(requestId)) {
+                        if (TachiyomiExtensions.hasPackageOperation(requestId) && TachiyomiExtensions.packageDialogOpened(requestId)) {
                             runCatching { activity.startActivity(confirmation) }
                                 .onSuccess {
                                     AppLog.extension(context, "confirmación abierta", "request=$requestId")
-                                    TachiyomiExtensions.packageDialogOpened(requestId)
                                 }
                                 .onFailure {
                                     android.util.Log.w("YuExtensionInstall", "confirmation_failed request=$requestId", it)
@@ -56,14 +54,18 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
                     Result.failure(TachiyomiExtensions.PackageFailure(status, "$reasonText ($status): $message")))
             }
         }
+        AppLog.extension(context, "receiver", "request=$requestId session=$session status=$status $reason")
     }
 }
 
 class TachiyomiPackageChangedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pkg = intent.data?.schemeSpecificPart ?: return
-        if ((intent.action == Intent.ACTION_PACKAGE_REMOVED) && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
-        val known = pkg in TachiyomiExtensions.state.value.installed.map(TachiyomiExtensions.Installed::pkg)
+        val action = intent.action
+        if (action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+        if ((action == Intent.ACTION_PACKAGE_ADDED || action == Intent.ACTION_PACKAGE_REPLACED) &&
+            TachiyomiExtensions.packageInstalled(context, pkg)) return
+        val known = TachiyomiExtensions.state.value.installed.any { it.pkg == pkg }
         if (!known && !TachiyomiExtensions.isExtensionPackage(context, pkg)) return
         AppLog.extension(context, "cambio de paquete", "$pkg ${intent.action}")
         val pending = goAsync()

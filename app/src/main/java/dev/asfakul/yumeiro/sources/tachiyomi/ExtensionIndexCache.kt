@@ -1,6 +1,7 @@
 package dev.asfakul.yumeiro.sources.tachiyomi
 
 import android.content.Context
+import android.os.SystemClock
 import dev.asfakul.yumeiro.addons.AddonManager
 import dev.asfakul.yumeiro.data.SafeJsonFile
 import dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Repo
@@ -16,37 +17,51 @@ import kotlinx.serialization.Serializable
 /** Cache decoded v1/v2 data only. A failed refresh never replaces a usable index. */
 internal object ExtensionIndexCache {
     @Serializable
-    data class Snapshot(val lastCheckedAt: Long, val index: TachiyomiIndex.Parsed)
+    data class Snapshot(
+        val lastCheckedAt: Long,
+        val index: TachiyomiIndex.Parsed,
+        val documents: Map<String, Document> = emptyMap(),
+    )
 
-    private val memory = ConcurrentHashMap<String, Snapshot>()
+    @Serializable
+    data class Document(val digest: String, val etag: String? = null, val lastModified: String? = null)
+
+    private data class Local(val snapshot: Snapshot?)
+
+    private val memory = ConcurrentHashMap<String, Local>()
+    private val files = ConcurrentHashMap<Triple<File, TachiyomiExtensions.Kind, String>, File>()
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val failedAt = ConcurrentHashMap<String, Long>()
 
-    private fun file(c: Context, repo: Repo): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(repo.url.toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return File(c.filesDir, "tachiyomi/indices/${repo.kind}-$digest.json")
-    }
+    private fun file(c: Context, repo: Repo): File =
+        files.computeIfAbsent(Triple(c.filesDir, repo.kind, repo.url)) {
+            val digest = MessageDigest.getInstance("SHA-256").digest(repo.url.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            File(c.filesDir, "tachiyomi/indices/${repo.kind}-$digest.json")
+        }
 
-    private fun read(c: Context, repo: Repo): Snapshot? {
-        val f = file(c, repo)
-        memory[f.path]?.let { return it }
+    private fun checks(c: Context) = c.getSharedPreferences("extension_index_checked", Context.MODE_PRIVATE)
+
+    private fun read(c: Context, f: File): Snapshot? = memory.computeIfAbsent(f.path) {
+        val started = SystemClock.elapsedRealtime()
         val snapshot = SafeJsonFile.read(f) {
             TachiyomiRuntime.json.decodeFromString(Snapshot.serializer(), it)
-        }.value
-        AppLog.extension(c, "índice local", "${repo.url} ${snapshot?.lastCheckedAt ?: "miss"}")
-        return snapshot?.let { memory.putIfAbsent(f.path, it) ?: it }
-    }
+        }.value?.let { it.copy(lastCheckedAt = maxOf(it.lastCheckedAt, checks(c).getLong(f.name, 0L))) }
+        AppLog.extension(c, "índice local", "${f.name} ${snapshot?.lastCheckedAt ?: "miss"} ms=${SystemClock.elapsedRealtime() - started}")
+        Local(snapshot)
+    }.snapshot
 
-    fun local(c: Context, repo: Repo) = read(c, repo)
+    fun local(c: Context, repo: Repo) = read(c, file(c, repo))
 
-    fun checkedAt(c: Context, repo: Repo): Long = memory[file(c, repo).path]?.lastCheckedAt ?: 0L
+    fun checkedAt(c: Context, repo: Repo): Long = memory[file(c, repo).path]?.snapshot?.lastCheckedAt ?: 0L
 
-    suspend fun get(c: Context, repo: Repo, force: Boolean, fetch: suspend () -> TachiyomiIndex.Parsed): TachiyomiIndex.Parsed {
+    suspend fun get(
+        c: Context, repo: Repo, force: Boolean, fetch: suspend (Snapshot?) -> Snapshot,
+    ): TachiyomiIndex.Parsed {
         val f = file(c, repo)
         val requested = System.currentTimeMillis()
         return locks.getOrPut(f.path) { Mutex() }.withLock {
-            val old = read(c, repo)
+            val old = read(c, f)
             val now = System.currentTimeMillis()
             if (old != null && (old.lastCheckedAt in requested..now ||
                     (!force && now - old.lastCheckedAt in 0 until AddonManager.CHECK_MS))) {
@@ -60,22 +75,33 @@ internal object ExtensionIndexCache {
                 return@withLock old?.index ?: error("Sin índice local para ${repo.url}")
             }
             AppLog.extension(c, "consulta", "${repo.url} force=$force lastCheckedAt=${old?.lastCheckedAt}")
+            val started = SystemClock.elapsedRealtime()
             try {
-                val index = fetch()
+                val downloaded = fetch(old)
+                val index = downloaded.index
                 val pin = repo.fingerprint ?: old?.index?.meta?.fingerprint
                 val key = index.meta.fingerprint
                 require(pin == null || key == null ||
                     TachiyomiIndex.cleanFingerprint(pin) == TachiyomiIndex.cleanFingerprint(key)) {
                     "Cambió el certificado del repositorio ${repo.url}"
                 }
-                val saved = Snapshot(System.currentTimeMillis(), index.copy(meta = index.meta.copy(fingerprint = key ?: pin)))
-                f.parentFile?.mkdirs()
-                SafeJsonFile.write(f, TachiyomiRuntime.json.encodeToString(Snapshot.serializer(), saved))
+                val saved = downloaded.copy(
+                    lastCheckedAt = System.currentTimeMillis(),
+                    index = if (key == null && pin != null) index.copy(meta = index.meta.copy(fingerprint = pin)) else index,
+                )
+                val unchanged = old != null && saved.index === old.index && saved.documents == old.documents
+                if (unchanged) checks(c).edit().putLong(f.name, saved.lastCheckedAt).apply()
+                else {
+                    f.parentFile?.mkdirs()
+                    SafeJsonFile.write(f, TachiyomiRuntime.json.encodeToString(Snapshot.serializer(), saved))
+                    checks(c).edit().remove(f.name).apply()
+                }
                 failedAt.remove(f.path)
                 if (failure != 0L) c.getSharedPreferences("extension_index_retry", Context.MODE_PRIVATE)
                     .edit().remove(f.name).apply()
-                memory[f.path] = saved
-                AppLog.extension(c, "índice guardado", "$f entradas=${index.entries.size}")
+                memory[f.path] = Local(saved)
+                AppLog.extension(c, if (unchanged) "índice sin cambios" else "índice guardado",
+                    "${repo.url} entradas=${index.entries.size} ms=${SystemClock.elapsedRealtime() - started}")
                 saved.index
             } catch (e: CancellationException) {
                 throw e
@@ -83,7 +109,7 @@ internal object ExtensionIndexCache {
                 val at = System.currentTimeMillis()
                 failedAt[f.path] = at
                 c.getSharedPreferences("extension_index_retry", Context.MODE_PRIVATE).edit().putLong(f.name, at).apply()
-                AppLog.extension(c, "error de índice", "${repo.url} local=${old != null} $e")
+                AppLog.extension(c, "error de índice", "${repo.url} local=${old != null} ms=${SystemClock.elapsedRealtime() - started} $e")
                 if (force) throw e
                 old?.index ?: throw e
             }

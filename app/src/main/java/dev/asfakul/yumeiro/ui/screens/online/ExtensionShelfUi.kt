@@ -56,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -78,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.R
 import dev.asfakul.yumeiro.l10n.tr
+import dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions
 import dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Media
 import dev.asfakul.yumeiro.ui.screens.online.ExtensionShelf.Provider
 import dev.asfakul.yumeiro.ui.screens.settings.SetupGuide
@@ -167,6 +167,8 @@ internal fun ShelfRowCard(
     compact: Boolean = false,
     onInstall: (() -> Unit)? = null,
     onRepository: (() -> Unit)? = null,
+    installProgress: TachiyomiExtensions.InstallProgress? = null,
+    onCancelQueued: (() -> Unit)? = null,
 ) {
     val p = LocalMtPalette.current
     Surface(shape = yuRound(16), color = p.glass, onClick = onInstall ?: onOpen,
@@ -183,8 +185,17 @@ internal fun ShelfRowCard(
                         version.takeIf(String::isNotBlank)).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, modifier = Modifier.padding(start = 6.dp), color = p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                val origin = listOfNotNull(row.repoName, row.author).filter(String::isNotBlank).distinct().joinToString(" · ") { "@$it" }
-                if (origin.isNotEmpty()) Text(origin, color = p.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(ExtensionShelf.originLabel(row.repoName, row.repoUrl, row.author),
+                    color = p.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (installProgress != null) {
+                    val status = when {
+                        !installProgress.active -> "En cola"
+                        installProgress.percent == 100 -> "Instalando…"
+                        installProgress.percent != null -> "Descargando · ${installProgress.percent}%"
+                        else -> "Descargando…"
+                    }
+                    Text(status, color = p.accent, fontSize = 12.sp)
+                }
             }
             if (onSettings != null) IconButton(onClick = onSettings, modifier = Modifier.testTag("ext_settings_${row.key.replace(':', '_')}")) {
                 Icon(Icons.Default.Settings, tr(R.string.settings, "Settings"), tint = p.textSecondary)
@@ -192,15 +203,19 @@ internal fun ShelfRowCard(
             if (onRepository != null) IconButton(onClick = onRepository) {
                 Icon(Icons.Default.Language, tr(R.string.extension_market, "Extension market"), tint = p.textSecondary)
             }
-            if (onInstall != null) {
+            if (onCancelQueued != null) {
+                TextButton(onClick = onCancelQueued, modifier = Modifier.testTag("ext_cancel_queued_${row.key}")) {
+                    Text(androidx.compose.ui.res.stringResource(R.string.cancel))
+                }
+            } else if (installProgress == null && onInstall != null) {
                 TextButton(onClick = onInstall, enabled = updateEnabled, modifier = Modifier.testTag("ext_install_${row.key}")) {
                     Text(androidx.compose.ui.res.stringResource(R.string.install))
                 }
-            } else if (onUpdate != null && updateVersion != null) {
+            } else if (installProgress == null && onUpdate != null && updateVersion != null) {
                 IconButton(onClick = onUpdate, enabled = updateEnabled) {
                     Icon(Icons.Default.SystemUpdate, tr(R.string.update_to_v, "Update to v%1\$s", updateVersion), tint = if (updateEnabled) p.accent else p.textTertiary)
                 }
-            } else {
+            } else if (installProgress == null) {
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = p.textTertiary, modifier = Modifier.size(18.dp))
             }
         }
