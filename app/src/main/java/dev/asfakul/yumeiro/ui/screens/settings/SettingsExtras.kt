@@ -188,8 +188,12 @@ fun AppearanceSettingsCard() {
             title = tr(R.string.r41_poster_colours, "Poster colours"),
             subtitle = tr(R.string.r41_poster_colours_desc, "A title's page, its sheets and the player take the colours of its poster. Text always stays readable"),
             checked = posterOn,
-            onCheckedChange = { dev.asfakul.yumeiro.ui.theme.PosterTheme.set(context, it) },
+            onCheckedChange = {
+                dev.asfakul.yumeiro.ui.components.FeatureNovelties.markSeen(context, dev.asfakul.yumeiro.ui.components.FeatureNovelty.POSTER_THEME)
+                dev.asfakul.yumeiro.ui.theme.PosterTheme.set(context, it)
+            },
             testTag = "toggle_poster_colours",
+            showNew = dev.asfakul.yumeiro.ui.components.FeatureNovelties.hasUnseen(listOf(dev.asfakul.yumeiro.ui.components.FeatureNovelty.POSTER_THEME)),
         )
         SettingsDivider()
         SettingsToggleRow(

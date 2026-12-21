@@ -280,6 +280,11 @@
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
 
+        <activity
+            android:name=".sources.tachiyomi.ExtensionInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <receiver
             android:name=".sources.tachiyomi.TachiyomiInstallResultReceiver"
             android:exported="false" />

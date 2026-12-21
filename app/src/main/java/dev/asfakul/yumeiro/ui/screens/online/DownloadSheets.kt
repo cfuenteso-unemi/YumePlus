@@ -152,6 +152,7 @@ internal fun PlayerDownloadSheetHost(state: dev.asfakul.yumeiro.online.OnlineSes
     val saved = currentSavedDownload(state)
     if (!open) return
     if (saved != null && state.index in state.episodes.indices) {
+        dev.asfakul.yumeiro.ui.components.MarkFeatureSeen(dev.asfakul.yumeiro.ui.components.FeatureNovelty.SAVED_VIDEO)
         dev.asfakul.yumeiro.ui.components.TsukiDialog(
             onDismissRequest = { PlayerDownload.open.value = false },
             title = { Text(stringResource(R.string.downloaded_2)) },

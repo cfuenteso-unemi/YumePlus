@@ -270,6 +270,9 @@ fun ExploreScreen(
     var section by rememberSaveable(videoCatalog) { mutableStateOf(homeSection) }
     BackHandler(enabled = section != homeSection) { section = homeSection }
     var kind by rememberSaveable(videoCatalog) { mutableStateOf(fixedKind ?: ExploreKind.MANGA) }
+    dev.asfakul.yumeiro.ui.components.MarkFeatureSeen(
+        dev.asfakul.yumeiro.ui.components.FeatureNovelty.EXTENSIONS.takeIf { section == ExploreSection.EXTENSIONS },
+    )
     var query by rememberSaveable { mutableStateOf("") }
     var sourceQuery by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
@@ -738,7 +741,19 @@ fun ExploreScreen(
                         section = tab
                     },
                     modifier = Modifier.testTag(tag),
-                    text = { Text(label, maxLines = 1) },
+                    text = {
+                        val feature = when (tab) {
+                            ExploreSection.EXTENSIONS -> dev.asfakul.yumeiro.ui.components.FeatureNovelty.EXTENSIONS
+                            ExploreSection.MIGRATION -> dev.asfakul.yumeiro.ui.components.FeatureNovelty.MIGRATION
+                            else -> null
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(label, maxLines = 1)
+                            if (dev.asfakul.yumeiro.ui.components.FeatureNovelties.hasUnseen(listOfNotNull(feature))) {
+                                dev.asfakul.yumeiro.ui.components.NewFeatureDot()
+                            }
+                        }
+                    },
                     selectedContentColor = SpotifyGreen,
                     unselectedContentColor = TextSecondary,
                 )

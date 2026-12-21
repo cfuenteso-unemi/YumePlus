@@ -19,13 +19,13 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != TachiyomiExtensions.ACTION_PACKAGE_OPERATION) return
         val requestId = intent.getIntExtra(TachiyomiExtensions.EXTRA_PACKAGE_OPERATION_ID, -1)
-        if (requestId < 0) return
+        if (requestId < 0 || !TachiyomiExtensions.hasPackageOperation(requestId)) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirmation == null) {
                     TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException("Android did not provide an installation confirmation screen.")))
-                } else if (!TachiyomiExtensions.requestPackageConfirmation(requestId, confirmation)) {
+                } else {
                     runCatching { context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         .onFailure { TachiyomiExtensions.completePackageOperation(requestId, Result.failure(it)) }
                 }

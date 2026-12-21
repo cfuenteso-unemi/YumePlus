@@ -150,7 +150,12 @@ internal fun MigrationBrowser(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterPill("Manga", !anime, { anime = false })
-            FilterPill("Anime", anime, { anime = true })
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterPill("Anime", anime, { anime = true })
+                if (dev.asfakul.yumeiro.ui.components.FeatureNovelties.hasUnseen(listOf(dev.asfakul.yumeiro.ui.components.FeatureNovelty.MIGRATION))) {
+                    dev.asfakul.yumeiro.ui.components.NewFeatureDot()
+                }
+            }
         }
         Box(Modifier.weight(1f)) {
             if (anime) AnimeMigrationBrowser(onBack) else MangaMigrationBrowser(onBack)
@@ -160,6 +165,7 @@ internal fun MigrationBrowser(onBack: () -> Unit) {
 
 @Composable
 private fun AnimeMigrationBrowser(onBack: () -> Unit) {
+    dev.asfakul.yumeiro.ui.components.MarkFeatureSeen(dev.asfakul.yumeiro.ui.components.FeatureNovelty.MIGRATION)
     val context = LocalContext.current
     val palette = LocalMtPalette.current
     val bookmarks by OnlineBookmarks.items.collectAsState()

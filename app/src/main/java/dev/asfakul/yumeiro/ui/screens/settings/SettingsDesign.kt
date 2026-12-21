@@ -125,14 +125,17 @@ internal fun GlassGroup(modifier: Modifier = Modifier, content: @Composable () -
 @Composable
 internal fun CategoryRow(
     icon: ImageVector, tint: Color, title: String, summary: String, testTag: String,
-    status: String? = null, statusOk: Boolean? = null, onClick: () -> Unit,
+    status: String? = null, statusOk: Boolean? = null, showNew: Boolean = false, onClick: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(yuRound(16)).clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp).testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTile(icon, tint)
+        Box {
+            IconTile(icon, tint)
+            if (showNew) dev.asfakul.yumeiro.ui.components.NewFeatureDot(Modifier.align(Alignment.TopEnd))
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

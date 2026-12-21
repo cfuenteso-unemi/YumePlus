@@ -111,10 +111,14 @@ fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit, onOpenRoute: (
                 ) {
                     tools.orEmpty().forEach { s ->
                         // Group O (item 5): the decorated seal of the stable Space, the same tile as Live TV › Tools.
-                        ToolTile(s.label, s.item.selectedIcon, ToolLooks.of(s.id), "space_tile_${s.id}", Modifier.width(tileW)) {
-                            // Open at once and slide the sheet away over it (no wait for the hide animation).
-                            onOpen(s)
-                            scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                        Box {
+                            ToolTile(s.label, s.item.selectedIcon, ToolLooks.of(s.id), "space_tile_${s.id}", Modifier.width(tileW)) {
+                                onOpen(s)
+                                scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                            }
+                            if (dev.asfakul.yumeiro.ui.components.FeatureNovelties.hasUnseen(dev.asfakul.yumeiro.ui.components.FeatureNovelty.forShortcut(s.item.route))) {
+                                dev.asfakul.yumeiro.ui.components.NewFeatureDot(Modifier.align(Alignment.TopEnd))
+                            }
                         }
                     }
                     sites.filter { it.pinned }.forEach { site ->

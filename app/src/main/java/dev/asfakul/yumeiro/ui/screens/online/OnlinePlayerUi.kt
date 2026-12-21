@@ -820,6 +820,9 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                     if (savedOnDevice != null) Icons.Default.DownloadDone else Icons.Default.Download,
                     if (savedOnDevice != null) tr(R.string.downloaded_2, "Downloaded") else tr(R.string.download, "Download"),
                     "online_watch_download",
+                    showNew = savedOnDevice != null && dev.asfakul.yumeiro.ui.components.FeatureNovelties.hasUnseen(
+                        listOf(dev.asfakul.yumeiro.ui.components.FeatureNovelty.SAVED_VIDEO),
+                    ),
                 ) { if (savedOnDevice != null) PlayerDownload.open.value = true else askDownloadCurrent(context, state) }
                 // r60 (owner): add the title to My List from the watch page; a title already there shows its status.
                 WatchMyListSegment(d)

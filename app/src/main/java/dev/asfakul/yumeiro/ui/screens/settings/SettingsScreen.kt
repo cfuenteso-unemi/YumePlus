@@ -9,6 +9,9 @@ import androidx.compose.foundation.verticalScroll
 
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.ui.res.stringResource
+import dev.asfakul.yumeiro.ui.components.FeatureNovelty
+import dev.asfakul.yumeiro.ui.components.FeatureNovelties
+import dev.asfakul.yumeiro.ui.components.NewFeatureDot
 import dev.asfakul.yumeiro.R
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
@@ -473,7 +476,14 @@ private fun CategoryList(cats: List<Category>, statuses: Map<Category, Status>, 
         if (i > 0) RowDivider()
         val look = c.look()
         val s = statuses[c]
-        CategoryRow(look.icon, look.tint.legibleOnTheme(), c.title, c.summary, "settings_cat_${c.name.lowercase()}", s?.text, s?.ok) { onOpen(c) }
+        val features = when (c) {
+            Category.NAVIGATION -> listOf(FeatureNovelty.NAVIGATION)
+            Category.FORK_UPDATES -> listOf(FeatureNovelty.FOLDER_REPAIR, FeatureNovelty.REPAIR_LOG)
+            Category.APPEARANCE -> listOf(FeatureNovelty.POSTER_THEME)
+            else -> emptyList()
+        }
+        CategoryRow(look.icon, look.tint.legibleOnTheme(), c.title, c.summary, "settings_cat_${c.name.lowercase()}",
+            s?.text, s?.ok, showNew = FeatureNovelties.hasUnseen(features)) { onOpen(c) }
     }
 }
 
@@ -652,6 +662,7 @@ fun SettingsToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
     enabled: Boolean = true,
+    showNew: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().settingFocus(title).heightIn(min = 56.dp).clip(yuRound(12))
@@ -660,7 +671,10 @@ fun SettingsToggleRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, color = if (enabled) TextPrimary else TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = title, color = if (enabled) TextPrimary else TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+                if (showNew) NewFeatureDot(Modifier.padding(start = 6.dp))
+            }
             Spacer(modifier = Modifier.height(2.dp))
             if (subtitle.isNotEmpty()) Text(text = subtitle, color = TextTertiary, fontSize = 12.5.sp, lineHeight = 17.sp)
         }
@@ -708,6 +722,7 @@ private fun DownloadFolderRepairSettings() {
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         androidx.compose.material3.TextButton(enabled = !busy, onClick = {
+            FeatureNovelties.markSeen(context, FeatureNovelty.FOLDER_REPAIR)
             busy = true
             scope.launch {
                 try {
@@ -719,14 +734,21 @@ private fun DownloadFolderRepairSettings() {
                     busy = false
                 }
             }
-        }) { Text(REPAIR_FOLDER_LABEL) }
+        }) {
+            Text(REPAIR_FOLDER_LABEL)
+            if (FeatureNovelties.hasUnseen(listOf(FeatureNovelty.FOLDER_REPAIR))) NewFeatureDot(Modifier.padding(start = 6.dp))
+        }
         androidx.compose.material3.TextButton(onClick = {
+            FeatureNovelties.markSeen(context, FeatureNovelty.REPAIR_LOG)
             scope.launch {
                 report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     dev.asfakul.yumeiro.storage.DownloadFolderRepair.history(context).ifBlank { "El registro de reparadores está vacío." }
                 }
             }
-        }) { Text(REPAIR_LOG_LABEL) }
+        }) {
+            Text(REPAIR_LOG_LABEL)
+            if (FeatureNovelties.hasUnseen(listOf(FeatureNovelty.REPAIR_LOG))) NewFeatureDot(Modifier.padding(start = 6.dp))
+        }
     }
     report?.let { detail ->
         dev.asfakul.yumeiro.ui.components.TsukiDialog(

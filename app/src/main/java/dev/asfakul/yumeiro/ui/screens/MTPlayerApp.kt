@@ -610,6 +610,7 @@ fun MTPlayerApp(
         } else startupPermissionsDone = true
     }
 
+    dev.asfakul.yumeiro.ui.components.MarkFeatureSeen(dev.asfakul.yumeiro.ui.components.FeatureNovelty.forDestination(currentRoute))
     val isSettings = currentRoute == Screen.Settings.route
     LaunchedEffect(Unit) { dev.asfakul.yumeiro.notify.Inbox.ensureLoaded(context) }
     val inboxUnread by dev.asfakul.yumeiro.notify.Inbox.unread.collectAsStateWithLifecycle()

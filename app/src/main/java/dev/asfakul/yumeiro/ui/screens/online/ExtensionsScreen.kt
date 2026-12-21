@@ -101,7 +101,7 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 
 private data class ShelfUpdate(
     val version: String,
-    val install: suspend ((Int?) -> Unit, (android.content.Intent) -> Unit) -> Result<Unit>,
+    val install: suspend ((Int?) -> Unit) -> Result<Unit>,
 )
 
 private sealed interface ShelfSourceSettings {
@@ -184,27 +184,7 @@ fun ExtensionsScreen(
     var shelfUpdateJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var updatingRow by remember { mutableStateOf<ExtensionShelf.Row?>(null) }
     var percent by remember { mutableStateOf<Int?>(null) }
-    var confirmation by remember { mutableStateOf<android.content.Intent?>(null) }
     val shelfUpdateBusy = shelfUpdateJob != null
-    val installerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
-    var openedConfirmation by remember { mutableStateOf<android.content.Intent?>(null) }
-    fun openInstaller(intent: android.content.Intent) {
-        runCatching { installerLauncher.launch(intent) }
-            .onSuccess { openedConfirmation = intent }
-            .onFailure { error ->
-                confirmation = null
-                shelfUpdateJob?.cancel()
-                AppMessages.error(context, error.localizedMessage ?: OnlineErrors.friendly(error))
-            }
-    }
-    LaunchedEffect(confirmation, lifecycleState) {
-        val pending = confirmation ?: return@LaunchedEffect
-        if (openedConfirmation !== pending && lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED) {
-            openInstaller(pending)
-        }
-    }
     var shelfRefresh by remember { mutableStateOf(0) }
     var checkingShelf by remember { mutableStateOf(false) }
     LaunchedEffect(media, tachi.ready, tachi.repos, novelState.repos, novelState.installed.isNotEmpty(), shelfRefresh) {
@@ -233,16 +213,16 @@ fun ExtensionsScreen(
                 apkOffers.filter { dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.isUpdate(installed, it) }
                     .maxByOrNull { it.entry.code }?.let { installed to it }
             }.forEach { (installed, offer) ->
-                    put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress, confirm ->
+                    put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress ->
                         dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
                             context, offer,
-                            onDownloadProgress = progress, onConfirmation = confirm,
+                            onDownloadProgress = progress,
                         )
                     })
                 }
             dev.asfakul.yumeiro.sources.novel.NovelSources.updatesFrom(novelState.installed, novelOffers)
                 .forEach { (installed, offer) ->
-                    put("nv:${installed.id}", ShelfUpdate(offer.version) { _, _ ->
+                    put("nv:${installed.id}", ShelfUpdate(offer.version) { _ ->
                         dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer)
                     })
                 }
@@ -257,10 +237,7 @@ fun ExtensionsScreen(
                     val offer = offers[row.key] ?: continue
                     updatingRow = row
                     percent = null
-                    confirmation = null
-                    openedConfirmation = null
-                    val error = offer.install({ percent = it }, { confirmation = it }).exceptionOrNull()
-                    confirmation = null
+                    val error = offer.install { percent = it }.exceptionOrNull()
                     if (error == null) {
                         AppMessages.success(context, "${row.name} · ${offer.version}")
                         OnlineRepository.clearCaches()
@@ -275,8 +252,6 @@ fun ExtensionsScreen(
                 }
             } finally {
                 updatingRow = null
-                confirmation = null
-                openedConfirmation = null
                 shelfUpdateJob = null
             }
         }
@@ -299,9 +274,9 @@ fun ExtensionsScreen(
                     repoName = offer.repo.name.ifBlank { android.net.Uri.parse(offer.repo.url).host ?: offer.repo.url },
                     repoUrl = offer.repo.url,
                 )
-                add(row to ShelfUpdate(row.version) { progress, confirm ->
+                add(row to ShelfUpdate(row.version) { progress ->
                     dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.install(
-                        context, offer, onDownloadProgress = progress, onConfirmation = confirm,
+                        context, offer, onDownloadProgress = progress,
                     )
                 })
             }
@@ -312,7 +287,7 @@ fun ExtensionsScreen(
                 if (offer.id in installedIds) continue
                 val provider = if (offer.formatLabel == "Legado") ExtensionShelf.Provider.LEGADO else ExtensionShelf.Provider.LNREADER
                 val row = ExtensionShelf.Row("available:novel:${offer.id}", offer.name, offer.version, provider, media, offer.iconUrl, offer.language)
-                add(row to ShelfUpdate(row.version) { _, _ -> dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer) })
+                add(row to ShelfUpdate(row.version) { _ -> dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer) })
             }
         }
     }.filter { (row, _) ->
@@ -515,14 +490,10 @@ fun ExtensionsScreen(
         updatingRow?.let { row ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(when {
-                    confirmation != null -> "Confirma la actualización de ${row.name} en Android"
-                    percent == 100 -> "Preparando el instalador de ${row.name}…"
+                    percent == 100 -> "Instalando ${row.name}…"
                     percent != null -> "Descargando ${row.name} · ${percent}%"
                     else -> "Descargando ${row.name}…"
                 }, modifier = Modifier.weight(1f), color = TextPrimary, fontSize = 13.sp)
-                confirmation?.let { pending ->
-                    TextButton(onClick = { openInstaller(pending) }) { Text("Abrir instalador") }
-                }
                 TextButton(onClick = { shelfUpdateJob?.cancel() }) { Text("Cancelar") }
             }
             val downloaded = percent

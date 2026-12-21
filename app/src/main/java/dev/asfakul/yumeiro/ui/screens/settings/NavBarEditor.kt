@@ -63,6 +63,10 @@ import dev.asfakul.yumeiro.ui.navigation.Screen
 import dev.asfakul.yumeiro.ui.navigation.bottomNavItems
 import dev.asfakul.yumeiro.ui.theme.LocalMtPalette
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
+import dev.asfakul.yumeiro.ui.components.FeatureNovelty
+import dev.asfakul.yumeiro.ui.components.FeatureNovelties
+import dev.asfakul.yumeiro.ui.components.MarkFeatureSeen
+import dev.asfakul.yumeiro.ui.components.NewFeatureDot
 import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
@@ -78,6 +82,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun NavBarEditor(cfg: NavPrefs.Config) {
     val context = LocalContext.current
+    MarkFeatureSeen(FeatureNovelty.NAVIGATION)
     val items = NavPrefs.barItems(cfg)
     val full = stringResource(R.string.nav_edit_full)
     val scFull = stringResource(R.string.nav_edit_shortcuts_full, NavPrefs.MAX_SHORTCUTS)
@@ -128,7 +133,12 @@ internal fun NavBarEditor(cfg: NavPrefs.Config) {
                     Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("nav_more_row_${item.testTag}"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(item.unselectedIcon, null, tint = TextSecondary, modifier = Modifier.size(22.dp))
+                    Box {
+                        Icon(item.unselectedIcon, null, tint = TextSecondary, modifier = Modifier.size(22.dp))
+                        if (FeatureNovelties.hasUnseen(FeatureNovelty.forShortcut(item.route))) {
+                            NewFeatureDot(Modifier.align(Alignment.TopEnd))
+                        }
+                    }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.label, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -253,7 +263,12 @@ private fun ReorderColumn(
                     Icon(if (home) Icons.Filled.Lock else Icons.Filled.DragIndicator, null,
                         tint = if (home) TextTertiary else TextSecondary, modifier = Modifier.size(if (home) 18.dp else 22.dp))
                 }
-                Icon(item.selectedIcon, null, tint = if (isDragged) p.accent else TextPrimary, modifier = Modifier.size(22.dp))
+                Box {
+                    Icon(item.selectedIcon, null, tint = if (isDragged) p.accent else TextPrimary, modifier = Modifier.size(22.dp))
+                    if (FeatureNovelties.hasUnseen(FeatureNovelty.forShortcut(item.route))) {
+                        NewFeatureDot(Modifier.align(Alignment.TopEnd))
+                    }
+                }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(item.label, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

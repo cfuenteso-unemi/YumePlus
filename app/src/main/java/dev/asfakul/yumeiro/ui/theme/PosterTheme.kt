@@ -137,6 +137,9 @@ fun PosterThemed(posterUrl: String?, tintSurfaces: Boolean = false, content: @Co
     val colour by androidx.compose.runtime.key(url, on) {
         produceState<Color?>(null) { value = if (on && url != null) AmbientColor.extract(ctx, url) else null }
     }
+    dev.asfakul.yumeiro.ui.components.MarkFeatureSeen(
+        dev.asfakul.yumeiro.ui.components.FeatureNovelty.POSTER_THEME.takeIf { tintSurfaces && colour != null },
+    )
     val base = LocalMtPalette.current
     val palette = remember(base, colour, tintSurfaces) { PosterTheme.apply(base, colour, tintSurfaces) }
     val glow = animateColorAsState(colour ?: base.accent, tween(450), label = "poster_glow")

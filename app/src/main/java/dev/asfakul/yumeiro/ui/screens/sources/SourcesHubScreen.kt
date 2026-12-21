@@ -263,9 +263,6 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     val repos = state.repos.filter { it.kind == kind }
     val installed = state.installed.filter { it.kind == kind }
     var installMode by remember(kind) { mutableStateOf(TachiyomiExtensions.installMode(context)) }
-    val apkInstaller = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-    ) { }
     val cacheKey = kind.name + "/" + repos.size
     var available by remember(kind) { mutableStateOf(HubAvailable.tachi[cacheKey] ?: emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -390,12 +387,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                                         busy = a.entry.pkg
                                         scope.launch {
                                             try {
-                                                TachiyomiExtensions.install(context, a, onConfirmation = { intent ->
-                                                    scope.launch {
-                                                        runCatching { apkInstaller.launch(intent) }
-                                                            .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
-                                                    }
-                                                })
+                                                TachiyomiExtensions.install(context, a)
                                                     .onSuccess {
                                                         AppMessages.success(context, if (upd) "${a.displayName} updated" else "${a.displayName} installed")
                                                         afterChange()

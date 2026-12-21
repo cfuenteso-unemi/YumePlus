@@ -882,6 +882,7 @@ fun androidx.compose.foundation.layout.RowScope.WatchBarSegment(
     activeIcon: ImageVector? = null,
     stateText: String? = null,
     role: androidx.compose.ui.semantics.Role = androidx.compose.ui.semantics.Role.Button,
+    showNew: Boolean = false,
     onClick: () -> Unit,
 ) {
     val cap = dev.asfakul.yumeiro.ui.components.NavCapsule
@@ -922,6 +923,7 @@ fun androidx.compose.foundation.layout.RowScope.WatchBarSegment(
             Modifier.fillMaxWidth().height(cap.Height)
                 .drawBehind { drawRoundRect(glass.pill, alpha = on.coerceIn(0f, 1f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)) },
         )
+        if (showNew) dev.asfakul.yumeiro.ui.components.NewFeatureDot(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 7.dp))
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(
                 if ((active || selected) && activeIcon != null) activeIcon else icon, null, tint = ink,

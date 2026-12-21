@@ -181,6 +181,7 @@ private fun NavLink(
     scrolling: Boolean,
     onClick: () -> Unit,
 ) {
+    val hasNewFeature = FeatureNovelties.hasUnseen(FeatureNovelty.forShortcut(item.route))
     val tint by animateColorAsState(if (selected) glass.active else glass.inactive, label = "navTint")
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -245,6 +246,7 @@ private fun NavLink(
                     tint = tint,
                     modifier = Modifier.size(NavCapsule.Icon).testTag(if (selected) "nav_icon_filled" else "nav_icon_outline"),
                 )
+                if (hasNewFeature) NewFeatureDot(Modifier.align(Alignment.TopStart))
                 if (item.route.endsWith(":news")) {
                     val unseen = dev.asfakul.yumeiro.fork.NewsBadge.count()
                     if (unseen > 0) androidx.compose.material3.Badge(Modifier.align(Alignment.TopEnd)) {
