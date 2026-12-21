@@ -180,6 +180,7 @@ object LibraryHealer {
             }
             fixed++
             log("PORTADA MANGA · reparada · ${entry.title} → $cover")
+            dev.asfakul.yumeiro.storage.RepairLog.add(ctx, dev.asfakul.yumeiro.storage.RepairLog.COVERS, "Reparar portada de manga", entry.title, "Reparada")
         }
         if (fixed > 0) CoverRetry.bump()
         return fixed
@@ -201,6 +202,7 @@ object LibraryHealer {
                 OnlineBookmarks.refreshPoster(ctx, b.api, b.url, rescue, b.posterHeaders)
                 fixed++
                 log("PORTADA ANIME · reparada · ${b.name} → $rescue")
+                dev.asfakul.yumeiro.storage.RepairLog.add(ctx, dev.asfakul.yumeiro.storage.RepairLog.COVERS, "Reparar portada de anime", b.name, "Reparada")
             }
         }
         return fixed
@@ -222,6 +224,7 @@ object LibraryHealer {
                 NovelLibrary.refreshCover(ctx, n.pluginId, n.path, rescue)
                 fixed++
                 log("PORTADA NOVELA · reparada · ${n.name} → $rescue")
+                dev.asfakul.yumeiro.storage.RepairLog.add(ctx, dev.asfakul.yumeiro.storage.RepairLog.COVERS, "Reparar portada de novela", n.name, "Reparada")
             }
         }
         return fixed
@@ -241,6 +244,7 @@ object LibraryHealer {
             if (diff > 0) {
                 UpdateFilter.set(ctx, kind, cleanInc, cleanExc)
                 removed += diff
+                dev.asfakul.yumeiro.storage.RepairLog.add(ctx, dev.asfakul.yumeiro.storage.RepairLog.UPDATES, "Limpiar filtro de categorías (${kind.label})", "$diff categorías que ya no existen", "Quitadas")
             }
         }
         return removed
@@ -266,6 +270,7 @@ object LibraryHealer {
             if (!keep) {
                 UpdateFailures.clear(ctx, f.kind, f.id)
                 cleared++
+                dev.asfakul.yumeiro.storage.RepairLog.add(ctx, dev.asfakul.yumeiro.storage.RepairLog.UPDATES, "Quitar error obsoleto", f.title, "El título ya no está en la biblioteca")
             }
         }
         return cleared
@@ -282,6 +287,7 @@ object LibraryHealer {
         val totalCovers = mangaCovers + animeCovers + novelCovers
         val cats = pruneOrphanedFilterCategories(ctx)
         val errors = pruneStaleFailures(ctx)
+        if (totalCovers + cats + errors == 0) dev.asfakul.yumeiro.storage.RepairLog.add(ctx, dev.asfakul.yumeiro.storage.RepairLog.UPDATES, "Revisar biblioteca", "Portadas, filtros y errores", "Sin problemas")
         return "Reparadas: $totalCovers portadas (M/A/N), $cats filtros huérfanos, $errors errores obsoletos"
     }
 }

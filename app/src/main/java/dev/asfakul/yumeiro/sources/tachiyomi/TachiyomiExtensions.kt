@@ -519,15 +519,23 @@ object TachiyomiExtensions {
         mode: InstallMode = InstallMode.PRIVATE,
         repoUrl: String? = null,
         onInstallReady: () -> Unit = {},
-    ) = mutex.withLock {
-        val pm = context.packageManager
-        val info = pm.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error("Not a valid APK")
+    ) {
+        val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error("Not a valid APK")
         val detected = kindOf(info) ?: error("This APK isn't an Aniyomi or Mihon extension")
         require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
-        if (mode == InstallMode.ANDROID) {
-            installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
-            return@withLock
-        }
+        // forkbycarl INSTALL-LOCK: the Android installer window can stay open for minutes. It used to run while the
+        // list's lock was held, so every other call (reload, uninstall, another install) waited behind it and the
+        // screen stayed on "Instalando…" forever. Now only the quick file work is locked.
+        if (mode == InstallMode.ANDROID) installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
+        else installPrivate(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
+    }
+
+    @SuppressLint("PackageManagerGetSignatures")
+    private suspend fun installPrivate(
+        context: Context, apk: File, info: PackageInfo, kind: Kind, iconUrl: String?, repoFingerprint: String?,
+        repoUrl: String?, onInstallReady: () -> Unit,
+    ) = mutex.withLock {
+        val pm = context.packageManager
         val target = File(extDir(context, kind), info.packageName + ".ext")
         val old = if (target.isFile) pm.getPackageArchiveInfo(target.absolutePath, FLAGS) else null
         if (old != null) {
@@ -585,8 +593,10 @@ object TachiyomiExtensions {
         }
         iconUrl?.let { prefs(context).edit().putString("icon:" + archive.packageName, it).apply() }
         repoUrl?.let { prefs(context).edit().putString("repo:" + archive.packageName, it).apply() }
-        SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, archive.packageName)
-        reloadLocked(context)
+        mutex.withLock {
+            SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, archive.packageName)
+            reloadLocked(context)
+        }
     }
 
     private suspend fun installSystemPackage(

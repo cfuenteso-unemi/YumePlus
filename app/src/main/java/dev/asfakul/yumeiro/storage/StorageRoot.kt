@@ -146,6 +146,14 @@ object StorageRoot {
         }
     }
 
+    /** forkbycarl REPAIR-LOG: the download folders (anime, streaming, music, manga, novels…) that do not exist in the selected tree. */
+    fun missingDownloadFolders(context: Context): List<String> {
+        val app = context.applicationContext
+        val tree = storedTree(app) ?: return emptyList()
+        return layout.filter { it == "downloads" || it.startsWith("downloads/") }
+            .filter { runCatching { folderUri(app, it) == null }.getOrDefault(true) }
+    }
+
     fun repairDownloadFolders(context: Context) {
         val app = context.applicationContext
         val tree = storedTree(app) ?: error("Selecciona una carpeta para las descargas.")

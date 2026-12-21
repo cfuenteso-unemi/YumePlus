@@ -4,25 +4,22 @@ import android.content.Context
 import android.net.Uri
 import dev.asfakul.yumeiro.online.download.OnlineDownloads
 import dev.asfakul.yumeiro.online.download.PhoneCopy
-import java.io.File
-import java.time.Instant
 
 internal object DownloadFolderRepair {
-    private fun logFile(context: Context) = File(context.filesDir, "download-folder-repair.log")
-
-    @Synchronized
-    fun history(context: Context): String = logFile(context).takeIf { it.isFile }?.readText().orEmpty()
+    /** The log of every repairer, grouped by category (see [RepairLog]). */
+    fun history(context: Context): String = RepairLog.text(context.applicationContext)
 
     @Synchronized
     fun run(context: Context): String {
         val app = context.applicationContext
-        val log = mutableListOf<String>()
-        fun record(category: String, action: String, problem: String, result: String) {
-            log += "${Instant.now()} · $category · $action · $problem · $result"
-        }
-        val result = runCatching {
+        fun record(category: String, action: String, problem: String, result: String) =
+            RepairLog.add(app, category, action, problem, result)
+        return runCatching {
+            // forkbycarl REPAIR-LOG: say which of Anime / Streaming / Manga / Novelas / Música were missing, not only "ok".
+            val missing = StorageRoot.missingDownloadFolders(app)
             StorageRoot.repairDownloadFolders(app)
-            record("SAF", "Validar estructura", "Permisos y carpetas", "Correctos")
+            if (missing.isEmpty()) record(RepairLog.FOLDERS, "Validar estructura", "Permisos y carpetas", "Correctos")
+            else missing.forEach { record(RepairLog.FOLDERS, "Crear carpeta", it, "Creada") }
             OnlineDownloads.ensureLoaded(app)
             val completed = OnlineDownloads.allItems().filter {
                 it.status == OnlineDownloads.Status.DONE && !it.hidden &&
@@ -39,22 +36,19 @@ internal object DownloadFolderRepair {
                 val file = OnlineDownloads.fileOf(app, item)
                 if (!file.isFile) {
                     unavailable++
-                    record("Índice", "Validar descarga", item.id, "Archivo no disponible")
+                    record(RepairLog.DOWNLOADS, "Validar descarga", item.title.ifBlank { item.id }, "Archivo no disponible")
                     continue
                 }
                 val repaired = PhoneCopy.ensure(app, item.copy(publicUri = null), file) != null
                 if (repaired) restored++ else unavailable++
-                record("Descargas", "Publicar en SAF", item.id, if (repaired) "Recuperado" else "Conservado en local")
+                record(RepairLog.DOWNLOADS, "Publicar en la carpeta", item.title.ifBlank { item.id }, if (repaired) "Recuperado" else "Conservado en local")
             }
+            if (restored == 0 && unavailable == 0) record(RepairLog.DOWNLOADS, "Revisar índice", "${completed.size} descargas", "Sin problemas")
             "Reparación finalizada. $restored recuperadas · $unavailable sin recuperar."
         }.getOrElse { error ->
             val detail = error.localizedMessage ?: error.javaClass.simpleName
-            record("SAF", "Comprobar carpeta", detail, "Falló")
+            record(RepairLog.FOLDERS, "Comprobar carpeta", detail, "Falló")
             detail
         }
-        val file = logFile(app)
-        val previous = history(app).lineSequence().filter(String::isNotBlank).toList()
-        file.writeText((log.asReversed() + previous).take(150).joinToString("\n"))
-        return result
     }
 }

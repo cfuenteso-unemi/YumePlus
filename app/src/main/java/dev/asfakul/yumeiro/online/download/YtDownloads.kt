@@ -194,7 +194,7 @@ object YtDownloads {
         // r37 item 18: playlist songs always land in the phone's Music too (device music library).
         if (!DownloadSettings.saveYouTubeToPhone.value && !(audio && item.toMusic && !item.hidden)) return null
         val name = out.name.substringBeforeLast('-') + "." + out.extension
-        return publish(context, out, name, mimeOf(item.container ?: out.extension, audio), music = audio, profile = item.profile)?.also { uri ->
+        return placeOnPhone(context, item, out, name, mimeOf(item.container ?: out.extension, audio), audio)?.also { uri ->
             // The phone's copy is the one that plays; drop the app copy so space isn't used twice.
             OnlineDownloads.resolved(item.id) { it.copy(publicUri = uri.toString()) }
             out.delete()
@@ -222,10 +222,22 @@ object YtDownloads {
     private fun afterLinkDownload(context: Context, item: OnlineDownloads.Item, out: File): Uri? {
         if (!DownloadSettings.saveYouTubeToPhone.value) return null
         val name = out.name.substringBeforeLast('-') + "." + out.extension
-        return publish(context, out, name, linkMime(out.extension), music = false, profile = item.profile)?.also { uri ->
+        return placeOnPhone(context, item, out, name, linkMime(out.extension), false)?.also { uri ->
             OnlineDownloads.resolved(item.id) { it.copy(publicUri = uri.toString(), keep = true) }
             out.delete()
         }
+    }
+
+    /**
+     * forkbycarl SAF-FIRST: YouTube and link downloads always went to Movies/Yumeiro, even with a custom folder chosen.
+     * With a selected folder they are published there (downloads/streaming or downloads/music); only without one
+     * do they use the phone's Movies / Music.
+     */
+    private fun placeOnPhone(context: Context, item: OnlineDownloads.Item, out: File, name: String, mime: String, music: Boolean): Uri? {
+        if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) != null) {
+            return dev.asfakul.yumeiro.storage.SafDownloads.publishVideo(context, item, out)
+        }
+        return publish(context, out, name, mime, music = music, profile = item.profile)
     }
 
     /** B19: another profile's phone copies go to their own folder (`Movies/Yumeiro/<profile name>`), not mixed with the main profile's. */

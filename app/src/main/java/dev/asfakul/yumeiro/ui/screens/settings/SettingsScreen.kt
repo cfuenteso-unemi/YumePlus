@@ -718,6 +718,7 @@ private fun DownloadFolderRepairSettings() {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<String?>(null) }
+    var logOpen by remember { mutableStateOf(false) }
     val scroll = androidx.compose.foundation.rememberScrollState()
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -727,8 +728,7 @@ private fun DownloadFolderRepairSettings() {
             scope.launch {
                 try {
                     report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        val result = dev.asfakul.yumeiro.storage.DownloadFolderRepair.run(context)
-                        result + "\n\n" + dev.asfakul.yumeiro.storage.DownloadFolderRepair.history(context)
+                        dev.asfakul.yumeiro.storage.DownloadFolderRepair.run(context) + "\n\nEl detalle está en «Registro de reparadores»."
                     }
                 } finally {
                     busy = false
@@ -740,16 +740,13 @@ private fun DownloadFolderRepairSettings() {
         }
         androidx.compose.material3.TextButton(onClick = {
             FeatureNovelties.markSeen(context, FeatureNovelty.REPAIR_LOG)
-            scope.launch {
-                report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    dev.asfakul.yumeiro.storage.DownloadFolderRepair.history(context).ifBlank { "El registro de reparadores está vacío." }
-                }
-            }
+            logOpen = true
         }) {
             Text(REPAIR_LOG_LABEL)
             if (FeatureNovelties.hasUnseen(listOf(FeatureNovelty.REPAIR_LOG))) NewFeatureDot(Modifier.padding(start = 6.dp))
         }
     }
+    if (logOpen) RepairLogDialog { logOpen = false }
     report?.let { detail ->
         dev.asfakul.yumeiro.ui.components.TsukiDialog(
             onDismissRequest = { report = null },
