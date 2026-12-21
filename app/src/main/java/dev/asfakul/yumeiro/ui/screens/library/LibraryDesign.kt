@@ -503,6 +503,9 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
             dev.asfakul.yumeiro.fork.ShelfToolsBar(
                 tools, listed.size, dev.asfakul.yumeiro.fork.ShelfSort.entries.filter { it != dev.asfakul.yumeiro.fork.ShelfSort.TRACKER_SCORE || data.trackerScores.isNotEmpty() },
                 onSelect = { sel.start() }, onCalendar = { calendar = true },
+                updateLabel = if (catSel == null) "Actualizar biblioteca" else "Actualizar categoría",
+                onRandom = { saved.randomOrNull()?.let { e -> onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) } },
+                onEditCategories = { catEditing = true },
             ) {
                 if (catSel == null) dev.asfakul.yumeiro.fork.MangaUpdateWorker.runNow(context)
                 else dev.asfakul.yumeiro.fork.MangaUpdateWorker.runOnly(context, saved.map { it.key }.toSet())
