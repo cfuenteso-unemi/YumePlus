@@ -13,6 +13,7 @@ import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.online.ExtensionManager
 import dev.asfakul.yumeiro.sources.SourceHub
 import dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry
+import dev.asfakul.yumeiro.sources.ecosystem.logoUrl
 import dev.asfakul.yumeiro.sources.ecosystem.SoraAdapter
 import dev.asfakul.yumeiro.sources.js.JsSources
 import dev.asfakul.yumeiro.sources.novel.NovelBackends
@@ -64,6 +65,8 @@ object ExtensionShelf {
         val lang: String? = null,
         val repoName: String? = null,
         val repoUrl: String? = null,
+        val author: String? = null,
+        val androidPackage: String? = null,
     )
 
     data class Repo(val url: String, val name: String, val provider: Provider, val media: Media?)
@@ -118,19 +121,24 @@ object ExtensionShelf {
         val out = ArrayList<Row>()
         runCatching {
             ExtensionManager.state.value.installed.forEach { e ->
-                out += Row("cs:" + e.key, e.name, "v" + e.version, Provider.CLOUDSTREAM, Media.STREAMING, e.iconUrl, e.language)
+                out += Row("cs:" + e.key, e.name, "v" + e.version, Provider.CLOUDSTREAM, Media.STREAMING, e.iconUrl, e.language,
+                    e.repoName, e.repoUrl, e.authors.takeIf { it.isNotEmpty() }?.joinToString(", "))
             }
         }
         runCatching {
             TachiyomiExtensions.state.value.installed.forEach { e ->
                 val anime = e.kind == TachiyomiExtensions.Kind.ANIME
-                out += Row("ty:" + e.pkg, e.name, e.versionName, if (anime) Provider.ANIYOMI else Provider.MIHON, if (anime) Media.ANIME else Media.MANGA, e.iconUrl)
+                out += Row("ty:" + e.pkg, e.name, e.versionName, if (anime) Provider.ANIYOMI else Provider.MIHON, if (anime) Media.ANIME else Media.MANGA, e.iconUrl,
+                    e.languages.singleOrNull(), e.repoUrl?.let { url -> TachiyomiExtensions.state.value.repos.firstOrNull { it.url == url }?.name?.takeIf(String::isNotBlank) ?: repoLabel(url) }, e.repoUrl,
+                    androidPackage = e.pkg.takeIf { e.installedInAndroid })
             }
         }
         runCatching {
             JsSources.state.value.installed.forEach { e ->
                 val media = jsMedia(e.itemType)
-                out += Row("js:" + e.id, e.name, e.version, Provider.MANGAYOMI, media, e.iconUrl, e.lang)
+                out += Row("js:" + e.id, e.name, e.version, Provider.MANGAYOMI, media, e.iconUrl, e.lang,
+                    e.codeUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(::repoLabel),
+                    e.codeUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") })
             }
         }
         runCatching {
@@ -141,16 +149,19 @@ object ExtensionShelf {
                 } else {
                     Media.STREAMING
                 }
-                out += Row("eco:" + p.key, p.name, p.version, prov, media, null, p.lang)
+                out += Row("eco:" + p.key, p.name, p.version, prov, media, p.logoUrl(), p.lang,
+                    EcosystemRegistry.state.value.repos.firstOrNull { it.url == p.repoUrl }?.name?.takeIf(String::isNotBlank) ?: repoLabel(p.repoUrl), p.repoUrl)
             }
         }
         runCatching {
             NovelSources.state.value.installed.filter { it.owner == null }.forEach { p ->
-                out += Row("nv:" + p.id, p.name, p.version, novelProvider(p.format), Media.NOVEL, p.iconUrl.takeIf { it.isNotBlank() }, p.lang)
+                out += Row("nv:" + p.id, p.name, p.version, novelProvider(p.format), Media.NOVEL, p.iconUrl.takeIf { it.isNotBlank() }, p.languageCode ?: p.language,
+                    repoLabel(p.repoUrl ?: p.url), p.repoUrl, p.author)
             }
         }
         runCatching {
-            StremioAddons.addons.value.forEach { a -> out += Row("st:" + a.manifestUrl, a.name, a.version, Provider.STREMIO, Media.STREAMING) }
+            StremioAddons.addons.value.forEach { a -> out += Row("st:" + a.manifestUrl, a.name, a.version, Provider.STREMIO, Media.STREAMING, a.logo,
+                repoName = repoLabel(a.manifestUrl), repoUrl = a.manifestUrl) }
         }
         runCatching { out += websiteRows() }
         return out
@@ -171,7 +182,8 @@ object ExtensionShelf {
         val q = query.trim()
         return rows.filter { r ->
             r.media == media && (providers.isEmpty() || r.provider in providers) &&
-                (q.isEmpty() || r.name.contains(q, true) || r.provider.label.contains(q, true))
+                (q.isEmpty() || r.name.contains(q, true) || r.provider.label.contains(q, true) ||
+                    r.repoName.orEmpty().contains(q, true) || r.author.orEmpty().contains(q, true))
         }.sortedWith(compareBy({ it.provider.ordinal }, { it.name.lowercase() }))
     }
 
@@ -205,6 +217,11 @@ object ExtensionShelf {
             Provider.LNREADER, Provider.LEGADO -> NovelSources.removeRepo(c, r.url)
             else -> EcosystemRegistry.removeRepo(c, r.url)
         }
+    }
+
+    internal fun repoLabel(url: String): String = when (host(url).lowercase()) {
+        "github.com", "raw.githubusercontent.com" -> url.substringAfter("://").substringAfter('/').substringBefore('/').ifBlank { host(url) }
+        else -> host(url)
     }
 
     internal fun host(url: String): String = url.substringAfter("://").substringBefore('/').ifBlank { url }

@@ -10,6 +10,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,7 +54,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -61,6 +64,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -128,6 +133,21 @@ internal fun ProviderTag(provider: Provider, modifier: Modifier = Modifier) {
 /** The extension's own icon, or the provider's monogram badge when it has none. */
 @Composable
 internal fun ShelfIcon(row: ExtensionShelf.Row, size: androidx.compose.ui.unit.Dp = 44.dp) {
+    val context = LocalContext.current
+    val pkg = row.androidPackage
+    val installedIcon by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, pkg, row.version) {
+        value = pkg?.let { packageName ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+            }
+        }
+    }
+    if (installedIcon != null) {
+        Box(Modifier.size(size).clip(yuRound(12)).background(LocalMtPalette.current.glass), contentAlignment = Alignment.Center) {
+            installedIcon?.let { Image(it, null, Modifier.size(size * 0.82f).clip(yuRound(8))) }
+        }
+        return
+    }
     if (!row.iconUrl.isNullOrBlank()) { ExtensionIcon(row.iconUrl, size); return }
     val tint = Color(row.provider.tint)
     Box(Modifier.size(size).clip(yuRound(12)).background(tint.copy(alpha = 0.18f)).testTag("ext_badge_${row.provider.name.lowercase()}"), contentAlignment = Alignment.Center) {
@@ -145,9 +165,12 @@ internal fun ShelfRowCard(
     onUpdate: (() -> Unit)? = null,
     updateEnabled: Boolean = true,
     compact: Boolean = false,
+    onInstall: (() -> Unit)? = null,
+    onRepository: (() -> Unit)? = null,
 ) {
     val p = LocalMtPalette.current
-    Surface(shape = yuRound(18), color = p.glass, onClick = onOpen, modifier = Modifier.fillMaxWidth().testTag("ext_row")) {
+    Surface(shape = yuRound(16), color = p.glass, onClick = onInstall ?: onOpen,
+        enabled = onInstall == null || updateEnabled, modifier = Modifier.fillMaxWidth().testTag("ext_row")) {
         Row(Modifier.padding(if (compact) 8.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
             ShelfIcon(row, if (compact) 36.dp else 44.dp)
             Spacer(Modifier.width(12.dp))
@@ -156,14 +179,24 @@ internal fun ShelfRowCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ProviderTag(row.provider)
                     val version = updateVersion?.takeIf { it.isNotBlank() }?.let { "${row.version} → $it" } ?: row.version
-                    val meta = listOfNotNull(version.takeIf { it.isNotBlank() }, row.lang?.takeIf { it.isNotBlank() }).joinToString(" · ")
-                    if (meta.isNotEmpty()) Text("  $meta", color = p.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val meta = listOfNotNull(row.lang?.takeIf(String::isNotBlank)?.let { dev.asfakul.yumeiro.ui.screens.sources.extensionLanguageLabel(it) },
+                        version.takeIf(String::isNotBlank)).joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, modifier = Modifier.padding(start = 6.dp), color = p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                val origin = listOfNotNull(row.repoName, row.author).filter(String::isNotBlank).distinct().joinToString(" · ") { "@$it" }
+                if (origin.isNotEmpty()) Text(origin, color = p.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (onSettings != null) IconButton(onClick = onSettings, modifier = Modifier.testTag("ext_settings_${row.key.replace(':', '_')}")) {
                 Icon(Icons.Default.Settings, tr(R.string.settings, "Settings"), tint = p.textSecondary)
             }
-            if (onUpdate != null && updateVersion != null) {
+            if (onRepository != null) IconButton(onClick = onRepository) {
+                Icon(Icons.Default.Language, tr(R.string.extension_market, "Extension market"), tint = p.textSecondary)
+            }
+            if (onInstall != null) {
+                TextButton(onClick = onInstall, enabled = updateEnabled, modifier = Modifier.testTag("ext_install_${row.key}")) {
+                    Text(androidx.compose.ui.res.stringResource(R.string.install))
+                }
+            } else if (onUpdate != null && updateVersion != null) {
                 IconButton(onClick = onUpdate, enabled = updateEnabled) {
                     Icon(Icons.Default.SystemUpdate, tr(R.string.update_to_v, "Update to v%1\$s", updateVersion), tint = if (updateEnabled) p.accent else p.textTertiary)
                 }

@@ -96,6 +96,7 @@ import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
 import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
@@ -169,9 +170,6 @@ fun ExtensionsScreen(
     // r56 item 33: added websites are shelf rows too, so the shelf follows them (an added site shows at once).
     val websites by dev.asfakul.yumeiro.sources.websites.WebsiteSources.sites.collectAsState()
     val shelfRows = remember(engine.installed, tachi.installed, jsState.installed, scripts.installed, novelState.installed, stremio, websites) { ExtensionShelf.rows() }
-    val otherRows = remember(shelfRows, media, providers, query) {
-        ExtensionShelf.page(shelfRows, media, providers, query).filter { it.provider != ExtensionShelf.Provider.CLOUDSTREAM }
-    }
     val showCs = media == ExtensionShelf.Media.STREAMING && (providers.isEmpty() || ExtensionShelf.Provider.CLOUDSTREAM in providers)
     val shelfEmpty = shelfRows.none { it.media == media }
     fun openRow(r: ExtensionShelf.Row) = when (val o = r.provider.opens) {
@@ -181,14 +179,61 @@ fun ExtensionsScreen(
     }
     var apkOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Available>()) }
     var novelOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.sources.novel.NovelPlugin>()) }
+    var streamOffers by remember { mutableStateOf(emptyList<dev.asfakul.yumeiro.online.RemoteExtension>()) }
+    var scriptOffers by remember { mutableStateOf(emptyList<Pair<dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.Repo, dev.asfakul.yumeiro.sources.ecosystem.PluginEntry>>()) }
+    val adult by dev.asfakul.yumeiro.online.OnlineSettings.adult.collectAsState()
+    val otherRows = remember(shelfRows, tachi.installed, apkOffers, novelState.installed, novelOffers, media, providers, query) {
+        val apkByPackage = apkOffers.groupBy { it.entry.pkg }
+        val apkInstalled = tachi.installed.associateBy { it.pkg }
+        val novelsById = novelOffers.groupBy { it.id }
+        val novelsInstalled = novelState.installed.associateBy { it.id }
+        val enriched = shelfRows.map { row ->
+            when {
+                row.key.startsWith("ty:") -> {
+                    val installed = apkInstalled[row.key.removePrefix("ty:")] ?: return@map row
+                    val offers = apkByPackage[installed.pkg].orEmpty()
+                    val offer = if (installed.repoUrl != null) {
+                        offers.firstOrNull { it.repo.url == installed.repoUrl && it.entry.code == installed.versionCode }
+                            ?: offers.firstOrNull { it.repo.url == installed.repoUrl }
+                    } else {
+                        offers.filter { it.entry.code == installed.versionCode }.singleOrNull()
+                    }
+                    row.copy(
+                        iconUrl = row.iconUrl ?: offer?.iconUrl,
+                        lang = row.lang ?: offer?.entry?.lang,
+                        repoName = row.repoName ?: offer?.repo?.let { it.name.ifBlank { ExtensionShelf.repoLabel(it.url) } },
+                        repoUrl = row.repoUrl ?: offer?.repo?.url,
+                    )
+                }
+                row.key.startsWith("nv:") -> {
+                    val installed = novelsInstalled[row.key.removePrefix("nv:")] ?: return@map row
+                    val offer = novelsById[installed.id].orEmpty().firstOrNull { it.url == installed.url && it.version == installed.version }
+                    val repoUrl = installed.repoUrl ?: offer?.repoUrl
+                    row.copy(
+                        iconUrl = row.iconUrl ?: offer?.iconUrl,
+                        repoName = repoUrl?.let(ExtensionShelf::repoLabel) ?: row.repoName,
+                        repoUrl = repoUrl ?: row.repoUrl,
+                        author = row.author ?: offer?.author,
+                    )
+                }
+                else -> row
+            }
+        }
+        ExtensionShelf.page(enriched, media, providers, query).filter { it.provider != ExtensionShelf.Provider.CLOUDSTREAM }
+    }
+    fun openRepository(url: String) {
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme != "https" && uri.scheme != "http") return
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+            .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
+    }
     var shelfUpdateJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var updatingRow by remember { mutableStateOf<ExtensionShelf.Row?>(null) }
     var percent by remember { mutableStateOf<Int?>(null) }
     val shelfUpdateBusy = shelfUpdateJob != null
     var shelfRefresh by remember { mutableStateOf(0) }
     var checkingShelf by remember { mutableStateOf(false) }
-    LaunchedEffect(media, tachi.ready, tachi.repos, novelState.repos, novelState.installed.isNotEmpty(), shelfRefresh) {
-        if (media == ExtensionShelf.Media.STREAMING) return@LaunchedEffect
+    LaunchedEffect(media, tachi.ready, tachi.repos, novelState.repos, novelState.installed.isNotEmpty(), engine.repos, scripts.repos, adult, shelfRefresh) {
         checkingShelf = true
         try {
         when (media) {
@@ -199,9 +244,26 @@ fun ExtensionsScreen(
                 apkOffers = dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.available(context, kind, perRepository = true)
             }
             ExtensionShelf.Media.NOVEL -> {
-                novelOffers = dev.asfakul.yumeiro.sources.novel.NovelSources.available(context)
+                novelOffers = dev.asfakul.yumeiro.sources.novel.NovelSources.available(context, perRepository = true)
             }
-            ExtensionShelf.Media.STREAMING -> Unit
+            ExtensionShelf.Media.STREAMING -> {
+                streamOffers = kotlinx.coroutines.coroutineScope {
+                    engine.repos.map { repo ->
+                        async {
+                            try {
+                                kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                                    dev.asfakul.yumeiro.online.ExtensionSources.repoPlugins(repo.url).second
+                                }.orEmpty()
+                            } catch (error: kotlinx.coroutines.CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        }
+                    }.flatMap { it.await() }
+                }.distinctBy { it.key }
+                scriptOffers = dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.available(context)
+            }
         }
         } finally {
             checkingShelf = false
@@ -210,7 +272,8 @@ fun ExtensionsScreen(
     val shelfUpdates = remember(tachi.installed, apkOffers, novelState.installed, novelOffers) {
         buildMap {
             tachi.installed.mapNotNull { installed ->
-                apkOffers.filter { dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.isUpdate(installed, it) }
+                apkOffers.filter { (installed.repoUrl == null || it.repo.url == installed.repoUrl) &&
+                    dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.isUpdate(installed, it) }
                     .maxByOrNull { it.entry.code }?.let { installed to it }
             }.forEach { (installed, offer) ->
                     put("ty:${installed.pkg}", ShelfUpdate(offer.entry.version) { progress ->
@@ -220,8 +283,13 @@ fun ExtensionsScreen(
                         )
                     })
                 }
-            dev.asfakul.yumeiro.sources.novel.NovelSources.updatesFrom(novelState.installed, novelOffers)
-                .forEach { (installed, offer) ->
+            novelState.installed.filter { it.owner == null }.mapNotNull { installed ->
+                novelOffers.filter {
+                    it.id == installed.id && (if (installed.repoUrl != null) it.repoUrl == installed.repoUrl else it.url == installed.url) &&
+                        dev.asfakul.yumeiro.addons.AddonVersions.newer(it.version, installed.version)
+                }.maxWithOrNull { a, b -> dev.asfakul.yumeiro.addons.AddonVersions.compare(a.version, b.version) }
+                    ?.let { installed to it }
+            }.forEach { (installed, offer) ->
                     put("nv:${installed.id}", ShelfUpdate(offer.version) { _ ->
                         dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer)
                     })
@@ -259,7 +327,35 @@ fun ExtensionsScreen(
         job.start()
     }
     val availableRows = buildList {
-        val installedPackages = tachi.installed.map { it.pkg }.toSet()
+        if (media == ExtensionShelf.Media.STREAMING) {
+            val installed = engine.installed.mapTo(HashSet()) { it.key }
+            for (offer in streamOffers) {
+                if (offer.key in installed || (!adult && offer.isNsfw)) continue
+                val row = ExtensionShelf.Row(
+                    "available:cs:${offer.key}", offer.name, "v${offer.version}", ExtensionShelf.Provider.CLOUDSTREAM,
+                    media, offer.iconUrl, offer.language, offer.repoName, offer.repoUrl,
+                    offer.authors.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                )
+                add(row to ShelfUpdate(row.version) { _ ->
+                    runCatching { ExtensionManager.install(context, offer); Unit }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                })
+            }
+            val installedScripts = scripts.installed.mapTo(HashSet()) { Triple(it.ecosystem, it.repoUrl, it.id) }
+            for ((repo, offer) in scriptOffers) {
+                val provider = ExtensionShelf.providerOf(repo.ecosystem) ?: continue
+                if ((!adult && offer.adult) || Triple(repo.ecosystem, repo.url, offer.id) in installedScripts) continue
+                if (provider == ExtensionShelf.Provider.SORA && offer.types.any { it.equals("manga", true) || it.equals("novel", true) }) continue
+                val row = ExtensionShelf.Row(
+                    "available:script:${repo.ecosystem}:${repo.url}:${offer.id}", offer.name, offer.version,
+                    provider, media, offer.icon, offer.lang, repo.name.ifBlank { ExtensionShelf.repoLabel(repo.url) }, repo.url,
+                )
+                add(row to ShelfUpdate(row.version) { _ ->
+                    dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.install(context, repo, offer).map { Unit }
+                })
+            }
+        }
+        val installedPackages = tachi.installed.associateBy { it.pkg }
         val apkProvider = when (media) {
             ExtensionShelf.Media.ANIME -> ExtensionShelf.Provider.ANIYOMI
             ExtensionShelf.Media.MANGA -> ExtensionShelf.Provider.MIHON
@@ -267,11 +363,15 @@ fun ExtensionsScreen(
         }
         if (apkProvider != null) {
             for (offer in apkOffers) {
-                if (offer.entry.pkg in installedPackages || offer.repo.kind.name != media.name) continue
+                if (offer.repo.kind.name != media.name) continue
+                val current = installedPackages[offer.entry.pkg]
+                if (current != null && (offer.entry.code < current.versionCode || offer.repo.url == current.repoUrl ||
+                        (current.repoUrl == null && offer.entry.code == current.versionCode &&
+                            apkOffers.count { it.entry.pkg == current.pkg && it.entry.code == current.versionCode } == 1))) continue
                 val row = ExtensionShelf.Row(
                     "available:${offer.repo.url}:${offer.entry.pkg}:${offer.entry.code}", offer.displayName,
                     offer.entry.version, apkProvider, media, offer.iconUrl, offer.entry.lang,
-                    repoName = offer.repo.name.ifBlank { android.net.Uri.parse(offer.repo.url).host ?: offer.repo.url },
+                    repoName = offer.repo.name.ifBlank { ExtensionShelf.repoLabel(offer.repo.url) },
                     repoUrl = offer.repo.url,
                 )
                 add(row to ShelfUpdate(row.version) { progress ->
@@ -282,17 +382,19 @@ fun ExtensionsScreen(
             }
         }
         if (media == ExtensionShelf.Media.NOVEL) {
-            val installedIds = novelState.installed.map { it.id }.toSet()
-            for (offer in novelOffers.distinctBy { it.id }) {
-                if (offer.id in installedIds) continue
+            val installedIds = novelState.installed.associateBy { it.id }
+            for (offer in novelOffers) {
+                val current = installedIds[offer.id]
+                if (current != null && (current.url == offer.url || (current.repoUrl != null && current.repoUrl == offer.repoUrl))) continue
                 val provider = if (offer.formatLabel == "Legado") ExtensionShelf.Provider.LEGADO else ExtensionShelf.Provider.LNREADER
-                val row = ExtensionShelf.Row("available:novel:${offer.id}", offer.name, offer.version, provider, media, offer.iconUrl, offer.language)
+                val row = ExtensionShelf.Row("available:novel:${offer.repoUrl}:${offer.id}:${offer.version}", offer.name, offer.version, provider, media,
+                    offer.iconUrl, offer.languageCode ?: offer.language, ExtensionShelf.repoLabel(offer.repoUrl ?: offer.url), offer.repoUrl, offer.author)
                 add(row to ShelfUpdate(row.version) { _ -> dev.asfakul.yumeiro.sources.novel.NovelSources.install(context, offer) })
             }
         }
     }.filter { (row, _) ->
         status == "all" && (providers.isEmpty() || row.provider in providers) &&
-            (row.name.contains(query.trim(), ignoreCase = true) || row.lang.orEmpty().contains(query.trim(), ignoreCase = true))
+            listOfNotNull(row.name, row.lang, row.repoName, row.author).any { it.contains(query.trim(), ignoreCase = true) }
     }
     val sourceSettingsByExtension = remember(tachi.installed, sourceHub.generation) {
         val animeSettings = sourceHub.video.values.flatten()
@@ -541,63 +643,6 @@ fun ExtensionsScreen(
                 ),
         ) {
             LazyColumn(Modifier.fillMaxSize().testTag("extensions_list"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list(if (embedded) "explore_extensions_${media.tag}" else "extensions"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(if (embedded) 5.dp else 10.dp)) {
-                if (!embedded) item("custom_storage_root") {
-                    Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_storage_root")) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Carpeta de archivos", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (storageRoot.treeUri != null) {
-                                        dev.asfakul.yumeiro.storage.StorageRoot.displayPath(context)
-                                            ?: "Carpeta seleccionada"
-                                    } else {
-                                        "Elige dónde guardar descargas y archivos locales"
-                                    },
-                                    color = TextTertiary,
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            TextButton(
-                                onClick = { dev.asfakul.yumeiro.storage.StorageRoot.requestConfiguration() },
-                                modifier = Modifier.testTag("extensions_storage_root_choose"),
-                            ) { Text(if (storageRoot.treeUri == null) "Elegir" else "Cambiar", color = SpotifyGreen) }
-                        }
-                    }
-                }
-                if (!embedded && (media == ExtensionShelf.Media.ANIME || media == ExtensionShelf.Media.MANGA)) item("local_source_folder") {
-                    val target = if (media == ExtensionShelf.Media.MANGA) {
-                        dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA
-                    } else {
-                        dev.asfakul.yumeiro.sources.local.LocalSources.Media.ANIME
-                    }
-                    val configured = if (target == dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA) {
-                        localSources.mangaTree != null
-                    } else {
-                        localSources.animeTree != null
-                    }
-                    Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_local_source")) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(if (target == dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA) "Manga local" else "Anime local", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(if (configured) "Carpeta local configurada" else "Elige una carpeta del dispositivo", color = TextTertiary, fontSize = 12.sp)
-                            }
-                            TextButton(onClick = { chooseLocalFolder(target) }, modifier = Modifier.testTag("extensions_local_source_choose")) {
-                                Text(if (configured) "Cambiar" else "Elegir", color = SpotifyGreen)
-                            }
-                            if (configured) {
-                                IconButton(onClick = { dev.asfakul.yumeiro.sources.local.LocalSources.clearFolder(context, target) }, modifier = Modifier.testTag("extensions_local_source_remove")) {
-                                    Icon(Icons.Default.Close, "Quitar carpeta local", tint = TextSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
                 // The built-in video catalog belongs with the other streaming sources.
                 if (media == ExtensionShelf.Media.STREAMING) {
                     item("official_header") {
@@ -677,6 +722,7 @@ fun ExtensionsScreen(
                         onUpdate = offer?.let { { applyShelfUpdates(listOf(r)) } },
                         updateEnabled = !shelfUpdateBusy,
                         compact = embedded,
+                        onRepository = r.repoUrl?.let { url -> { openRepository(url) } },
                         onSettings = settings.takeIf { it.isNotEmpty() }?.let { targets ->
                             {
                                 if (targets.size == 1) sourceSettingsTarget = targets.single()
@@ -695,23 +741,70 @@ fun ExtensionsScreen(
                     Text(stringResource(R.string.available), color = TextSecondary, fontWeight = FontWeight.SemiBold)
                 }
                 items(availableRows, key = { (row, _) -> row.key }) { (row, offer) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(row.name, color = TextPrimary)
-                            Text(listOfNotNull(row.lang?.let { dev.asfakul.yumeiro.ui.screens.sources.extensionLanguageLabel(it) },
-                                row.version, row.repoName?.let { "@$it" }).filter { it.isNotBlank() }.joinToString(" · "), color = TextSecondary)
+                    ShelfRowCard(
+                        row = row,
+                        onOpen = {},
+                        compact = embedded,
+                        updateEnabled = !shelfUpdateBusy,
+                        onInstall = { applyShelfUpdates(listOf(row), mapOf(row.key to offer)) },
+                        onRepository = row.repoUrl?.let { url -> { openRepository(url) } },
+                    )
+                }
+                if (!embedded) item("custom_storage_root") {
+                    Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_storage_root")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Carpeta de archivos", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (storageRoot.treeUri != null) {
+                                        dev.asfakul.yumeiro.storage.StorageRoot.displayPath(context)
+                                            ?: "Carpeta seleccionada"
+                                    } else {
+                                        "Elige dónde guardar descargas y archivos locales"
+                                    },
+                                    color = TextTertiary,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = { dev.asfakul.yumeiro.storage.StorageRoot.requestConfiguration() },
+                                modifier = Modifier.testTag("extensions_storage_root_choose"),
+                            ) { Text(if (storageRoot.treeUri == null) "Elegir" else "Cambiar", color = SpotifyGreen) }
                         }
-                        row.repoUrl?.let { url ->
-                            IconButton(onClick = {
-                                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-                                    .onFailure { AppMessages.error(context, OnlineErrors.friendly(it)) }
-                            }) { Icon(Icons.Default.Storefront, stringResource(R.string.extension_market)) }
+                    }
+                }
+                if (!embedded && (media == ExtensionShelf.Media.ANIME || media == ExtensionShelf.Media.MANGA)) item("local_source_folder") {
+                    val target = if (media == ExtensionShelf.Media.MANGA) {
+                        dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA
+                    } else {
+                        dev.asfakul.yumeiro.sources.local.LocalSources.Media.ANIME
+                    }
+                    val configured = if (target == dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA) {
+                        localSources.mangaTree != null
+                    } else {
+                        localSources.animeTree != null
+                    }
+                    Surface(shape = yuRound(18), color = GlassFill, modifier = Modifier.fillMaxWidth().testTag("extensions_local_source")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.FolderOpen, null, tint = SpotifyGreen)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (target == dev.asfakul.yumeiro.sources.local.LocalSources.Media.MANGA) "Manga local" else "Anime local", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text(if (configured) "Carpeta local configurada" else "Elige una carpeta del dispositivo", color = TextTertiary, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { chooseLocalFolder(target) }, modifier = Modifier.testTag("extensions_local_source_choose")) {
+                                Text(if (configured) "Cambiar" else "Elegir", color = SpotifyGreen)
+                            }
+                            if (configured) {
+                                IconButton(onClick = { dev.asfakul.yumeiro.sources.local.LocalSources.clearFolder(context, target) }, modifier = Modifier.testTag("extensions_local_source_remove")) {
+                                    Icon(Icons.Default.Close, "Quitar carpeta local", tint = TextSecondary)
+                                }
+                            }
                         }
-                        TextButton(
-                            onClick = { applyShelfUpdates(listOf(row), mapOf(row.key to offer)) },
-                            enabled = !shelfUpdateBusy,
-                            modifier = Modifier.testTag("ext_install_${row.key}"),
-                        ) { Text(stringResource(R.string.install)) }
                     }
                 }
                 if (!embedded) item("all_repos") {
@@ -949,6 +1042,10 @@ private fun InstalledCard(
                 }
                 Column(Modifier.weight(1f)) {
                     ExtensionLabelText(label, titleColor = TextPrimary, lineColor = TextTertiary)
+                    if (ext.authors.isNotEmpty()) {
+                        Text(ext.authors.joinToString(" · ") { "@$it" }, color = TextSecondary, fontSize = 12.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     ProviderTag(ExtensionShelf.Provider.CLOUDSTREAM, Modifier.padding(top = 3.dp))
                 }
                 if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = SpotifyGreen, strokeWidth = 2.dp)

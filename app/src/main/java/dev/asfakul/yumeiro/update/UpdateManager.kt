@@ -700,8 +700,7 @@ class UpdateManager private constructor(context: Context) {
      */
     internal fun onUserActionRequired(confirm: Intent) {
         if (AppVisibility.isForeground || !silentFlow) {
-            confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try { app.startActivity(confirm); return } catch (_: Exception) { }
+            try { ApkInstaller.openConfirmation(app, confirm); return } catch (_: Exception) { }
         }
         val s = _state.value
         if (s is UpdateState.Installing) scope.launch { restoreDownload() }

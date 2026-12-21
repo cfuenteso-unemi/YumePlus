@@ -74,10 +74,29 @@ internal object ApkInstaller {
     }
 
     /** Streams the APK into a PackageInstaller session; the result arrives at [InstallResultReceiver]. */
-    suspend fun install(context: Context, apk: File) = withContext(Dispatchers.IO) {
+    suspend fun install(context: Context, apk: File) {
+        commitPackage(context, apk, context.packageName, releaseUpdate = true) {
+            Intent(context, InstallResultReceiver::class.java)
+                .setAction(ACTION_INSTALL_STATUS)
+                .setPackage(context.packageName)
+        }
+    }
+
+    internal fun openConfirmation(context: Context, confirmation: Intent) {
+        context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** The caller validates the APK before committing. Both install flows use the same session transport. */
+    internal suspend fun commitPackage(
+        context: Context,
+        apk: File,
+        packageName: String,
+        releaseUpdate: Boolean = false,
+        statusIntent: (sessionId: Int) -> Intent,
+    ): Int = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
+            setAppPackageName(packageName)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(android.content.pm.PackageManager.INSTALL_REASON_USER)
 
@@ -88,29 +107,30 @@ internal object ApkInstaller {
                 // PACKAGE_SOURCE_OTHER (not DOWNLOADED_FILE): a self-update from the official signed
                 // release is not a "file downloaded from the web", so Android doesn't apply the
                 // restricted-settings treatment to it.
-                setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
+                setPackageSource(if (releaseUpdate) PackageInstaller.PACKAGE_SOURCE_OTHER else PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
             }
         }
         val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("base.apk", 0, apk.length()).use { out ->
-                    input.copyTo(out, bufferSize = 1 shl 16)
-                    session.fsync(out)
+        try {
+            installer.openSession(sessionId).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apk.length()).use { out ->
+                        input.copyTo(out, bufferSize = 1 shl 16)
+                        session.fsync(out)
+                    }
                 }
+                // FLAG_MUTABLE is required: the system fills in the status extras.
+                val pending = PendingIntent.getBroadcast(
+                    context, sessionId, statusIntent(sessionId),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(pending.intentSender)
             }
-            val intent = Intent(context, InstallResultReceiver::class.java)
-                .setAction(ACTION_INSTALL_STATUS)
-                .setPackage(context.packageName)
-            // FLAG_MUTABLE is required: the system fills in the status extras.
-            val pending = PendingIntent.getBroadcast(
-                context,
-                sessionId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            session.commit(pending.intentSender)
+        } catch (error: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw error
         }
+        sessionId
     }
 
     private fun sha256(file: File): String {

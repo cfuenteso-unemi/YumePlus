@@ -115,6 +115,7 @@ object TachiyomiExtensions {
         val sourceIds: List<Long> = emptyList(),
         val installedInAndroid: Boolean = false,
         val languages: List<String> = emptyList(),
+        val repoUrl: String? = null,
     )
 
     data class State(
@@ -129,6 +130,7 @@ object TachiyomiExtensions {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val packageOperations = ConcurrentHashMap<Int, CompletableDeferred<Result<Unit>>>()
+    private val packageDialogs = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
     private val packageOperationIds = AtomicInteger(System.currentTimeMillis().toInt())
     @Volatile private var started = false
 
@@ -462,8 +464,9 @@ object TachiyomiExtensions {
                     require(matchesOffer(context, tmp, item)) { "The downloaded APK does not match the repository entry" }
                     cacheDownloadedApk(cached, tmp)
                 }
-                onDownloadProgress(100)
-                installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode)
+                installFile(context, tmp, item.repo.kind, item.iconUrl, item.repo.fingerprint, mode, item.repo.url) {
+                    onDownloadProgress(100)
+                }
             } finally {
                 tmp.delete()
             }
@@ -514,13 +517,15 @@ object TachiyomiExtensions {
     suspend fun installFile(
         context: Context, apk: File, kind: Kind, iconUrl: String? = null, repoFingerprint: String? = null,
         mode: InstallMode = InstallMode.PRIVATE,
+        repoUrl: String? = null,
+        onInstallReady: () -> Unit = {},
     ) = mutex.withLock {
         val pm = context.packageManager
         val info = pm.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error("Not a valid APK")
         val detected = kindOf(info) ?: error("This APK isn't an Aniyomi or Mihon extension")
         require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
         if (mode == InstallMode.ANDROID) {
-            installAndroid(context, apk, info, kind, iconUrl, repoFingerprint)
+            installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
             return@withLock
         }
         val target = File(extDir(context, kind), info.packageName + ".ext")
@@ -534,6 +539,7 @@ object TachiyomiExtensions {
         if (old != null && target.isFile) runCatching {
             dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, info.packageName, old.versionName.orEmpty(), kind.name, target)
         }
+        onInstallReady()
         target.setWritable(true)
         target.delete()
         apk.copyTo(target, overwrite = true)
@@ -543,6 +549,7 @@ object TachiyomiExtensions {
             saveTrusted(context, trustedSet(context) + "${info.packageName}:$sig")
         }
         iconUrl?.let { prefs(context).edit().putString("icon:" + info.packageName, it).apply() }
+        repoUrl?.let { prefs(context).edit().putString("repo:" + info.packageName, it).apply() }
         SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, info.packageName)
         reloadLocked(context)
     }
@@ -554,6 +561,8 @@ object TachiyomiExtensions {
         kind: Kind,
         iconUrl: String?,
         repoFingerprint: String?,
+        repoUrl: String?,
+        onInstallReady: () -> Unit,
     ) {
         if (!dev.asfakul.yumeiro.update.ApkInstaller.canInstallPackages(context)) throw InstallPermissionRequiredException()
         val oldInstalled = runCatching { context.packageManager.getPackageInfo(archive.packageName, FLAGS) }.getOrNull()
@@ -569,12 +578,13 @@ object TachiyomiExtensions {
                 dev.asfakul.yumeiro.addons.AddonBackups.save(context, BACKUP_CAT, archive.packageName, old.versionName.orEmpty(), kind.name, it)
             }
         }
-        installSystemPackage(context, apk, archive.packageName, dev.asfakul.yumeiro.OsCompat.versionCode(archive))
+        installSystemPackage(context, apk, archive.packageName, dev.asfakul.yumeiro.OsCompat.versionCode(archive), onInstallReady)
         val sig = signatures(archive).lastOrNull()
         if (sig != null && repoFingerprint != null && sig.equals(TachiyomiIndex.cleanFingerprint(repoFingerprint), true)) {
             saveTrusted(context, trustedSet(context) + "${archive.packageName}:$sig")
         }
         iconUrl?.let { prefs(context).edit().putString("icon:" + archive.packageName, it).apply() }
+        repoUrl?.let { prefs(context).edit().putString("repo:" + archive.packageName, it).apply() }
         SCOPE.claim(context, SCOPE.TACHI_EXTENSIONS, archive.packageName)
         reloadLocked(context)
     }
@@ -584,43 +594,48 @@ object TachiyomiExtensions {
         apk: File,
         pkg: String,
         expectedVersion: Long,
+        onCommitted: () -> Unit,
     ) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        fun installedVersion(): Long? =
-            runCatching { app.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
-                ?.let { dev.asfakul.yumeiro.OsCompat.versionCode(it) }
-        val previousVersion = installedVersion()
-        val directory = File(app.cacheDir, "extension-install")
-        check(directory.isDirectory || directory.mkdirs()) { "No se pudo preparar la carpeta del instalador." }
-        val staged = File.createTempFile("extension-", ".apk", directory)
         val requestId = packageOperationIds.incrementAndGet()
         val result = CompletableDeferred<Result<Unit>>()
+        packageOperations[requestId] = result
+        val dialog = CompletableDeferred<Unit>()
+        packageDialogs[requestId] = dialog
+        var sessionId: Int? = null
         try {
-            apk.copyTo(staged, overwrite = true)
-            val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", staged)
-            packageOperations[requestId] = result
-            val openInstaller = Intent(app, ExtensionInstallActivity::class.java)
-                .setDataAndType(uri, ExtensionInstallActivity.APK_MIME)
-                .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            withContext(Dispatchers.Main.immediate) { app.startActivity(openInstaller) }
+            sessionId = dev.asfakul.yumeiro.update.ApkInstaller.commitPackage(app, apk, pkg) {
+                Intent(app, TachiyomiInstallResultReceiver::class.java)
+                    .setAction(ACTION_PACKAGE_OPERATION)
+                    .setPackage(app.packageName)
+                    .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
+            }
+            onCommitted()
+            kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                kotlinx.coroutines.selects.select<Unit> {
+                    result.onAwait { }
+                    dialog.onAwait { }
+                }
+                true
+            } ?: error("Android no envió la confirmación ni el resultado de la sesión $sessionId en 45 segundos.")
             val outcome = kotlinx.coroutines.withTimeoutOrNull(180_000) { result.await() }
-                ?: error("Android no devolvió el resultado del instalador en 3 minutos.")
-            // Some OEM installers return cancellation even when they installed the requested update.
-            if (outcome.exceptionOrNull() !is ExtensionInstallCancelled ||
-                previousVersion == expectedVersion || installedVersion() != expectedVersion
-            ) outcome.getOrThrow()
+                ?: error("Android no devolvió el resultado de la sesión de instalación.")
+            outcome.getOrThrow()
             check(kotlinx.coroutines.withTimeoutOrNull(5_000) {
                 var version: Long?
                 do {
-                    version = installedVersion()
+                    val installed = runCatching { app.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
+                    version = installed?.let { dev.asfakul.yumeiro.OsCompat.versionCode(it) }
                     if (version != expectedVersion) kotlinx.coroutines.delay(200)
                 } while (version != expectedVersion)
                 true
-            } == true) { "Android informó que instaló la extensión, pero no aparece la versión esperada de $pkg." }
+            } == true) { "La versión esperada de $pkg no aparece después de instalar." }
+        } catch (error: Exception) {
+            sessionId?.let { runCatching { app.packageManager.packageInstaller.abandonSession(it) } }
+            throw error
         } finally {
             packageOperations.remove(requestId, result)
-            staged.delete()
+            packageDialogs.remove(requestId, dialog)
         }
     }
 
@@ -647,6 +662,8 @@ object TachiyomiExtensions {
     }
 
     internal fun hasPackageOperation(requestId: Int): Boolean = packageOperations.containsKey(requestId)
+
+    internal fun packageDialogOpened(requestId: Int) { packageDialogs[requestId]?.complete(Unit) }
 
     fun completePackageOperation(requestId: Int, result: Result<Unit>) {
         packageOperations.remove(requestId)?.complete(result)
@@ -778,6 +795,7 @@ object TachiyomiExtensions {
             .filter { it.isNotBlank() }.distinct()
         val loaded = result.info.copy(
             iconUrl = prefs(context).getString("icon:$pkg", null),
+            repoUrl = prefs(context).getString("repo:$pkg", null),
             languages = languages,
         )
         _state.update { state -> state.copy(installed = state.installed.map { if (it.pkg == pkg) loaded else it }) }
@@ -831,6 +849,7 @@ object TachiyomiExtensions {
                     .filter { it.isNotBlank() }.distinct()
                 installed += result.info.copy(
                     iconUrl = prefs(context).getString("icon:" + result.info.pkg, null),
+                    repoUrl = prefs(context).getString("repo:" + result.info.pkg, null),
                     languages = languages,
                 )
                 result.anime.filterIsInstance<AnimeCatalogueSource>().let(anime::addAll)

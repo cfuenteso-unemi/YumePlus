@@ -22,6 +22,8 @@ data class NovelPlugin(
     val meta: JsonObject? = null,
     /** R28 item 39: set when the source is installed elsewhere (Script sources, Mangayomi sources) and only shown here. */
     val owner: String? = null,
+    val repoUrl: String? = null,
+    val author: String? = null,
 ) {
     /** Where the user manages it: the label of the screen that installed it, or null for Novels' own sources. */
     val formatLabel: String get() = when (format) { NovelBackends.LEGADO -> "Legado"; NovelBackends.SORA -> "Sora"; NovelBackends.MANGAYOMI -> "Mangayomi"; NovelBackends.WEBSITE -> "Website"; else -> "LNReader" }
@@ -35,7 +37,9 @@ data class NovelPlugin(
         "id" to JsonPrimitive(id), "name" to JsonPrimitive(name), "site" to JsonPrimitive(site), "lang" to JsonPrimitive(lang),
         "version" to JsonPrimitive(version), "url" to JsonPrimitive(url), "iconUrl" to JsonPrimitive(iconUrl),
     ) + (if (format != NovelBackends.LNREADER) mapOf("format" to JsonPrimitive(format)) else emptyMap())
-        + (meta?.let { mapOf("meta" to it) } ?: emptyMap()))
+        + (meta?.let { mapOf("meta" to it) } ?: emptyMap())
+        + (repoUrl?.let { mapOf("repoUrl" to JsonPrimitive(it)) } ?: emptyMap())
+        + (author?.let { mapOf("author" to JsonPrimitive(it)) } ?: emptyMap()))
 
     companion object {
         /** The language names LNReader's index uses. */
@@ -52,7 +56,8 @@ data class NovelPlugin(
             val id = s("id"); val url = s("url")
             if (id.isBlank() || !url.startsWith("http")) return null
             return NovelPlugin(id, s("name").ifBlank { id }, s("site"), s("lang"), s("version"), url, s("iconUrl"),
-                s("format").ifBlank { NovelBackends.LNREADER }, o["meta"] as? JsonObject)
+                s("format").ifBlank { NovelBackends.LNREADER }, o["meta"] as? JsonObject,
+                repoUrl = s("repoUrl").takeIf { it.isNotBlank() }, author = s("author").takeIf { it.isNotBlank() })
         }
     }
 }

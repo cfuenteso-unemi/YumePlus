@@ -26,7 +26,8 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
                 if (confirmation == null) {
                     TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException("Android did not provide an installation confirmation screen.")))
                 } else {
-                    runCatching { context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    runCatching { dev.asfakul.yumeiro.update.ApkInstaller.openConfirmation(context, confirmation) }
+                        .onSuccess { TachiyomiExtensions.packageDialogOpened(requestId) }
                         .onFailure { TachiyomiExtensions.completePackageOperation(requestId, Result.failure(it)) }
                 }
             }
@@ -35,7 +36,8 @@ class TachiyomiInstallResultReceiver : BroadcastReceiver() {
             else -> {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?.takeIf { it.isNotBlank() } ?: "Android package operation failed."
-                TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException(message)))
+                val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                TachiyomiExtensions.completePackageOperation(requestId, Result.failure(IllegalStateException("Android ($status): $message")))
             }
         }
     }

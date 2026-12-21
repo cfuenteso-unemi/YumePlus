@@ -157,13 +157,14 @@ object NovelSources {
     }
 
     /** Every plugin in the added repositories (a repository that fails is skipped, not fatal). */
-    suspend fun available(context: Context): List<NovelPlugin> = withContext(Dispatchers.IO) {
+    suspend fun available(context: Context, perRepository: Boolean = false): List<NovelPlugin> = withContext(Dispatchers.IO) {
         availableForTest?.let { return@withContext it }
         ensureLoaded(context)
         coroutineScope {
-            _state.value.repos.map { r -> async { runCatching { fetchIndex(context, r) }.onFailure { Log.w(TAG, "index: ${it.message}") }.getOrDefault(emptyList()) } }
+            _state.value.repos.map { r -> async { runCatching { fetchIndex(context, r).map { it.copy(repoUrl = r) } }.onFailure { Log.w(TAG, "index: ${it.message}") }.getOrDefault(emptyList()) } }
                 .flatMap { it.await() }
-        }.distinctBy { it.id }.sortedWith(compareBy({ it.language.lowercase() }, { it.name.lowercase() }))
+        }.let { offers -> if (perRepository) offers.distinctBy { Triple(it.id, it.repoUrl, it.version) } else offers.distinctBy { it.id } }
+            .sortedWith(compareBy({ it.language.lowercase() }, { it.name.lowercase() }))
     }
 
     suspend fun install(context: Context, p: NovelPlugin): Result<Unit> = withContext(Dispatchers.IO) {
