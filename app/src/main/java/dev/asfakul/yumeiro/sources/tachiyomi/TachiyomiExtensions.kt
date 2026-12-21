@@ -630,16 +630,41 @@ object TachiyomiExtensions {
                     .putExtra(EXTRA_PACKAGE_OPERATION_ID, requestId)
             }
             onCommitted()
-            kotlinx.coroutines.withTimeoutOrNull(45_000) {
+            // forkbycarl INSTALL-FIX: never hang. First answer (dialog or result) within 30 s, the result within 90 s
+            // more; otherwise the session is dropped and Chimahon's classic installer (ACTION_INSTALL_PACKAGE on a
+            // content:// copy) is opened instead, and the installed version is watched for.
+            val answered = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                 kotlinx.coroutines.selects.select<Unit> {
                     result.onAwait { }
                     dialog.onAwait { }
                 }
                 true
-            } ?: error("Android no envió la confirmación ni el resultado de la sesión $sessionId en 45 segundos.")
-            val outcome = kotlinx.coroutines.withTimeoutOrNull(180_000) { result.await() }
-                ?: error("Android no devolvió el resultado de la sesión de instalación.")
-            outcome.getOrThrow()
+            } == true
+            val outcome = if (answered) kotlinx.coroutines.withTimeoutOrNull(90_000) { result.await() } else null
+            if (outcome != null) {
+                outcome.getOrThrow()
+            } else {
+                Log.w("YuExtensionInstall", "session $sessionId gave no result (answered=$answered); classic installer for $pkg")
+                sessionId?.let { runCatching { app.packageManager.packageInstaller.abandonSession(it) } }
+                sessionId = null
+                val legacy = dev.asfakul.yumeiro.update.ApkInstaller.legacyInstallIntent(app, apk)
+                val opened = CompletableDeferred<Throwable?>()
+                withContext(Dispatchers.Main.immediate) {
+                    dev.asfakul.yumeiro.update.AppVisibility.whenResumed(requestId) { activity ->
+                        opened.complete(runCatching { activity.startActivity(legacy) }.exceptionOrNull())
+                    }
+                }
+                kotlinx.coroutines.withTimeoutOrNull(30_000) { opened.await() }?.let {
+                    error("Android no pudo abrir el instalador: ${it.message ?: it.javaClass.simpleName}")
+                }
+                val done = kotlinx.coroutines.withTimeoutOrNull(150_000) {
+                    while (runCatching { dev.asfakul.yumeiro.OsCompat.versionCode(app.packageManager.getPackageInfo(pkg, 0)) }.getOrNull() != expectedVersion) {
+                        kotlinx.coroutines.delay(500)
+                    }
+                    true
+                } == true
+                check(done) { "El instalador de Android no terminó (ni con la sesión ni con el instalador clásico). Si lo cancelaste, vuelve a intentarlo; si no, prueba el modo de instalación privado." }
+            }
             check(kotlinx.coroutines.withTimeoutOrNull(5_000) {
                 var version: Long?
                 do {

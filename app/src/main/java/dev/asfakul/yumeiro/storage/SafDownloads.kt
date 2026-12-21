@@ -49,6 +49,37 @@ internal object SafDownloads {
         return video
     }
 
+    /**
+     * forkbycarl SAF-FIX: a download that was copied to the phone's Movies / Music (MediaStore) before a folder was
+     * chosen is moved into the chosen folder (streamed, no second local copy). Returns the new document, or null when
+     * the old copy can't be read or the folder can't be written (then nothing is touched).
+     */
+    fun moveFromMediaStore(context: Context, item: OnlineDownloads.Item, old: Uri): Uri? {
+        if (item.hidden || old.scheme != "content" || old.authority != android.provider.MediaStore.AUTHORITY) return null
+        val tree = StorageRoot.rootUri(context) ?: return null
+        val resolver = context.contentResolver
+        val ext = item.fileName.substringAfterLast('.', "").ifBlank { "mp4" }
+        val media = when {
+            item.kind == OnlineDownloads.Kind.YT_AUDIO -> "music"
+            dev.asfakul.yumeiro.sources.SourceHub.state.value.video["aniyomi"].orEmpty()
+                .any { it.name.equals(item.api, ignoreCase = true) } -> "anime"
+            else -> "streaming"
+        }
+        val folder = folder(media, item.profile, item.api, item.title, item.titleUrl.ifBlank { item.title })
+        val label = item.episodeLabel ?: item.fileName.substringBeforeLast('.').ifBlank { item.title }
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase(Locale.ROOT)) ?: "application/octet-stream"
+        val size = runCatching { resolver.openAssetFileDescriptor(old, "r")?.use { it.length } }.getOrNull() ?: return null
+        val moved = export {
+            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(label, item.id)}.$ext", mime) { out ->
+                (resolver.openInputStream(old) ?: error("old copy unreadable")).use { it.copyTo(out, 1 shl 16) }
+            }
+        } ?: return null
+        val written = runCatching { resolver.openAssetFileDescriptor(moved, "r")?.use { it.length } }.getOrNull()
+        if (size >= 0 && written != null && written >= 0 && written != size) return null
+        runCatching { resolver.delete(old, null, null) }
+        return moved
+    }
+
     fun manga(context: Context, profile: String, source: String, title: String, titleUrl: String, chapter: String, chapterUrl: String, pages: List<File>, sourceName: String? = null, sourceLanguage: String? = null): Uri? {
         val provider = dev.asfakul.yumeiro.sources.SourceHub.manga(source)
         return readingDocument(context, "manga", profile, sourceName ?: provider?.name ?: source,
