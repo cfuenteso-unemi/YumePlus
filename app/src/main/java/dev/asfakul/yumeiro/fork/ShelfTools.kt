@@ -19,7 +19,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -178,9 +181,13 @@ fun rememberShelfTools(id: String): ShelfTools {
 @Composable
 fun ShelfToolsBar(
     tools: ShelfTools, count: Int, sorts: List<ShelfSort>,
-    onSelect: (() -> Unit)? = null, onCalendar: (() -> Unit)? = null, onUpdate: () -> Unit,
+    onSelect: (() -> Unit)? = null, onCalendar: (() -> Unit)? = null,
+    // forkbycarl LIB-MENU: Chimahon's library ⋮ (update library / category, open a random title, edit categories).
+    updateLabel: String = "Actualizar biblioteca", onRandom: (() -> Unit)? = null, onEditCategories: (() -> Unit)? = null,
+    onUpdate: () -> Unit,
 ) {
     var menu by rememberSaveable { mutableStateOf(false) }
+    var more by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("fork_shelf_tools")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -200,7 +207,16 @@ fun ShelfToolsBar(
             }
             onCalendar?.let { IconButton(onClick = it) { Icon(Icons.Filled.CalendarMonth, "Calendario de capítulos", tint = TextPrimary) } }
             onSelect?.let { IconButton(onClick = it) { Icon(Icons.Filled.Checklist, "Seleccionar varios", tint = TextPrimary) } }
-            IconButton(onClick = onUpdate) { Icon(Icons.Filled.Refresh, "Actualizar biblioteca", tint = TextPrimary) }
+            if (onRandom == null && onEditCategories == null) {
+                IconButton(onClick = onUpdate) { Icon(Icons.Filled.Refresh, updateLabel, tint = TextPrimary) }
+            } else Box {
+                IconButton(onClick = { more = true }, modifier = Modifier.testTag("fork_shelf_more")) { Icon(Icons.Filled.MoreVert, "Más opciones", tint = TextPrimary) }
+                YuMenu(more, onDismissRequest = { more = false }) {
+                    YuMenuItem(text = { Text(updateLabel) }, onClick = { more = false; onUpdate() }, leadingIcon = { Icon(Icons.Filled.Refresh, null) })
+                    onRandom?.let { r -> YuMenuItem(text = { Text("Abrir al azar") }, onClick = { more = false; r() }, leadingIcon = { Icon(Icons.Filled.Shuffle, null) }) }
+                    onEditCategories?.let { c -> YuMenuItem(text = { Text("Editar categorías") }, onClick = { more = false; c() }, leadingIcon = { Icon(Icons.Filled.Edit, null) }) }
+                }
+            }
         }
         if (tools.searching) YuSearchField(tools.query, { tools.query = it }, "Buscar en tu biblioteca", "fork_shelf_search", Modifier.padding(bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

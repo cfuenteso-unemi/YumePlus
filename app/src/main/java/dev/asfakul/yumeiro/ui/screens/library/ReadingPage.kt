@@ -214,7 +214,10 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
             }
         }
         if (savedAll.isNotEmpty()) item("fork_tools") {
-            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, listOf(dev.asfakul.yumeiro.fork.ShelfSort.TITLE, dev.asfakul.yumeiro.fork.ShelfSort.TOTAL, dev.asfakul.yumeiro.fork.ShelfSort.LAST_READ, dev.asfakul.yumeiro.fork.ShelfSort.CHECKED, dev.asfakul.yumeiro.fork.ShelfSort.REMAINING, dev.asfakul.yumeiro.fork.ShelfSort.LATEST, dev.asfakul.yumeiro.fork.ShelfSort.FETCH_DATE, dev.asfakul.yumeiro.fork.ShelfSort.DATE_ADDED, dev.asfakul.yumeiro.fork.ShelfSort.RANDOM)) {
+            dev.asfakul.yumeiro.fork.ShelfToolsBar(tools, listed.size, listOf(dev.asfakul.yumeiro.fork.ShelfSort.TITLE, dev.asfakul.yumeiro.fork.ShelfSort.TOTAL, dev.asfakul.yumeiro.fork.ShelfSort.LAST_READ, dev.asfakul.yumeiro.fork.ShelfSort.CHECKED, dev.asfakul.yumeiro.fork.ShelfSort.REMAINING, dev.asfakul.yumeiro.fork.ShelfSort.LATEST, dev.asfakul.yumeiro.fork.ShelfSort.FETCH_DATE, dev.asfakul.yumeiro.fork.ShelfSort.DATE_ADDED, dev.asfakul.yumeiro.fork.ShelfSort.RANDOM),
+                onRandom = { saved.randomOrNull()?.let { e -> onOpenNovel(item(e)) } },
+                onEditCategories = { catEditing = true },
+            ) {
                 dev.asfakul.yumeiro.fork.NovelUpdateWorker.runNow(context)
                 android.widget.Toast.makeText(context, "Buscando capítulos…", android.widget.Toast.LENGTH_SHORT).show()
             }
