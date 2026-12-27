@@ -7,79 +7,264 @@ are now in [`licenses/`](licenses/).
 
 ## v2.7.3: winter theme, a new download engine, Shorts providers, your feedback shapes the feed, and an app that stays up
 
+Everything that changed since v2.7.2. The numbers in brackets are the items on the owner's list (22 to 26 Dec 2026),
+the GitHub issue (#109) and the StreamLah requests (SL #n) each change answers.
+
 ### Added
-- A new download engine. Downloads queue in order and start as soon as a slot is free; Settings > Downloads sets how
-  many run at once (1 to 5, changed live) and the connections per file (Auto: 8, or 4 on low-end phones). A download
-  that loses the network waits and resumes where it stopped, also after the app is closed; a server that ignores
-  partial requests restarts the file cleanly instead of corrupting it; a file whose size does not match is marked
-  failed (the partial file is kept) instead of "done". The Downloads list says why a file is waiting.
-- Shorts providers: pick which installed Shorts sources fill the Shorts feed. Shorts sources are kept apart from
-  regular video extensions, a source that is down is skipped, and a new one appears without a restart.
-- Discord "Now playing" status for what you watch, read or listen to. Nothing is shared until you sign in to Discord
-  in Settings > Privacy & tracking; it adds no SDK to the app.
-- MangaBaka tracking for manga and light novels (Settings > Tracking > Manga & novels): sign in in the browser or
-  with a personal access token, link a series from the Track button (or type id:123), and chapters you finish move
-  the entry forward. Reading never adds a series or marks it completed; score, volumes and dates change only when you
-  edit them.
-- Winter theme (1 Dec to 6 Jan, or On / Off in Settings > Look & feel > Seasonal): aurora, fairy lights, falling snow you
-  can stir with a touch, and a once-a-day greeting on Home and the opening screen. It never runs in the player or the
-  reader, and stops on TV, with Battery saver, with animations off and on low-end phones.
-- Interested / Not interested, More like this / Less like this on titles, manga and novels; Settings > Privacy > Manage
-  my feedback lists and undoes them.
-- Music: remove from queue, Don't play again, snooze, hide from history and Speed dial, a taste profile from what you
-  play and skip, and a "Fans of ... also play" row from similar artists.
-- Extension settings page: repositories in order, per-site security checks (Verify, Block, Allow, Auto-verify), and a
-  pop-up manager per extension.
-- Source status: health per source, recent checks, Retry, Reset, Disable and "Notify when down".
-- Real provider logos on Home, Source status and "Show videos from", with Show provider logos, Clear logo cache and a
-  logo of your own per provider.
-- Diagnostics: health per feature with a kill switch, Safe Mode after repeated start-up crashes, and a log you can
-  filter by time and search.
-- Google Translate as a translation engine for novels (Aa panel > Translated by) and subtitles.
-- Translated novel chapters are saved on the phone: they open at once next time, work offline, and can be redone or
-  deleted from the reader's menu.
-- Yumix remembers the section you picked (for example Series) and the scroll position when you come back from a title.
-- Preferred audio languages (Settings > Quality and audio): the player picks the first language on your list that the
-  video has.
+
+#### Player and playback
+- A second video engine, libmpv, next to Media3, with an engine choice: Auto, Media3 or mpv. Auto plays a file
+  that Media3 cannot read (WMV, RealMedia and other containers) on mpv at once, and a video that crashes one engine
+  plays on the other next time.
+- The seek bar shows the part of the video that is already loaded or downloaded, updated live (item 10).
+- A "You're watching" card with the title's details over a paused video (item 9).
+- Bookmarks in the player: save a moment, and the title page lists it as "S01E05 - 12:34 - date" (item 54, SL #44).
+- A Mute button in the player, and a setting for the size of the player controls (item 51, SL #36).
+- The player opens in Portrait, Landscape or the video's own orientation (Settings › Player), and captions go down
+  to 40 % (item 49, SL #32).
+- Settings › Player › Swipe between episodes, on or off (item 55, SL #47).
+- Play Live TV in the same player as videos, the Yumeiro player, any installed player, or Ask every time (item 46,
+  SL #21).
+- Miniplayer: it snaps to the nearest corner and remembers it, and throwing it off the side closes it (item 45,
+  SL #20).
+- Preferred audio languages in order (Settings › Quality and audio): the player picks the first language on your list
+  that the video has (#109 item 4).
+- Dubs given as separate audio files are offered in the Audio menu, with their language names (item 26).
+- AI dub from the Audio menu as a real audio track. It works without a subtitle file and says plainly when the
+  current engine cannot play it (items 1 and 22).
 - Subtitles from speech (subtitle menu) for videos that have none: offline on the phone after a one-time download of
   a small speech model, or with your own Yumeiro AI provider's speech-to-text, with an optional translated track.
-  They come back the next time you play the video.
-- MiruTime plugins: add a MiruTime index.yaml or a single .lua file (also from your phone's storage); novel, manga and
-  video plugins run in a sandbox with no access to your files, apps or home network.
+  They come back the next time you play the video (#109 item 5).
+- Subtitle fonts: built-in font families, or import your own .ttf / .otf. The whole subtitle style now also applies on
+  mpv, for every subtitle type (item 18).
+- Settings › Streaming: Let me pick a source, Auto switch on failure, Autoplay, Next episode, Recaps and quality
+  badges (item 30).
+- Source badges on every stream, an i button and a Source details sheet with the stream's information
+  (item 34).
+- Video user agent setting, and the steps a server took to refuse a stream are listed in the diagnostics log
+  (item 20).
+
+#### Titles, Home and Yumix
+- A background trailer on title pages, full screen on request and in your language when there is one, with a clear
+  age badge (items 11 and 43, SL #45).
+- Tracker ratings on the title page and scores on list posters (item 5). Each rating chip shows the source's real
+  mark (items 12 and 29).
+- Settings › Title pages & ratings: choose rating sources (Kitsu score added), the poster and advanced title page
+  options (items 29 and 31).
+- Raw extension title names as an option (item 43, SL #45).
+- Search all sources from a title page, with text you can edit (item 56, SL #31).
+- Title-page tab rows glide in like every other in-page tab (item 7).
+- Home shelves mix in every installed extension, not only Yumeiro (item 35).
+- Yumix remembers the section you picked (for example Series) and the scroll position when you come back from a title
+  (#109 item 3).
+- Yumeiro WWE: a built-in WWE page from WWE's own free YouTube channels (item 39).
+- Page skeletons instead of spinners, shown after 180 ms (item 33).
+
+#### Your feedback
+- Interested / Not interested and More like this / Less like this on titles, manga and novels: long press or the
+  title page. Includes an "Interested" badge, a 3 s Undo and row Show more / Show less (items 58 and 59).
+- Quick-hide x on Home cards (off by default) (item 58).
+- Yumeiro learns from what you watch, skip and search, and uses it for Home, Continue watching, explore and search
+  suggestions (item 64).
+- Settings › Privacy › Manage my feedback lists every choice. You can undo one, or clear all (item 63).
+
+#### Music
+- Queue control: remove from queue, Play next, Move to end, Don't play again and snooze (item 60).
+- A taste profile from what you play fully, skip and search, used for Mix and recommendations. Artists can be
+  recommended more or less (item 61).
+- A "Fans of ... also play" row from similar artists (Last.fm). Don't recommend is respected (item 61).
+- Remove songs from history and Speed dial, and Don't play again from history (item 62).
+- Music cache: songs you play are kept for 15 days and half-played songs finish caching. You can switch it off, set
+  the days and a size limit, and remove single songs from the list (item 17).
+
+#### Extensions and sources
+- Shorts providers: pick which installed Shorts sources fill the Shorts feed, in the order you choose. Sources show
+  their repository, language and Healthy / Degraded / Down, with Reset and search. There is an Auto-skip switch, and
+  a new source appears without a restart. Shorts sources are kept apart from regular video extensions. After an
+  install you choose Add to Videos, Shorts or Both. The Settings › Shorts page sets the anime default speed (item 84).
+- MiruTime plugins: add a MiruTime index.yaml or a single .lua file (also from your phone's storage). Novel, manga and
+  video plugins run in a sandbox with no access to your files, apps or home network (#109 item 6).
+- Seanime extensions: they show in the extension list, in Providers and on the Scripts page, and in Add anything.
+  Torrent add-ons work for titles without TMDB / IMDb ids (item 44, SL #35).
+- NovelSourcery (Tsundoku) novel repositories work in Novels (item 48, SL #28).
+- Yumeiro Space › Add anything: paste a link or pick a file. Yumeiro detects what it is first and adds it in one tap
+  (item 32).
+- Reorder extensions in "Show videos from", per profile and with the D-pad on TV (item 38).
+- The repository name is shown next to the provider name everywhere (item 79).
+- Extensions are grouped by language in "Show videos from" and Settings › Extensions, with a count per language
+  (item 80).
+- The Extension settings page has repositories in order and per-site security checks (Verify, Block, Allow,
+  Auto-verify). It also has a pop-up manager per extension, and tools (item 65).
+- Open site in the app for extensions, Tachiyomi sources and novel plugins that will not load (item 50, SL #34).
+- Source status: health per source, recent checks, groups, Retry, Reset, Disable and "Notify when down" (item 67).
+- Real provider logos on Home, Source status and "Show videos from". Settings has Show provider logos and Clear logo
+  cache, and you can set your own logo per provider (item 68).
+- Real logos and icons instead of letters across the app (Refract, SubDL, trackers and integrations), and new profile
+  faces (items 6, 12, 14).
+- Extension compatibility with the apps people move from:
+  - the CloudStream 4.9.1 library;
+  - the WebCrypto crypto global for script plugins;
+  - Zangetsu helpers;
+  - Aniyomi torrent support (.torrent, TorrServer, choosing a file);
+  - Mihon's image decoder and libarchive;
+  - Cronet for CloudStream plugins;
+  - LNReader 3 plugin modules;
+  - Mangayomi string helpers;
+  - MiruTime pow_solve and webview_fetch;
+  - Hikari bundles.
+- Busy servers are asked once more before giving up, and a server that is still down says so (item 24).
+- A link format that was only guessed from its address is detected again (item 40).
+
+#### Accounts, services and devices
+- Debrid accounts (Real-Debrid, AllDebrid, Premiumize, TorBox) play magnets and file-host links as direct files
+  (item 4).
+- Search movies with your Telegram account's bots. Results offer Play and Download, and the add-bot button sits with
+  the bot chips (items 3 and 16).
+- Jellyfin: sign-in works on Jellyfin 12, with Libraries, Collections, Playlists and Live TV rows including the guide
+  (item 47, SL #22, #26).
+- MangaBaka tracking for manga and light novels (Settings › Tracking › Manga & novels). Sign in through the browser
+  or with a personal access token. Link a series from the Track button (or type id:123), and chapters you finish move
+  the entry forward. Reading never adds a series or marks it completed. Score, volumes and dates change only when you
+  edit them.
+- Tracking lists on the Library itself, and the Library says when no tracker is connected (item 13).
+- Real integration marks on Settings › Tracking (item 14).
+- Discord "Now playing" status for what you watch, read or listen to. Nothing is shared until you sign in to Discord
+  in Settings › Privacy & tracking, and it adds no SDK to the app.
+- Settings › Sync: a TV gets the phone's extensions on the home network by scanning a QR code (item 57, SL #6).
+- An optional personal TMDB key. The shared default keeps working.
+- Audio Stories in Yumeiro Space: LibriVox, Internet Archive (Bangla and old-time radio), AudiobookBangla and your own
+  RSS feeds, with 18+ stories age-gated (item 19).
+- Offline gallery: downloaded movies, series, videos and songs in one place (item 23).
+
+#### Downloads
+- A new download engine:
+  - Downloads queue in order and start as soon as a slot is free. Settings › Downloads sets how many run at once (1
+    to 5, changed live) and the connections per file (Auto: 8, or 4 on low-end phones).
+  - A download that loses the network waits and resumes where it stopped, also after the app is closed.
+  - A server that ignores partial requests restarts the file cleanly instead of corrupting it.
+  - A file whose size does not match is marked failed (the partial file is kept) instead of "done".
+  - The Downloads list says why a file is waiting (item 85).
+- The download folder is sorted by category and title (item 52, SL #39).
+
+#### Look and feel
+- Winter theme (1 Dec to 6 Jan, or On / Off in Settings › Look & feel › Seasonal): aurora, fairy lights, falling snow
+  you can stir with a touch, and a once-a-day greeting on Home and the opening screen. It never runs in the player or
+  the reader, and stops on TV, with Battery saver, with animations off and on low-end phones (item 83).
+- Settings › Look & feel › Opening animation (item 53, SL #41).
+- Strict follow card for the community links (no Later / Back / swipe away), a 10 s countdown after a link, and it
+  asks again only two months after you follow (item 36).
+
+#### Diagnostics and safety
+- Diagnostics: health per feature (Healthy / Degraded / Failing) with a kill switch per feature (item 72).
+- Safe Mode after repeated start-up crashes (item 70).
+- A log you can filter by time (last hour, 24 h, 7 days, all) and search (item 75).
 
 ### Changed
-- Providers, Add-ons and Library settings are grouped, with shortcuts at the top, instead of long lists of cards.
-- Errors read as plain sentences with one clear next step; no exception text on screen.
-- A failing tracker or extension is paused and retried on its own instead of slowing everything else.
-- Repository name next to the provider name, and language groups in extension lists.
+- Providers, Add-ons and Library settings are grouped, with shortcuts at the top, instead of long lists of cards
+  (items 66 and 69).
+- Errors read as plain sentences with one clear next step: no exception text on screen, for example on a failed
+  download (item 76).
+- When you are offline, Play on a title says Connect to play and waits; downloaded episodes still play (item 76).
+- A failed extension card says Extension unavailable with a one-tap Reload (item 76).
+- A failing tracker, extension or server is paused and retried on its own (30 s, then longer), and it no longer slows
+  everything else (circuit breaker, item 71). A tracker that keeps failing is skipped for its cooldown, and its
+  updates stay queued.
+- Library posters open the title page first, then the source search (item 15). Tracked titles open their catalog page
+  by id, then by every known name.
+- Hikari extensions with risky findings go through the same review sheet as CloudStream instead of being blocked.
+- Reddit loads through the in-app browser (reddit.com), so it keeps working when its public API refuses requests.
+- Missing translations fall back to English instead of showing keys.
+- Translations brought up to date in 14 languages (Thai and Hindi to 99 %; Bengali, Arabic, German, Russian,
+  Ukrainian, Polish, Simplified Chinese, Korean, Indonesian, Spanish, Persian, Italian and Vietnamese updated).
+- Glass effects use a lighter tier on 4 GB and weak-GPU phones.
 
 ### Fixed
-- The app closing by itself ("closed unexpectedly", v2.7.2 reports on Android 17): extensions that never answered each
-  held a shared thread until none were left. They now run in their own lane (24 at a time, 12 on low-end phones) with a
-  90 s limit per request. The script engine (QuickJS 1.1.4) no longer crashes while it closes, and speech-to-subtitles no
-  longer closes the app on its first run.
-- Two more causes of sudden closes found by the stress tests: the video player's progress bar read the player from a
-  background thread, and Yumix home built its category list on the main thread (up to 0.7 s frozen on low-memory
-  phones). Both now run where they belong. A "never show again" choice for extension pop-ups is no longer lost when
-  you make it right after the app starts.
-- A crash you see ends on Yumeiro's recovery screen (Try again / Close); a crash in the video engine plays the next
-  video on the other engine; three crashed starts in a row open Safe Mode.
-- Yumix home on Android TV never settled after D-pad moves in the "Upcoming" row, and the winter theme could stall
-  the screen for over a second on older TVs. When the winter scene slows a device down, it now stays lighter on the
-  next start too, until you change the seasonal or snow setting.
+
+#### Crashes and the app closing
+- The app closing by itself ("closed unexpectedly", v2.7.2 reports on Android 17). Extensions that never answered each
+  held a shared thread until none were left. They now run in their own lane (24 at a time, 12 on low-end phones) with
+  a 90 s limit per request (item 28).
+- The script engine (QuickJS 1.1.4) no longer crashes while it closes.
+- Speech-to-subtitles no longer closes the app on its first run (#109 item 5).
+- Network calls that fail no longer close the app. Extensions' ignoreSSL is honoured like in CloudStream.
+- "Try again" on the YouTube home error card, and Retry on the music server and Telegram channel error rows, no longer
+  close the app.
+- Two causes of sudden closes found by stress tests:
+  - the video player's progress bar read the player from a background thread;
+  - Yumix home built its category list on the main thread (up to 0.7 s frozen on low-memory phones).
+- A "never show again" choice for extension pop-ups is no longer lost when you make it right after the app starts.
+- A crash you see ends on Yumeiro's recovery screen (Try again / Close). A crash in the video engine plays the next
+  video on the other engine, without looping. Three crashed starts in a row open Safe Mode (item 70).
 - Closing the crash recovery screen no longer writes a second crash report for the same crash.
-- Closing a video and reopening it quickly no longer lets the old player be released under the new one.
-- Reddit loads through the in-app browser, so it keeps working when its public API refuses requests.
-- Translations brought up to date in 14 languages.
-- Installed extensions missing from "Show videos from".
-- Secondary profiles saw every extension installed on the phone.
-- The "Other extensions" switch in Video quality & playback was ignored.
-- A Windows Media or RealMedia file named .mp4 took 9 to 13 seconds to start; it now opens in the second video engine
-  at once (under a second on Android TV).
-- The next video in the second engine could play sound with no picture; the screen is now handed over only after the
+- Crash reports name the error type, and a freeze is reported while it lasts. One freeze no longer hides the next
+  (item 70).
+- Android 7: subtitles on mpv could crash the app (FreeType and the system's private HarfBuzz); YTG Cloud and Miru keys
+  now work there.
+
+#### Player
+- Wrong movie or series playing from a cover: the cover you tapped is the one that plays, even when its address moved
+  (item 25).
+- mpv could show no picture:
+  - with a TextureView;
+  - before the screen surface existed;
+  - when the hardware decoder gave nothing (it now falls back to software).
+- On Android TV, mpv opened the decoder twice and hung.
+- Ad frames are never treated as players (item 2).
+- mpv sends the stream server's session cookies, a passed browser check and the video user agent, like Media3. Fixes
+  HTTP 403 on streams that play in other apps (item 20).
+- Downloaded anime episodes with no audio (spliced HLS with a silent intro), and web pages or style sheets saved as
+  "videos" (item 42).
+- Downloads leave out a silent extra audio track.
+- A Windows Media or RealMedia file named .mp4 took 9 to 13 seconds to start. It now opens in the second engine at
+  once (under a second on Android TV).
+- The next video in the second engine could play sound with no picture. The screen is now handed over only after the
   previous video has fully closed.
 - Seeking in downloaded and local files is faster (local files are read ahead in larger blocks).
-- Shorts now keeps the order you chose for Shorts providers, and a Shorts source that is down no longer stalls the feed.
+- Closing a video and reopening it quickly no longer lets the old player be released under the new one, also when a
+  low-RAM phone takes seconds to rotate.
+- The engine switch keeps the new mpv player.
+- mpv no longer spends 4 s scanning fonts before the first video moves.
+
+#### Extensions and sources
+- Installed extensions missing from "Show videos from" (item 78).
+- Secondary profiles saw every extension installed on the phone. Every new profile is now a fresh instance (items 21
+  and 81).
+- The "Other extensions" switch in Video quality & playback was ignored before Settings or the player had loaded it
+  (item 82).
+- Repositories that work in CloudStream, Vega or Stremio failed in Yumeiro. Every plugin list of a repository is now
+  read, on any branch (item 41).
+- Clown IPTV Indian channels did not play (item 40).
+- Shorts keeps the order you chose for Shorts providers. A Shorts source that is down no longer stalls the feed, and
+  provider calls run off the main thread (item 84).
+- Extensions say which Android version they need, instead of failing on Android TV 7.
+- Add-ons page: Update right after Check did nothing (a tap during another job now waits its turn).
+
+#### Screens
+- Yumix card switches in Settings did not hide their Home shelves (item 16).
+- The Telegram loading spinner that never ended (item 33).
+- Manga translations were drawn outside the speech bubble (EN → AR) (item 37).
+- Search all sources lost the title when the Android TV 7 keyboard cleared the box as it opened (item 56).
+- On Android TV, Yumix home never settled after D-pad moves in the "Upcoming" row (the Coming up carousel scrolled
+  itself forever).
+- The winter theme could stall the screen for over a second on older TVs. When the winter scene slows a device down,
+  it stays lighter on the next start too, until you change the seasonal or snow setting.
+- Back from a far tab fades through like the tab bar, instead of a long slide across Music.
+- Back from a title keeps Yumix where it was: the scroll anchor no longer fights your own scrolling, and on TV the chip
+  bar no longer pushes the feed 96 px down.
+- The Library Tracking See all / Connect buttons are full-size touch targets (48 dp).
+
+### Performance and reliability
+- Extension calls and plugin loading run at background priority. The shared network client uses 10 s connect and 30 s
+  read timeouts.
+- The system WebView starts on a worker thread before the headless browser check (item 73).
+- No regex is compiled, and no time-zone data is read, on the main thread. Startup reads the mpv crash marker and the
+  Shorts picks in the background.
+- Title pages use one cached answer for companies and the TMDB score.
+- The app is split into small core modules (errors, circuit breaker, common, diagnostics, metrics, network), with
+  layer rules checked in CI (item 74).
+- Every release now passes a reliability suite (repeat runs, stress, low-RAM phone and Android TV) before it ships
+  (item 77).
+- Player first-open time on real devices is still being measured (item 73). It will be confirmed after this release.
 
 ## v2.7.2: no more app closing during playback, websites checked when you add them, upload to YTG Cloud, manga translation, and Refract lists
 

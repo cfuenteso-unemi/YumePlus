@@ -357,6 +357,10 @@ android {
       // emulators, some TV boxes) get the same decoders as ARM phones. Size is not a concern.
       // Compressed in the APK.
       useLegacyPackaging = true
+      // r77: with ABI splits on, ndk.abiFilters is off, so the universal APK took every ABI a library ships. JNA
+      // 5.18.1 (vosk, #109 item 5) also ships armeabi, mips and mips64, which Android dropped and Yumeiro does not
+      // support; the release's ABI check refused the APK. Keep the universal APK to the same four ABIs as the splits.
+      excludes += setOf("**/armeabi/*.so", "**/mips/*.so", "**/mips64/*.so")
     }
   }
 
