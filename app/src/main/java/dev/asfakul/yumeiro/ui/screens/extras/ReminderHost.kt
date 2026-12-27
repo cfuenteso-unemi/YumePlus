@@ -141,7 +141,7 @@ fun ReminderHost(blocked: Boolean) {
     }
 
     when (showing) {
-        Reminders.Kind.FOLLOW -> FollowCard(onClose = close, onDismiss = { dismiss(Reminders.Kind.FOLLOW) })
+        Reminders.Kind.FOLLOW -> FollowCard(onClose = close)
         Reminders.Kind.STAR -> ReminderCard(
             icon = Icons.Default.Star, tag = "reminder_star",
             title = tr(R.string.enjoying_yumeiro, "Enjoying Yumeiro?"),
@@ -260,39 +260,90 @@ internal fun ReminderCard(icon: ImageVector, tag: String, title: String, body: S
     }
 }
 
+/** One button of the strict follow card. */
+internal class FollowButton(val id: String, val label: String, val url: String, val color: androidx.compose.ui.graphics.Color, val record: (android.content.Context) -> Unit)
+
+/** The community links of the follow card: Telegram first (news + chat), then Discord, Facebook and Instagram. */
+internal val followButtons: List<FollowButton> by lazy {
+    Reminders.Social.entries.map { s -> FollowButton(s.name.lowercase(), s.label, s.url, brandColor(s)) { c -> Reminders.recordFollow(c, s) } } +
+        listOf("discord" to 0xFF5865F2, "facebook" to 0xFF1877F2, "instagram" to 0xFFC13584).mapNotNull { (id, rgb) ->
+            dev.asfakul.yumeiro.notify.SocialLinks.yumeiro.firstOrNull { it.id == id }?.let { l ->
+                FollowButton(id, l.label, l.url, androidx.compose.ui.graphics.Color(rgb)) { c -> Reminders.recordFollowLink(c, id) }
+            }
+        }
+}
+
 @Composable
-internal fun FollowCard(inline: Boolean = false, onClose: () -> Unit, onDismiss: () -> Unit = onClose) {
+private fun FollowButtons(onOpened: () -> Unit) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        followButtons.forEach { b ->
+            Button(
+                onClick = {
+                    if (Links.open(context, b.url)) b.record(context)
+                    onOpened()
+                },
+                shape = yuRound(16),
+                colors = ButtonDefaults.buttonColors(containerColor = b.color, contentColor = androidx.compose.ui.graphics.Color.White),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("follow_${b.id}"),
+            ) { Text(b.label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+        }
+    }
+}
+
+/**
+ * 22-Dec item 36 (owner decision 2026-12-23): strict. No "Later", no Back, no swipe, no tap outside: the card stays
+ * until one of the community links is opened; then it counts [Reminders.FOLLOW_COUNTDOWN_S] seconds (while the
+ * user is on that page) and closes by itself. The donation card keeps its normal close.
+ */
+@Composable
+internal fun FollowCard(inline: Boolean = false, onClose: () -> Unit) {
     val context = LocalContext.current
     val total = Reminders.FOLLOW_COUNTDOWN_S
+    // Wall-clock based, so it also runs out while Yumeiro is in the background.
+    var openedAt by remember { mutableStateOf(0L) }
     var left by remember { mutableIntStateOf(total) }
-    LaunchedEffect(Unit) { while (left > 0) { delay(1_000); left-- }; onClose() }
-    CardShell("reminder_follow", onDismiss, inline) {
+    LaunchedEffect(openedAt) {
+        if (openedAt == 0L) return@LaunchedEffect
+        while (true) {
+            val gone = ((android.os.SystemClock.elapsedRealtime() - openedAt) / 1_000L).toInt()
+            left = (total - gone).coerceAtLeast(0)
+            if (left == 0) break
+            delay(250)
+        }
+        onClose()
+    }
+    androidx.activity.compose.BackHandler(enabled = !inline) { /* strict: Back does not close it */ }
+    val content: @Composable () -> Unit = {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(60.dp)) {
                 IconBadge(Icons.Default.People, 52.dp)
-                CircularProgressIndicator(progress = { left / total.toFloat() }, color = if (dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.isDark) BrandGold else dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.accent, trackColor = androidx.compose.ui.graphics.Color.Transparent, strokeWidth = 3.dp, modifier = Modifier.size(60.dp))
+                if (openedAt > 0L) CircularProgressIndicator(progress = { left / total.toFloat() }, color = BrandGold, strokeWidth = 3.dp, modifier = Modifier.size(60.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text(stringResource(R.string.join_the_yumeiro_community), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 19.sp)
             Spacer(Modifier.height(6.dp))
-            Text(stringResource(R.string.get_yumeiro_news_first_on_telegram), color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Text(tr(R.string.follow_strict_body, "Yumeiro is free and made by one developer. Join the community to keep it growing: pick one to continue."),
+                color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Reminders.Social.entries.forEach { s ->
-                    Button(
-                        onClick = { if (Links.open(context, s.url)) Reminders.recordFollow(context, s); onClose() },
-                        shape = yuRound(16),
-                        colors = ButtonDefaults.buttonColors(containerColor = brandColor(s), contentColor = androidx.compose.ui.graphics.Color.White),
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("follow_${s.name.lowercase()}"),
-                    ) { Text(s.label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.closes_in_s, left), color = TextTertiary, fontSize = 12.sp)
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = onDismiss, modifier = Modifier.testTag("reminder_follow_later")) { Text(stringResource(R.string.later), color = TextSecondary) }
-            }
+            FollowButtons { if (openedAt == 0L) openedAt = android.os.SystemClock.elapsedRealtime() }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (openedAt > 0L) stringResource(R.string.closes_in_s, left) else tr(R.string.follow_strict_hint, "Open one to continue"),
+                color = TextTertiary, fontSize = 12.sp, modifier = Modifier.testTag("reminder_follow_status"),
+            )
         }
+    }
+    if (inline || dev.asfakul.yumeiro.ui.components.LocalPopupPreview.current) { ReminderSurface("reminder_follow", Modifier.padding(horizontal = 28.dp), content); return }
+    dev.asfakul.yumeiro.ui.components.YuSheet(
+        onDismissRequest = {},
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden }),
+        dismissOnBackPress = false, dismissOnClickOutside = false,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .navigationBarsPadding().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 20.dp).testTag("reminder_follow"),
+        ) { content() }
     }
 }
 

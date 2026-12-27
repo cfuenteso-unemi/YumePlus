@@ -68,8 +68,10 @@ class CrashUiDeviceTest {
 
             // Read
             FirstRun.tapVisible(rule, "crash_item_0")
-            waitUntil("the report text loads") { has("crash_text") && hasText("IllegalStateException") }
-            assertTrue("thread named", hasText("yu-crash-test"))
+            // The list row behind the dialog already says "IllegalStateException", so that alone matched while the
+            // dialog still said "Loading…" (gate 51956392745, api36). These lines exist only in the report text.
+            waitUntil("the report text loads") { has("crash_text") && hasText("Error: java.lang.IllegalStateException") }
+            assertTrue("thread named", hasText("Where: Thread: yu-crash-test"))
             FirstRun.tapVisible(rule, "crash_close")
             waitUntil("dialog closed") { !has("crash_text") }
 

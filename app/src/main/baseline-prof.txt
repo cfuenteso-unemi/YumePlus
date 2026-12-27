@@ -59386,11 +59386,6 @@ Ldev/asfakul/yumeiro/online/meta/TitleFacts$aniList$1;
 SPLdev/asfakul/yumeiro/online/meta/TitleFacts$aniList$1;-><init>(Lkotlin/coroutines/Continuation;)V
 Ldev/asfakul/yumeiro/online/meta/TitleFacts$hubGet$1;
 SPLdev/asfakul/yumeiro/online/meta/TitleFacts$hubGet$1;-><init>(Lkotlin/coroutines/Continuation;)V
-Ldev/asfakul/yumeiro/online/reddit/RedditFeed;
-SPLdev/asfakul/yumeiro/online/reddit/RedditFeed;-><clinit>()V
-SPLdev/asfakul/yumeiro/online/reddit/RedditFeed;-><init>()V
-Ldev/asfakul/yumeiro/online/reddit/RedditFeed$$ExternalSyntheticLambda0;
-SPLdev/asfakul/yumeiro/online/reddit/RedditFeed$$ExternalSyntheticLambda0;-><init>()V
 Ldev/asfakul/yumeiro/online/reddit/RedditWeb;
 SPLdev/asfakul/yumeiro/online/reddit/RedditWeb;-><clinit>()V
 SPLdev/asfakul/yumeiro/online/reddit/RedditWeb;-><init>()V

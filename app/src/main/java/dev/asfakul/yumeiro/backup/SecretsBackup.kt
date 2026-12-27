@@ -25,11 +25,15 @@ internal object SecretsBackup {
     private const val SECRETS_PREFS = "online_secrets"
     /** Plain preferences that belong with a sign-in (the YouTube account's "since" date and mode). */
     private val PLAIN_PREFS = setOf("yt_account")
-    private val FIXED = setOf("os_key", "subdl_key", "subsource_key")
+    private val FIXED = setOf("os_key", "subdl_key", "subsource_key", "tmdb_key")
     private const val MAX_VALUE = 64 * 1024
 
     /** Only names Yumeiro writes are restored. */
-    internal fun nameOk(n: String) = n in FIXED || (n.startsWith("secret:") && n.length in 8..96 && n.drop(7).all { it.isLetterOrDigit() || it in "_.:-" })
+    internal fun nameOk(n: String) = !neverBackedUp(n) && (n in FIXED || (n.startsWith("secret:") && n.length in 8..96 && n.drop(7).all { it.isLetterOrDigit() || it in "_.:-" }))
+
+    /** r76 DRP: the Discord session never leaves the phone, not even inside a password-locked backup. */
+    // Item 84: a Shorts REST provider's own API key stays on the phone too.
+    internal fun neverBackedUp(n: String) = n.startsWith("secret:discord_") || n.startsWith("secret:shorts_rest_key")
 
     /** "secret:ai_key_p<id>" → id; null for other secrets. */
     internal fun aiProfileOf(n: String): String? = n.takeIf { it.startsWith("secret:ai_key_p") }?.removePrefix("secret:ai_key_p")

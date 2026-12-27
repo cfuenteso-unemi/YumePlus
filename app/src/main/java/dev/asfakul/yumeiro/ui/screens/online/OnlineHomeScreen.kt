@@ -219,7 +219,10 @@ fun OnlineHomeScreen(
     val adultOn by dev.asfakul.yumeiro.online.OnlineSettings.adult.collectAsState()
     val adultPrivate by dev.asfakul.yumeiro.online.OnlineSettings.adultPrivate.collectAsState()
     // 18+ Hues stay out of the feed when 18+ is off or kept private (they are still searchable).
-    val providers = remember(engine.generation, engine.usable, adultOn, adultPrivate) {
+    // 22-Dec item 38: in the person's own order (saved in "Show videos from" › Reorder); a new order re-sorts at once.
+    remember { dev.asfakul.yumeiro.online.ExtensionOrder.init(context); true }
+    val extOrder by dev.asfakul.yumeiro.online.ExtensionOrder.order.collectAsState()
+    val providers = remember(engine.generation, engine.usable, adultOn, adultPrivate, extOrder) {
         ExtensionManager.feedProviders(adultOn, adultPrivate)
     }
     // H-5 (owner item 5): "All" mixes only the default extensions when some are set.
@@ -417,7 +420,13 @@ fun OnlineHomeScreen(
     LaunchedEffect(Unit) { OnlineHistory.ensureLoaded(context) }
     val historyAll by OnlineHistory.entries.collectAsState()
     val history = remember(historyAll, adultOn, adultPrivate) { OnlineHistory.forFeed(historyAll, adultOn, adultPrivate) }
-    val continueItems = remember(history, providers) { history.filter { h -> providers.any { it.name == h.api } }.distinctBy { it.key } }
+    val interest by dev.asfakul.yumeiro.intel.Interest.state.collectAsState()
+    remember { dev.asfakul.yumeiro.intel.Interest.snapshot(context) }
+    // Item 58-D: Continue watching leaves out titles marked Not interested (History itself keeps them).
+    val continueItems = remember(history, providers, interest) {
+        history.filter { h -> providers.any { it.name == h.api } }.distinctBy { it.key }
+            .filterNot { h -> interest.notInterested(h.toItem().interestKind(), dev.asfakul.yumeiro.intel.TasteRefs.onlineKey(h.api, h.url)) }
+    }
     LaunchedEffect(Unit) { dev.asfakul.yumeiro.online.OnlineBookmarks.ensureLoaded(context) }
     val bookmarks by dev.asfakul.yumeiro.online.OnlineBookmarks.items.collectAsState()
     val channelNames = remember(providers) { providers.map { it.name } }
@@ -460,18 +469,65 @@ fun OnlineHomeScreen(
         // r44 N2 (owner: "Show videos from shows only 30 of the extensions"): the sheet listed only extensions whose
         // code had loaded; with 100+ installed it opened while most were still loading and looked cut short. Every
         // installed (enabled) extension of this profile is a row now; one still loading says so until it is ready.
-        val pendingNames = remember(engine, adultOn, adultPrivate, channelNames, showFilter) {
-            if (!showFilter) emptyMap() else YumixFeed.pendingExtensions(
-                engine.ready, engine.installed.filter { it.enabled }.map { Triple(it.name, engine.runtime[it.key], it.tvTypes) }, channelNames.toSet(),
-                hideAdult = !adultOn || adultPrivate,
-            )
+        // 22-Dec item 78: every installed extension of every ecosystem, also one that loaded with no video source
+        // or a script extension (Vega, SkyStream, Nuvio…) that failed to build; matched to the feed by key, not name.
+        val ecoState by dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.state.collectAsState()
+        val ecoBuilt by dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.built.collectAsState()
+        val ecoProblems by dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.problems.collectAsState()
+        val pendingEco = remember(ecoState, ecoBuilt, ecoProblems) {
+            ecoState.installed.filter { it.key in ecoProblems || it.key in ecoBuilt }.associate { it.name to it.ecosystem.label }
         }
-        val pendingSet = pendingNames.keys
+        val pendingKinds = remember(engine, adultOn, adultPrivate, channelNames, showFilter, providers, ecoState, ecoBuilt, ecoProblems) {
+            if (!showFilter) emptyMap() else {
+                val lookup = ExtensionManager.extensionLookup()
+                val feedKeys = providers.mapNotNullTo(HashSet()) { lookup(it)?.key }
+                val cs = engine.installed.filter { it.enabled }.map { e ->
+                    val info = engine.runtime[e.key]
+                    YumixFeed.PendingExt(e.key, e.name, loaded = info?.loaded == true, failed = info?.error != null, waiting = info?.waiting == true, types = e.tvTypes)
+                }
+                // Only plugins the last publish looked at (their ecosystem is on and 18+ allows them) are listed.
+                val eco = ecoState.installed.filter { it.key in ecoProblems || it.key in ecoBuilt }.map { e ->
+                    YumixFeed.PendingExt(e.key, e.name, loaded = e.key !in ecoProblems, failed = e.key in ecoProblems, waiting = false, types = emptyList())
+                }
+                val ecoInFeed = ecoBuilt.filterValues { it > 0 }.keys.filterNot { it in ecoProblems }
+                YumixFeed.pendingRows(engine.ready, cs + eco, feedKeys + ecoInFeed, channelNames.toSet(), hideAdult = !adultOn || adultPrivate)
+            }
+        }
+        val pendingNames = remember(pendingKinds) { pendingKinds.filterValues { it != YumixFeed.PendingKind.NO_VIDEOS }.mapValues { it.value == YumixFeed.PendingKind.FAILED } }
+        // Item 80: each row's manifest language (the provider's own, else its extension's), for the Languages heading.
+        remember { dev.asfakul.yumeiro.online.ExtensionLanguages.init(context); true }
+        val langOff by dev.asfakul.yumeiro.online.ExtensionLanguages.off.collectAsState()
+        val langOf = remember(providers, pendingKinds, showFilter) {
+            if (!showFilter) emptyMap() else buildMap {
+                pendingKinds.keys.forEach { n -> put(n, engine.installed.firstOrNull { it.name == n }?.language ?: ecoState.installed.firstOrNull { it.name == n }?.lang) }
+                providers.forEach { a ->
+                    put(a.name, runCatching { a.lang }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: runCatching { dev.asfakul.yumeiro.online.ExtensionManager.extensionOf(a)?.language }.getOrNull())
+                }
+            }
+        }
+        // Item 79: rows of extensions not in the feed say their ecosystem and repository too.
+        val pendingLabels = remember(pendingKinds, showFilter) {
+            if (!showFilter) emptyMap() else pendingKinds.keys.associateWith { n ->
+                val cs = engine.installed.firstOrNull { it.name == n }
+                val eco = if (cs == null) ecoState.installed.firstOrNull { it.name == n } else null
+                dev.asfakul.yumeiro.online.ExtensionLabels.build(n, cs?.language ?: eco?.lang, null, eco?.ecosystem?.label ?: "CloudStream",
+                    if (cs != null) dev.asfakul.yumeiro.online.ExtensionLabels.repoLabel(cs.repoName, cs.repoUrl)
+                    else eco?.let { p -> dev.asfakul.yumeiro.online.ExtensionLabels.repoLabel(ecoState.repos.firstOrNull { it.url == p.repoUrl }?.name, p.repoUrl) })
+            }
+        }
+        // Item 78: search also finds a provider by its extension's name and its repository.
+        val aliasOf = remember(providers, showFilter) {
+            if (!showFilter) emptyMap() else { val lookup = ExtensionManager.extensionLookup()
+                providers.associate { api -> api.name to lookup(api)?.let { listOf(it.name, it.internalName, it.repoName) }.orEmpty() } }
+        }
+        val pendingSet = pendingKinds.keys
         if (showFilter) SourceFilterSheet(
-            names = channelNames + pendingNames.keys, selected = selected,
-            pins = pins, details = labels::get,
+            names = channelNames + pendingKinds.keys, selected = selected,
+            pins = pins, details = { n -> labels[n] ?: pendingLabels[n] },
+            aliases = { n -> aliasOf[n].orEmpty() },
             // YF-2 (owner list 10): source chips from each provider's own ecosystem (CloudStream, Vega, SkyStream…).
-            group = { n -> sourceOf[n] ?: if (n in pendingSet) "CloudStream" else null },
+            group = { n -> sourceOf[n] ?: pendingEco[n] ?: if (n in pendingSet) "CloudStream" else null },
             // r37 item 26: same-name extensions fold into one entry; each copy says which repository it came from.
             origin = originOf::get,
             onTogglePin = { n ->
@@ -481,6 +537,7 @@ fun OnlineHomeScreen(
             // r34 item 33: with hundreds of extensions most are not fetched yet (outside the feed's working set or the
             // mix); they showed a spinner forever. Only a fetch in progress spins; the rest say "Tap to load".
             status = { n ->
+                if (pendingKinds[n] == YumixFeed.PendingKind.NO_VIDEOS) return@SourceFilterSheet SourceStatus.NoVideos
                 val pend = pendingNames[n]
                 if (pend != null) return@SourceFilterSheet if (pend) SourceStatus.Failed else SourceStatus.Loading
                 val h = homes[n]
@@ -489,7 +546,8 @@ fun OnlineHomeScreen(
             },
             onPick = { n ->
                 val pend = n?.let { pendingNames[it] }
-                if (pend == false) dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.r44_ext_still_loading, "%1\$s is still loading. It opens here once it is ready.", n))
+                if (n != null && pendingKinds[n] == YumixFeed.PendingKind.NO_VIDEOS) dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.ext_adds_no_videos_here, "%1\$s adds no videos of its own. Open it in Settings > Extensions.", n))
+                else if (pend == false) dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.r44_ext_still_loading, "%1\$s is still loading. It opens here once it is ready.", n))
                 else if (pend == true) dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.r44_ext_failed, "%1\$s couldn't load. Update or reinstall it in Settings > Extensions.", n), dev.asfakul.yumeiro.ui.components.AppMessages.Kind.WARNING)
                 else { selected = n; showFilter = false }
             },
@@ -501,6 +559,19 @@ fun OnlineHomeScreen(
                 selected = picked.singleOrNull()
                 android.util.Log.i("YuYumix", "default extensions: ${if (picked.isEmpty()) "every extension" else picked.sorted().joinToString()}")
                 dev.asfakul.yumeiro.ui.components.AppMessages.success(context, if (picked.isEmpty()) tr(R.string.yumix_will_mix_every_extension, "Yumix will mix every extension") else tr(R.string.yumix_will_open_with_n, "Yumix will open with these extensions: %1\$d", picked.size))
+            },
+            order = extOrder,
+            language = { n -> langOf[n] },
+            languagesOff = langOff["videos"].orEmpty(),
+            onLanguagesOff = { codes ->
+                dev.asfakul.yumeiro.online.ExtensionLanguages.set(context, "videos", codes)
+                android.util.Log.i("YuYumix", "languages off: ${if (codes.isEmpty()) "none (all languages)" else codes.sorted().joinToString()}")
+            },
+            onSaveOrder = { names ->
+                dev.asfakul.yumeiro.online.ExtensionOrder.set(context, names)
+                dev.asfakul.yumeiro.online.HomeMix.refresh()
+                android.util.Log.i("YuYumix", "extension order: ${if (names.isEmpty()) "default" else names.joinToString()}")
+                dev.asfakul.yumeiro.ui.components.AppMessages.success(context, if (names.isEmpty()) tr(R.string.r72_order_default_saved, "Extensions are back in their default order") else tr(R.string.r72_order_saved, "Saved. Extensions are asked in your order"))
             },
         )
 
@@ -596,6 +667,7 @@ fun OnlineHomeScreen(
                 // B18: Back undoes this visit's change only. Yumix that opened on the saved extension leaves on Back
                 // (it used to drop the pick, so the default never stayed).
                 androidx.activity.compose.BackHandler(enabled = selected != openedOn && (openedOn == null || openedOn in providerNames)) { selected = openedOn }
+                androidx.compose.runtime.CompositionLocalProvider(LocalQuickHide provides interest.quickHide, LocalHomeImpressions provides interest.autoDetect) {
                 dev.asfakul.yumeiro.ui.components.TabSwap(selected, { n -> if (n == null) -1 else channelNames.indexOf(n) }, Modifier.fillMaxSize(), label = "yumix_channel") { sel ->
                 val listState = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("online_home:" + (sel ?: ""))
                 // R35 item 5: an extension's own page hides the header on scroll too, like "All".
@@ -606,8 +678,13 @@ fun OnlineHomeScreen(
                     // PERF-A1: de-duplication (4 regex passes per new card) and its evidence log ran in composition, on the
                     // main thread, again every time one more extension answered. Now on a background thread; the last answer
                     // is reused at once when the same feed comes back (tab return), so there is no empty frame.
-                    val feedReady by androidx.compose.runtime.produceState(dev.asfakul.yumeiro.online.TitleDedupe.Cache.peek(ready) ?: ready, ready) {
+                    val feedDeduped by androidx.compose.runtime.produceState(dev.asfakul.yumeiro.online.TitleDedupe.Cache.peek(ready) ?: ready, ready) {
                         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { dev.asfakul.yumeiro.online.TitleDedupe.Cache.get(ready) }
+                    }
+                    // Items 58/59: titles marked Not interested leave every discovery row; Interested / More like this move up.
+                    val feedReady = remember(feedDeduped, interest) {
+                        if (interest.marks.isEmpty() && interest.likes.isEmpty() && interest.weights.isEmpty()) feedDeduped
+                        else feedDeduped.map { (n, rows) -> n to interestRows(interest, rows) }
                     }
                     val discoverOnNow = providers.any { it.name == dev.asfakul.yumeiro.sources.hub.YumeiroHub.NAME } && dev.asfakul.yumeiro.sources.hub.YumeiroHub.catalogOn() && dev.asfakul.yumeiro.sources.hub.HubDiscover.available()
                     val hero = remember(feedReady) { heroPicks(feedReady.mapNotNull { (_, rows) -> rows.firstOrNull { it.items.isNotEmpty() }?.items }) }
@@ -629,7 +706,11 @@ fun OnlineHomeScreen(
                     }
                     val upcomingOn = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.UPCOMING) }
                     val tagSections = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.YUMIX_TAG_SECTIONS) }
-                    val cats = remember(feedReady) { YumixFeed.categories(feedReady, byTags = tagSections) }
+                    // r74 (GroupV api33-lowram: 744 ms on the main thread at 10 extensions): the chips are worked out off the main
+                    // thread; the last chips stay on screen until the new ones are ready.
+                    val cats by androidx.compose.runtime.produceState(emptyList<Pair<YumixFeed.Category, List<OnlineItem>>>(), feedReady, tagSections) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { YumixFeed.categories(feedReady, byTags = tagSections) }
+                    }
                     var cat by rememberSaveable { mutableStateOf<String?>(null) }
                     androidx.activity.compose.BackHandler(enabled = cat != null) { cat = null }
                     // Then one tidy section per extension: its first rows as shelves. More sections
@@ -708,7 +789,7 @@ fun OnlineHomeScreen(
                     // returns the record's persistent list). Iterating the live list inside the lazy
                     // content crashed with ConcurrentModificationException when prefetch ran the
                     // content in another snapshot while a page was being appended (run 43664241241).
-                    val exploreSnap = exploreItems.toList()
+                    val exploreSnap = exploreItems.toList().filterNot { (x, _) -> interest.notInterested(x.interestKind(), dev.asfakul.yumeiro.intel.TasteRefs.onlineKey(x.api, x.url)) }
                     // Group O: Discover needs the catalog part (its cards open as catalog titles).
                     val hubPublished = providers.any { it.name == dev.asfakul.yumeiro.sources.hub.YumeiroHub.NAME }
                     val discoverOn = discoverOnNow
@@ -797,9 +878,11 @@ fun OnlineHomeScreen(
                             PosterShelf(tr(R.string.fresh_from_your_sources, "Fresh from your sources"), "Mixed from ${ready.size} of ${providers.size} sources", picks, horizontal = false, onClick = openInfo, onSeeAll = null)
                         }
                         // Group O (F5, F6, F9): Discover (section bar, then that section's shelves, one list item each).
-                        if (discoverOn && yx("discover")) {
+                        // r65 item 16: the Discover card's switch hides the Discover block too; Genres / Streaming service /
+                        // If you like hide their own shelves (Discover.shelves(section, hidden)).
+                        if (discoverOn && yx("discover") && YumixDeck.Card.DISCOVER !in deckHidden) {
                             st.item("discover_bar") { DiscoverBar(Discover.section, onPick = { Discover.section = it }) }
-                            Discover.shelves(Discover.section).forEach { sh ->
+                            Discover.shelves(Discover.section, deckHidden).forEach { sh ->
                                 st.item("discover_${Discover.section.name}_${sh.key}", contentType = "discover") {
                                     DiscoverShelf(sh, discoverSeeds, onOpen = openInfo)
                                 }
@@ -928,6 +1011,7 @@ fun OnlineHomeScreen(
                         },
                     )
                     }
+                }
                 }
                 }
             }
@@ -1131,4 +1215,17 @@ private fun YumixFeedFrame(
             Spacer(Modifier.height(10.dp))
         }
     }
+}
+
+/** Items 58/59: one discovery row without Not interested titles, Interested / More like this first (pure). */
+internal fun interestFilter(s: dev.asfakul.yumeiro.intel.Interest.Snapshot, items: List<OnlineItem>): List<OnlineItem> =
+    dev.asfakul.yumeiro.intel.Interest.discovery(s, { it.interestKind() }, { dev.asfakul.yumeiro.intel.TasteRefs.onlineKey(it.api, it.url) }, items)
+
+/** Item 59-B: an extension's rows, each filtered ([interestFilter]); rows marked Show more first, Show less last. */
+internal fun interestRows(s: dev.asfakul.yumeiro.intel.Interest.Snapshot, rows: List<dev.asfakul.yumeiro.online.OnlineRow>): List<dev.asfakul.yumeiro.online.OnlineRow> {
+    val kept = rows.map { r -> r.copy(items = interestFilter(s, r.items)) }
+    if (s.weights.isEmpty()) return kept
+    return kept.withIndex().sortedWith(compareByDescending<IndexedValue<dev.asfakul.yumeiro.online.OnlineRow>> { (_, r) ->
+        r.items.firstOrNull()?.let { s.lean(it.interestKind(), r.title) } ?: 0
+    }.thenBy { it.index }).map { it.value }
 }

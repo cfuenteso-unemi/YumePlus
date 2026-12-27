@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Request
@@ -153,6 +154,7 @@ object ExtensionMarket {
 object ExtensionSources {
     private const val REPO_CACHE_MS = 30 * 60 * 1000L
     private const val MAX_LIST_BYTES = 4L * 1024 * 1024
+    private const val LIST_FETCHES = 6
 
     data class RepoListing(
         val url: String, val name: String, val description: String?, val count: Int, val verified: Boolean, val error: String? = null,
@@ -181,9 +183,12 @@ object ExtensionSources {
     suspend fun repoPlugins(url: String, force: Boolean = false): Pair<ExtensionRepo, List<RemoteExtension>> = withContext(Dispatchers.IO) {
         repoCache[url]?.takeIf { !force && System.currentTimeMillis() - it.at < REPO_CACHE_MS }?.let { return@withContext it.repo to it.items }
         val repo = fetchRepo(url)
+        // r72 item 41: every plugin list, as CloudStream reads them (aggregate repositories list dozens; the first 8
+        // used to be the only ones read), a few at a time.
+        val gate = kotlinx.coroutines.sync.Semaphore(LIST_FETCHES)
         val items = coroutineScope {
-            repo.pluginLists.take(8).map { list ->
-                async { runCatching { ExtensionFormats.parsePlugins(list, downloadText(list), repo) }.getOrDefault(emptyList()) }
+            repo.pluginLists.map { list ->
+                async { gate.withPermit { runCatching { ExtensionFormats.parsePlugins(list, downloadText(list), repo) }.getOrDefault(emptyList()) } }
             }.awaitAll().flatten().distinctBy { it.internalName }
         }
         repoCache[url] = Cached(System.currentTimeMillis(), repo, items)

@@ -25,16 +25,30 @@ object TgQr {
 
     fun matrix(link: String, size: Int): BitMatrix? {
         if (!isLoginLink(link) || size <= 0) return null
-        return runCatching {
-            QRCodeWriter().encode(
-                link, BarcodeFormat.QR_CODE, size, size,
-                mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H, EncodeHintType.MARGIN to 1),
-            )
-        }.getOrNull()
+        return encode(link, size)
     }
 
-    fun bitmap(link: String, size: Int): Bitmap? {
-        val m = matrix(link, size) ?: return null
+    /**
+     * r73 item 57: the TV's own pairing code ("yumeiro-sync:" codes only). The TV page used [bitmap], which draws
+     * Telegram login links only, so the TV never showed its QR (Android TV 14 emulator, run 51592845637).
+     */
+    fun syncMatrix(code: String, size: Int): BitMatrix? {
+        if (size <= 0 || dev.asfakul.yumeiro.sync.TvSync.parse(code) == null) return null
+        return encode(code, size)
+    }
+
+    fun syncBitmap(code: String, size: Int): Bitmap? = syncMatrix(code, size)?.let { draw(it) }
+
+    private fun encode(text: String, size: Int): BitMatrix? = runCatching {
+        QRCodeWriter().encode(
+            text, BarcodeFormat.QR_CODE, size, size,
+            mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H, EncodeHintType.MARGIN to 1),
+        )
+    }.getOrNull()
+
+    fun bitmap(link: String, size: Int): Bitmap? = matrix(link, size)?.let { draw(it) }
+
+    private fun draw(m: BitMatrix): Bitmap {
         val w = m.width; val h = m.height
         val px = IntArray(w * h)
         for (y in 0 until h) { val row = y * w; for (x in 0 until w) px[row + x] = if (m[x, y]) DARK else Color.WHITE }

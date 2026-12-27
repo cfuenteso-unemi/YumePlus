@@ -130,7 +130,7 @@ object BackdropSettings {
                 is java.io.FileNotFoundException, is SecurityException -> tr(R.string.yumeiro_couldnt_read_that_picture_if, "Yumeiro couldn't read that picture. If it's only in the cloud, download it to the phone first.")
                 is OutOfMemoryError -> tr(R.string.that_picture_is_too_large_to, "That picture is too large to open on this phone. Pick a smaller one.")
                 is BrokenPicture -> tr(R.string.that_picture_couldnt_be_opened_the, "That picture couldn't be opened: the file is damaged or incomplete. Try another copy.")
-                else -> tr(R.string.that_picture_couldnt_be_opened_try_2, "That picture couldn't be opened (%1\$s). Try a JPEG or PNG.", e.javaClass.simpleName)
+                else -> tr(R.string.that_picture_couldnt_be_opened_try_jpeg, "That picture couldn't be opened. Try a JPEG or PNG.")
             }
         }
         if (result != null) return@withContext result

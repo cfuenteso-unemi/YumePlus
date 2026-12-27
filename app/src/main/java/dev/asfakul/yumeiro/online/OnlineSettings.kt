@@ -77,6 +77,10 @@ object OnlineSettings {
     /** Optional free SubSource API key (adds SubSource results to subtitle search). Stored encrypted. */
     val subsourceKey: StateFlow<String> = _subsourceKey.asStateFlow()
 
+    private val _tmdbKey = MutableStateFlow("")
+    /** r75: optional TMDB key of the person's own ([dev.asfakul.yumeiro.network.TmdbKey]). Stored encrypted. */
+    val tmdbKey: StateFlow<String> = _tmdbKey.asStateFlow()
+
     @Volatile private var adultPrefs: SharedPreferences? = null
 
     /**
@@ -108,6 +112,7 @@ object OnlineSettings {
         _openSubtitlesKey.value = readSecret("os_key").orEmpty()
         _subdlKey.value = readSecret("subdl_key").orEmpty()
         _subsourceKey.value = readSecret("subsource_key").orEmpty()
+        _tmdbKey.value = readSecret("tmdb_key").orEmpty()
         ready = true
     }
 
@@ -123,6 +128,7 @@ object OnlineSettings {
     fun setOpenSubtitlesKey(context: Context, v: String) { init(context); _openSubtitlesKey.value = v.trim(); writeSecret("os_key", v.trim()) }
     fun setSubdlKey(context: Context, v: String) { init(context); _subdlKey.value = v.trim(); writeSecret("subdl_key", v.trim()) }
     fun setSubsourceKey(context: Context, v: String) { init(context); _subsourceKey.value = v.trim(); writeSecret("subsource_key", v.trim()) }
+    fun setTmdbKey(context: Context, v: String) { init(context); _tmdbKey.value = v.trim(); writeSecret("tmdb_key", v.trim()) }
 
     /** Small secrets store for sync accounts (tokens). */
     fun secret(key: String): String? = readSecret(secretName(key))
@@ -147,7 +153,14 @@ object OnlineSettings {
         if (profileId == null || profileId == dev.asfakul.yumeiro.profiles.Profiles.DEFAULT || !ACCOUNT_SECRET.matches(key)) "secret:$key"
         else "secret:$key@p$profileId"
 
-    private val ACCOUNT_SECRET = Regex("^(anilist|mal|trakt|simkl|kitsu|lastfm|subdl|refract)_(token|refresh|expires|user|uid|avatar|session|verifier)$|^refract_key$")
+    private val ACCOUNT_SECRET = Regex("^(anilist|mal|trakt|simkl|kitsu|lastfm|subdl|refract|mangabaka|discord)_(token|refresh|expires|user|uid|avatar|session|verifier|steps)$|^refract_key$|^debrid_(key|service)$")
+
+    /** Drops every stored secret whose key starts with [keyPrefix] (a profile's own named keys, e.g. Shorts API keys). */
+    fun forgetSecretsStartingWith(context: Context, keyPrefix: String) {
+        init(context)
+        val names = secrets?.all?.keys.orEmpty() + volatileSecrets.keys
+        names.filter { it.startsWith("secret:$keyPrefix") }.forEach { writeSecret(it, null) }
+    }
 
     /** r63 item 7: the profile [profileId] is deleted or reset: its tracker sign-ins go with it. */
     fun forgetProfileSecrets(context: Context, profileId: String) {

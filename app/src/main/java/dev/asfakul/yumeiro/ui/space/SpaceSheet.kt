@@ -88,6 +88,7 @@ fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit, onOpenRoute: (
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var editing by rememberSaveable { mutableStateOf(false) }
+    var addAnything by rememberSaveable { mutableStateOf(false) }
     val p = LocalMtPalette.current
     YuSheet(onDismissRequest = onDismiss, sheetState = state, modifier = Modifier.testTag("space_sheet")) {
         Column(
@@ -125,12 +126,42 @@ fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit, onOpenRoute: (
                             scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
                         }
                     }
+                    // 22-Dec item 32: paste any extension, repository, add-on, server or website and add it here.
+                    AddAnythingTile(tileW) { addAnything = true }
                     AddToolTile(tileW) { editing = true }
                 }
             }
         }
     }
     if (editing) SpaceEditSheet { editing = false }
+    if (addAnything) AddAnythingSheet(onDismiss = { addAnything = false }, onOpenRoute = { r -> addAnything = false; onOpenRoute(r); onDismiss() })
+}
+
+/** 22-Dec item 32: "Add anything", an accent seal with a link so it reads as an action next to the tools. */
+@Composable
+private fun AddAnythingTile(width: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    val p = LocalMtPalette.current
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Column(
+        Modifier.width(width).yuPressScale(source).clip(yuRound(16))
+            .clickable(interactionSource = source, indication = androidx.compose.material3.ripple(), role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp).testTag("space_add_anything"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(TOOL_SEAL).background(p.accent.copy(alpha = 0.16f), yuRound(18))
+                .border(if (focused) 2.dp else 1.dp, p.accent.copy(alpha = if (focused) 1f else 0.5f), yuRound(18)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(HugeIcons.Link01, null, tint = p.accent, modifier = Modifier.size(TOOL_SEAL * 0.45f))
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            tr(R.string.add_anything, "Add anything"), color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
+            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
+    }
 }
 
 /** "+ Add tool": the same size and type as a tool, drawn as an empty dashed seal so it never reads as a tool. */

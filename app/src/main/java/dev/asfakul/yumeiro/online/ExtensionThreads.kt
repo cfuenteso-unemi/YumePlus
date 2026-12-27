@@ -31,18 +31,37 @@ import java.util.concurrent.atomic.AtomicInteger
 object ExtensionThreads {
     const val SIZE = 8
     const val PRIORITY = android.os.Process.THREAD_PRIORITY_BACKGROUND
-    private val n = AtomicInteger()
-
-    private val pool = ThreadPoolExecutor(SIZE, SIZE, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
-        Thread(r, "yu-ext-" + n.incrementAndGet()).apply { isDaemon = true }
-    }.apply { allowCoreThreadTimeOut(true) }
 
     private fun background() {
         runCatching { android.os.Process.setThreadPriority(PRIORITY) }
     }
 
-    /** Every task starts at [PRIORITY], whatever the previous task on that thread did. */
-    private val executor = Executor { task -> pool.execute { background(); task.run() } }
+    /**
+     * r75 item 73: a dispatcher of [size] threads named [prefix]N; every task starts at [PRIORITY], whatever the
+     * previous task on that thread did. Idle threads end after 30 s.
+     */
+    fun pool(prefix: String, size: Int): CoroutineDispatcher {
+        val n = AtomicInteger()
+        val pool = ThreadPoolExecutor(size, size, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
+            Thread(r, prefix + n.incrementAndGet()).apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+        return Executor { task -> pool.execute { background(); task.run() } }.asCoroutineDispatcher()
+    }
 
-    val dispatcher: CoroutineDispatcher = executor.asCoroutineDispatcher()
+    val dispatcher: CoroutineDispatcher = pool("yu-ext-", SIZE)
+
+    /**
+     * r75 item 73: runs [block] (extension code on a thread the app does not own, e.g. loading a plugin on IO) at
+     * [PRIORITY], then gives the thread its old priority back.
+     */
+    inline fun <T> atBackground(block: () -> T): T {
+        val tid = android.os.Process.myTid()
+        val was = runCatching { android.os.Process.getThreadPriority(tid) }.getOrNull()
+        runCatching { android.os.Process.setThreadPriority(PRIORITY) }
+        try {
+            return block()
+        } finally {
+            if (was != null) runCatching { android.os.Process.setThreadPriority(was) }
+        }
+    }
 }

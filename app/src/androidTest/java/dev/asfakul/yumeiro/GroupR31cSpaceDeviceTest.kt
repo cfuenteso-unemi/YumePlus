@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performSemanticsAction
@@ -54,6 +55,8 @@ class GroupR31cSpaceDeviceTest {
 
     /** The seal's body colour: a pixel on the left edge, below the top sheen and clear of the glyph and kanji. */
     private fun body(tag: String): IntArray {
+        // 18 tools (r76): a seal can sit below the fold, so bring it on screen before reading its pixels.
+        runCatching { rule.onAllNodesWithTag(tag, true)[0].performScrollTo() }; rule.waitForIdle()
         val px = rule.onAllNodesWithTag(tag, true)[0].captureToImage().toPixelMap()
         val c = px[(px.width * 0.14f).toInt(), (px.height * 0.55f).toInt()]
         return intArrayOf((c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt())
@@ -80,7 +83,8 @@ class GroupR31cSpaceDeviceTest {
         assertTrue("every Space tool draws the decorated seal; missing $missing", missing.isEmpty())
         val first = size("space_tile_${ids[0]}_seal")
         ids.forEach { assertEquals("one seal size for $it", first, size("space_tile_${it}_seal")) }
-        val colours = listOf("yumix", "live", "downloads", "extensions", "manga").associateWith { body("space_tile_${it}_seal") }
+        // No Downloads tool since r39: Audio takes its place.
+        val colours = listOf("yumix", "live", "audio", "extensions", "manga").associateWith { body("space_tile_${it}_seal") }
         log("R31CSPACE a hues=${colours.mapValues { it.value.toList() }}")
         val pairs = colours.values.toList().let { l -> l.indices.flatMap { i -> (i + 1 until l.size).map { l[i] to l[it] } } }
         assertTrue("tools are told apart by their own hue, not one accent tint", pairs.count { (x, y) -> far(x, y) } >= pairs.size - 2)

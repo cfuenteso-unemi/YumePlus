@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,7 +99,7 @@ fun YuSection(
         if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
         if (action != null && onAction != null) {
             Box(
-                Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(50))
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(50))
                     .clickable(role = Role.Button, onClick = onAction)
                     .then(if (actionTag != null) Modifier.testTag(actionTag) else Modifier)
                     .padding(horizontal = 10.dp),

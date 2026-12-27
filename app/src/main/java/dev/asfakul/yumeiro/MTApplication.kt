@@ -33,6 +33,8 @@ class MTApplication : Application(), ImageLoaderFactory {
         dev.asfakul.yumeiro.backup.PendingRestore.applyIfAny(this)
         // R28-33: the open profile's own web sign-ins; must run before anything creates a WebView.
         dev.asfakul.yumeiro.profiles.ProfileWebView.apply(this)
+        // r76 item 73: WebView's UI-thread start-up in short tasks where the provider supports it (also before any WebView).
+        dev.asfakul.yumeiro.online.web.WebViewWarmup.configure(this)
         // F19: text made outside screens (messages, labels, notifications) in the picked language from the start.
         dev.asfakul.yumeiro.l10n.Tr.startProcess(dev.asfakul.yumeiro.l10n.AppLanguage.wrap(this), dev.asfakul.yumeiro.l10n.AppLanguage.saved(this))
         // FF-LOAD: flags read without a context load the saved file (not the defaults); no disk read here.
@@ -60,6 +62,8 @@ class MTApplication : Application(), ImageLoaderFactory {
         // FINAL-17 (ADR-049): a full disk inside WorkManager's own threads no longer takes the app down.
         dev.asfakul.yumeiro.diagnostics.DiskFullGuard.install()
         dev.asfakul.yumeiro.security.Privacy.load(this)
+        // r76 DRP: Discord Rich Presence loads its settings off the main thread; nothing connects unless it is on.
+        dev.asfakul.yumeiro.discord.DiscordPresence.install(this)
         // Foreground/background tracking for seamless (Messenger-style) background updates.
         dev.asfakul.yumeiro.update.AppVisibility.install(this)
         // Round 2: thermal status + battery saver slow polling and extension work down.
@@ -68,6 +72,8 @@ class MTApplication : Application(), ImageLoaderFactory {
         runCatching { dev.asfakul.yumeiro.online.AccessLadder.attach(this) }
         // YouTube / YouTube Music (no login): NewPipe init + fresh-link refresher for 403/expiry.
         runCatching { dev.asfakul.yumeiro.youtube.YouTubePlayback.install(this) }
+        // r73 item 57: a paired TV listens for its phone; a paired phone sends its extensions when they change.
+        runCatching { dev.asfakul.yumeiro.sync.TvSyncLink.start(this) }
         // F-02 / F-03 (ADR-042): fresh-link refreshers for Telegram posts and TeraBox / DiskWala pages (no I/O here).
         runCatching { dev.asfakul.yumeiro.online.telegram.TelegramPlayback.install(this) }
         runCatching { dev.asfakul.yumeiro.stream.CloudRecapture.install(this) }
@@ -87,6 +93,9 @@ class MTApplication : Application(), ImageLoaderFactory {
         runCatching { dev.asfakul.yumeiro.network.Connectivity.start(this) }
         runCatching { dev.asfakul.yumeiro.player.AudioQuality.init(this) }
         runCatching { dev.asfakul.yumeiro.player.VideoPrefs.init(this) }
+        runCatching { dev.asfakul.yumeiro.online.meta.TitlePagePrefs.init(this) }
+        runCatching { dev.asfakul.yumeiro.online.StreamPrefs.init(this) }
+        runCatching { dev.asfakul.yumeiro.player.VideoAgent.init(this) }
         runCatching { dev.asfakul.yumeiro.player.Anime4kV2.init(this) }
         runCatching { dev.asfakul.yumeiro.player.VisualLook.init(this) }
         runCatching { dev.asfakul.yumeiro.player.PictureLook.init(this) }
@@ -98,6 +107,9 @@ class MTApplication : Application(), ImageLoaderFactory {
         // thread before the first frame. None of it is needed to draw the first screen.
         Thread({
             val app = this
+            // r76 gate: load the time-zone rules here; on the Android 7 TV build (desugared java.time) the first
+            // LocalDate.now() / ZoneId.systemDefault() otherwise reads the zone database on the main thread.
+            runCatching { java.time.ZoneId.systemDefault().rules.getOffset(java.time.Instant.now()) }
             // Precompile the big pattern tables (release tags, audio languages, source facts, Yumix
             // feed rules) here so the first list that shows a card never compiles them on the main thread.
             runCatching { dev.asfakul.yumeiro.text.RegexWarmup.run() }
@@ -108,8 +120,19 @@ class MTApplication : Application(), ImageLoaderFactory {
                     dev.asfakul.yumeiro.online.OnlineHistory.progressOf(api, data)?.let { p -> p.durationMs <= 0 || p.positionMs < p.durationMs * 0.92 } ?: false
                 }
             }
+            // r77: the mpv crash marker + exit record and the Shorts picks are read here, not on main when the first
+            // video or the Shorts page opens (StrictMode DiskRead in run 51985829216, api33-lowram).
+            runCatching { dev.asfakul.yumeiro.player.mpv.MpvCrashGuard.warm(app) }
+            runCatching {
+                dev.asfakul.yumeiro.shorts.ShortsProviders.init(app)
+                dev.asfakul.yumeiro.shorts.ShortsSettings.init(app)
+                dev.asfakul.yumeiro.shorts.RestShortsProviders.init(app)
+            }
             // E4: measured extension speeds (prefs read, so here and not on main).
             runCatching { dev.asfakul.yumeiro.online.ExtensionSpeed.init(app) }
+            runCatching { dev.asfakul.yumeiro.online.SourceStatusLog.init(app) } // 22-Dec item 67
+            runCatching { dev.asfakul.yumeiro.online.ExtensionPopupRules.init(app) } // 22-Dec item 65 B
+            runCatching { dev.asfakul.yumeiro.online.SiteRules.init(app) } // 22-Dec item 65 A
             // FIND-2: remembered title → source matches (prefs read).
             runCatching { dev.asfakul.yumeiro.sources.hub.SourceFinder2.init(app) }
             // TRACK-2: Tracking V2 switch and its queue file (disk read, so here and not on main).

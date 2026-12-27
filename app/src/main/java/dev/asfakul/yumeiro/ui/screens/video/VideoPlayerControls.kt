@@ -5,6 +5,7 @@
  */
 package dev.asfakul.yumeiro.ui.screens.video
 
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -43,6 +44,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
@@ -454,6 +457,23 @@ fun VideoPlayerTopBar(
                             )
                         }
                     }
+                    dev.asfakul.yumeiro.player.VideoPrefs.Control.MUTE -> {
+                        // r73 item 51: Mute / Unmute (hidden until added in Settings › Player controls).
+                        val muted by dev.asfakul.yumeiro.player.PlayerMute.on.collectAsState()
+                        IconButton(
+                            onClick = { dev.asfakul.yumeiro.player.PlayerMute.toggle(dev.asfakul.yumeiro.player.VideoSleepTimer.currentPlayer()) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("video_mute_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (muted) tr(R.string.unmute, "Unmute") else tr(R.string.mute, "Mute"),
+                                tint = if (muted) SpotifyGreen else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     dev.asfakul.yumeiro.player.VideoPrefs.Control.LOCK -> {
                         // Lock screen
                         IconButton(
@@ -618,6 +638,12 @@ private fun VideoPlayerMoreMenu(
                     dev.asfakul.yumeiro.player.VideoPrefs.Control.ROTATE ->
                         item(tr(R.string.rotate_video, "Rotate video"), "video_rotate_btn_menu", Icons.Rounded.Rotate90DegreesCw,
                             if (rotationDegrees == 0) null else "${rotationDegrees}°", onRotateClick)
+                    dev.asfakul.yumeiro.player.VideoPrefs.Control.MUTE -> {
+                        val muted = dev.asfakul.yumeiro.player.PlayerMute.on.collectAsState().value
+                        item(if (muted) tr(R.string.unmute, "Unmute") else tr(R.string.mute, "Mute"), "video_mute_btn_menu",
+                            if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            onClick = { dev.asfakul.yumeiro.player.PlayerMute.toggle(dev.asfakul.yumeiro.player.VideoSleepTimer.currentPlayer()) })
+                    }
                 }
             }
             // ROT-1d: a turned picture can be set upright from the menu in every player size (the reset pill
@@ -628,6 +654,10 @@ private fun VideoPlayerMoreMenu(
             if (enhanceLabel != null) item(tr(R.string.anime4k, "Anime4K"), "video_anime4k_menu", androidx.compose.material.icons.Icons.Rounded.AutoFixHigh, enhanceLabel, onEnhanceClick)
             if (onOpenInClick != null) item(tr(R.string.oi_open_in, "Open in…"), "video_open_in_menu", Icons.AutoMirrored.Rounded.OpenInNew, onClick = onOpenInClick)
             if (onTogetherClick != null) item(tr(R.string.watch_together, "Watch together"), "video_together_menu", Icons.Rounded.Groups, onClick = onTogetherClick)
+            // r73 item 54: bookmarks of moments (online episodes and films).
+            dev.asfakul.yumeiro.ui.screens.video.PlayerMomentHook.bookmark.value?.let { b ->
+                item(tr(R.string.bookmark_this_moment, "Bookmark this moment"), "video_bookmark_menu", androidx.compose.material.icons.Icons.Rounded.BookmarkAdd, onClick = b)
+            }
         }
     }
 }
@@ -1048,6 +1078,7 @@ internal fun MarkedSeekSlider(
 ) {
     val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpotifyGreen, inactiveTrackColor = Color.White.copy(alpha = 0.25f))
     val marks by dev.asfakul.yumeiro.player.SeekMarks.marks.collectAsState()
+    val loaded by dev.asfakul.yumeiro.player.SeekBuffer.fraction.collectAsState()
     val spans = remember(marks, durationMs) { marks.mapNotNull { m -> dev.asfakul.yumeiro.player.SeekMarks.span(m, durationMs)?.let { m.kind to it } } }
     // r37 item 21: the Material slider takes D-pad Up/Down as value steps, which kept the remote on the bar.
     // Up and Down move focus (to the action row under it, the controls above); Left/Right still seek.
@@ -1092,6 +1123,7 @@ internal fun MarkedSeekSlider(
                     modifier = Modifier.height(SeekBarLook.TRACK).testTag("video_seek_track"),
                     drawStopIndicator = null, thumbTrackGapSize = 0.dp,
                 )
+                if (enabled) LoadedPart(state.value, state.valueRange, loaded)
                 if (spans.isNotEmpty()) {
                     val label = spans.joinToString(", ") { it.first.name.lowercase() }
                     // The player sits on black: the palette's on-image gold reads on every theme.
@@ -1120,9 +1152,32 @@ internal fun MarkedSeekSlider(
     )
 }
 
+/** 22-Dec item 10: what is already loaded, a light white bar from the played part on (like YouTube's). */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.LoadedPart(value: Float, range: ClosedFloatingPointRange<Float>, loaded: Float) {
+    val span = range.endInclusive - range.start
+    val played = if (span > 0f) ((value - range.start) / span).coerceIn(0f, 1f) else 0f
+    if (loaded <= played) return
+    androidx.compose.foundation.Canvas(
+        Modifier.matchParentSize().testTag("video_seek_loaded")
+            .semantics { stateDescription = "loaded ${(loaded * 100).toInt()}%" },
+    ) {
+        val h = minOf(size.height, SeekBarLook.TRACK.toPx())
+        val top = (size.height - h) / 2f
+        drawRoundRect(
+            color = SeekBarLook.LOADED,
+            topLeft = androidx.compose.ui.geometry.Offset(played * size.width, top),
+            size = androidx.compose.ui.geometry.Size((loaded - played) * size.width, h),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f),
+        )
+    }
+}
+
 /** r44 N13: the player's seek bar sizes (thin, like AnymeX's and Zangetsu's). */
 internal object SeekBarLook {
     val TRACK = 4.dp
     val THUMB = 12.dp
     val THUMB_DRAGGED = 16.dp
+    /** 22-Dec item 10: the loaded part, light white over the 25 % white of the empty track. */
+    val LOADED = Color.White.copy(alpha = 0.45f)
 }

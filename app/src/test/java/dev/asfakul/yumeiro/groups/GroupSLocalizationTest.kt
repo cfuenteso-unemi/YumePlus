@@ -14,11 +14,18 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * F2 (Group S): every shipped language has every string, the same format placeholders as English, the plural forms
+ * F2 (Group S): every shipped language is mostly translated (the rest shows in English), keeps English's format placeholders, the plural forms
  * its grammar needs, and is listed for Android's per-app language page. A guard keeps the number of hard-coded
  * `Text("…")` literals from growing again.
  */
 class GroupSLocalizationTest {
+    private companion object {
+        /** Lowest share of a language's strings that must be translated before the picker offers it. */
+        const val MIN_COVERAGE = 90
+
+        /** Most hard-coded Text("…") literals allowed (f2). */
+        const val LIMIT = 128
+    }
     private val res = listOf(File("src/main/res"), File("app/src/main/res")).first { it.isDirectory }
     private val java = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
     private val placeholder = Regex("%(?:\\d+\\$)?[sd]|%%")
@@ -56,7 +63,10 @@ class GroupSLocalizationTest {
 
     /** Strings a variant shows: its own folder over its family's base folder. */
     private fun shown(l: AppLanguage.Lang): Map<String, String> {
-        val base = AppLanguage.SHIPPED.first { it.family == l.family }
+        // Android falls back along the tag (zh-Hant-HK → zh-Hant), so the base is the longest shipped tag that
+        // l.tag extends, else the family's first (r76: zh-Hant-HK was counted over zh-Hans; coverage.py uses zh-Hant).
+        val base = AppLanguage.SHIPPED.filter { it.tag != l.tag && l.tag.startsWith(it.tag + "-") }.maxByOrNull { it.tag.length }
+            ?: AppLanguage.SHIPPED.first { it.family == l.family }
         return (if (base.tag != l.tag) strings(folder(base.tag)) else emptyMap()) + strings(folder(l.tag))
     }
 
@@ -118,7 +128,10 @@ class GroupSLocalizationTest {
             val pct = (n * 100 / en.size).let { if (n > 0 && it == 0) 1 else it }
             assertEquals("Coverage of ${l.tag} is stale: run tools/l10n/coverage.py", pct, dev.asfakul.yumeiro.l10n.Coverage.percent(l.tag))
         }
-        for (l in pickable) assertEquals("${l.tag} is offered but not complete", 100, dev.asfakul.yumeiro.l10n.Coverage.percent(l.tag))
+        // r75 (owner, 25 Dec): a string a language lacks shows in English (Android's values/ fallback), as in apps
+        // translated on Weblate; a language is offered only when most of it is translated.
+        for (l in pickable) assertTrue("${l.tag} is offered at ${dev.asfakul.yumeiro.l10n.Coverage.percent(l.tag)} %, under $MIN_COVERAGE %",
+            dev.asfakul.yumeiro.l10n.Coverage.percent(l.tag) >= MIN_COVERAGE)
     }
 
     @Test fun f2_everyLanguageHasEveryStringWithTheSamePlaceholders() {
@@ -127,10 +140,10 @@ class GroupSLocalizationTest {
         for (l in pickable) {
             val lang = l.tag
             val tr = shown(l)
-            val missing = en.keys - tr.keys
-            assertTrue("$lang misses ${missing.size} strings: ${missing.take(10)}", missing.isEmpty())
+            // Missing strings fall back to English (see r28_24 above); what is translated must be safe to show.
             assertTrue("$lang has unknown keys: ${tr.keys - en.keys}", (tr.keys - en.keys).isEmpty())
             for ((k, v) in en) {
+                if (k !in tr) continue
                 val want = placeholder.findAll(v).map { it.value }.sorted().toList()
                 val got = placeholder.findAll(tr.getValue(k)).map { it.value }.sorted().toList()
                 assertEquals("$lang/$k placeholders", want, got)
@@ -154,9 +167,9 @@ class GroupSLocalizationTest {
         for (lang in families + "en") {
             val p = plurals(if (lang == "en") "values" else "values-$lang")
             for (name in en.keys) {
-                val forms = p[name]
-                assertTrue("$lang has no plural $name", forms != null)
-                assertTrue("$lang/$name forms $forms miss ${need.getValue(lang) - forms!!}", forms.containsAll(need.getValue(lang)))
+                // A plural a language lacks falls back to English; one it has needs every form its grammar uses.
+                val forms = p[name] ?: if (lang == "en") error("en has no plural $name") else continue
+                assertTrue("$lang/$name forms $forms miss ${need.getValue(lang) - forms}", forms.containsAll(need.getValue(lang)))
             }
         }
     }
@@ -195,5 +208,4 @@ class GroupSLocalizationTest {
         assertTrue("hard-coded Text(\"…\") literals grew to $count (limit $LIMIT): use stringResource", count <= LIMIT)
     }
 
-    private companion object { const val LIMIT = 128 }
 }

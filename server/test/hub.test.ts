@@ -6,7 +6,7 @@
 // E1-A: Yumeiro Hub catalog (pure helpers + the handler with a fake TMDB).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { item, plan, shape, title, providers, plusDays, SHELVES } from "../src/hub.ts";
+import { item, plan, shape, title, providers, plusDays, SHELVES, ownKey, tmdbCall } from "../src/hub.ts";
 import worker, { type Env } from "../src/index.ts";
 
 test("item keeps movies and series, drops adult, people and broken rows", () => {
@@ -71,6 +71,51 @@ test("handler: off without the token, then serves TMDB with the token as a beare
     assert.equal(bad.status, 400);
     const sh = await worker.fetch(new Request("https://api.yumeiro.click/v1/hub/shelves"), {} as Env);
     assert.ok(((await sh.json()) as { shelves: unknown[] }).shelves.length >= 10);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("r75: a person's own TMDB key is used first, outside the shared limit, and a refused key falls back", async () => {
+  const v3 = "0123456789abcdef0123456789abcdef";
+  assert.equal(ownKey(v3), v3);
+  assert.equal(ownKey(" " + v3 + " "), v3);
+  // A fake v4-shaped token, joined at run time so secret scanners do not read it as a real one.
+  const v4 = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJhYmNkZWYxMjM0NTYifQ", "c2lnbmF0dXJlLXZhbHVl"].join(".");
+  assert.equal(ownKey(v4), v4);
+  for (const bad of [null, "", "short", v3.toUpperCase(), v3 + "0", "eyJ.a.b", "x".repeat(2000)]) assert.equal(ownKey(bad), undefined, String(bad));
+  assert.deepEqual(tmdbCall("/tv/1?a=1", v3), { url: `https://api.themoviedb.org/3/tv/1?a=1&api_key=${v3}`, headers: { accept: "application/json" } });
+  assert.equal(tmdbCall("/tv/1", v3).url, `https://api.themoviedb.org/3/tv/1?api_key=${v3}`);
+  assert.equal(tmdbCall("/tv/1", "tok").headers.authorization, "Bearer tok");
+
+  const calls: { url: string; auth: string | null }[] = [];
+  let refuse = false;
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL | Request, init?: RequestInit) => {
+    const url = String(u); const auth = new Headers(init?.headers).get("authorization");
+    calls.push({ url, auth });
+    if (refuse && url.includes("api_key=")) return new Response("{}", { status: 401 });
+    return new Response(JSON.stringify({ page: 1, total_pages: 1, results: [{ id: 7, name: "Show", first_air_date: "2020-01-01" }] }), { status: 200 });
+  }) as typeof fetch;
+  const limited = { HUB: { limit: async () => ({ success: false }) } };
+  const req = (q: string) => new Request(`https://api.yumeiro.click/v1/hub/catalog?shelf=anime&page=${q}`, { headers: { "x-tmdb-key": v3 } });
+  try {
+    // Own key, no shared token on the Worker, shared limit spent: still served, with the key in api_key=.
+    const r = await worker.fetch(req("1"), limited as unknown as Env);
+    assert.equal(r.status, 200);
+    assert.equal(calls.length, 1); assert.ok(calls[0].url.includes(`api_key=${v3}`)); assert.equal(calls[0].auth, null);
+    // A refused key falls back to the shared token in the same call.
+    refuse = true; calls.length = 0;
+    const f = await worker.fetch(req("2"), { TMDB_TOKEN: "tok" } as Env);
+    assert.equal(f.status, 200);
+    assert.equal(calls.length, 2); assert.equal(calls[1].auth, "Bearer tok"); assert.ok(!calls[1].url.includes("api_key="));
+    // No key and the shared limit spent: slowed down as before.
+    calls.length = 0;
+    const s = await worker.fetch(new Request("https://api.yumeiro.click/v1/hub/catalog?shelf=anime&page=3"), { TMDB_TOKEN: "tok", ...limited } as unknown as Env);
+    assert.equal(s.status, 429); assert.equal(calls.length, 0);
+    // A malformed header is ignored (shared token, shared limit).
+    const m = await worker.fetch(new Request("https://api.yumeiro.click/v1/hub/catalog?shelf=anime&page=4", { headers: { "x-tmdb-key": "nope" } }), {} as Env);
+    assert.equal(m.status, 503);
   } finally {
     globalThis.fetch = real;
   }

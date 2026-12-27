@@ -213,11 +213,12 @@ jobs:
       - name: Owner key values absent from all history (names only)
         env:
           SECRET_NAMES: >-
-            TMDB_API_KEY TRAKT_CLIENT_ID SIMKL_CLIENT_ID OPENSUBTITLES_API_KEY LASTFM_API_KEY LASTFM_SHARED_SECRET
+            TMDB_API_KEY TMDB_V3_API_KEY TRAKT_CLIENT_ID SIMKL_CLIENT_ID OPENSUBTITLES_API_KEY LASTFM_API_KEY LASTFM_SHARED_SECRET
             LRCLIB_APP_ID CLOUDFLARE_API_TOKEN FIREBASE_SERVICE_ACCOUNT_JSON YUMEIRO_TG_API_ID YUMEIRO_TG_API_HASH
             TG_TEST_PHONE GEMINI_API_KEY GEMINI_API_KEYS MT_KEYSTORE_PASSWORD MT_KEY_PASSWORD MT_KEYSTORE_BASE64
             PROBE_SEAL_KEY DATA_BRANCH_DEPLOY_KEY
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TMDB_V3_API_KEY: ${{ secrets.TMDB_V3_API_KEY }}
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
           SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
@@ -259,6 +260,10 @@ jobs:
           java-version: 21.0.13
       - name: Actions pinned to commit SHAs (r52 B2)
         run: scripts/ci/check_pinned_actions.sh
+      - name: Module tree rules (22-Dec item 74 D)
+        run: scripts/ci/module_rules.sh
+      - name: Layer rules inside the app (22-Dec item 74 C)
+        run: scripts/ci/layer_rules.sh
       - name: detekt (fails on findings not in the baseline)
         run: scripts/lint/detekt.sh
       - name: ktlint (check-only; fails on findings in changed lines)

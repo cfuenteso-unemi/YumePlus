@@ -403,14 +403,26 @@ object YouTube {
     /** One playlist on a channel's Playlists tab. */
     data class YtPlaylistCard(val url: String, val title: String, val thumbnail: String?, val count: Long, val channel: String)
 
-    /** The first page of [channelUrl]'s Playlists tab (empty when the channel has none or YouTube refuses). */
-    suspend fun channelPlaylists(context: Context, channelUrl: String): List<YtPlaylistCard> = withContext(Dispatchers.IO) {
+    /**
+     * The first [pages] pages of [channelUrl]'s Playlists tab (empty when the channel has none or YouTube refuses).
+     * 22-Dec item 39: WWE's channels have hundreds of playlists, so Yumeiro WWE reads more than the first page.
+     */
+    suspend fun channelPlaylists(context: Context, channelUrl: String, pages: Int = 1): List<YtPlaylistCard> = withContext(Dispatchers.IO) {
         init(context)
         val info = org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(service, channelUrl)
         val tab = info.tabs.firstOrNull { it.contentFilters.firstOrNull() == org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.PLAYLISTS }
             ?: return@withContext emptyList()
-        val page = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab)
-        page.relatedItems.mapNotNull { it as? org.schabi.newpipe.extractor.playlist.PlaylistInfoItem }.map { p ->
+        val first = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab)
+        val items = ArrayList<org.schabi.newpipe.extractor.InfoItem>(first.relatedItems)
+        var next = first.nextPage
+        var read = 1
+        while (read < pages && next != null && Page.isValid(next)) {
+            val more = runCatching { org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getMoreItems(service, tab, next) }.getOrNull() ?: break
+            items += more.items
+            next = more.nextPage
+            read++
+        }
+        items.mapNotNull { it as? org.schabi.newpipe.extractor.playlist.PlaylistInfoItem }.map { p ->
             YtPlaylistCard(p.url, p.name.orEmpty(), bestImage(p.thumbnails), p.streamCount, p.uploaderName ?: info.name.orEmpty())
         }
     }

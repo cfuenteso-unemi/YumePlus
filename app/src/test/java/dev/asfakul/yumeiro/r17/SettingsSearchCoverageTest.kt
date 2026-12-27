@@ -23,7 +23,9 @@ class SettingsSearchCoverageTest {
         fun put(c: Category, vararg names: String) = names.forEach { put(it, setOf(c)) }
         put(Category.LANGUAGE, "Device language")
         put(Category.YOUTUBE, "Autoplay next", "Keep playing in the background") // r34 items 26/27
-        put(Category.APPEARANCE, "Pure black (AMOLED)", "Ambient colour from artwork", "Japanese accents", "Compact text and corners", "Poster colours")
+        put(Category.APPEARANCE, "Pure black (AMOLED)", "Ambient colour from artwork", "Japanese accents", "Compact text and corners", "Poster colours",
+            "Show raw title names as given", // r72 item 43 A
+            "Opening animation") // r73 item 53
         // FINAL-47: one subject per page (Profiles, Video player, Video quality, Subtitles, Music, Downloads).
         put(Category.PROFILES, "Add profile", "Show 18+ content", "Keep 18+ activity private")
         // r37 item 8: the Who's watching? page.
@@ -32,17 +34,19 @@ class SettingsSearchCoverageTest {
             // PC-1: player controls moved here from Video quality.
             "Previous and next video", "Rewind and forward buttons", "Seek step", "Fullscreen button",
             // r48 #91: open in full screen, hide the phone's own videos.
-            "Start videos in full screen", "Show device videos",
+            "Start videos in full screen", "Player opens in", "Show device videos",
             // r53 item 28: device videos already in My titles stay out of All videos.
             "Hide videos that are in My titles",
             // r52 Q14/Q15: clock and battery in the player, stream read-ahead.
-            "Show the time in the player", "Show the battery in the player", "Stream read-ahead")
+            "Show the time in the player", "Show the battery in the player", "Stream read-ahead",
+            // r73 item 55.
+            "Swipe between episodes")
         put(Category.VIDEO_QUALITY, "Default quality", "Default audio", "Default speed", "Resume playback", "Video decoder", "Video renderer",
-            "Anime4K enhancement", "Anime4K preset", "Default player", "Torrent streaming",
+            "Anime4K enhancement", "Anime4K preset", "Default player", "Play Live TV in", "Torrent streaming",
             // B23: the Anticipation Engine.
             "Prepare upcoming episodes", "Ask before playing from another source")
         put(Category.SUBTITLES, "Captions on by default", "Subtitle style", "Subtitle search language", "Skip intros & outros", "Skip automatically")
-        put(Category.MUSIC, "Audio quality", "Equalizer & sound effects", "Find lyrics online")
+        put(Category.MUSIC, "Audio quality", "Equalizer & sound effects", "Find lyrics online", "Cache played songs for offline") // 22-Dec item 17
         put(Category.DOWNLOADS, "Ask before each download", "Permanent by default", "Save YouTube and link downloads to phone", "Show tips on the Downloads page",
             "Hide the Private entry", "Connections per download",
             // r62 item 11: new-episode auto-download (also on Downloads -> settings).
@@ -51,6 +55,8 @@ class SettingsSearchCoverageTest {
         // r53 item 27: YTG Cloud.
         put(Category.YTG_CLOUD, "Default destination", "File name template", "Parallel chunks")
         put(Category.TRACKING, "Scrobble what I play", "Tracking V2")
+        // r76 Discord Rich Presence.
+        put(Category.TRACKING, "Show what I'm doing on Discord", "Watching", "Reading", "Listening", "Browsing", "Show progress", "Show episode or chapter")
         put(Category.NOTIFICATIONS, "Show notifications", "New episodes", "New extensions", "New stream playlists",
             "Yumeiro news", "Service alerts", "Suggestions", "Yumeiro chime", "Instant alerts", "In-app reminders",
             "Send a test notification", "Reliable alerts (UnifiedPush)")
@@ -62,6 +68,13 @@ class SettingsSearchCoverageTest {
         put(Category.AI, "Assistant", "Subtitle translation", "Search the web", "Chat", "Recommendations", "Keep honorifics")
         // R28 item 43: extensions never update unless this is on.
         put(Category.ADDONS, "Update add-ons automatically")
+        // 22-Dec item 30: Streaming.
+        put(Category.VIDEO_QUALITY, "Switch to the next source", "Autoplay", "Play the next episode", "Skip recaps too", "Quality on sources", "Quality on posters", "Starting a video")
+        // 22-Dec items 29 / 31: Settings → Title pages & ratings.
+        put(Category.TITLE_PAGES, "Scores on posters", "Show the poster", "Age rating", "Cast, characters and staff", "Related titles", "More like this", "Watch progress", "Poster size")
+        // 22-Dec items 68 D / 83 E (Look & feel) and 63 (Privacy > Manage my feedback).
+        put(Category.APPEARANCE, "Show provider logos", "Snowfall", "Seasonal message")
+        put(Category.PRIVACY, "Auto-detect what I skip", "Quick hide on cards")
         put(Category.BACKUP, "Back up automatically", "Save loaded pages on the phone", "Erase everything")
     }
 

@@ -16,6 +16,8 @@
 -keep class com.lagradost.** { *; }
 # R28 item 19: the interface Hikari .hiki extensions link against, by name.
 -keep class com.hikari.ext.** { *; }
+# r75: Hikari app class names some extensions read (com/hikari/app/HikariApp.kt).
+-keep class com.hikari.app.** { *; }
 -keep class kotlin.** { *; }
 -keep class kotlinx.coroutines.** { *; }
 -keep class kotlinx.serialization.** { *; }
@@ -151,6 +153,15 @@
 -keep class app.cash.quickjs.** { *; }
 -keep class com.squareup.zstd.** { *; }
 -keep class org.brotli.** { *; }
+# r75 bundle parity: Mihon's image decoder (ca.mpreg:imagedecoder). Extensions call its Companion.open$default, which
+# the app itself never uses (the library's own rules keep ImageDecoder and Frame only).
+-keep class ca.mpreg.imagedecoder.** { *; }
+# r75 bundle parity: libarchive for extensions (its own rules keep the same; stated here so it never depends on them).
+-keep class me.zhanghai.android.libarchive.** { *; }
+# r75 bundle parity: Cronet API and providers for plugins (the app never calls them; providers are found by class name).
+-keep class org.chromium.net.** { *; }
+-keep class com.google.android.gms.net.** { *; }
+-dontwarn org.chromium.net.**
 -keep class org.chromium.support_lib_boundary.** { *; }
 -keep class rx.** { *; }
 -dontwarn rx.**
@@ -191,3 +202,12 @@
 -keep class com.wireguard.android.backend.** { *; }
 -keep class com.wireguard.config.** { *; }
 -keep class com.wireguard.crypto.** { *; }
+
+# #109 item 5: Vosk calls its native library through JNA, which looks classes and members up by name.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class org.vosk.** { *; }
+-dontwarn java.awt.**
+
+# Item 70: the app-wide coroutine handler is found by ServiceLoader (META-INF/services), never by a direct reference.
+-keep class dev.asfakul.yumeiro.diagnostics.CoroutineCrashRecorder { <init>(); }

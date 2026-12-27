@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Latin American Spanish (es-419). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
+    <string name="widget_description">Vuelve a lo último que viste</string>
+    <string name="widget_empty_body">Abre Yumeiro y empieza a ver algo</string>
+    <string name="update_didnt_finish">La actualización no finalizó</string>
+    <string name="presets">Valores predeterminados</string>
+    <string name="manage">Administrar</string>
+    <string name="done">Listo</string>
+    <string name="the_page_stopped_responding_close_this">La página dejó de responder. Ciérrala e inténtalo de nuevo.</string>
+    <string name="couldnt_load_the_calendar_check_your">No se pudo cargar el calendario. Revisa tu conexión.</string>
+    <string name="online_videos_come_from_extensions_made">Los videos en línea provienen de extensiones creadas por la comunidad. Elige algunas; estas son las más populares y actualizadas recientemente en la tienda.</string>
+    <string name="add_manually">Agregar manualmente</string>
     <string name="lp_search">Buscar idiomas o países</string>
     <string name="lp_languages">Idiomas</string>
     <string name="lp_by_country">Por país</string>

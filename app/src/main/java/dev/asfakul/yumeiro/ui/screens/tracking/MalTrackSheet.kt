@@ -122,7 +122,7 @@ fun MalTrackButton(key: String, title: String, manga: Boolean, novel: Boolean = 
     Box(modifier.minimumInteractiveComponentSize().size(44.dp).clip(CircleShape).clickable(onClickLabel = state) { open = true }
         .semantics { contentDescription = "MyAnimeList: $state" }.testTag("mal_track_button"), contentAlignment = Alignment.Center) {
         Box(Modifier.size(30.dp).clip(yuRound(9)).background(MalTone), contentAlignment = Alignment.Center) {
-            Text("MAL", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+            dev.asfakul.yumeiro.ui.components.BrandMark("mal", "MAL", Color.White, size = 20.dp, fontSize = 10.sp)
         }
         dotColor(link)?.let { c ->
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(2.dp)
@@ -145,7 +145,7 @@ fun MalTrackSheet(key: String, title: String, manga: Boolean, novel: Boolean, on
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(36.dp).clip(yuRound(11)).background(MalTone), contentAlignment = Alignment.Center) {
-                    Text("MAL", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    dev.asfakul.yumeiro.ui.components.BrandMark("mal", "MAL", Color.White, size = 24.dp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {

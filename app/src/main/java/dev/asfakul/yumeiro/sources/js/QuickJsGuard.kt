@@ -25,6 +25,11 @@ import kotlinx.coroutines.Dispatchers
  * Fix: every create and close in the app goes through this object, which runs them one at a time, and one small
  * runtime is kept open for the life of the process so the counter never reaches zero and the cached refs are
  * never deleted under a live runtime. Evaluations are not serialised: only the native create and close are.
+ *
+ * r73: Android TV 7 (run 51608593636) aborted in the GC ("Tried to mark 0xebadde09") while a runtime was released
+ * during a Seanime install. quickjs-kt 1.1.1 made the JNI caches atomic (upstream #274), and 1.1.4 holds Kotlin byte
+ * arrays in the runtime's own memory (#290) and fixes a host function that evaluates as its evaluation ends (#299).
+ * Updated 1.0.18 → 1.1.4; the guard stays (it costs nothing and covers older behaviour).
  */
 object QuickJsGuard {
     private val lock = Any()

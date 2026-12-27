@@ -109,25 +109,48 @@ object SiteValidator {
         lines += Line(Check.REACHABLE, Outcome.PASS, profile.base)
         lines += Line(Check.TITLES, Outcome.PASS, "${profile.kind} ${profile.media} groups=${profile.groups.size}")
         lines += if (profile.search != null) Line(Check.SEARCH, Outcome.PASS, profile.search) else Line(Check.SEARCH, Outcome.WARN, noSearch)
-        val first = runCatching { firstTitle(profile, fetch) }.getOrNull()
+        val home = runCatching { fetch(profile, profile.base + "/") }.getOrNull()
+        val cards = home?.let { SiteCards.parse(it, profile.base + "/", series = profile.media != SiteProbe.Media.VIDEO) }.orEmpty()
+        val tries = cards.take(TITLE_TRIES).iterator()
+        val first = runCatching { nextTitle(profile, tries, fetch) }.getOrNull()
         if (first == null) {
             lines += Line(Check.TITLE_PAGE, Outcome.FAIL, noTitlePage)
             return lines
         }
         lines += Line(Check.TITLE_PAGE, Outcome.PASS, first.first)
-        if (profile.media == SiteProbe.Media.VIDEO) lines += playerLine(playerOf(profile, first, fetch))
+        if (profile.media == SiteProbe.Media.VIDEO) lines += playerLine(sitePlayer(profile, first, tries, fetch))
         return lines
     }
 
-    /** The first title page of the home page that opens: its address and HTML. */
-    private suspend fun firstTitle(p: SiteProbe.Profile, fetch: suspend (SiteProbe.Profile, String) -> String): Pair<String, String>? {
-        val home = fetch(p, p.base + "/")
-        val cards = SiteCards.parse(home, p.base + "/", series = p.media != SiteProbe.Media.VIDEO)
-        for (c in cards.take(TITLE_TRIES)) {
+    /** The next title page of [tries] that opens: its address and HTML. */
+    private suspend fun nextTitle(p: SiteProbe.Profile, tries: Iterator<SiteCards.Card>, fetch: suspend (SiteProbe.Profile, String) -> String): Pair<String, String>? {
+        while (tries.hasNext()) {
+            val c = tries.next()
             val html = runCatching { fetch(p, c.url) }.getOrNull() ?: continue
             if (html.isNotBlank()) return c.url to html
         }
         return null
+    }
+
+    /**
+     * The site's player facts: the first title page with a player decides. One post without a player (a teaser, a
+     * news or download-only post at the top of the home page) no longer turns a working site down; the next title
+     * pages (up to [TITLE_TRIES] in all) are read only when the earlier ones show none. DRM and human-check notes of
+     * every page read are kept.
+     */
+    private suspend fun sitePlayer(
+        p: SiteProbe.Profile,
+        first: Pair<String, String>,
+        tries: Iterator<SiteCards.Card>,
+        fetch: suspend (SiteProbe.Profile, String) -> String,
+    ): PlayerFacts {
+        var facts = playerOf(p, first, fetch)
+        while (!facts.any) {
+            val next = runCatching { nextTitle(p, tries, fetch) }.getOrNull() ?: break
+            val more = playerOf(p, next, fetch)
+            facts = more.copy(drm = more.drm || facts.drm, turnstile = more.turnstile || facts.turnstile)
+        }
+        return facts
     }
 
     /** The title page's player facts; a page that only links its episode / part page is judged by that page. */

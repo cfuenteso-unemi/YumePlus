@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -114,6 +115,9 @@ fun SubtitleStyleEditor(modifier: Modifier = Modifier) {
             }
         }
 
+        Label(tr(R.string.sub_font, "FONT"))
+        SubtitleFontPicker(s)
+
         Label("BACKGROUND")
         ChipRow(SubtitleStyle.Edge.entries.map { it.label to it }, current = s.edge.takeIf { !s.followSystem }, tag = "sub_edge") { v -> change { it.copy(edge = v) } }
 
@@ -153,7 +157,7 @@ private fun Label(text: String) =
 
 @Composable
 private fun <T> ChipRow(options: List<Pair<String, T>>, current: T?, tag: String, onPick: (T) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEachIndexed { i, (label, v) ->
             val sel = v == current
             Box(
@@ -187,7 +191,8 @@ private fun SubtitlePreview(s: SubtitleStyle) {
     ) {
         Text(
             stringResource(R.string.subtitles_look_like_this),
-            style = TextStyle(color = color, fontSize = size, fontWeight = if (!s.followSystem && s.bold) FontWeight.Bold else FontWeight.Normal, shadow = shadow, textAlign = TextAlign.Center),
+            style = TextStyle(color = color, fontSize = size, fontWeight = if (!s.followSystem && s.bold) FontWeight.Bold else FontWeight.Normal, shadow = shadow, textAlign = TextAlign.Center,
+                fontFamily = subtitleFontFamily(if (s.followSystem) dev.asfakul.yumeiro.player.SubtitleFonts.DEFAULT else s.font)),
             modifier = Modifier
                 .padding(bottom = (10 + (if (s.followSystem) 0f else s.lift) * 120).dp)
                 .then(if (edge == SubtitleStyle.Edge.BOX) Modifier.background(Color.Black.copy(alpha = 0.7f)) else Modifier)

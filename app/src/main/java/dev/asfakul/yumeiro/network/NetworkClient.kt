@@ -25,11 +25,18 @@ object NetworkClient {
     /** Session cookies set by stream servers (token / CDN cookies). Kept in memory only. */
     val cookies = SessionCookies()
 
+    const val CONNECT_TIMEOUT_S = 10L
+    const val READ_TIMEOUT_S = 30L
+
     fun get(context: Context? = null): OkHttpClient {
         context?.let { NetworkSettings.init(it.applicationContext) }
         client?.let { return it }
         return synchronized(this) {
             client ?: OkHttpClient.Builder()
+                // r75: first, so a non-I/O error thrown by any later interceptor fails the call, never the app.
+                .addInterceptor(CrashSafeCalls)
+                // r75: the person's own TMDB key on Yumeiro Cloud hub calls (none saved = unchanged).
+                .addInterceptor(TmdbKey)
                 // R15: one dispatcher for the whole app (images, extensions, YouTube, playback) with a
                 // hard cap. OkHttp's default (64 in flight, a thread each) let a fast home-feed scroll
                 // plus extension loads start dozens of "OkHttp …" threads on 2–3 GB phones.
@@ -42,8 +49,11 @@ object NetworkClient {
                 // NBUG-13 (ADR-045): the user's proxy; off = the system selector, exactly as before.
                 .proxySelector(AppProxy)
                 .proxyAuthenticator(AppProxy)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
+                // 22-Dec item 73 G: 10 s to connect, 30 s between bytes (was 15 / 20): a dead host fails sooner, a slow
+                // server that is still sending gets longer. Never infinite. The extension client (NetworkHelper) keeps
+                // 30 / 30 like Mihon and Aniyomi, so extensions that work there behave the same here.
+                .connectTimeout(CONNECT_TIMEOUT_S, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_S, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)

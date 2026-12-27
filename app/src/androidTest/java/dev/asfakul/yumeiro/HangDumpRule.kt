@@ -25,6 +25,8 @@ class HangDumpRule(private val atMs: LongArray = longArrayOf(240_000L, 600_000L)
                     while (!finished.get() && System.currentTimeMillis() - t0 < at) runCatching { Thread.sleep(500) }
                     if (finished.get()) return@Thread
                     dump("${description.methodName} still running after ${at / 1000}s")
+                    // r77: what the screen showed when it hung (a stuck dialog or animation reads at a glance).
+                    FirstRun.shot("hang_${description.methodName}_${at / 1000}s")
                 }
             }, "yu-hang-dump").apply { isDaemon = true }
             watcher.start()

@@ -133,7 +133,8 @@ object ExtensionWindowWatch {
             return
         }
         val kind = ExtensionPopups.classify(snap)
-        val action = ExtensionPopups.decide(
+        // 22-Dec item 65 B: listed in the Popup Manager; "Never show again" drops it unless it asks for typing.
+        val action = ExtensionPopupRules.dropOrNull(key, name, snap.hasInput) ?: ExtensionPopups.decide(
             kind, ExtensionPopups.mode.value, ExtensionPopups.playerOnScreen,
             ExtensionPopups.rateOk(ExtensionPopups.lastCard(key), System.currentTimeMillis()),
             userTyping = kind == ExtensionPopups.Kind.FUNCTIONAL &&

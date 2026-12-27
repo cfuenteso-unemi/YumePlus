@@ -31,8 +31,10 @@ class GroupR46PhoneCopyTest {
 
     @Test fun b_seriesFolderAndName() {
         assertEquals("S01E01 The Journey's End.mp4", PhoneCopy.displayName(ep(), "S01E01 The Journey's End.mp4"))
-        assertTrue(PhoneCopy.subFolder(ep()).startsWith("/Frieren"))
-        assertEquals("", PhoneCopy.subFolder(ep().copy(folder = "")))
+        // r73 item 52: Movies/Yumeiro/<category>/<title> (was the series folder straight under Movies/Yumeiro).
+        assertEquals("/Shows/Frieren", PhoneCopy.subFolder(ep()))
+        assertEquals("/Anime/Frieren", PhoneCopy.subFolder(ep().copy(category = "Anime")))
+        assertEquals("a film saved from a link", "/Movies/Frieren", PhoneCopy.subFolder(ep().copy(kind = Kind.LINK, episodeLabel = null, folder = "")))
         val yt = ep().copy(kind = Kind.YT_VIDEO, folder = "YouTube")
         assertEquals("", PhoneCopy.subFolder(yt))
         assertEquals("Song.m4a", PhoneCopy.displayName(yt, "Song-abc123.m4a"))

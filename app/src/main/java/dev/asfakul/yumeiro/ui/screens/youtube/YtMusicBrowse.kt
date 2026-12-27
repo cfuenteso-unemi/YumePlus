@@ -157,7 +157,7 @@ internal fun ymSavedSong(i: dev.asfakul.yumeiro.online.download.OnlineDownloads.
 )
 
 /** r48 item 15: cached songs (newest played first) that are not downloads; history gives their names and covers. Pure. */
-internal fun ymCachedSongs(history: List<YtItem>, cached: Set<String>, downloaded: Set<String>, max: Int = 40): List<YtItem> =
+internal fun ymCachedSongs(history: List<YtItem>, cached: Set<String>, downloaded: Set<String>, max: Int = 200): List<YtItem> =
     history.asSequence().filter { it.music && it.id in cached && it.id !in downloaded }.distinctBy { it.id }.take(max).toList()
 
 internal fun ymHomeStale(loadedUnder: String?, now: String): Boolean = loadedUnder != null && loadedUnder != now
@@ -213,7 +213,7 @@ internal fun YtMusicBrowse(onPlay: (YtItem, List<YtItem>) -> Unit, onBasic: () -
     // r48 item 15: songs streamed once and cached in full also play offline, and show under "Cached".
     val cacheTick by dev.asfakul.yumeiro.youtube.music.SongCache.changed.collectAsState()
     val cachedIds by androidx.compose.runtime.produceState(emptySet<String>(), cacheTick) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { dev.asfakul.yumeiro.youtube.music.SongCache.cachedIds(app) }.getOrDefault(emptySet()) }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { if (dev.asfakul.yumeiro.youtube.music.SongCache.isEnabled(app)) dev.asfakul.yumeiro.youtube.music.SongCache.cachedIds(app) else emptySet() }.getOrDefault(emptySet()) }
     }
     val savedIds = remember(downloadedIds, cachedIds) { downloadedIds + cachedIds }
     val cachedSongs = remember(history, cachedIds, downloadedIds) { ymCachedSongs(history, cachedIds, downloadedIds) }
@@ -488,7 +488,7 @@ internal fun YtMusicBrowse(onPlay: (YtItem, List<YtItem>) -> Unit, onBasic: () -
                 }
                 if (chip == CHIP_HOME && cachedSongs.isNotEmpty()) item("ym_cached") {
                     Column(Modifier.testTag("ytmusic_cached")) {
-                        YmShelfHeader(tr(R.string.ym_cached, "Cached"), tr(R.string.ym_cached_hint, "Played before, plays offline until space is needed"), Icons.Default.OfflinePin, null)
+                        YmShelfHeader(tr(R.string.ym_cached, "Cached"), tr(R.string.ym_cached_hint, "Played before, plays with no connection"), Icons.Default.OfflinePin, null)
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             itemsIndexed(cachedSongs, key = { _, it -> "c${it.id}" }) { _, it ->
                                 YmCover(it.title, it.channel.removeSuffix(" - Topic"), it.thumbnail, 132.dp, round = false, onLong = { menu(it) }) { onPlay(it, cachedSongs) }

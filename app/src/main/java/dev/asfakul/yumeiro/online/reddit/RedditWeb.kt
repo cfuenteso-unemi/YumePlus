@@ -5,15 +5,13 @@
  */
 package dev.asfakul.yumeiro.online.reddit
 
-import java.net.URLEncoder
-
 /**
- * r31 §12: Reddit opens as the real website in Yumeiro's browser.
+ * r31 §12 / r75 Q3: Reddit opens as the real website in Yumeiro's browser, and only there.
  *
- * Why not a feed of its own any more: Reddit blocks unsigned requests to its listing JSON ("blocked due to a network
- * policy", HTTP 403, from home networks too), and since November 2025 every Data API client needs Reddit's approval
- * (new requests closed on 31 October 2026). The site itself works for everyone, signed in or not, and Yumeiro's
- * browser plays the page's videos in Yumeiro's player. This object only builds addresses. Pure, unit-tested.
+ * Why no feed of Yumeiro's own: Reddit refuses unsigned requests to its listing JSON (HTTP 403), ended its RSS feeds
+ * on 13 Nov 2026, closed new Data API apps on 31 Oct 2026 and ends public API access in March 2027; its Responsible
+ * Builder Policy forbids passing as another app. The site works for everyone, signed in or not, and Yumeiro's browser
+ * plays the page's videos in Yumeiro's player. This object only builds addresses. Pure, unit-tested.
  */
 object RedditWeb {
     private val redditHost = Regex("""(?i)^(?:https?://)?(?:(?:www|old|new|m|np|sh)\.)?reddit\.com""")
@@ -22,8 +20,6 @@ object RedditWeb {
     const val SITE = "https://www.reddit.com"
     /** Tests point this at a local server. */
     @Volatile var base: String = SITE
-
-    enum class Sort(val path: String) { HOT("hot"), NEW("new"), TOP("top"), RISING("rising") }
 
     /** Subreddit names as typed: "r/Anime", "/r/anime/", "https://www.reddit.com/r/anime/hot" → "anime"; null when not a name. */
     fun nameOf(input: String): String? {
@@ -35,24 +31,13 @@ object RedditWeb {
 
     private fun root() = base.trimEnd('/')
 
-    /** A subreddit in [sort] order. */
-    fun subUrl(sub: String, sort: Sort): String = root() + "/r/" + sub + "/" + sort.path + "/"
+    /** A subreddit's page (Reddit's own default order; the person changes it on the site). */
+    fun subUrl(sub: String): String = root() + "/r/" + sub + "/"
 
     /** The person's home feed (Reddit's own picks when signed out). */
     fun homeUrl(): String = root() + "/"
 
-    fun popularUrl(sort: Sort): String = subUrl("popular", sort)
-
     fun loginUrl(): String = root() + "/login/"
-
-    /** What the search box opens: "r/name" goes to that subreddit, anything else searches Reddit. Null when blank. */
-    fun searchUrl(query: String, sort: Sort): String? {
-        val q = query.trim()
-        if (q.isEmpty()) return null
-        val looksLikeSub = q.startsWith("r/", true) || q.startsWith("/r/", true) || redditHost.containsMatchIn(q)
-        if (looksLikeSub) nameOf(q)?.let { return subUrl(it, sort) }
-        return root() + "/search/?q=" + URLEncoder.encode(q, "UTF-8")
-    }
 
     /** True for reddit.com and its subdomains (the browser tab Reddit owns). */
     fun isReddit(url: String): Boolean {

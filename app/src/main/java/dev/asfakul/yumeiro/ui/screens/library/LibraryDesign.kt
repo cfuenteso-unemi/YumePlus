@@ -447,7 +447,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
             }
         } else if (saved.isNotEmpty()) readingSections(saved, spec, available, "sv", { it.key }, { it.lastChapterName != null }) { e, w ->
             ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w, onLongClick = { catFor = e }, onClick = { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) }) {
-                dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize())
+                dev.asfakul.yumeiro.ui.components.ScoredCover(e.score) { dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize()) }
             }
         }
     }

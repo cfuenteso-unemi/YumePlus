@@ -47,6 +47,7 @@ object DiagLife : Application.ActivityLifecycleCallbacks {
         started++
         if (started == 1) {
             DiagLog.log(DiagLog.Cat.LIFECYCLE, "app", "on screen")
+            MemoryWatch.onForeground()
             if (!dev.asfakul.yumeiro.BuildConfig.DEBUG) runCatching { MainThreadWatchdog.start() }
             runCatching { WebViewQuiet.start() } // r62: no WebView draws under the full-screen player
         }

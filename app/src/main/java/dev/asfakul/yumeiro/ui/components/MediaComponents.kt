@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Download
@@ -1261,6 +1262,8 @@ fun SongActionBottomSheet(
     onEdit: (() -> Unit)? = null,
     /** r44 music: songs with a file on the phone (device or downloaded) become the ringtone. Null hides the row. */
     onRingtone: (() -> Unit)? = null,
+    /** 22-Dec item 17: a cached YouTube Music song: its row label (with the size) and the remove action. */
+    removeCached: Pair<String, () -> Unit>? = null,
 ) {
     dev.asfakul.yumeiro.ui.components.YuSheet(
         onDismissRequest = onDismiss,
@@ -1409,6 +1412,16 @@ fun SongActionBottomSheet(
                     onRingtone()
                 },
                 testTag = "sheet_action_ringtone"
+            )
+
+            if (removeCached != null) SheetActionRow(
+                title = removeCached.first,
+                icon = Icons.Default.Delete,
+                onClick = {
+                    onDismiss()
+                    removeCached.second()
+                },
+                testTag = "sheet_action_remove_cached"
             )
 
             SheetActionRow(

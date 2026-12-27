@@ -15,6 +15,7 @@ Quality steps, in order:
 
 Usage: ai_translate.py <tag>[,<tag>...]   writes app/src/main/res/<dir>/strings.xml and plurals.xml
 """
+import http.client
 import json
 import os
 import re
@@ -176,11 +177,15 @@ def check(en, tr):
 AUTH = ["header", "query", "bearer"]
 
 
+class AllSpent(Exception):
+    """Every model is out of its daily quota on every key: the run stops instead of cycling for hours (run 51654426704)."""
+
+
 class Quota(Exception):
     pass
 
 
-state = {"auth": 0, "model": 0, "key": 0, "save": lambda new: None}
+state = {"auth": 0, "model": 0, "key": 0, "dead": set(), "spent": set(), "save": lambda new: None}
 
 
 def keys():
@@ -191,11 +196,33 @@ def keys():
 
 
 def next_key(why):
-    """Moves to the next key (fresh auth form). False when this was the last one."""
-    if state["key"] + 1 >= len(keys()):
+    """Moves to the next key that was not refused (fresh auth form). False when none is left for this model."""
+    for i in range(state["key"] + 1, len(keys())):
+        if i not in state["dead"]:
+            log(f"  key {state['key'] + 1} {why}, trying key {i + 1} of {len(keys())}")
+            state["key"] = i; state["auth"] = 0
+            return True
+    return False
+
+
+def next_model(why, body, spent=False):
+    """Daily quota is per model and key: the next model still in quota starts again from the first key not refused.
+    spent=True records that the current model is out of daily quota on every key, so it is never asked again."""
+    if spent:
+        state["spent"].add(state["model"])
+    live = [i for i in range(len(keys())) if i not in state["dead"]]
+    left = [m for m in range(len(MODELS)) if m not in state["spent"] and m != state["model"]]
+    if not live or not left:
+        if len(state["spent"]) >= len(MODELS) or not live:
+            raise AllSpent("every model is out of its daily quota on every key (free quota resets at midnight Pacific)")
         return False
-    state["key"] += 1; state["auth"] = 0
-    log(f"  key {state['key']} {why}, trying key {state['key'] + 1} of {len(keys())}")
+    nxt = min((m for m in left if m > state["model"]), default=left[0])
+    state["model"] = nxt; state["key"] = live[0]; state["auth"] = 0
+    log(f"  {why}, switching to {MODELS[nxt]} from key {live[0] + 1}")
+    if THINKING and MODELS[nxt].startswith("gemini-3"):
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": THINKING}
+    else:
+        body["generationConfig"].pop("thinkingConfig", None)
     return True
 
 
@@ -209,7 +236,11 @@ def ask(prompt, want_json=True, tries=10):
     if THINKING and MODELS[state["model"]].startswith("gemini-3"):
         body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": THINKING}
     delay = 8
-    for attempt in range(tries):
+    attempt, switches = -1, 0
+    # Moving to another key, auth form or model is not a retry: with 9 keys and 3 models the retry budget would run
+    # out on switches alone and the free Flash quota would never be reached. Switches are bounded on their own.
+    while attempt + 1 < tries and switches <= len(keys()) * len(MODELS) * len(AUTH):
+        attempt += 1
         wait = state.get("last", 0) + MIN_GAP - time.time()
         if wait > 0:
             time.sleep(wait)
@@ -238,18 +269,19 @@ def ask(prompt, want_json=True, tries=10):
             if e.code in (400, 401, 403) and state["auth"] + 1 < len(AUTH) and ("API key" in msg or "UNAUTHENTICATED" in msg or "credential" in msg.lower()):
                 state["auth"] += 1
                 log(f"  credential not accepted as {how}, trying {AUTH[state['auth']]}")
-                continue
-            if e.code in (400, 401, 403) and ("API key" in msg or "UNAUTHENTICATED" in msg or "credential" in msg.lower()) and next_key("not accepted"):
-                continue
-            if e.code == 429 and ("PerDay" in msg or "per day" in msg.lower()) and next_key(f"used up its daily {model} quota"):
-                continue
-            if e.code == 429 and ("PerDay" in msg or "per day" in msg.lower()) and state["model"] + 1 < len(MODELS):
-                state["model"] += 1
-                log(f"  daily quota of {model} used up, switching to {MODELS[state['model']]}")
-                continue
+                attempt -= 1; switches += 1; continue
+            refused = e.code in (400, 401, 403) and ("API key" in msg or "UNAUTHENTICATED" in msg or "credential" in msg.lower())
+            if refused:
+                state["dead"].add(state["key"])  # a blocked key stays blocked: never ask it again this run
+                if next_key("not accepted") or next_model(f"no key left for {model}", body):
+                    attempt -= 1; switches += 1; continue
+            daily = e.code == 429 and ("PerDay" in msg or "per day" in msg.lower())
+            if daily and (next_key(f"used up its daily {model} quota") or next_model(f"daily quota of {model} used up on every key", body, spent=True)):
+                attempt -= 1; switches += 1; continue
             if e.code in (429, 500, 502, 503, 504) and len(MODELS) > 1 and attempt % 2 == 1:
                 # Busy or per-minute limit twice in a row: move to the next model (round robin) instead of giving up.
-                state["model"] = (state["model"] + 1) % len(MODELS)
+                left = [m for m in range(len(MODELS)) if m not in state["spent"]] or [state["model"]]
+                state["model"] = min((m for m in left if m > state["model"]), default=left[0])
                 log(f"  {model} HTTP {e.code} twice, rotating to {MODELS[state['model']]}")
                 if THINKING and MODELS[state["model"]].startswith("gemini-3"):
                     body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": THINKING}
@@ -260,7 +292,10 @@ def ask(prompt, want_json=True, tries=10):
                 log(f"  {model} HTTP {e.code}, waiting {delay}s")
                 time.sleep(delay); delay = min(delay * 2, 120); continue
             raise RuntimeError(f"{model} HTTP {e.code}: {msg}")
-        except (KeyError, IndexError, json.JSONDecodeError, TimeoutError, urllib.error.URLError) as e:
+        # r75: a dropped connection ("Remote end closed connection without response" = http.client.RemoteDisconnected,
+        # a ConnectionError, not a URLError) is as temporary as a timeout; it ended es-419 in run 51782828063.
+        except (KeyError, IndexError, json.JSONDecodeError, TimeoutError, urllib.error.URLError,
+                http.client.HTTPException, ConnectionError) as e:
             log(f"  {model} bad answer ({type(e).__name__}), retrying")
             time.sleep(delay); delay = min(delay * 2, 120)
     raise Quota("no answer after retries")
@@ -328,6 +363,8 @@ def translate_full(tag, name, en, have, gloss):
             'Answer as JSON {"t": "..."}.\nKey: ' + k + "\nEnglish: " + json.dumps(v, ensure_ascii=False))
         try:
             t = ask(p).get("t")
+        except AllSpent:
+            raise
         except Exception:
             t = None
         if isinstance(t, str) and not check(v, t):
@@ -477,6 +514,11 @@ def main():
                 if pl:
                     write_plurals(folder / "plurals.xml", pl, note)
             log(f"{tag}: {len(have)} strings written ({len(en)} in English)")
+        except AllSpent as e:  # nothing more can be asked today: keep what is done and end the run now
+            log(f"{tag}: stopped ({e}); what is done so far was written; the run ends here")
+            if have:
+                write_strings(folder / "strings.xml", list(en), have, note)
+            break
         except Exception as e:  # quota or a broken answer: keep what is done, go on with the next language
             log(f"{tag}: stopped ({e}); what is done so far was written")
             if have:

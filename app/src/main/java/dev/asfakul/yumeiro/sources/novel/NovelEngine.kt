@@ -174,7 +174,6 @@ class NovelEngine(
             val l = raw.lowercase()
             return when {
                 "security check" in l || "cloudflare" in l || "captcha" in l -> "The site asks for a check. Open it in the browser once, then try again."
-                "unknown module" in l -> "This source needs a part Yumeiro doesn't have yet (${raw.substringAfter("module:").trim().take(40)})."
                 "unknown method" in l -> "This source can't do that."
                 else -> raw.lineSequence().first().take(160)
             }

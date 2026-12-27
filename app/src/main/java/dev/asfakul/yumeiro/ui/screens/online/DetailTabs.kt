@@ -73,6 +73,16 @@ internal enum class DetailTab(val id: String) {
                 RELATIONS.takeIf { relations }, SIMILAR.takeIf { similar }, CAST.takeIf { cast }, STAFF.takeIf { staff },
                 PRODUCTION.takeIf { production }, TRAILER.takeIf { trailer })
 
+        /** 22-Dec item 31: without the tabs turned off in Settings → Title pages & ratings. */
+        fun shownBy(page: dev.asfakul.yumeiro.online.meta.TitlePagePrefs.State, tabs: List<DetailTab>): List<DetailTab> = tabs.filter {
+            when (it) {
+                CAST, CHARACTERS, STAFF -> page.people
+                RELATIONS -> page.related
+                SIMILAR -> page.similar
+                else -> true
+            }
+        }
+
         /** The picked tab when it is still there, else the first one. */
         fun pick(picked: String?, available: List<DetailTab>): DetailTab? = available.firstOrNull { it.id == picked } ?: available.firstOrNull()
     }
@@ -262,7 +272,7 @@ internal fun RelationsRow(list: List<TitleRelations.Relation>, onOpen: ((dev.asf
                     .semantics(mergeDescendants = true) {}.testTag("online_relation"),
             ) {
                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(yuRound(14)).background(p.glass)) {
-                    Text(r.rec.title.take(1).uppercase(), color = p.textTertiary, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+                    dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Image01, p.textTertiary, 112.dp, Modifier.align(Alignment.Center), fraction = 0.32f)
                     r.rec.cover?.let { coil.compose.AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     Text(
                         relationLabel(r.kind), color = p.onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,

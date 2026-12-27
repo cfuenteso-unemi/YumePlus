@@ -95,7 +95,10 @@ class YouTubeAudioDataSource private constructor(
             )
         }
 
-        override fun createDataSource(): DataSource = CachingRouter(context.applicationContext, YouTubeAudioDataSource(context.applicationContext, upstream.createDataSource()))
+        override fun createDataSource(): DataSource = CachingRouter(context.applicationContext, direct())
+
+        /** The stream-resolving source without the song cache (the background fill writes the cache itself). */
+        fun direct(): YouTubeAudioDataSource = YouTubeAudioDataSource(context.applicationContext, upstream.createDataSource())
     }
 
     /**
@@ -109,10 +112,13 @@ class YouTubeAudioDataSource private constructor(
         override fun addTransferListener(transferListener: TransferListener) { direct.addTransferListener(transferListener) }
         override fun open(dataSpec: DataSpec): Long {
             val id = videoIdOf(dataSpec.uri)
-            val useCache = id != null && dev.asfakul.yumeiro.online.download.OnlineDownloads.savedSongUri(context, id) == null &&
+            // 22-Dec item 17: "Cache played songs for offline" off = stream only. A cached play restarts its 15 days.
+            val useCache = id != null && dev.asfakul.yumeiro.youtube.music.SongCache.isEnabled(context) &&
+                dev.asfakul.yumeiro.online.download.OnlineDownloads.savedSongUri(context, id) == null &&
                 runCatching { dev.asfakul.yumeiro.youtube.music.SongCache.get(context) }.isSuccess
             val src = if (useCache) cached else direct
             opened = src; openedId = id.takeIf { useCache }
+            if (useCache && dataSpec.position == 0L) dev.asfakul.yumeiro.youtube.music.SongCache.touch(context, id!!)
             return src.open(dataSpec)
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = (opened ?: direct).read(buffer, offset, length)

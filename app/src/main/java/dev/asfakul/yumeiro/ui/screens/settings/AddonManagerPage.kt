@@ -46,6 +46,7 @@ import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.update.ui.formatBytes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -76,14 +77,23 @@ internal fun AddonManagerPage() {
     var busy by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<AddonManager.Item?>(null) }
 
+    // r74: one job at a time, but a tap during another job waits its turn instead of being dropped (Update tapped
+    // while "Check add-ons for updates" was still finishing did nothing, device run 51747822773). A second tap on
+    // something already waiting or running is a double tap and is ignored.
+    val lane = remember { kotlinx.coroutines.sync.Mutex() }
+    val waiting = remember { java.util.Collections.synchronizedSet(HashSet<String>()) }
+
     fun run(id: String, block: suspend () -> String?) {
-        if (busy != null) return
-        busy = id
+        if (busy == id || !waiting.add(id)) { android.util.Log.i("YuAddons", "job $id ignored (busy=$busy)"); return }
+        android.util.Log.i("YuAddons", "job $id queued (busy=$busy)")
         // r44: add-on downloads and updates outlive the page (leaving it showed "rememberCoroutineScope left the composition").
         dev.asfakul.yumeiro.online.ExtensionJobs.launch {
-            val r = runCatching { block() }
-            busy = null; tick++
-            val msg = r.getOrElse { if (dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(it)) null else it.message ?: it.javaClass.simpleName }
+            val r = lane.withLock {
+                waiting.remove(id); busy = id
+                android.util.Log.i("YuAddons", "job $id started")
+                runCatching { block() }.also { busy = null; tick++ }
+            }
+            val msg = r.getOrElse { if (dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(it)) null else dev.asfakul.yumeiro.online.OnlineErrors.friendly(it) } // 22-Dec item 76 A: never a class name
             if (msg != null) AppMessages.show(context, msg)
         }
     }

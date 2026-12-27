@@ -200,7 +200,7 @@ object AnimeSync {
         }
     }
 
-    /** OAuth redirects (yumeiro://anilist-login, yumeiro://mal-login). */
+    /** OAuth redirects (yumeiro://anilist-login, yumeiro://mal-login, yumeiro://mangabaka-login). */
     fun handleRedirect(context: Context, uri: Uri, done: (String) -> Unit): Boolean {
         if (uri.scheme != "yumeiro") return false
         val app = context.applicationContext
@@ -223,6 +223,13 @@ object AnimeSync {
                         dev.asfakul.yumeiro.tracking.mal.MalTrack.syncNow(app)
                     }
                     signInMessage("MyAnimeList", before, OnlineSettings.secret("mal_token"), MyAnimeList.user())
+                }
+                "mangabaka-login" -> {
+                    val before = OnlineSettings.secret("mangabaka_token")
+                    runCatching { dev.asfakul.yumeiro.tracking.MangaBaka.handleRedirect(app, uri, client) }
+                    val after = OnlineSettings.secret("mangabaka_token")
+                    if (after != null && after != before) dev.asfakul.yumeiro.tracking.v2.TrackV2.syncNow(app)
+                    signInMessage("MangaBaka", before, after, dev.asfakul.yumeiro.tracking.MangaBaka.user())
                 }
                 else -> return@launch
             }

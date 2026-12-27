@@ -456,7 +456,7 @@ private fun PersonCard(name: String, role: String?, image: String?, voice: Strin
     val p = LocalMtPalette.current
     Column(Modifier.width(88.dp).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp).clip(CircleShape).background(p.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Text(name.take(1).uppercase(), color = p.textTertiary, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.UserCircle, p.textTertiary, 72.dp, fraction = 0.56f)
             image?.let { coil.compose.AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
             voiceImage?.let {
                 coil.compose.AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop,
@@ -476,7 +476,7 @@ private fun PosterCard(r: MediaDetails.Related, badge: String?, fallback: Kind, 
     Column(Modifier.width(104.dp).clip(yuRound(14)).clickable(enabled = onOpen != null, role = Role.Button) { onOpen?.invoke(RichDetails.recOf(r, fallback)) }
         .semantics(mergeDescendants = true) {}.testTag("md_poster")) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(yuRound(14)).background(p.accent.copy(alpha = 0.12f))) {
-            Text(r.title.take(1).uppercase(), color = p.textTertiary, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+            dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Image01, p.textTertiary, 104.dp, Modifier.align(Alignment.Center), fraction = 0.32f)
             r.cover?.let { coil.compose.AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
             badge?.let {
                 Text(it, color = p.onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,

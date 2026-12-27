@@ -69,7 +69,10 @@ object TorrentStreams {
     fun cacheBudget(lowEnd: Boolean): Long = if (lowEnd) 2L shl 30 else 4L shl 30
 
     /** Plain words for the player's error card; never the raw link. */
-    class TorrentFailure(message: String) : IOException(message)
+    open class TorrentFailure(message: String) : IOException(message)
+
+    /** r75: no file list arrived in time (no or slow peers); TorrentUtils reports it as Aniyomi's DeadTorrentException. */
+    class NoMetadata(message: String) : TorrentFailure(message)
 
     suspend fun open(context: Context, link: String, title: String?, http: OkHttpClient): Opened = withContext(Dispatchers.IO) {
         val app = context.applicationContext
@@ -77,25 +80,7 @@ object TorrentStreams {
         val lowEnd = DeviceClass.lowEnd
         val c = core ?: synchronized(this@TorrentStreams) { core ?: coreFactory(lowEnd).also { core = it } }
         val root = File(app.cacheDir, "torrents")
-        val known = TorrentPlan.infoHash(link)
-        val magnet = known?.let { h -> if (link.trim().startsWith("magnet:?", true)) link.trim() else "magnet:?xt=urn:btih:$h" }
-        val hash = when {
-            known != null && magnet != null -> {
-                val resume = File(root, "$known.resume")
-                (if (resume.isFile) runCatching { c.addResume(resume.readBytes(), root) }.getOrNull() else null)
-                    ?: c.addMagnet(TorrentPlan.withTrackers(magnet), root)
-            }
-            link.trim().startsWith("http", true) -> {
-                val bytes = http.newCall(Request.Builder().url(link.trim()).build()).execute().use { r ->
-                    if (!r.isSuccessful) throw TorrentFailure("The .torrent file didn't download (HTTP ${r.code}).")
-                    val body = r.body
-                    if (body.contentLength() > MAX_TORRENT_FILE) throw TorrentFailure(tr(R.string.that_torrent_file_is_too_large, "That .torrent file is too large."))
-                    body.byteStream().readNBytesCompat(MAX_TORRENT_FILE + 1).also { if (it.size > MAX_TORRENT_FILE) throw TorrentFailure(tr(R.string.that_torrent_file_is_too_large, "That .torrent file is too large.")) }
-                }
-                runCatching { c.addTorrentFile(bytes, root) }.getOrElse { throw TorrentFailure(tr(R.string.that_isnt_a_valid_torrent_file, "That isn't a valid .torrent file.")) }
-            }
-            else -> throw TorrentFailure(tr(R.string.that_isnt_a_torrent_link, "That isn't a torrent link."))
-        }
+        val hash = add(c, link, root, http)
         synchronized(this@TorrentStreams) { active.keys.filter { it != hash }.forEach { pauseNow(c, it, root) } }
         c.resume(hash)
         val meta = awaitMeta(c, hash)
@@ -112,6 +97,49 @@ object TorrentStreams {
         Opened(server.publish(source) + "/" + URLEncoder.encode(name, "UTF-8").replace("+", "%20"), name, file.size, hash)
     }
 
+    /** Adds [link] (magnet, bare hash or .torrent URL) to the session; returns its info-hash. Shared by [open] and [meta]. */
+    private fun add(c: TorrentCore, link: String, root: File, http: OkHttpClient): String {
+        val known = TorrentPlan.infoHash(link)
+        val magnet = known?.let { h -> if (link.trim().startsWith("magnet:?", true)) link.trim() else "magnet:?xt=urn:btih:$h" }
+        return when {
+            known != null && magnet != null -> {
+                val resume = File(root, "$known.resume")
+                (if (resume.isFile) runCatching { c.addResume(resume.readBytes(), root) }.getOrNull() else null)
+                    ?: c.addMagnet(TorrentPlan.withTrackers(magnet), root)
+            }
+            link.trim().startsWith("http", true) -> {
+                val bytes = downloadTorrentFile(link.trim(), http)
+                runCatching { c.addTorrentFile(bytes, root) }.getOrElse { throw TorrentFailure(tr(R.string.that_isnt_a_valid_torrent_file, "That isn't a valid .torrent file.")) }
+            }
+            else -> throw TorrentFailure(tr(R.string.that_isnt_a_torrent_link, "That isn't a torrent link."))
+        }
+    }
+
+    /** Downloads a .torrent file of at most [MAX_TORRENT_FILE] bytes; a failure throws [TorrentFailure]. */
+    private fun downloadTorrentFile(url: String, http: OkHttpClient): ByteArray =
+        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) throw TorrentFailure("The .torrent file didn't download (HTTP ${r.code}).")
+            // A declared length over the limit is refused before reading; an undeclared one is read up to limit + 1.
+            val bytes = if (r.body.contentLength() > MAX_TORRENT_FILE) null
+            else r.body.byteStream().readNBytesCompat(MAX_TORRENT_FILE + 1).takeIf { it.size <= MAX_TORRENT_FILE }
+            bytes ?: throw TorrentFailure(tr(R.string.that_torrent_file_is_too_large, "That .torrent file is too large."))
+        }
+
+    /**
+     * r75 bundle parity: the file list of [link] without playing it, for Aniyomi's TorrentUtils.getTorrentInfo
+     * (Aniyomi asks its torrent server). Waits for the metadata like [open]; the torrent is paused after unless it is
+     * already playing.
+     */
+    suspend fun meta(context: Context, link: String, http: OkHttpClient): TorrentMeta = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        if (!TorrentEngine.ensure(app, http)) throw TorrentFailure((TorrentEngine.state.value as? TorrentEngine.State.Failed)?.message ?: tr(R.string.the_torrent_engine_didnt_start, "The torrent engine didn't start."))
+        val c = core ?: synchronized(this@TorrentStreams) { core ?: coreFactory(DeviceClass.lowEnd).also { core = it } }
+        val root = File(app.cacheDir, "torrents")
+        val hash = add(c, link, root, http)
+        c.resume(hash)
+        try { awaitMeta(c, hash) } finally { synchronized(this@TorrentStreams) { if (hash !in active) pauseNow(c, hash, root) } }
+    }
+
     private fun awaitMeta(c: TorrentCore, hash: String): TorrentMeta {
         val deadline = System.currentTimeMillis() + META_WAIT_MS
         synchronized(c.signal) {
@@ -119,7 +147,7 @@ object TorrentStreams {
                 c.meta(hash)?.let { return it }
                 c.error(hash)?.let { throw TorrentFailure("The torrent failed: $it") }
                 val left = deadline - System.currentTimeMillis()
-                if (left <= 0) throw TorrentFailure(
+                if (left <= 0) throw NoMetadata(
                     if (c.stats(hash).first == 0) tr(R.string.no_peers_found_for_this_torrent, "No peers found for this torrent. It may have no seeders right now.") else tr(R.string.peers_were_found_but_didnt_send, "Peers were found but didn't send the torrent's file list in time."),
                 )
                 c.signal.wait(minOf(left, 1_000))

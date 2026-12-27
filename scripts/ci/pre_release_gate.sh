@@ -6,6 +6,8 @@
 #   Device regression  device-check.yml weekly=true (API 36 x2, API 33 low-RAM x2, Android TV 34, leak check,
 #                      upgrade from the previous Stable release)
 #   TV minSdk          device-check.yml tv=true tv_api=24
+#   Reliability        22-Dec item 77: R77ReliabilityDeviceTest on both phones and Android TV 34 (20 cold + 20 warm
+#                      starts, rotation, theme, language, monkey, airplane, low memory, 5 profiles x 20 switches)
 # Usage: pre_release_gate.sh <branch> [--dry-run]     needs gh with actions:write on the repository.
 set -euo pipefail
 REF=${1:?branch}; DRY=${2:-}
@@ -16,6 +18,8 @@ CHECKS=(
   "Security|codeql.yml|"
   "Device regression|device-check.yml|-f weekly=true"
   "TV minSdk|device-check.yml|-f tv=true -f tv_api=24"
+  "Reliability phones|device-check.yml|-f test=dev.asfakul.yumeiro.R77ReliabilityDeviceTest"
+  "Reliability TV|device-check.yml|-f test=dev.asfakul.yumeiro.R77ReliabilityDeviceTest -f tv=true -f tv_api=34"
 )
 start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 declare -A RUN

@@ -78,6 +78,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -218,9 +219,18 @@ fun VideoPlayerModal(
             val density = androidx.compose.ui.platform.LocalDensity.current
             val miniWidth = (maxWidth * 0.56f).coerceIn(180.dp, 300.dp)
             val miniHeight = miniWidth * 9f / 16f
-            var drag by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
             val maxDx = with(density) { (maxWidth - miniWidth - 24.dp).toPx() }.coerceAtLeast(0f)
             val maxDy = with(density) { (maxHeight - miniHeight - minimizedBottomInset - 64.dp).toPx() }.coerceAtLeast(0f)
+            val miniWidthPx = with(density) { miniWidth.toPx() }
+            // r72 item 45: the window settles in a corner (the one chosen last), and a throw off a side closes it.
+            val drag = remember { androidx.compose.animation.core.Animatable(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset.VectorConverter) }
+            val snapScope = androidx.compose.runtime.rememberCoroutineScope()
+            LaunchedEffect(floating, maxDx, maxDy) {
+                if (floating) {
+                    val (cx, cy) = dev.asfakul.yumeiro.player.FloatingSnap.offsetOf(dev.asfakul.yumeiro.player.FloatingSnap.last, maxDx, maxDy)
+                    drag.snapTo(androidx.compose.ui.geometry.Offset(cx, cy))
+                }
+            }
             // ST-21: no floating window → nothing for the message host to avoid.
             androidx.compose.runtime.DisposableEffect(floating) {
                 if (!floating) dev.asfakul.yumeiro.ui.components.FloatingPlayerArea.report(null)
@@ -231,17 +241,39 @@ fun VideoPlayerModal(
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 12.dp, bottom = minimizedBottomInset)
-                    .offset { androidx.compose.ui.unit.IntOffset(drag.x.toInt(), drag.y.toInt()) }
+                    .offset { androidx.compose.ui.unit.IntOffset(drag.value.x.toInt(), drag.value.y.toInt()) }
                     .size(miniWidth, miniHeight)
                     .shadow(18.dp, yuRound(14))
                     .clip(yuRound(14))
-                    .pointerInput(maxDx, maxDy) {
-                        detectDragGestures { change, d ->
+                    .pointerInput(maxDx, maxDy, miniWidthPx) {
+                        val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                        var moved = androidx.compose.ui.geometry.Offset.Zero
+                        fun release() {
+                            val v = tracker.calculateVelocity()
+                            val r = dev.asfakul.yumeiro.player.FloatingSnap.settle(drag.value.x, drag.value.y, v.x, v.y, maxDx, maxDy, miniWidthPx)
+                            snapScope.launch {
+                                if (r.dismiss) {
+                                    drag.animateTo(androidx.compose.ui.geometry.Offset(r.x, r.y), androidx.compose.animation.core.tween(160))
+                                    onClose()
+                                } else {
+                                    r.corner?.let { dev.asfakul.yumeiro.player.FloatingSnap.last = it }
+                                    drag.animateTo(androidx.compose.ui.geometry.Offset(r.x, r.y), androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f))
+                                }
+                            }
+                        }
+                        detectDragGestures(
+                            onDragStart = { tracker.resetTracking(); moved = androidx.compose.ui.geometry.Offset.Zero },
+                            onDragEnd = { release() },
+                            onDragCancel = { tracker.resetTracking(); release() },
+                        ) { change, d ->
                             change.consume()
-                            drag = androidx.compose.ui.geometry.Offset(
-                                (drag.x + d.x).coerceIn(-maxDx, 0f),
-                                (drag.y + d.y).coerceIn(-maxDy, 0f),
+                            moved += d
+                            tracker.addPosition(change.uptimeMillis, moved)
+                            val next = androidx.compose.ui.geometry.Offset(
+                                dev.asfakul.yumeiro.player.FloatingSnap.clampX(drag.value.x + d.x, maxDx, miniWidthPx),
+                                dev.asfakul.yumeiro.player.FloatingSnap.clampY(drag.value.y + d.y, maxDy),
                             )
+                            snapScope.launch { drag.snapTo(next) }
                         }
                     }
                     .onGloballyPositioned { c ->
@@ -315,6 +347,11 @@ private fun VideoPlayerModalContent(
     var durationMs by remember(video.id) { mutableLongStateOf(if (video.durationMs > 0) video.durationMs else 1L) }
     var isBuffering by remember(video.id) { mutableStateOf(false) }
     var isLiveStream by remember(video.id) { mutableStateOf(false) }
+    // r76 DRP: "Watching — <title>" on Discord while this plays (no-op unless the person turned it on); clears on close.
+    LaunchedEffect(video.id, isPlaying, isLiveStream) {
+        dev.asfakul.yumeiro.discord.DiscordPresence.watching(video.title, isPlaying, currentPositionMs, if (durationMs > 1L) durationMs else 0L, isLiveStream)
+    }
+    DisposableEffect(video.id) { onDispose { dev.asfakul.yumeiro.discord.DiscordPresence.clear("video") } }
     var isControlsVisible by remember { mutableStateOf(true) }
     // Window y of the seek bar row's top; captions are lifted above it while the controls show.
     var seekBarTopPx by remember { mutableStateOf<Int?>(null) }
@@ -351,10 +388,14 @@ private fun VideoPlayerModalContent(
     val tvPlayer = dev.asfakul.yumeiro.ui.tv.LocalTvMode.current
     // Issue #91 (comment): "Start videos in full screen" opens phones straight in full screen (upright videos then
     // switch to vertical mode as before).
+    // r73 item 51: the size of the player controls (100 / 115 / 130 %).
+    val controlScale by dev.asfakul.yumeiro.player.VideoPrefs.controlScale.collectAsState()
     var isFullscreen by rememberSaveable {
         mutableStateOf(PlayerOrientationRule.startFullscreen(tvPlayer, minimized, PlayerSettings.startFullscreen.value))
     }
     var isInPipMode by remember { mutableStateOf(false) }
+    // r72 item 49: "Match the video" — the first known picture size decides, once per video.
+    var orientationMatched by rememberSaveable(video.id) { mutableStateOf(false) }
     // Floating (minimised) or system PiP: only the picture is shown, no controls or watch page.
     val hideChrome = isInPipMode || minimized
     var swipeDownPx by remember { mutableFloatStateOf(0f) }
@@ -471,7 +512,12 @@ private fun VideoPlayerModalContent(
     var ladderStep by remember(video.id) { mutableStateOf<dev.asfakul.yumeiro.online.AccessLadder.Step?>(null) }
     // R15 (ADR-006): the player comes from the process-wide PlaybackSession (one player at a time;
     // the next video reuses it instead of building a second one next to it).
-    val lease = remember(video.id) { dev.asfakul.yumeiro.player.PlaybackSession.acquire(context, video.id, video.uri) }
+    // r65: a lease can be swapped once for the second engine (libmpv) when Media3 can't decode or read the video.
+    var lease by remember(video.id) { mutableStateOf(dev.asfakul.yumeiro.player.PlaybackSession.acquire(context, video.id, video.uri)) }
+    /** r65: where the video was when it moved to mpv (the new player starts there); null = not switched. */
+    var engineSwitchAtMs by remember(video.id) { mutableStateOf<Long?>(null) }
+    // r72 item 40: a format guessed from the address is re-detected once per video.
+    var formatReprobed by remember(video.id) { mutableStateOf(false) }
     val needsResolve = remember(video.id) { !lease.resumed && isNetworkStream && !StreamResolver.isConfident(originalRequest) }
     var resolving by remember(video.id) { mutableStateOf(needsResolve) }
     var errorTitle by remember(video.id) { mutableStateOf<String?>(null) }
@@ -505,20 +551,31 @@ private fun VideoPlayerModalContent(
             playWhenReady = autoPlayStart
           } else {
             // Round 13: default speed and default quality from Settings → Quality and audio.
-            dev.asfakul.yumeiro.player.VideoPrefs.speed.value.takeIf { it != 1f }?.let { playbackParameters = PlaybackParameters(it) }
+            // r76 Q3b: per content type (Movies & Dramas / Anime); live is put back to 1x once it is known to be live.
+            val anime = dev.asfakul.yumeiro.online.OnlineSession.state.value?.takeIf { it.videoId == video.id }?.detail
+                ?.let { dev.asfakul.yumeiro.online.anime.AnimeIds.isAnime(it) } == true
+            dev.asfakul.yumeiro.player.VideoPrefs.startSpeed(dev.asfakul.yumeiro.player.VideoPrefs.speed.value, dev.asfakul.yumeiro.player.VideoPrefs.animeSpeed.value, anime, isLive = false)
+                .takeIf { it != 1f }?.let { playbackParameters = PlaybackParameters(it); currentSpeed = it }
             // A4K-3: Anime4K (× iterations) and the picture preset / controls, in the defined order, for this title.
             dev.asfakul.yumeiro.player.PictureLook.setTitle(dev.asfakul.yumeiro.player.PictureLook.titleKey(video.title))
             val fx = dev.asfakul.yumeiro.player.PictureChain.effects(dev.asfakul.yumeiro.player.VideoPrefs.anime4k.value, hdr = false)
-            if (fx.isNotEmpty()) runCatching { dev.asfakul.yumeiro.stream.StreamMediaFactory.setEffects(this, fx) }
+            if (fx.isNotEmpty()) (this as? ExoPlayer)?.let { e -> runCatching { dev.asfakul.yumeiro.stream.StreamMediaFactory.setEffects(e, fx) } }
             dev.asfakul.yumeiro.player.PictureChain.syncFrameRate(this)
             dev.asfakul.yumeiro.player.VideoPrefs.quality.value.height.takeIf { it > 0 }?.let { h ->
                 trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE, h).build()
             }
+            // #109 item 4: the preferred audio languages, in order; none of them in the video = its default track.
+            trackSelectionParameters = dev.asfakul.yumeiro.player.AudioPriority.apply(trackSelectionParameters, dev.asfakul.yumeiro.player.VideoPrefs.audioLangs.value)
             if (!PlayerSettings.captionsDefault.value && !offlineSubs) {
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
             }
-            if (!needsResolve) {
+            val switchedAt = engineSwitchAtMs
+            if (switchedAt != null) {
+                // r65: the same media (as resolved for Media3) on mpv, from where Media3 stopped.
+                StreamMediaFactory.setMedia(this, video.uri, externalSubs, video.title, startPositionMs = switchedAt.takeIf { it > 0L } ?: C.TIME_UNSET)
+                prepare()
+            } else if (!needsResolve) {
                 // R29: a device file made skippable in an earlier session plays from its indexed copy.
                 if (!isNetworkStream) dev.asfakul.yumeiro.player.SeekRepair.restore(context, video.uri)
                 // Same media as every other path: the source's subtitles and separate audio come along.
@@ -908,6 +965,9 @@ private fun VideoPlayerModalContent(
                 hintCodes = dev.asfakul.yumeiro.online.AccessLadder.HINT_CODES,
                 autoDecoderCanSwitch = dev.asfakul.yumeiro.player.VideoPrefs.decoder.value == dev.asfakul.yumeiro.player.VideoPrefs.Decoder.AUTO &&
                     !dev.asfakul.yumeiro.stream.DecoderAuto.softwareFirst,
+                engineCanSwitch = dev.asfakul.yumeiro.player.mpv.MpvEngine.canSwitch(dev.asfakul.yumeiro.player.VideoPrefs.engine.value, lease.onMpv, current) &&
+                    !dev.asfakul.yumeiro.player.mpv.MpvCrashGuard.blocked(context, video.uri, current.url, originalRequest.url),
+                formatCanReprobe = !formatReprobed && isNetworkStream && dev.asfakul.yumeiro.player.RecoveryRouter.formatGuessed(current, originalRequest),
             ),
         ) {
             if (onFatalError == null) dev.asfakul.yumeiro.online.AccessLadder.hint(originalRequest.url, originalRequest.pageUrl)
@@ -918,7 +978,7 @@ private fun VideoPlayerModalContent(
             dev.asfakul.yumeiro.player.RecoveryRouter.Step.DropGpuEffect -> {
                 // The GPU enhancement can't run on this video (HDR, protected or a GPU that
                 // refuses the shader): play without it instead of failing.
-                runCatching { dev.asfakul.yumeiro.stream.StreamMediaFactory.setEffects(exoPlayer, emptyList()) }
+                (exoPlayer as? ExoPlayer)?.let { e -> runCatching { dev.asfakul.yumeiro.stream.StreamMediaFactory.setEffects(e, emptyList()) } }
                 if (dev.asfakul.yumeiro.player.VideoRotation.gpuDegrees != 0) { dev.asfakul.yumeiro.player.VideoRotation.gpuDegrees = 0; chrome.rotation = 0 }
                 showToast(
                     if (dev.asfakul.yumeiro.player.PictureChain.lastHadLook) tr(R.string.look_off_for_this_video, "The visual preset is off for this video (not supported here)")
@@ -938,6 +998,25 @@ private fun VideoPlayerModalContent(
                     if (pos0 > 0L) exoPlayer.seekTo(pos0)
                     exoPlayer.prepare(); exoPlayer.playWhenReady = true
                 }
+                return
+            }
+            dev.asfakul.yumeiro.player.RecoveryRouter.Step.ReprobeFormat -> {
+                // r72 item 40: the link was opened as a plain file only because its address names no format
+                // (IPTV `/live/user/pass/1234`); detect what it really is (HLS, DASH, TS) and open it again.
+                formatReprobed = true
+                android.util.Log.i("VideoPlayer", "r72 format: ${error.errorCodeName} on a guessed format → re-detect at $pos0 ms")
+                isBuffering = true
+                resolveAndPlay(current.copy(format = StreamFormat.AUTO), pos0, thorough = true)
+                return
+            }
+            dev.asfakul.yumeiro.player.RecoveryRouter.Step.SwitchEngine -> {
+                // r65: Media3 can't decode or read this video: the same video on libmpv, from the same position.
+                val next = dev.asfakul.yumeiro.player.PlaybackSession.switchToMpv(context, lease) ?: return
+                android.util.Log.i("VideoPlayer", "r65 engine: ${error.errorCodeName} → mpv at $pos0 ms")
+                showToast(tr(R.string.playing_this_video_with_mpv, "Playing this video with mpv"))
+                isBuffering = true
+                engineSwitchAtMs = pos0
+                lease = next
                 return
             }
             dev.asfakul.yumeiro.player.RecoveryRouter.Step.LocalFailure -> {
@@ -1207,7 +1286,9 @@ private fun VideoPlayerModalContent(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                // Normal for providers that grant only this session: the file still opens now.
+            }
 
             val filename = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "subtitle"
             addExternalSubtitle(uri, mimeFor(filename.substringAfterLast('.', "srt")), "und", filename)
@@ -1219,6 +1300,8 @@ private fun VideoPlayerModalContent(
     fun updateTracksList(tracks: Tracks) {
         val audios = mutableListOf<AudioTrackInfo>()
         val subs = mutableListOf<SubtitleTrackInfo>()
+        // 22-Dec item 26: a separate audio file (often the dub) has no name inside; its source's name is used.
+        val separate = StreamRepository.requestFor(video.uri)?.audioTracks.orEmpty()
 
         for (groupIndex in 0 until tracks.groups.size) {
             val group = tracks.groups[groupIndex]
@@ -1229,12 +1312,13 @@ private fun VideoPlayerModalContent(
                 val isSelected = group.isTrackSelected(trackIndex)
 
                 if (trackType == C.TRACK_TYPE_AUDIO) {
+                    val named = dev.asfakul.yumeiro.online.AudioLabels.separateFor(group.mediaTrackGroup.id, separate)
                     audios.add(
                         AudioTrackInfo(
                             groupIndex = groupIndex,
                             trackIndex = trackIndex,
-                            language = format.language,
-                            label = format.label,
+                            language = format.language ?: named?.language,
+                            label = format.label ?: named?.label,
                             channels = format.channelCount,
                             sampleRate = format.sampleRate,
                             isSelected = isSelected,
@@ -1302,6 +1386,13 @@ private fun VideoPlayerModalContent(
                 }
             }
         }
+    }
+
+    LaunchedEffect(activeVideoFormat, video.id) {
+        val f = activeVideoFormat ?: return@LaunchedEffect
+        if (orientationMatched || f.width <= 0 || f.height <= 0) return@LaunchedEffect
+        orientationMatched = true
+        if (PlayerOrientationRule.matchVideo(PlayerSettings.startOrientation.value, tvPlayer, minimized, f.width, f.height)) isFullscreen = true
     }
 
     // Fullscreen: landscape (or immersive portrait for vertical videos) with hidden system bars.
@@ -1386,6 +1477,7 @@ private fun VideoPlayerModalContent(
             dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.VERTICAL_MODE)
     }
     var verticalMode by remember { mutableStateOf(false) }
+    val swipeEpisodes by dev.asfakul.yumeiro.player.PlayerSettings.swipeEpisodes.collectAsState()
     var verticalLeft by remember { mutableStateOf(false) }
     val portraitVideo = activeVideoFormat?.let { VerticalMode.isPortrait(it.width, it.height, it.rotationDegrees, it.pixelWidthHeightRatio) } == true
     LaunchedEffect(portraitVideo, minimized, isInPipMode, verticalModeOn) {
@@ -1426,7 +1518,7 @@ private fun VideoPlayerModalContent(
     var askPlayer by remember(video.id) { mutableStateOf(false) }
     val closeNow by rememberUpdatedState(onClose)
     val currentOnProgressUpdateForHandOff by rememberUpdatedState(onProgressUpdate)
-    fun handOffExternal(pick: dev.asfakul.yumeiro.player.OpenIn.Pick? = null) {
+    fun handOffExternal(pick: dev.asfakul.yumeiro.player.OpenIn.Pick? = null, appPkg: String? = null) {
         val cfg = exoPlayer.currentMediaItem?.localConfiguration ?: return
         val mime = cfg.mimeType?.takeIf { it.startsWith("video/") || it.startsWith("application/") } ?: "video/*"
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -1439,7 +1531,7 @@ private fun VideoPlayerModalContent(
             .distinctBy { it.url }.filter { it.url.startsWith("http") || it.url.startsWith("content:") }
         val selectedLang = exoPlayer.currentTracks.groups.firstOrNull { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected }?.mediaTrackGroup?.getFormat(0)?.label
         val selected = subs.indexOfFirst { it.name == selectedLang }.takeIf { it >= 0 }
-        val pkg = dev.asfakul.yumeiro.player.VideoPrefs.externalApp.value
+        val pkg = appPkg ?: dev.asfakul.yumeiro.player.VideoPrefs.externalApp.value
         // r36 N3: the default external player may be any installed video app, not only the table ones.
         val savedPlayer = if (pick == null) dev.asfakul.yumeiro.player.ExternalPlayers.saved(context, pkg) else null
         val app = when (pick) {
@@ -1447,7 +1539,9 @@ private fun VideoPlayerModalContent(
             dev.asfakul.yumeiro.player.OpenIn.Pick.Chooser -> null
             null -> savedPlayer?.app
         }
-        val otherPkg = savedPlayer?.takeIf { it.app == null }?.pkg
+        // r72 item 46: a player picked for Live TV is asked for by its package even when the list missed it; if it is
+        // gone, the launch fails and Android's chooser opens instead (below).
+        val otherPkg = savedPlayer?.takeIf { it.app == null }?.pkg ?: appPkg?.takeIf { savedPlayer == null && pick == null && it.isNotBlank() }
         val extras = dev.asfakul.yumeiro.player.ExternalPlayers.extras(app, video.title, pos, headers, subs, selected)
         // r34 item 2: a downloaded file goes out as a content:// link (file:// is refused by other apps since Android 7).
         val i = dev.asfakul.yumeiro.player.ExternalPlayers.toIntent(app, dev.asfakul.yumeiro.player.OpenIn.shareable(context, cfg.uri), mime, extras, otherPkg)
@@ -1614,13 +1708,15 @@ private fun VideoPlayerModalContent(
     // ExoPlayer listener lifecycle
     val currentOnProgressUpdate by rememberUpdatedState(onProgressUpdate)
     DisposableEffect(lease) {
+        // r65: this effect's own lease (after an engine switch `lease` already names the new one).
+        val held = lease
         dev.asfakul.yumeiro.player.PlaybackDiagnostics.reset(video.uri, video.sizeBytes)
         dev.asfakul.yumeiro.player.StartTimeline.mark("player view")
         // BUG-1 (D3): the lease's numbers (frozen once the player moves on); ResumeRules skips a
         // player that has not loaded.
         fun saveResumePoint() {
             if (exoPlayer.currentTimeline.isEmpty) return
-            currentOnProgressUpdate(video.id, lease.positionMs, lease.durationMs)
+            currentOnProgressUpdate(video.id, held.positionMs, held.durationMs)
         }
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
@@ -1648,10 +1744,12 @@ private fun VideoPlayerModalContent(
                 }
                 if (playbackState == Player.STATE_READY && !externalChecked) {
                     externalChecked = true
-                    when (dev.asfakul.yumeiro.player.VideoPrefs.defaultPlayer.value) {
-                        dev.asfakul.yumeiro.player.VideoPrefs.DefaultPlayer.EXTERNAL -> handOffExternal()
-                        dev.asfakul.yumeiro.player.VideoPrefs.DefaultPlayer.ASK -> { exoPlayer.pause(); askPlayer = true }
-                        dev.asfakul.yumeiro.player.VideoPrefs.DefaultPlayer.YUMEIRO -> Unit
+                    // r72 item 46: Live TV channels follow "Play Live TV in"; everything else the Default player.
+                    val lp = dev.asfakul.yumeiro.player.LivePlayer
+                    when (val c = lp.decide(lp.isLive(video.id), dev.asfakul.yumeiro.player.VideoPrefs.livePlayer.value, dev.asfakul.yumeiro.player.VideoPrefs.defaultPlayer.value)) {
+                        is dev.asfakul.yumeiro.player.LivePlayer.Choice.Other -> handOffExternal(appPkg = c.pkg)
+                        dev.asfakul.yumeiro.player.LivePlayer.Choice.Ask -> { exoPlayer.pause(); askPlayer = true }
+                        dev.asfakul.yumeiro.player.LivePlayer.Choice.Yumeiro -> Unit
                     }
                 }
                 if (playbackState == Player.STATE_READY) {
@@ -1661,7 +1759,7 @@ private fun VideoPlayerModalContent(
                     clearErrorCard()
                     // SEEK-1: the one quick retry and the link refreshes are per bad spell, not per video: a blip an
                     // hour later used to go straight to the next source.
-                    lease.schedule("stable", PlaybackRecovery.STABLE_RESET_MS) { recovery.onStablePlayback(); onlineQuickRetries = 0; refreshAttempts = 0 }
+                    held.schedule("stable", PlaybackRecovery.STABLE_RESET_MS) { recovery.onStablePlayback(); onlineQuickRetries = 0; refreshAttempts = 0 }
                     if (exoPlayer.duration > 0) {
                         durationMs = exoPlayer.duration
                     }
@@ -1677,7 +1775,9 @@ private fun VideoPlayerModalContent(
                 if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
                 // R29: a jump held while the timeline was a placeholder lands as soon as it turns seekable.
                 if (!repairing && seekReady() == true) queuedSeekMs?.let { q -> queuedSeekMs = null; seekPlayer(q) }
-                isLiveStream = exoPlayer.isCurrentMediaItemLive
+                val nowLive = exoPlayer.isCurrentMediaItemLive
+                if (nowLive && !isLiveStream && exoPlayer.playbackParameters.speed != 1f) { exoPlayer.playbackParameters = PlaybackParameters(1f); currentSpeed = 1f }
+                isLiveStream = nowLive
                 dev.asfakul.yumeiro.player.PlaybackDiagnostics.update {
                     it.copy(durationMs = exoPlayer.duration.takeIf { d -> d > 0 && d != C.TIME_UNSET } ?: it.durationMs, live = exoPlayer.isCurrentMediaItemLive)
                 }
@@ -1741,23 +1841,23 @@ private fun VideoPlayerModalContent(
                 recoverFrom(error)
             }
         }
-        lease.addListener(listener)
-        healthMonitor.attach(lease)
+        held.addListener(listener)
+        healthMonitor.attach(held)
 
         VideoSessionBridge.player = exoPlayer
         onDispose {
-            lease.removeListener(listener)
-            healthMonitor.detach(lease)
-            lease.cancel("retry")
-            lease.cancel("stable")
+            held.removeListener(listener)
+            healthMonitor.detach(held)
+            held.cancel("retry")
+            held.cancel("stable")
             if (VideoSessionBridge.player === exoPlayer) VideoSessionBridge.player = null
             context.stopService(Intent(context, VideoPlaybackService::class.java))
             // The lease's own numbers: if the player already moved on to the next video, these
             // are this video's last position and length (frozen at the handover).
-            val finalPos = lease.positionMs
-            val finalDur = lease.durationMs
+            val finalPos = held.positionMs
+            val finalDur = held.durationMs
             currentOnProgressUpdate(video.id, finalPos, finalDur)
-            dev.asfakul.yumeiro.player.PlaybackSession.detach(lease)
+            dev.asfakul.yumeiro.player.PlaybackSession.detach(held)
         }
     }
 
@@ -1771,6 +1871,8 @@ private fun VideoPlayerModalContent(
     // connected while the player is visible (as soon as playback starts) and kept until the
     // player closes or background play is turned off in Settings.
     DisposableEffect(lease, backgroundPlayEnabled) {
+        // r65: this effect's own lease (after an engine switch `lease` already names the new one).
+        val held = lease
         var controllerFuture: ListenableFuture<MediaController>? = null
         val connect = {
             if (controllerFuture == null && android.os.Build.FINGERPRINT != "robolectric") {
@@ -1787,10 +1889,10 @@ private fun VideoPlayerModalContent(
         }
         if (backgroundPlayEnabled) {
             if (exoPlayer.isPlaying || exoPlayer.playWhenReady) connect()
-            lease.addListener(sessionListener)
+            held.addListener(sessionListener)
         }
         onDispose {
-            lease.removeListener(sessionListener)
+            held.removeListener(sessionListener)
             controllerFuture?.let { runCatching { MediaController.releaseFuture(it) } }
             controllerFuture = null
             runCatching { context.stopService(Intent(context, VideoPlaybackService::class.java)) }
@@ -1890,12 +1992,12 @@ private fun VideoPlayerModalContent(
         if (!isPlaying) return@LaunchedEffect
         while (true) {
             delay(1_000L)
-            val counters = exoPlayer.videoDecoderCounters
+            val counters = (exoPlayer as? ExoPlayer)?.videoDecoderCounters
             counters?.ensureUpdated()
             val action = blackWatch.observe(
                 positionMs = exoPlayer.currentPosition,
                 renderedFrames = counters?.renderedOutputBufferCount?.toLong() ?: -1L,
-                hasVideo = exoPlayer.videoFormat != null && counters != null,
+                hasVideo = (exoPlayer as? ExoPlayer)?.videoFormat != null && counters != null,
                 playing = exoPlayer.isPlaying,
             )
             when (action) {
@@ -1963,13 +2065,21 @@ private fun VideoPlayerModalContent(
         }
     }
 
+    // 22-Dec item 10: a new video starts with nothing loaded (not the last one's bar).
+    LaunchedEffect(video.id) { dev.asfakul.yumeiro.player.SeekBuffer.clear() }
     // Progress updates ticker. r53 item 11: keyed on the lease too, so it reads the player that plays now (another
     // video can get a new ExoPlayer from PlaybackSession; the old block kept reading the released one).
-    LaunchedEffect(isPlaying, isUserSeeking, lease) {
+    // r74 (GroupV api36: "Player is accessed on the wrong thread" from this ticker): ExoPlayer is main-thread only, so the
+    // ticker pins itself to the main thread whatever dispatcher runs the effect.
+    LaunchedEffect(isPlaying, isUserSeeking, lease) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
         var ticks = 0
         while (true) {
             // Duration also while paused/buffering (it used to wait for the first playing tick).
             if (exoPlayer.duration > 0 && exoPlayer.duration != durationMs) durationMs = exoPlayer.duration
+            // 22-Dec item 10: the loaded part of the video for the seek bar's light bar (it also grows while paused).
+            dev.asfakul.yumeiro.player.SeekBuffer.set(
+                dev.asfakul.yumeiro.player.SeekBuffer.fraction(exoPlayer.bufferedPosition, exoPlayer.duration, !isNetworkStream && dev.asfakul.yumeiro.player.SeekRepair.isLocal(video.uri)),
+            )
             if (isPlaying && !isUserSeeking) {
                 val now = System.currentTimeMillis()
                 val pos = exoPlayer.currentPosition
@@ -1988,7 +2098,7 @@ private fun VideoPlayerModalContent(
             // while the seek bar is on screen; 1 s when hidden, slower again when the phone is warm.
             delay(dev.asfakul.yumeiro.player.HeatGuard.interval(if (isControlsVisible) 250L else 1_000L))
         }
-    }
+    } }
 
     // Auto-hide controls timer (3.5 seconds)
     val isAnyDialogOpen = chrome.showSleepSheet || chrome.showOpenIn || chrome.showTogether || chrome.showEnhanceSheet || chrome.showQualityDialog || chrome.showSpeedDialog || chrome.showAspectRatioDialog || chrome.showAudioTrackDialog || chrome.showSubtitleDialog || chrome.showSubtitleStyleDialog || chrome.showVideoInfoDialog || playerError != null
@@ -2204,6 +2314,18 @@ private fun VideoPlayerModalContent(
     val isLandscapeNow = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val docked = watchPage != null && !isFullscreen && !hideChrome && !isLandscapeNow
+    // 22-Dec item 9: paused and untouched for a while, the controls give way to the "You're watching" card.
+    val firstFrameNow by dev.asfakul.yumeiro.player.PlaybackDiagnostics.state.collectAsState()
+    val pauseCardWaits = dev.asfakul.yumeiro.player.PauseInfo.mayWait(
+        playing = isPlaying, firstFrame = firstFrameNow.firstFrame, ended = isEnded, buffering = isBuffering, dialogOpen = isAnyDialogOpen,
+        locked = isScreenLocked, seeking = isUserSeeking, small = hideChrome || docked, error = playerError != null,
+    )
+    LaunchedEffect(pauseCardWaits, isControlsVisible, keyTick) {
+        if (pauseCardWaits && isControlsVisible) {
+            delay(if (keyDriven) dev.asfakul.yumeiro.player.PauseInfo.WAIT_KEYS_MS else dev.asfakul.yumeiro.player.PauseInfo.WAIT_MS)
+            isControlsVisible = false
+        }
+    }
     // The user's own theme (Settings → Appearance) for everything that is not drawn over video.
     val appPalette = dev.asfakul.yumeiro.ui.theme.LocalAppPalette.current ?: dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
     // Docked on a light theme the status bar sits on the light page: use dark icons there.
@@ -2331,7 +2453,7 @@ private fun VideoPlayerModalContent(
                 // Swipe down from the centre: leave fullscreen, or shrink to the floating player.
                 onSwipeDown = when {
                     isScreenLocked -> null
-                    verticalMode -> when (VerticalMode.swipeDown(hasPreviousVideo, isScreenLocked)) {
+                    verticalMode -> when (VerticalMode.swipeDown(hasPreviousVideo, isScreenLocked, swipeEpisodes)) {
                         VerticalMode.Swipe.PREVIOUS -> ({ onPreviousVideo() })
                         VerticalMode.Swipe.LEAVE -> ({ isFullscreen = false })
                         else -> null
@@ -2341,7 +2463,7 @@ private fun VideoPlayerModalContent(
                     else -> null
                 },
                 onSwipeDownProgress = { if (!verticalMode) swipeDownPx = it },
-                onSwipeUp = if (verticalMode && VerticalMode.swipeUp(nextVideo != null, isScreenLocked) == VerticalMode.Swipe.NEXT) ({ onNextVideo() }) else null,
+                onSwipeUp = if (verticalMode && VerticalMode.swipeUp(nextVideo != null, isScreenLocked, swipeEpisodes) == VerticalMode.Swipe.NEXT) ({ onNextVideo() }) else null,
                 // YouTube style: touch and hold the video, then slide down → picture-in-picture
                 // (the in-app floating player where system PiP isn't available).
                 onHoldSwipeDown = when {
@@ -2627,6 +2749,9 @@ private fun VideoPlayerModalContent(
                     // r48 items 6/13: in full screen the picture reaches into the notch; the controls stay clear of it.
                     .then(if (isFullscreen) Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout) else Modifier)
             ) {
+                // r73 item 51 (StreamLah #36): Settings › Player controls › Size of the controls (100/115/130 %). Every
+                // button, label and gap of the overlay grows together; the picture and the gestures are not scaled.
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides dev.asfakul.yumeiro.player.ControlScale.density(androidx.compose.ui.platform.LocalDensity.current, controlScale)) {
                 // r37 item 21: the same actions feed the top bar (docked) and the row under the seek bar (full screen).
                 val speedLongAction: () -> Unit = {
                         val next = dev.asfakul.yumeiro.player.HoldSpeed.toggle(currentSpeed)
@@ -2697,7 +2822,7 @@ private fun VideoPlayerModalContent(
 
                 // Round 13: Settings → Player → Player info overlay ("Stats for nerds").
                 val infoOverlay by dev.asfakul.yumeiro.player.VideoPrefs.infoOverlay.collectAsState()
-                if (infoOverlay && !docked) PlayerInfoOverlay(exoPlayer, video.title, Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 76.dp))
+                if (infoOverlay && !docked) (exoPlayer as? ExoPlayer)?.let { e -> PlayerInfoOverlay(e, video.title, Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 76.dp)) }
 
                 // Center playback controls (Rewind, Play/Pause, Forward). Not under an error card:
                 // the dimmed buttons showed through it and could take D-pad focus.
@@ -2801,12 +2926,16 @@ private fun VideoPlayerModalContent(
                         )
                     }),
                 )
+                }
             }
         }
 
         val handle = remember(lease) {
             PlayerHandle(positionMs = { exoPlayer.currentPosition }, durationMs = { exoPlayer.duration.takeIf { it > 0 } ?: 0L }, seekTo = { seekPlayer(it, allowSwitch = false) }, pause = { exoPlayer.pause() }, selectAudio = { k -> selectAudioByKey(k) })
         }
+        val onlineForCard by dev.asfakul.yumeiro.online.OnlineSession.state.collectAsState()
+        val pauseCard = remember(video.title, onlineForCard?.detail, onlineForCard?.index) { dev.asfakul.yumeiro.player.PauseInfo.card(video.title, onlineForCard) }
+        PauseInfoOverlay(visible = pauseCardWaits && !isControlsVisible, card = pauseCard)
         androidx.compose.runtime.CompositionLocalProvider(LocalPlayerDocked provides docked) {
             overlay?.invoke(this, isControlsVisible && !isScreenLocked && !hideChrome, handle)
         }
@@ -3049,7 +3178,16 @@ private fun VideoPlayerModalContent(
             AudioTrackDialog(
                 audioTracks = audioTracksList,
                 onSelectTrack = { groupIndex, trackIndex -> switchAudio(groupIndex, trackIndex) },
-                onDismiss = { chrome.showAudioTrackDialog = false }
+                onDismiss = { chrome.showAudioTrackDialog = false },
+                // 22-Dec #1: AI dub is found where people look for a dub, next to the audio tracks.
+                onAiDub = {
+                    chrome.showAudioTrackDialog = false
+                    chrome.autoSubsDub = true
+                    chrome.showAutoSubsDialog = true
+                },
+                // 22-Dec #22: a made / loaded subtitle is on → the AI dub track plays at once.
+                dubReady = exoPlayer is androidx.media3.exoplayer.ExoPlayer &&
+                    dev.asfakul.yumeiro.subtitles.dub.DubFollow.sourceOf(exoPlayer.currentTracks, externalSubs) != null,
             )
         }
 
@@ -3074,6 +3212,11 @@ private fun VideoPlayerModalContent(
                 onTranslate = {
                     chrome.showSubtitleDialog = false
                     chrome.showTranslateDialog = true
+                },
+                onAutoSubs = {
+                    chrome.showSubtitleDialog = false
+                    chrome.autoSubsDub = false
+                    chrome.showAutoSubsDialog = true
                 },
                 onSelectInternalTrack = { groupIndex, trackIndex ->
                     isSubtitlesDisabled = false
@@ -3168,6 +3311,20 @@ private fun VideoPlayerModalContent(
             )
         }
 
+        // #109 item 5: subtitles made from the video's speech; kept ones come back when the video has none.
+        val deliverAuto = androidx.compose.runtime.rememberUpdatedState { sub: dev.asfakul.yumeiro.online.OnlineSubtitle ->
+            if (externalSubs.none { it.uri.toString() == sub.url }) {
+                addExternalSubtitle(Uri.parse(sub.url), dev.asfakul.yumeiro.online.OnlinePlayback.subtitleMime(sub.url),
+                    dev.asfakul.yumeiro.online.OnlinePlayback.languageTag(sub.language) ?: "und", sub.language)
+            }
+        }
+        val autoKey = remember(video.id) { autoSubsKey(video.id) }
+        AutoSubsRestore(exoPlayer, autoKey, hasExternal = { externalSubs.isNotEmpty() }) { deliverAuto.value(it) }
+        if (chrome.showAutoSubsDialog) {
+            AutoSubsDialog(autoKey, video.uri, deliver = { deliverAuto.value(it) }, onDismiss = { chrome.showAutoSubsDialog = false },
+                dubMode = if (chrome.autoSubsDub) DubMode(hasSubtitle = externalSubs.isNotEmpty()) else null)
+        }
+
         if (chrome.showVideoInfoDialog) {
             VideoInfoDialog(
                 video = video,
@@ -3224,7 +3381,7 @@ private fun TranslateSearchHook(chrome: PlayerChromeState) {
 @Composable
 private fun rememberTimeBySpeech(
     videoUri: String,
-    exoPlayer: ExoPlayer,
+    exoPlayer: Player,
     subs: () -> List<MediaItem.SubtitleConfiguration>,
     toast: (String) -> Unit,
     onShift: (Long) -> Unit,
@@ -3338,7 +3495,9 @@ internal fun codecName(mime: String?): String? {
  * Video is briefly disabled and re-enabled so the renderer rebuilds its pipeline with the effects.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun applyEngineLevel(player: androidx.media3.exoplayer.ExoPlayer, height: Int?, upscale: Boolean, previewing: Boolean = false) {
+internal fun applyEngineLevel(target: Player, height: Int?, upscale: Boolean, previewing: Boolean = false) {
+    // r65: GPU effects (Anime4K, engine-made qualities, the picture grade) are Media3's; mpv plays without them.
+    val player = target as? androidx.media3.exoplayer.ExoPlayer ?: return
     val prefs = dev.asfakul.yumeiro.player.VideoPrefs
     val fx = buildList<androidx.media3.common.Effect> {
         if (height != null) add(androidx.media3.effect.Presentation.createForHeight(height))
@@ -3376,6 +3535,10 @@ internal class PlayerChromeState {
     var showOnlineSubtitleDialog by mutableStateOf(false)
     /** R28 item 6: the subtitle translation card for this video. */
     var showTranslateDialog by mutableStateOf(false)
+    /** #109 item 5: "Subtitles from speech". */
+    var showAutoSubsDialog by mutableStateOf(false)
+    /** 22-Dec #1: the same dialog opened as "AI dub" from the Audio menu (speech → subtitles → translation → voice). */
+    var autoSubsDub by mutableStateOf(false)
     /** r53 item 24: the online search was opened from the translation; go back to it afterwards. */
     var translateAfterSearch by mutableStateOf(false)
     var showQualityDialog by mutableStateOf(false)

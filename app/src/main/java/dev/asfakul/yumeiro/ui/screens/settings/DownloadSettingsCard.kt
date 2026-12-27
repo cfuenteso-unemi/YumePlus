@@ -29,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.online.download.DownloadSettings
+import dev.asfakul.yumeiro.online.download.DownloadFolders
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import dev.asfakul.yumeiro.online.download.OnlineDownloads
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.theme.TextPrimary
@@ -50,6 +53,11 @@ fun DownloadSettingsCard() {
     val downloader by DownloadSettings.downloader.collectAsState()
     val installed = remember { dev.asfakul.yumeiro.online.download.ExternalDownloader.installed(context) }
     val appPath by dev.asfakul.yumeiro.ui.screens.downloads.rememberStoragePath(context, "")
+    val folderUri by DownloadSettings.folderUri.collectAsState()
+    val folderLabel = remember(folderUri) { DownloadFolders.label(context) }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && !DownloadFolders.choose(context, uri)) AppMessages.error(context, tr(R.string.download_folder_failed, "Couldn't use that folder"))
+    }
     SettingsCard {
         SettingsToggleRow(tr(R.string.ask_before_each_download, "Ask before each download"), tr(R.string.shows_where_its_saved_and_lets, "Shows where it's saved and lets you pick Permanent or Offline"), askFirst,
             { DownloadSettings.setAskFirst(context, it) }, "setting_ask_first")
@@ -88,9 +96,9 @@ fun DownloadSettingsCard() {
             }
         }
         Text(stringResource(R.string.downloads_at_once), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.never_more_than_one_per_extension), color = TextTertiary, fontSize = 12.sp)
+        Text(stringResource(R.string.downloads_at_once_desc_r85), color = TextTertiary, fontSize = 12.sp)
         FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (1..3).forEach { n -> FilterChip(selected = n == parallel, onClick = { DownloadSettings.setParallel(context, n) }, label = { Text("$n") }) }
+            for (n in 1..DownloadSettings.MAX_PARALLEL) FilterChip(selected = n == parallel, onClick = { DownloadSettings.setParallel(context, n) }, label = { Text("$n") }, modifier = Modifier.testTag("setting_parallel_$n"))
         }
         DownloadSpeedSection()
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
@@ -105,6 +113,20 @@ fun DownloadSettingsCard() {
                 "YouTube: ${if (toPhone) "Movies/Yumeiro and Music/Yumeiro on your phone" else "the same app folder"}.",
             color = TextTertiary, fontSize = 12.sp,
         )
+        // r73 item 52 (StreamLah #39): an optional folder of the person's own; files there sort as <folder>/<Anime | Shows |
+        // Movies | Manga | Novels>/<Title>/. Without one, Permanent videos keep going to Movies/Yumeiro/<category>/<title>.
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.download_folder), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(folderLabel ?: stringResource(R.string.download_folder_default), color = TextTertiary, fontSize = 12.sp,
+            modifier = Modifier.testTag("setting_download_folder_value"))
+        Text(stringResource(R.string.download_folder_hint), color = TextTertiary, fontSize = 12.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { runCatching { pickFolder.launch(null) }.onFailure {
+                AppMessages.error(context, tr(R.string.download_folder_failed, "Couldn't use that folder")) } },
+                modifier = Modifier.testTag("setting_download_folder_pick")) { Text(stringResource(R.string.download_folder_choose)) }
+            if (folderUri.isNotBlank()) TextButton(onClick = { DownloadFolders.reset(context) },
+                modifier = Modifier.testTag("setting_download_folder_reset")) { Text(stringResource(R.string.download_folder_reset)) }
+        }
         Spacer(Modifier.height(4.dp))
         TextButton(onClick = {
             val n = OnlineDownloads.cleanup(context)

@@ -45,3 +45,9 @@ rootProject.name = "Yumeiro"
 include(":app")
 // G12 X2: cold-start Macrobenchmark + baseline profile generator for the R8 preview build.
 include(":benchmark")
+include(":core-common")
+include(":core-error")
+include(":core-circuit-breaker")
+include(":core-diagnostics")
+include(":core-metrics")
+include(":core-network")

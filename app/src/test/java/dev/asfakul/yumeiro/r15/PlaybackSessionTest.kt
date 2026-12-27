@@ -132,4 +132,31 @@ class PlaybackSessionTest {
         shadowOf(Looper.getMainLooper()).idleFor(1_000, TimeUnit.MILLISECONDS)
         assertEquals("closed screen's timer cancelled; revoked lease can't schedule", 10, fired)
     }
+
+    // r76 (weekly 51945459701): the open request comes before or after the close, and the screen that opens is slow.
+    @Test fun anOpeningScreenKeepsTheClosedPlayerWhicheverComesFirst() {
+        val looper = shadowOf(Looper.getMainLooper())
+        // Open requested after the close, the screen takes 5 s: still resumed.
+        val a = PlaybackSession.acquire(ctx, "a", "https://x.example/a.mp4")
+        PlaybackSession.detach(a)
+        looper.idleFor(1_000, TimeUnit.MILLISECONDS)
+        PlaybackSession.opening()
+        looper.idleFor(5_000, TimeUnit.MILLISECONDS)
+        assertEquals(1, PlaybackSession.alive)
+        val again = PlaybackSession.acquire(ctx, "a", "https://x.example/a.mp4")
+        assertTrue("resumed", again.resumed)
+        // Open requested before the close: the grace waits for it as well.
+        PlaybackSession.opening()
+        PlaybackSession.detach(again)
+        looper.idleFor(PlaybackSession.GRACE_MS + 2_000, TimeUnit.MILLISECONDS)
+        assertEquals(1, PlaybackSession.alive)
+        // Nobody comes: released once the hold has run out.
+        looper.idleFor(PlaybackSession.OPEN_HOLD_MS + PlaybackSession.STOP_TO_RELEASE_MS, TimeUnit.MILLISECONDS)
+        assertEquals(0, PlaybackSession.alive)
+        // A screen that came clears the request: the next close gets the plain grace.
+        val b = PlaybackSession.acquire(ctx, "b", "https://x.example/b.mp4")
+        PlaybackSession.detach(b)
+        looper.idleFor(PlaybackSession.GRACE_MS + 1, TimeUnit.MILLISECONDS)
+        assertEquals(0, PlaybackSession.alive)
+    }
 }

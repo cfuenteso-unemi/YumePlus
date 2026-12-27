@@ -8,7 +8,6 @@ package dev.asfakul.yumeiro
 import android.os.Debug
 import android.util.Log
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -42,7 +41,6 @@ class PlaybackSessionDeviceTest {
         PlaybackDiagnostics.reset("")
     }
 
-    private fun has(tag: String) = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     private fun pssMb(): Int { val m = Debug.MemoryInfo(); Debug.getMemoryInfo(m); return m.totalPss / 1024 }
     private fun note(s: String) { val l = "$s pss=${pssMb()}MB created=${PlaybackSession.created} reused=${PlaybackSession.reused} resumed=${PlaybackSession.resumedCount} alive=${PlaybackSession.alive}"; Log.i("YuPlayerTest", l); log.append(l).append('\n') }
 
@@ -73,17 +71,39 @@ class PlaybackSessionDeviceTest {
         assertEquals(1, PlaybackSession.alive)
 
         // Close, then reopen the same video inside the grace: resumed, no reload.
-        closePlayer()
-        rule.waitUntil(5_000) { !has("video_player_root") }
-        note("closed")
-        assertEquals("kept during the grace", 1, PlaybackSession.alive)
-        val res0 = PlaybackSession.resumedCount
-        rule.runOnUiThread { IncomingMedia.open(ctx, StreamRequest(url = "https://storage.googleapis.com/exoplayer-test-media-0/shortform_1.mp4", title = "Session C")) }
-        rule.waitUntil(15_000) { PlaybackSession.resumedCount > res0 }
-        var playing = false
-        rule.waitUntil(20_000) { rule.runOnUiThread { playing = PlaybackSession.isPlaying() }; playing }
-        note("C resumed")
-        assertEquals(1, PlaybackSession.created - c0)
+        // r76: the check is made inside the grace. Waiting first for the player's UI to leave took ~5 s on the
+        // emulators (idle sync), past the 3 s grace, so the player was already (correctly) released (main 51918328516
+        // and r76 51918331025 both failed here with alive=0).
+        // r76 (weekly 51963209980, API 33 low-RAM): each poll of a stalled main thread can take seconds, so the
+        // pause was seen 4.7 s after the close, the 3 s grace had (correctly) run out and the reopen built anew.
+        // The grace is timed from the detach itself; a cycle whose check came too late is played again (up to 3).
+        var resumed = false
+        for (attempt in 1..3) {
+            closePlayer()
+            val closedAt = android.os.SystemClock.uptimeMillis()
+            var paused = false
+            rule.waitUntil(15_000) { rule.runOnUiThread { paused = !PlaybackSession.isPlaying() }; paused }
+            val sinceDetach = android.os.SystemClock.uptimeMillis() - PlaybackSession.detachedAt
+            val alive = PlaybackSession.alive
+            note("closed (+${android.os.SystemClock.uptimeMillis() - closedAt} ms, $sinceDetach ms after detach, try $attempt)")
+            if (sinceDetach > PlaybackSession.GRACE_MS - 800) {
+                Log.i("YuPlayerTest", "check came $sinceDetach ms after the detach, past the grace; playing C again")
+                play("https://storage.googleapis.com/exoplayer-test-media-0/shortform_1.mp4", "Session C")
+                continue
+            }
+            assertEquals("kept during the grace", 1, alive)
+            val res0 = PlaybackSession.resumedCount
+            val made = PlaybackSession.created
+            rule.runOnUiThread { IncomingMedia.open(ctx, StreamRequest(url = "https://storage.googleapis.com/exoplayer-test-media-0/shortform_1.mp4", title = "Session C")) }
+            rule.waitUntil(15_000) { PlaybackSession.resumedCount > res0 }
+            var playing = false
+            rule.waitUntil(20_000) { rule.runOnUiThread { playing = PlaybackSession.isPlaying() }; playing }
+            note("C resumed")
+            assertEquals("resumed, not built again", made, PlaybackSession.created)
+            resumed = true
+            break
+        }
+        assertTrue("a reopen inside the grace resumed the same player (3 tries)", resumed)
 
         // Close and wait out the grace: the player is gone.
         closePlayer()

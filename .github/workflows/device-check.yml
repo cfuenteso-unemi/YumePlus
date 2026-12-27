@@ -7,10 +7,15 @@ name: Device check
 # picture and sound. Manual, plus one weekly regression run (r51 P1 item 2, never on PRs): the phone default suite on a
 # current Android (API 36) and a low-RAM phone (API 33, 2 GB, 192 MB heap), the TV suite on Android TV 34, the
 # LeakCanary leak check on all three, and the upgrade from the previous Stable release. Start it by hand with
-# input weekly.
+# input weekly. PRs into main run the item 77 D smoke flow only.
 on:
   schedule:
     - cron: "41 4 * * 6" # every Saturday, 10:41 Asia/Dhaka
+  # 22-Dec item 77 D: every PR into main that changes the app runs the smoke flow (launch, Home and tabs, Library,
+  # play a clip, a download, the Downloads page, Settings) on one low-RAM phone. Docs-only PRs skip it.
+  pull_request:
+    branches: [main]
+    paths: ["app/**", "core-*/**", "gradle/**", "*.gradle.kts", "scripts/device-check.sh", ".github/workflows/device-check.yml"]
   workflow_dispatch:
     inputs:
       weekly:
@@ -167,7 +172,7 @@ jobs:
         shard: ${{ fromJSON((github.event_name != 'schedule' && !inputs.weekly && inputs.shards) || '[1]') }}
         # G12 X9: tv=true swaps the two phones for one Android TV box at the TV app's minSdk.
         # r51: the weekly run (schedule or input weekly) has its own five jobs; "suite" picks the classes in device-check.sh.
-        device: ${{ fromJSON((github.event_name == 'schedule' || inputs.weekly) && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile","suite":"weekly-phone-a"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile","suite":"weekly-phone-b"},{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile","suite":"weekly-phone-a"},{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile","suite":"weekly-phone-b"},{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv","suite":"weekly-tv"}]' || inputs.tv && inputs.tv_api == '34' && '[{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv"}]' || inputs.tv && '[{"name":"tv-api24","api":24,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"2048M","heap":"256M","flavor":"Tv"}]' || inputs.minsdk && '[{"name":"api28","api":28,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api29' && '[{"name":"api29","api":29,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api33-lowram' && '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"}]' || inputs.phone == 'api36' && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]' || '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]') }}
+        device: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"}]' || (github.event_name == 'schedule' || inputs.weekly) && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile","suite":"weekly-phone-a"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile","suite":"weekly-phone-b"},{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile","suite":"weekly-phone-a"},{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile","suite":"weekly-phone-b"},{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv","suite":"weekly-tv"}]' || inputs.tv && inputs.tv_api == '34' && '[{"name":"tv-api34","api":34,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"4096M","heap":"512M","flavor":"Tv"}]' || inputs.tv && '[{"name":"tv-api24","api":24,"target":"android-tv","arch":"x86","profile":"tv_1080p","ram":"2048M","heap":"256M","flavor":"Tv"}]' || inputs.minsdk && '[{"name":"api28","api":28,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api29' && '[{"name":"api29","api":29,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"256M","flavor":"Mobile"}]' || inputs.phone == 'api33-lowram' && '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"}]' || inputs.phone == 'api36' && '[{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]' || '[{"name":"api33-lowram","api":33,"target":"google_apis","arch":"x86_64","profile":"pixel_3a","ram":"2048M","heap":"192M","flavor":"Mobile"},{"name":"api36","api":36,"target":"google_apis","arch":"x86_64","profile":"pixel_6","ram":"4096M","heap":"512M","flavor":"Mobile"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
@@ -188,7 +193,13 @@ jobs:
           # r39 item 32: the built-in MyAnimeList app id (public client id, sent as X-MAL-CLIENT-ID; never echoed) so the
           # MAL tracking device test searches the real API.
           MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+          MANGABAKA_CLIENT_ID: ${{ secrets.MANGABAKA_CLIENT_ID }}
         run: ./gradlew --no-daemon assemble${{ matrix.device.flavor }}Debug assemble${{ matrix.device.flavor }}DebugAndroidTest
+      - name: Real Jellyfin server (r72 item 47)
+        # Only for R72JellyfinDeviceTest: the official Jellyfin 12.4 image (pinned by digest) with a small library,
+        # a collection, a playlist, an M3U tuner and an XMLTV guide; the emulator reaches it at 10.0.2.2:8096.
+        if: ${{ contains(inputs.test || '', 'R72Jellyfin') }}
+        run: bash scripts/ci/jellyfin-fixture.sh
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -202,6 +213,7 @@ jobs:
           # r39 item 32: the built-in MyAnimeList app id (public client id, sent as X-MAL-CLIENT-ID; never echoed) so the
           # MAL tracking device test searches the real API.
           MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+          MANGABAKA_CLIENT_ID: ${{ secrets.MANGABAKA_CLIENT_ID }}
           # r54 (YTG Cloud account tests, scripts/r54-tg-session.sh): only for R54Cloud* classes. The real test number
           # (sealed sign-in probe only), the sealed session it left, the key that opens it, and the token that writes it.
           # None of them is ever echoed; files pass to the app through run-as only.
@@ -216,7 +228,7 @@ jobs:
           GEMINI_API_KEY: ${{ contains(inputs.test || '', 'R62MangaTlOnline') && secrets.GEMINI_API_KEY || '' }}
           # r51: weekly jobs take their classes from SUITE (scripts/device-check.sh).
           SUITE: ${{ matrix.device.suite || '' }}
-          TEST_FILTER: ${{ !matrix.device.suite && (github.event.inputs.test || (inputs.tv && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest,dev.asfakul.yumeiro.BackNavigationDeviceTest,dev.asfakul.yumeiro.StabilityStressDeviceTest' || '')) || '' }}
+          TEST_FILTER: ${{ !matrix.device.suite && (github.event.inputs.test || (github.event_name == 'pull_request' && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest#h1_h4_everyTabOpensAndBackReturnsHome,dev.asfakul.yumeiro.LocalPlayerDeviceTest#a_deviceClipPlaysWithTracksSubtitlesSpeedAndControls,dev.asfakul.yumeiro.DownloadResumeDeviceTest#a_pausedHlsDownloadResumesWithoutRepeatedSegments,dev.asfakul.yumeiro.DownloadsScreenDeviceTest,dev.asfakul.yumeiro.SettingsWalkDeviceTest') || (inputs.tv && 'dev.asfakul.yumeiro.HomeNavigationDeviceTest,dev.asfakul.yumeiro.BackNavigationDeviceTest,dev.asfakul.yumeiro.StabilityStressDeviceTest' || '')) || '' }}
           FLAVOR: ${{ matrix.device.flavor }}
           # Q18: the extension sweep splits the market index by shard.
           SHARD: ${{ matrix.shard }}

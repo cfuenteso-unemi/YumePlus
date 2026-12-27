@@ -194,7 +194,7 @@ private fun PickCard(ext: RemoteExtension, selected: Boolean, enabled: Boolean, 
         modifier = Modifier.fillMaxWidth().clip(yuRound(18)).clickable(enabled = enabled, onClick = onToggle).testTag("online_pick_${ext.internalName}"),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ExtensionIcon(ext.iconUrl?.replace("%size%", "128"), 40.dp)
+            ExtensionIcon(ext.iconUrl, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(ext.name, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only components (merged into debug builds for device tests, never into release). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- r72 item 43 B: a Compose host that, like Yumeiro's own activity, keeps its state when the trailer turns to landscape. -->
+        <activity
+            android:name="dev.asfakul.yumeiro.R72ComposeHostActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode" />
+    </application>
+</manifest>

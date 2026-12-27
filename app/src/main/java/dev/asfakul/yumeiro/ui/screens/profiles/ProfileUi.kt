@@ -85,8 +85,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
 /**
- * PR-1 (ADR-041): a profile is a small moon in its own colour with its initial on it, and a thin
- * crescent shadow (Yumeiro's night sky, not a square avatar grid).
+ * PR-1 (ADR-041): a profile is a small moon in its own colour with a thin crescent shadow (Yumeiro's night
+ * sky, not a square avatar grid). R70 item 6: the moon wears the profile's face ([ProfileFaces], CC0 art),
+ * never its initial; its own picture, when it has one, replaces the moon.
  */
 @Composable
 fun ProfileAvatar(profile: Profiles.Profile, size: Dp, selected: Boolean = false, modifier: Modifier = Modifier) {
@@ -113,14 +114,19 @@ fun ProfileAvatar(profile: Profiles.Profile, size: Dp, selected: Boolean = false
         } else {
             // Crescent shadow: a darker disc offset to the lower right, clipped by the moon.
             Box(Modifier.size(size).offset(x = size * 0.38f, y = size * 0.30f).clip(CircleShape).background(Color(0x22000000)))
-            Text(profile.initial, color = Color(0xFF101014), fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
+            val face = dev.asfakul.yumeiro.profiles.ProfileFaces.indexFor(profile)
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(dev.asfakul.yumeiro.profiles.ProfileFaces.drawable(face)), contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(top = size * 0.08f).testTag("profile_face_$face"),
+            )
         }
         if (profile.locked) Box(
             Modifier.align(Alignment.BottomEnd).padding(size * 0.06f).size(size * 0.30f).clip(CircleShape)
-                .background(if (bmp != null) Color(0xCC101014) else Color.Transparent),
+                .background(Color(0xCC101014)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Default.Lock, null, tint = if (bmp != null) Color.White else Color(0xFF101014), modifier = Modifier.size(size * 0.20f))
+            Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.size(size * 0.20f))
         }
     }
 }

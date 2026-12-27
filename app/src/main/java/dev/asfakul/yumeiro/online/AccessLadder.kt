@@ -107,10 +107,21 @@ object AccessLadder {
                 done += step
                 val variant = variant(original, step, siteFor[original.url]) ?: continue
                 if (variant == original) continue
+                note(original.url, "trying ${step.name}")
                 return Attempt(step, variant)
             }
         }
+        note(original.url, "every header variant tried, next source")
         return null
+    }
+
+    /**
+     * 22-Dec item 20: each refusal step goes to the diagnostics log (Network), so a 403 report shows what the app
+     * tried. Host and step name only: no path, query, header or cookie values.
+     */
+    private fun note(url: String, what: String) {
+        val host = hostOf(url) ?: return
+        runCatching { dev.asfakul.yumeiro.diagnostics.DiagLog.log(dev.asfakul.yumeiro.diagnostics.DiagLog.Cat.NETWORK, "access", "$host refused: $what", key = "ladder:$host:$what") }
     }
 
     /** Pure: the request for [step]. Null when the step doesn't apply. */
@@ -176,8 +187,9 @@ object AccessLadder {
             val v = variant(original, step, siteUrl) ?: continue
             if (!seen.add(v)) continue
             probes++
-            if (runCatching { works(v) }.getOrDefault(false)) return Attempt(step, v)
+            if (runCatching { works(v) }.getOrDefault(false)) return Attempt(step, v).also { note(original.url, "${step.name} accepted") }
         }
+        if (probes > 0) note(original.url, "$probes header variants refused")
         return null
     }
 

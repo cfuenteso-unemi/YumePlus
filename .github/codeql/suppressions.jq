@@ -67,10 +67,9 @@
 # 12. (2026-12-07, r39) Pinning (rule 2): tracking/mal/MalTrack.kt (MyAnimeList API v2 list updates and title search;
 #     myanimelist.net is HTTPS-only in network_security_config.xml, the token never leaves api.myanimelist.net) and
 #     addons/BlocklistDiscovery.kt (GitHub contents API listing public ad-block lists, no account data; github.com is
-#     HTTPS-only). Content access (rule 6): online/web/AdGate.kt sink() and online/reddit/RedditBrowserFeed.kt set
-#     allowFileAccess/allowContentAccess = false where the WebView is created. JavaScript (rule 3/4 shape):
-#     RedditBrowserFeed.kt loads only https://www.reddit.com/robots.txt off screen so the feed request carries
-#     Reddit's own browser check; no JS bridge, SafeWebView.harden, destroyed after one read.
+#     HTTPS-only). Content access (rule 6): online/web/AdGate.kt sink() sets allowFileAccess/allowContentAccess =
+#     false where the WebView is created. (r75: the off-screen Reddit feed WebView and its two entries are gone;
+#     Reddit is reddit.com in the browser tab, PageStreamFinderDialog.)
 # 13. (2026-12-12, r50, CQ-138..139) Pinning (rule 2): watch/WatchTogether.kt opens internet watch rooms on our own
 #     Worker (BuildConfig.CLOUD_HOST, https/wss only) on Cloudflare, the same host as notify/CloudAlerts.kt; Cloudflare
 #     issues and rotates its edge certificates automatically, so a pin would break rooms at each rotation. Only a room
@@ -107,14 +106,13 @@ def suppressed:
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/web/BrowserCheck.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/stream/CloudRecapture.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/sources/ecosystem/HikariHost.kt")
-        or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/reddit/RedditBrowserFeed.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/web/CaptchaTokens.kt")))
     or (($r == "java/android/webview-addjavascriptinterface")
       and (($u == "app/src/main/java/dev/asfakul/yumeiro/ui/screens/stream/PageStreamFinderDialog.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/online/web/HeadlessCapture.kt")
         or ($u == "app/src/main/java/dev/asfakul/yumeiro/stream/CloudRecapture.kt")))
     or (($r == "java/android/websettings-allow-content-access")
-      and ($u | test("^app/src/main/java/dev/asfakul/yumeiro/(ui/screens/stream/PageStreamFinderDialog|ui/screens/settings/YouTubeAccountScreen|online/web/HeadlessCapture|online/ExtensionCheckWindows|sources/ecosystem/HikariHost|online/web/AdGate|online/reddit/RedditBrowserFeed)\\.kt$")))
+      and ($u | test("^app/src/main/java/dev/asfakul/yumeiro/(ui/screens/stream/PageStreamFinderDialog|ui/screens/settings/YouTubeAccountScreen|online/web/HeadlessCapture|online/ExtensionCheckWindows|sources/ecosystem/HikariHost|online/web/AdGate)\\.kt$")))
     or ((($r == "java/weak-cryptographic-algorithm") or ($r == "java/potentially-weak-cryptographic-algorithm"))
       and ($u == "app/src/main/java/dev/asfakul/yumeiro/online/download/HlsDownloader.kt"))
     or (($r == "java/potentially-weak-cryptographic-algorithm")

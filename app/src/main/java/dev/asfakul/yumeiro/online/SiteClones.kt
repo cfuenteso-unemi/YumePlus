@@ -109,7 +109,7 @@ object SiteClones {
         val originUrl = ProviderOverrides.defaultUrl(api)
         problem(originUrl, url, list, of)?.let { error(it) }
         require(api.sourcePlugin != null && instance(api) != null) { "$of can't be cloned: its extension doesn't allow a second copy" }
-        val taken = list.map { it.name } + runCatching { ExtensionManager.providers().map { it.name } }.getOrDefault(emptyList())
+        val taken = list.map { it.name } + runCatching { ExtensionManager.allProviders().map { it.name } }.getOrDefault(emptyList())
         val c = Clone(nameFor(of, url, taken), of, ProviderOverrides.normalize(url)!!, now)
         save(list + c)
         c.name

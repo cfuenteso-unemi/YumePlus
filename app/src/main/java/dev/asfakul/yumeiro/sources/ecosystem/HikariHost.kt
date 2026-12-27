@@ -5,28 +5,19 @@
  */
 package dev.asfakul.yumeiro.sources.ecosystem
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
 import com.hikari.ext.HikariResponse
 import com.hikari.ext.HikariWebViewResult
 import com.lagradost.cloudstream3.network.WebViewResolver
 import dev.asfakul.yumeiro.network.NetworkClient
-import dev.asfakul.yumeiro.online.web.SafeWebView
+import dev.asfakul.yumeiro.online.web.HiddenPage
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import kotlin.coroutines.resume
 
 /**
  * R28 item 19: what [com.hikari.ext.HikariNet] runs on. Yumeiro's shared OkHttp client (one
@@ -86,66 +77,18 @@ object HikariHost {
     fun looksBlocked(html: String): Boolean = html.take(40_000).let { p -> BLOCK_MARKERS.any { p.contains(it, ignoreCase = true) } }
 
     /** Only http(s) pages are rendered; intent:, file:, content:, javascript: and the rest are refused. */
-    internal fun isWebUrl(url: String): Boolean = url.trim().let { it.startsWith("https://", true) || it.startsWith("http://", true) }
+    internal fun isWebUrl(url: String): Boolean = HiddenPage.isWebUrl(url)
 
     /** The page's DOM after it ran its scripts, in an off-screen WebView; null on timeout. */
     suspend fun rendered(url: String, timeoutMs: Long): String? {
-        val ctx = app?.takeIf { isWebUrl(url) } ?: return null
-        return pages.withPermit { renderedNow(ctx, url, timeoutMs) }
-    }
-
-    /**
-     * r53 item 14 (same fix as BrowserCheck): a search across many Hikari sources asked for one off-screen WebView
-     * each, all built on the main thread together. At most 2 hidden pages run at once; the rest wait their turn.
-     */
-    private val pages = Semaphore(2)
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun renderedNow(ctx: Context, url: String, timeoutMs: Long): String? {
-        val main = Handler(Looper.getMainLooper())
-        var view: WebView? = null
-        return try {
-            withTimeoutOrNull(timeoutMs.coerceIn(3_000, 60_000)) {
-                suspendCancellableCoroutine { cont ->
-                    main.post {
-                        val wv = runCatching { WebView(ctx) }.getOrNull() ?: run { if (cont.isActive) cont.resume(null); return@post }
-                        view = wv
-                        // The page is remote and untrusted (CQ-125/126): the common hardening (no file:// or content://,
-                        // no automatic windows, the user's proxy), no JavaScript bridge, and only http(s) navigations.
-                        SafeWebView.harden(wv)
-                        wv.settings.allowFileAccess = false
-                        wv.settings.allowContentAccess = false
-                        wv.settings.javaScriptEnabled = true
-                        wv.settings.domStorageEnabled = true
-                        wv.settings.userAgentString = UA
-                        fun poll(n: Int) {
-                            if (!cont.isActive) return
-                            wv.evaluateJavascript("document.documentElement.outerHTML") { raw ->
-                                val html = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
-                                if (html != null && html.length > 200 && !looksBlocked(html)) { if (cont.isActive) cont.resume(html) }
-                                else main.postDelayed({ poll(n + 1) }, 700)
-                            }
-                        }
-                        // r62 crash: a detached page whose renderer dies must not take the app with it (SafeWebViewClient
-                        // answers onRenderProcessGone); the call then ends with no page.
-                        wv.webViewClient = object : dev.asfakul.yumeiro.online.web.SafeWebViewClient(onGone = { if (cont.isActive) cont.resume(null) }) {
-                            override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean =
-                                !isWebUrl(request?.url?.toString().orEmpty())
-                            override fun onPageFinished(v: WebView?, u: String?) { main.postDelayed({ poll(0) }, 400) }
-                        }
-                        wv.loadUrl(url)
-                    }
-                }
-            }
-        } finally {
-            main.post { view?.let { runCatching { it.stopLoading(); it.destroy() } } }
-        }
+        val ctx = app ?: return null
+        return HiddenPage.render(ctx, HiddenPage.Ask(url, timeoutMs, UA) { html -> html.length > 200 && !looksBlocked(html) })
     }
 
     /** Requests the page makes that match [capture] (and [additional]), with their headers and cookies. */
     suspend fun capture(url: String, capture: Regex, additional: List<Regex>, timeoutMs: Long, script: String?): List<HikariWebViewResult> =
         withContext(Dispatchers.IO) {
-            pages.withPermit { runCatching {
+            HiddenPage.pages.withPermit { runCatching {
                 val resolver = WebViewResolver(interceptUrl = capture, additionalUrls = additional, script = script, timeout = timeoutMs.coerceIn(5_000, 60_000))
                 val (hit, extra) = resolver.resolveUsingWebView(url)
                 (listOfNotNull(hit) + extra).map { r ->

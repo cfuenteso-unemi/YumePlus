@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
@@ -139,6 +140,15 @@ object AppMessages {
         context: android.content.Context?, text: String, kind: Kind = Kind.INFO,
         actionLabel: String? = null, action: (() -> Unit)? = null,
     ) = post(context, text, kind, actionLabel, action, quiet = false)
+
+    /** 22-Dec item 58-E: a feedback change with Undo for 3 s (longer when the system asks for it, accessibility). */
+    const val UNDO_MS = 3_000L
+    fun undo(context: android.content.Context?, text: String, undoLabel: String, action: () -> Unit) {
+        if (Looper.myLooper() !== Looper.getMainLooper()) { main.post { undo(context, text, undoLabel, action) }; return }
+        post(context, text, Kind.INFO, undoLabel, action, quiet = false)
+        val cur = _current.value
+        if (cur != null && cur.text == text.take(240) && cur.action === action) _current.value = cur.copy(id = seq.incrementAndGet(), durationMs = UNDO_MS)
+    }
 
     private fun post(
         context: android.content.Context?, text: String, kind: Kind,
@@ -306,7 +316,7 @@ internal const val STACK_ACTION_AFTER = 56
  * motion the placeholder is a still block (no sweep, no fade).
  */
 object Skeletons {
-    const val APPEAR_DELAY_MS = 120L
+    const val APPEAR_DELAY_MS = 180L
     const val FADE_MS = 180
     const val SWEEP_MS = 1100
     /** Width of the light band, px. */
@@ -402,6 +412,38 @@ fun CoverDetailSkeleton(rows: Int = 6, modifier: Modifier = Modifier) {
         SkeletonBlock(220.dp, 12.dp)
         Spacer(Modifier.height(4.dp))
         SkeletonList(rows)
+    }
+}
+
+/** 22-Dec item 33: a page of covers (tracked lists, grids) while it loads, instead of a centred spinner. */
+@Composable
+fun CoverGridSkeleton(modifier: Modifier = Modifier, columns: Int = 3, rows: Int = 3) {
+    Column(modifier.fillMaxWidth().testTag("skeleton_grid"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        repeat(rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(columns) { CoverSkeleton(Modifier.weight(1f)) } }
+        }
+    }
+}
+
+/** 22-Dec item 33: a reading page (novel chapter) while it loads: a heading and paragraphs of text lines. */
+@Composable
+fun TextPageSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("skeleton_text"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SkeletonBlock(200.dp, 20.dp)
+        Spacer(Modifier.height(8.dp))
+        repeat(3) {
+            repeat(4) { SkeletonBlock(null, 12.dp) }
+            SkeletonBlock(160.dp, 12.dp)
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/** 22-Dec item 33: a comic page (manga reader) while its page list loads. */
+@Composable
+fun ReaderPageSkeleton(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(16.dp).testTag("skeleton_page"), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.68f).shimmer(yuRound(8)))
     }
 }
 

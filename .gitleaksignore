@@ -8,3 +8,6 @@ c387041220ca49889e9b19cbb452518538095500:app/src/test/resources/pages/chain-shri
 c387041220ca49889e9b19cbb452518538095500:app/src/test/resources/pages/chain-srnky-1-captcha.html:generic-api-key:431
 # r31 TelegramTest: generic-api-key on a fake QR login token (bytes 1-4 in base64, not a secret); built from parts in a later commit.
 94e2226f1c5c0890c58158ad3af188a2832107d5:app/src/test/java/dev/asfakul/yumeiro/r31/GroupR31TelegramTest.kt:generic-api-key:41
+# r75 TmdbKeyTest / hub.test.ts: jwt rule on a fake v4-shaped TMDB token (header {alg:HS256}, payload {sub:abcdef123456}, 'signature-value'; not a secret); built from parts in a later commit.
+c0a4587fb8e22269cb845a504d00260b48bc5673:server/test/hub.test.ts:jwt:83
+c0a4587fb8e22269cb845a504d00260b48bc5673:app/src/test/java/dev/asfakul/yumeiro/network/TmdbKeyTest.kt:jwt:17

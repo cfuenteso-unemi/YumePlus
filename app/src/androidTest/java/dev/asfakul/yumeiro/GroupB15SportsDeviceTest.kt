@@ -161,10 +161,15 @@ class GroupB15SportsDeviceTest {
         assertTrue(waitFor(10_000) { has("live_tool_sports") })
         click("live_tool_sports")
         assertTrue("Sports page did not open", waitFor(10_000) { has("sports_page") })
-        // Yesterday always has finished football somewhere, so the match page has real numbers to show.
-        pick("sports_pick_day", "sports_day_-1", "sports_day_0"); waitBoard("football yesterday")
-        assertTrue("no football yesterday", has("sports_match"))
+        // A day ESPN itself lists football for, so the match page has real numbers to show. Yesterday has finished
+        // matches on most days; on a day with none in ESPN's list (25 Dec 2026: run 51985823281) today is used.
         val truth = espn("sport=soccer", LocalDate.now().minusDays(1)) + espn("sport=soccer", LocalDate.now())
+        val yesterday = espn("sport=soccer", LocalDate.now().minusDays(1)).isNotEmpty()
+        log("GB15 ESPN football yesterday=$yesterday teams=${truth.size}")
+        assertTrue("ESPN lists no football yesterday or today: nothing to check on a working network", truth.isNotEmpty())
+        if (yesterday) pick("sports_pick_day", "sports_day_-1", "sports_day_0")
+        waitBoard(if (yesterday) "football yesterday" else "football today")
+        assertTrue("ESPN lists football but the page shows none (yesterday=$yesterday)", has("sports_match"))
         rule.onAllNodesWithTag("sports_match", true)[0].performSemanticsAction(SemanticsActions.OnClick); rule.waitForIdle()
         assertTrue("match page did not open", waitFor(10_000) { has("sports_match_sheet") })
         val settled = waitFor(30_000) {
@@ -186,7 +191,7 @@ class GroupB15SportsDeviceTest {
         log("GB15 where-to-watch=${texts("sports_watch_item", merged = true).take(6)}")
         androidx.test.espresso.Espresso.pressBack(); rule.waitForIdle()
         assertTrue("sheet did not close", waitFor(10_000) { !has("sports_match_sheet") })
-        pick("sports_pick_day", "sports_day_0", "sports_day_-1")
+        if (yesterday) pick("sports_pick_day", "sports_day_0", "sports_day_-1")
         pick("sports_pick_sport", "sports_sport_volleyball", "sports_sport_football"); waitBoard("volleyball today")
         SystemClock.sleep(600); rule.waitForIdle(); FirstRun.shot("gb15_b_volleyball")
         val vSource = texts("sports_source", merged = true).joinToString(" ")

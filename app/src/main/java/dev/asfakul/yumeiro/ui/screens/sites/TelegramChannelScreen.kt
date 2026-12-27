@@ -264,9 +264,10 @@ fun TelegramChannelScreen(channel: String, name: String, onBack: () -> Unit, onP
                     onPlay(tgRequest(post, channel))
                 }
             }
-            if (error != null && posts.isEmpty()) item(key = "error", span = fullSpan) {
+            val err = error // r75: captured; the item can recompose after a retry has cleared the state (NPE)
+            if (err != null && posts.isEmpty()) item(key = "error", span = fullSpan) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(error!!, color = p.textSecondary, fontSize = 14.sp, modifier = Modifier.testTag("tg_error"))
+                    Text(err, color = p.textSecondary, fontSize = 14.sp, modifier = Modifier.testTag("tg_error"))
                     TextButton(onClick = { load(before) }, modifier = Modifier.testTag("tg_retry")) { Text(if (before != null) "Older posts" else "Try again") }
                     // TG-PAGE-1: no public preview → the way in is the user's own account (members only).
                     if (onSignIn != null && before == null) TextButton(onClick = onSignIn, modifier = Modifier.testTag("tg_error_account")) { Text(stringResource(R.string.open_my_telegram_account)) }
@@ -298,7 +299,7 @@ private fun TelegramChannelHeader(page: TelegramPublic.Page) {
     val p = LocalMtPalette.current
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("tg_header"), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(p.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            Text(page.title.take(1).uppercase(), color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Telegram, p.textPrimary, 56.dp)
             page.avatarUrl?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
         }
         Spacer(Modifier.width(12.dp))

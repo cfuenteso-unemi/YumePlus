@@ -30,6 +30,11 @@ object VideoSleepTimer {
     private var player: Player? = null
     private var videoId: String? = null
     private var detachedAt = 0L
+    /** r73 item 51: the volume the sleep timer wants (1 unless a fade is running), given back on Unmute. */
+    @Volatile private var wanted = 1f
+    internal fun wantedVolume(): Float = wanted
+    /** r73 item 51: the player on screen, for the Mute button. */
+    internal fun currentPlayer(): Player? = player
 
     val timer: SleepTimer by lazy {
         SleepTimer(
@@ -37,7 +42,8 @@ object VideoSleepTimer {
             positionMs = { player?.currentPosition ?: 0L },
             durationMs = { player?.duration?.takeIf { it > 0 } ?: 0L },
             trackId = { videoId },
-            setVolume = { v -> player?.volume = v },
+            // r73 item 51: while muted the fade's steps are remembered but the player stays silent.
+            setVolume = { v -> wanted = v; player?.volume = PlayerMute.volumeFor(v) },
             pause = { player?.pause() },
         )
     }
@@ -51,12 +57,14 @@ object VideoSleepTimer {
         }
         player = p
         videoId = id
+        PlayerMute.applyTo(p)
     }
 
     /** Main thread. Gives the volume back (a fade may be running) and forgets [p]. */
     fun detach(p: Player, now: Long = System.currentTimeMillis()) {
         if (player !== p) return
         runCatching { p.volume = 1f }
+        wanted = 1f
         player = null
         detachedAt = now
         // videoId is kept: "end of this video" compares it with the next video's id.

@@ -77,15 +77,16 @@ class ProfileIsolationTest {
         assertEquals("the main profile keeps the plain names", "scrobble", ProfilePrefs.route(ctx, "scrobble"))
     }
 
-    @Test fun aNewProfilesDataStartsEmptyItsSettingsStartAsTheMainProfiles() {
+    @Test fun aNewProfileStartsAtTheDefaults() {
         prefs("title_track_v1").edit().putString("anilist|show", "123").commit()
         prefs("mt_player").edit().putFloat("speed", 1.5f).commit()
         prefs("source_4242").edit().putString("quality", "1080").commit()
         val kid = Profiles.add(ctx, "Kid", AccentTone.SAKURA)
         Profiles.select(ctx, kid.id)
         assertNull("a new profile sees none of the main profile's tracker links", prefs("title_track_v1").getString("anilist|show", null))
-        assertEquals("settings start as a copy", 1.5f, prefs("mt_player").getFloat("speed", 1f))
-        assertEquals("an extension's settings start as a copy (the extension is cloned too)", "1080", prefs("source_4242").getString("quality", null))
+        // 22-Dec item 21: a fresh instance, no copy of the main profile's settings or extension settings.
+        assertEquals("settings start at the defaults", 1f, prefs("mt_player").getFloat("speed", 1f))
+        assertNull("an extension's settings start empty", prefs("source_4242").getString("quality", null))
         prefs("source_4242").edit().putString("quality", "720").commit()
         prefs("title_track_v1").edit().putString("anilist|kid", "9").commit()
         Profiles.select(ctx, Profiles.DEFAULT)
@@ -208,7 +209,7 @@ class ProfileIsolationTest {
         assertTrue(Profiles.reset(ctx, p2.id))
         assertNotNull("a reset profile stays", Profiles.find(ctx, p2.id))
         assertFalse(Profiles.file(ctx, "online_history.json").readTextOrEmpty().contains("p2"))
-        assertEquals("its settings start again as the main profile's", 1.25f, prefs("mt_player").getFloat("speed", 1f))
+        assertEquals("22-Dec item 21: its settings start again at the defaults", 1f, prefs("mt_player").getFloat("speed", 1f))
         assertNull(prefs("song_edits").getString("s", null))
         Profiles.select(ctx, p3.id)
         assertEquals("profile 3 is untouched", "three", prefs("song_edits").getString("s", null))

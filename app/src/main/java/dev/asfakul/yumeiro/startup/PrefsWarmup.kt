@@ -25,6 +25,8 @@ object PrefsWarmup {
         "online_settings",
         "online",
         "pinned_extensions",
+        "extension_order", // 22-Dec item 38: ExtensionOrder.init
+        "shorts_providers", // item 84: ShortsProviders.init
         "download_settings",
         "provider_overrides",
         // Second StrictMode pass (device run 43629395323):
@@ -63,6 +65,7 @@ object PrefsWarmup {
         "yumeiro_catalog",        // YumeiroHub.seedDefault
         "activity_log",           // ActivityLog (Library's activity card, first Library visit)
         "_profile_pass",          // Profiles.consumePass (ProfileSession.decide, MainActivity.onCreate)
+        "shelf_layout", // r75 ShelfLayout.init (Library / Reading grid; read on main, GroupR34NavLag run 51835276503)
     )
 
     /** Files opened under the profile's name ([dev.asfakul.yumeiro.profiles.Profiles.prefsName]) that are not in

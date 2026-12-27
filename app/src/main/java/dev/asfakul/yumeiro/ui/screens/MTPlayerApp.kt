@@ -302,7 +302,7 @@ fun MTPlayerApp(
     val navGuard = remember(navController) { dev.asfakul.yumeiro.ui.navigation.NavGuard() }
     val navGuardOn = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.NAV_GUARD) }
     val navigateSub: (String) -> Unit = remember(navController) {
-        { route ->
+        fun go(route: String) {
             // OWN-1: a second tap on the same route within the guard window is dropped.
             if (!navGuardOn || navGuard.allowPush(route, android.os.SystemClock.uptimeMillis(), navController.currentBackStackEntry?.id)) runCatching {
                 if (!(dev.asfakul.yumeiro.ui.navigation.SubNav.reusable(route) && navController.popBackStack(route, inclusive = false))) {
@@ -311,6 +311,10 @@ fun MTPlayerApp(
                 navGuard.pushed(navController.currentBackStackEntry?.id)
             }.onFailure { android.util.Log.w("YuNav", "navigate $route failed on ${Thread.currentThread().name}", it) }
         }
+        // r65: a lookup that finishes off the main thread (title page after a catalog search) navigated from a worker
+        // thread, which left a half-made back stack entry and crashed when the screen closed. Always the main thread.
+        val main = android.os.Handler(android.os.Looper.getMainLooper());
+        { route -> if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) go(route) else main.post { go(route) } }
     }
     val popSub: () -> Unit = remember(navController) {
         {
@@ -341,6 +345,15 @@ fun MTPlayerApp(
         }
     }
 
+    // 22-Dec item 15: a Library poster always opens the title page first (a film no longer starts at once); Play
+    // there searches the sources.
+    val openOnlinePage: (dev.asfakul.yumeiro.online.OnlineItem) -> Unit = remember(navigateSub) {
+        { item ->
+            dev.asfakul.yumeiro.ui.screens.online.DetailLaunch.clear()
+            dev.asfakul.yumeiro.online.OnlineSession.open(context, item, pageFirst = true) { navigateSub(Screen.OnlineTitle.route(it.api, it.url)) }
+        }
+    }
+
     // B20: a For You / Similar pick opens its catalog title page (films, series, anime found by name and year);
     // otherwise the installed sources are searched by its name, so availability is never claimed without a search.
     val recScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -354,6 +367,21 @@ fun MTPlayerApp(
                     r.category == dev.asfakul.yumeiro.intel.MediaCategory.NOVEL -> { dev.asfakul.yumeiro.ui.screens.intel.IntelSearchPending.novel = r.title; navigateSub(Screen.Novels.route) }
                     else -> { dev.asfakul.yumeiro.ui.screens.online.OnlineSearchPending.query = r.title; navigateSub(Screen.OnlineSearch.route) }
                 }
+            }
+        }
+    }
+
+    /** A poster of a tracker's list (Tracking page, Library's Tracking row): manga → manga search; else its page first. */
+    val openTracked: (dev.asfakul.yumeiro.tracking.TrackerLists.Entry) -> Unit = remember(navigateSub) {
+        { e ->
+            if (e.kind == dev.asfakul.yumeiro.tracking.TrackerLists.Kind.MANGA) {
+                dev.asfakul.yumeiro.ui.screens.intel.IntelSearchPending.manga = e.title; navigateSub(Screen.Manga.route)
+            } else recScope.launch {
+                // 22-Dec item 15: the title's page first (Play there searches the sources); a search only when the
+                // catalog has no such title or can't be reached.
+                val item = dev.asfakul.yumeiro.intel.Discovery.catalogFor(e)
+                if (item != null) navigateSub(Screen.OnlineTitle.route(item.api, item.url))
+                else { dev.asfakul.yumeiro.ui.screens.online.OnlineSearchPending.query = e.title; navigateSub(Screen.OnlineSearch.route) }
             }
         }
     }
@@ -714,11 +742,22 @@ fun MTPlayerApp(
     var tabBottomH by remember { mutableStateOf(0.dp) }
     // r31c item 2: backdrop blur for the glass chrome (Android 12+, not on low-RAM devices).
     val blurAllowedHere = remember { dev.asfakul.yumeiro.ui.theme.LiquidGlass.blurAllowed(navContext) }
-    val glassHaze = dev.chrisbanes.haze.rememberHazeState(blurEnabled = blurAllowedHere)
+    // r75: a LITE phone starts on the solid glass and turns the blur on once the first screens are drawn.
+    val liteGlass = remember { dev.asfakul.yumeiro.ui.theme.LiquidGlass.deviceTier == dev.asfakul.yumeiro.ui.theme.LiquidGlass.Tier.LITE }
+    var firstBlurWait by rememberSaveable { mutableStateOf(liteGlass) }
+    val glassHaze = dev.chrisbanes.haze.rememberHazeState(blurEnabled = blurAllowedHere && !firstBlurWait)
     val blurTestOff by dev.asfakul.yumeiro.ui.theme.LiquidGlass.testBlurOff
     // r41 item 62: Settings > Appearance > Glass "Solid" turns the chrome's blur off too.
     val glassStrength by dev.asfakul.yumeiro.ui.theme.GlassStyle.strength
-    LaunchedEffect(blurTestOff, glassStrength) { glassHaze.blurEnabled = blurAllowedHere && !blurTestOff && dev.asfakul.yumeiro.ui.theme.GlassStyle.blurs(glassStrength) }
+    LaunchedEffect(blurTestOff, glassStrength, firstBlurWait) {
+        if (firstBlurWait) {
+            glassHaze.blurEnabled = false
+            kotlinx.coroutines.delay(dev.asfakul.yumeiro.ui.theme.LiquidGlass.LITE_FIRST_BLUR_MS)
+            firstBlurWait = false
+            return@LaunchedEffect
+        }
+        glassHaze.blurEnabled = blurAllowedHere && !blurTestOff && dev.asfakul.yumeiro.ui.theme.GlassStyle.blurs(glassStrength)
+    }
     // r31 corrections item 4: a bar page that is a sub-page (Reading) wears the same top nav as the tabs, titled
     // [barTitle] (no back arrow, no tab-only actions), so changing pages from the bar does not swap the header style.
     // r36 B11: quick profile switch (the avatar in the top bar of the main pages).
@@ -937,6 +976,9 @@ fun MTPlayerApp(
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.TRACKING -> navigateSub(Screen.Tracking.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.ASSISTANT -> openAssistant(null)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.CLOUD -> navigateSub(Screen.Cloud.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.OFFLINE -> navigateSub(Screen.Downloads.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.AUDIO_STORIES -> navigateSub(Screen.AudioStories.route)
+            dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.SHORTS -> navigateSub(Screen.Shorts.route)
             dev.asfakul.yumeiro.ui.navigation.NavPrefs.Shortcut.NETWORK_STREAM -> {
                 dev.asfakul.yumeiro.ui.screens.stream.StreamLaunch.openLink()
                 openVideos(dev.asfakul.yumeiro.ui.screens.online.VideoSource.LIVE)
@@ -1273,8 +1315,10 @@ fun MTPlayerApp(
                                 onOpenLocalTitles = { navigateSub(Screen.LocalTitles.route) },
                                 onOpenLocalTitle = { navigateSub(Screen.LocalTitle.route(it)) },
                                 onOpenTracking = { navigateSub(Screen.TrackedLists.route) },
+                                onOpenTrackedTitle = openTracked,
+                                onConnectTracker = { navigateSub(Screen.Tracking.route) },
                                 onOpenStats = if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.PROFILE_STATS)) ({ navigateSub(Screen.Stats.route) }) else null,
-                                onOpenOnlineTitle = openOnline,
+                                onOpenOnlineTitle = openOnlinePage,
                                 onOpenManga = { navigateSub(Screen.MangaTitle.route(it.providerId, it.url, it.title, it.cover)) },
                                 onOpenNovel = { navigateSub(Screen.NovelTitle.route(it.pluginId, it.path, it.name, it.cover)) },
                             )
@@ -1327,7 +1371,7 @@ fun MTPlayerApp(
                         remember { nextFramePages.restoring(); true } // once per Home entry composition (lint: remember must not return Unit)
                         // One opaque layer: page background, the tab pager and the tab chrome
                         // (top bar, dock), so the whole tab moves as one piece in page transitions.
-                        Box(Modifier.fillMaxSize().pageBackground()) {
+                        Box(Modifier.fillMaxSize().pageBackground().then(dev.asfakul.yumeiro.ui.seasonal.seasonalTouches())) {
                             HorizontalPager(
                                 state = tabPager,
                                 userScrollEnabled = tabSwipeEnabled,
@@ -1386,6 +1430,14 @@ fun MTPlayerApp(
                                     val waitFrame = remember { nextFramePages.deferNext() }
                                     dev.asfakul.yumeiro.ui.components.NextFramePage(waitFrame) { tabPage(page) }
                                 }
+                            }
+                            // 22-Dec item 83: winter snow + greeting on the Home tabs only (never the player, a reader or a
+                            // sub-page). Paused while a player or a full video covers Home.
+                            run {
+                                val seasonPaused = showSplash || (activePlayingVideo != null && !videoMinimized) || isNowPlayingExpanded ||
+                                    pageItems.getOrNull(tabPager.currentPage)?.route == Screen.Settings.route
+                                dev.asfakul.yumeiro.ui.seasonal.SeasonalSnow(seasonPaused)
+                                dev.asfakul.yumeiro.ui.seasonal.SeasonalGreetingHost(if (tvLayout) 24.dp else tabBottomH, seasonPaused)
                             }
                             val railPad = if (tvLayout) dev.asfakul.yumeiro.ui.tv.TvRailWidth else 0.dp
                             val headerScrim = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.background
@@ -1465,6 +1517,7 @@ fun MTPlayerApp(
                             onOpenTitle = openOnline,
                             onOpenExtensions = { navigateSub(Screen.Extensions.route) },
                             onPlayVideo = viewModel::playVideo,
+                            onOpenSearch = { navigateSub(Screen.OnlineSearch.route) },
                         )
                         }
                         }
@@ -1555,7 +1608,11 @@ fun MTPlayerApp(
                     }
 
                     page(subPad, Screen.SourcesHub.route, arguments = listOf(navArgument(Screen.SourcesHub.ARG) { type = NavType.IntType; defaultValue = -1 })) { entry ->
-                        OpaquePage { dev.asfakul.yumeiro.ui.screens.sources.SourcesHubScreen(onBack = popSub, initialTab = entry.arguments?.getInt(Screen.SourcesHub.ARG) ?: -1, onOpenCloudStream = { navigateSub(Screen.Extensions.route) }, onOpenNovels = { navigateSub(Screen.NovelSources.route) }) }
+                        OpaquePage {
+                            androidx.compose.runtime.CompositionLocalProvider(dev.asfakul.yumeiro.ui.screens.sources.LocalOpenSourceStatus provides { navigateSub(Screen.SourceHealth.route) }) {
+                                dev.asfakul.yumeiro.ui.screens.sources.SourcesHubScreen(onBack = popSub, initialTab = entry.arguments?.getInt(Screen.SourcesHub.ARG) ?: -1, onOpenCloudStream = { navigateSub(Screen.Extensions.route) }, onOpenNovels = { navigateSub(Screen.NovelSources.route) })
+                            }
+                        }
                     }
                     page(subPad, Screen.SourceHealth.route) {
                         OpaquePage { dev.asfakul.yumeiro.ui.screens.sources.SourceHealthScreen(onBack = popSub) }
@@ -1663,11 +1720,7 @@ fun MTPlayerApp(
                         OpaquePage {
                             dev.asfakul.yumeiro.ui.screens.library.TrackedListsScreen(
                                 onBack = popSub, onOpenSettings = { navigateSub(Screen.Tracking.route) },
-                                onOpenTitle = { e ->
-                                    if (e.kind == dev.asfakul.yumeiro.tracking.TrackerLists.Kind.MANGA) {
-                                        dev.asfakul.yumeiro.ui.screens.intel.IntelSearchPending.manga = e.title; navigateSub(Screen.Manga.route)
-                                    } else { dev.asfakul.yumeiro.ui.screens.online.OnlineSearchPending.query = e.title; navigateSub(Screen.OnlineSearch.route) }
-                                },
+                                onOpenTitle = openTracked,
                             )
                         }
                     }
@@ -1676,6 +1729,13 @@ fun MTPlayerApp(
                     }
                     page(subPad, Screen.Cloud.route) {
                         OpaquePage { dev.asfakul.yumeiro.ui.screens.cloud.CloudScreen(onBack = popSub, onOpenTelegram = { navigateSub(Screen.Telegram.route) }) }
+                    }
+                    page(subPad, Screen.AudioStories.route) {
+                        OpaquePage { dev.asfakul.yumeiro.ui.screens.audiostory.AudioStoriesScreen(onBack = popSub, onPlay = { t, q -> viewModel.playTrack(t, q) }) }
+                    }
+                    // r76 Q3b / item 84: Shorts from the person's Shorts providers.
+                    page(subPad, Screen.Shorts.route) {
+                        OpaquePage { dev.asfakul.yumeiro.ui.screens.shorts.ShortsScreen(onBack = popSub) }
                     }
                     page(subPad, Screen.AiPersonal.route) {
                         OpaquePage { dev.asfakul.yumeiro.ui.screens.settings.AiPersonalScreen(onBack = popSub) }
@@ -1724,6 +1784,14 @@ fun MTPlayerApp(
                                 onOpenReading = { r ->
                                     navigateSub(if (r.manga) Screen.MangaTitle.route(r.source, r.url, r.title, r.cover) else Screen.NovelTitle.route(r.source, r.url, r.title, r.cover))
                                 },
+                                // 22-Dec item 23: the Offline gallery — songs in the music player, the phone's own media here too.
+                                gallery = remember {
+                                    dev.asfakul.yumeiro.ui.screens.downloads.OfflineGalleryActions(
+                                        playSong = { t -> viewModel.playTrack(t, listOf(t)) },
+                                        deviceVideos = offlineExits.deviceVideos,
+                                        deviceMusic = offlineExits.deviceMusic,
+                                    )
+                                },
                             )
                         }
                     }
@@ -1733,7 +1801,7 @@ fun MTPlayerApp(
                         OpaquePage {
                             dev.asfakul.yumeiro.ui.screens.downloads.OfflineTitleScreen(
                                 api = a?.getString("a").orEmpty(), titleUrl = a?.getString("u").orEmpty(), title = a?.getString("t").orEmpty(),
-                                onBack = popSub, onPlayVideo = viewModel::playVideo, onOpenOnline = openOnline,
+                                onBack = popSub, onPlayVideo = viewModel::playVideo, onOpenOnline = openOnlinePage,
                             )
                         }
                     }
@@ -1744,7 +1812,7 @@ fun MTPlayerApp(
                                 dev.asfakul.yumeiro.ui.screens.library.LibraryTopBar(tr(R.string.my_videos, "My videos"), onBack = popSub)
                                 dev.asfakul.yumeiro.ui.screens.library.VideoLibraryContent(
                                     deviceContinue = if (showDeviceVideos) continueWatchingVideos else emptyList(),
-                                    onOpenTitle = openOnline,
+                                    onOpenTitle = openOnlinePage,
                                     onPlayVideo = viewModel::playVideo,
                                     onBrowseOnline = popSub,
                                     onOpenHistory = { navigateSub(Screen.OnlineHistory.route) },
@@ -1928,6 +1996,9 @@ fun MTPlayerApp(
             enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(280, easing = FastOutSlowInEasing)),
             exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(280, easing = FastOutSlowInEasing)) // OWN-14: as long as the way in
         ) {
+            // 22-Dec item 60: Remove / Play next / Move to end for queued songs.
+            val queueOps = remember(viewModel) { dev.asfakul.yumeiro.ui.screens.player.QueueOps(viewModel::removeFromQueue, viewModel::moveInQueue) }
+            androidx.compose.runtime.CompositionLocalProvider(dev.asfakul.yumeiro.ui.screens.player.LocalQueueOps provides queueOps) {
             NowPlayingScreen(
                 playbackState = playbackState,
                 positionMs = positionProvider,
@@ -1948,6 +2019,7 @@ fun MTPlayerApp(
                 onMoreOptions = { playbackState.currentTrack?.let(viewModel::openTrackOptions) },
                 sleepTimer = viewModel.sleepTimer,
             )
+            }
         }
 
         // r44 music: a long-press on a YouTube Music song opens this same sheet.
@@ -1983,6 +2055,14 @@ fun MTPlayerApp(
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.music.Ringtones.sourceOf(context, track) != null }
             }
             val pins by dev.asfakul.yumeiro.youtube.music.SpeedDial.pinned.collectAsState()
+            // 22-Dec item 17: a song in the offline cache shows its size and can be removed from it.
+            val cachedBytes by androidx.compose.runtime.produceState(0L, track) {
+                value = yt?.let { y ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { dev.asfakul.yumeiro.youtube.music.SongCache.sizeOf(context, y.id) }.getOrDefault(0L)
+                    }
+                } ?: 0L
+            }
             SongActionBottomSheet(
                 track = track,
                 onDismiss = viewModel::closeTrackOptions,
@@ -2007,6 +2087,12 @@ fun MTPlayerApp(
                         storageAsk.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     } else setRingtone(track)
                 }) else null,
+                removeCached = yt?.takeIf { cachedBytes > 0 }?.let { y ->
+                    tr(R.string.ym_cache_remove, "Remove from offline cache (%1\$s)", dev.asfakul.yumeiro.youtube.music.SongCache.label(cachedBytes)) to {
+                        ringScope.launch(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.youtube.music.SongCache.remove(context, y.id) }
+                        Unit
+                    }
+                },
             )
         }
         editingTrack?.let { t ->
@@ -2444,11 +2530,14 @@ fun MTPlayerApp(
             } else if (tabPager.currentPage != 0) {
                 android.util.Log.i("YuBack", "tab back: page ${tabPager.currentPage} → Home")
                 tabJump.value?.cancel()
-                tabJump.value = tabScope.launch {
-                    // A far jump cancelled mid-fade must not leave Home invisible or shifted.
-                    tabFade.snapTo(1f); tabShift.snapTo(0f)
-                    tabPager.animateScrollToPage(0)
-                }
+                // A far jump cancelled mid-fade must not leave Home invisible or shifted.
+                tabScope.launch { tabFade.snapTo(1f); tabShift.snapTo(0f) }
+                // r77 (PR #111 low-RAM runs 52026377854, 52026538982, 52035607471): Back from Library slid the
+                // pager across Music with animateScrollToPage(0), composing Music on the way; at cold start that
+                // took 9.2 s (back 01:19:26.66, page 0 at 01:19:35.89, 1 s frames). Back now goes the way the tab
+                // bar does (navigateTop): a neighbour slides, a far tab fades through without composing the page
+                // in between, and with reduced motion it snaps at a priority a focus bring-into-view can't break.
+                navigateTop(pageItems.first().route)
             } else {
                 exitArmed = true
                 android.util.Log.i("YuBack", "home back: exit armed for ${EXIT_WINDOW_MS} ms")

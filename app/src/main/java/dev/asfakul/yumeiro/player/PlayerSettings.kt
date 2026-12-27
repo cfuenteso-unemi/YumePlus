@@ -21,6 +21,9 @@ object PlayerSettings {
     val backgroundPlay: StateFlow<Boolean> = _backgroundPlay.asStateFlow()
     private val _autoPip = MutableStateFlow(true)
     val autoPip: StateFlow<Boolean> = _autoPip.asStateFlow()
+    /** r73 item 55 (StreamLah #47): a swipe up / down in the centre changes the episode (vertical mode). Off: only brightness / volume. */
+    private val _swipeEpisodes = MutableStateFlow(true)
+    val swipeEpisodes: StateFlow<Boolean> = _swipeEpisodes.asStateFlow()
     /** What Back does while a video plays: shrink to the floating player, system PiP, or close. */
     enum class BackAction(val label: String, val detail: String) {
         MINIMIZE(tr(R.string.floating_player, "Floating player"), tr(R.string.shrink_into_a_small_player_over, "Shrink into a small player over the app so you can keep browsing (like YouTube). Leaving the app turns it into picture-in-picture")),
@@ -42,6 +45,12 @@ object PlayerSettings {
     /** Issue #91 (comment): open every video straight in full screen (phones; the TV player always is). */
     private val _startFullscreen = MutableStateFlow(false)
     val startFullscreen: StateFlow<Boolean> = _startFullscreen.asStateFlow()
+    /** r72 item 49: how the player opens on a phone. Landscape = the old "Start videos in full screen". */
+    enum class StartOrientation { PORTRAIT, LANDSCAPE, VIDEO }
+    private val _startOrientation = MutableStateFlow(StartOrientation.PORTRAIT)
+    val startOrientation: StateFlow<StartOrientation> = _startOrientation.asStateFlow()
+    internal fun startOrientationFrom(stored: String?, oldFullscreen: Boolean): StartOrientation =
+        StartOrientation.entries.firstOrNull { it.name == stored } ?: if (oldFullscreen) StartOrientation.LANDSCAPE else StartOrientation.PORTRAIT
     /** Issue #91 (comment): off hides the device's own videos; the local library's titles stay. */
     private val _showDeviceVideos = MutableStateFlow(true)
     val showDeviceVideos: StateFlow<Boolean> = _showDeviceVideos.asStateFlow()
@@ -65,12 +74,14 @@ object PlayerSettings {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _backgroundPlay.value = p.getBoolean("background_play", false)
         _autoPip.value = p.getBoolean("auto_pip", true)
+        _swipeEpisodes.value = p.getBoolean("swipe_episodes", true)
         _captionsDefault.value = p.getBoolean("captions_default", true)
         _volumeBoost.value = p.getBoolean("volume_boost", true)
         _backAction.value = backActionFrom(p.getString(KEY_BACK_ACTION, null), p.getString("back_action", null))
         _subtitleLanguage.value = p.getString("subtitle_language", "eng") ?: "eng"
         _resizeMode.value = resizeModeFrom(p.getInt(KEY_RESIZE, androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT))
-        _startFullscreen.value = p.getBoolean("start_fullscreen", false)
+        _startOrientation.value = startOrientationFrom(p.getString("start_orientation", null), p.getBoolean("start_fullscreen", false))
+        _startFullscreen.value = _startOrientation.value == StartOrientation.LANDSCAPE
         _showDeviceVideos.value = p.getBoolean("show_device_videos", true)
         _hideTitledVideos.value = p.getBoolean("hide_titled_videos", true)
         _showClock.value = p.getBoolean("show_clock", false)
@@ -87,6 +98,7 @@ object PlayerSettings {
 
     fun setBackgroundPlay(c: Context, v: Boolean) { _backgroundPlay.value = v; put(c, "background_play", v) }
     fun setAutoPip(c: Context, v: Boolean) { _autoPip.value = v; put(c, "auto_pip", v) }
+    fun setSwipeEpisodes(c: Context, v: Boolean) { _swipeEpisodes.value = v; put(c, "swipe_episodes", v) }
     fun setBackAction(c: Context, v: BackAction) { _backAction.value = v; put(c, KEY_BACK_ACTION, v.name) }
 
     // v2: the default moved from system PiP (which shrank the whole app) to the in-app floating
@@ -108,7 +120,13 @@ object PlayerSettings {
         androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH -> v
         else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
     }
-    fun setStartFullscreen(c: Context, v: Boolean) { _startFullscreen.value = v; put(c, "start_fullscreen", v) }
+    fun setStartFullscreen(c: Context, v: Boolean) = setStartOrientation(c, if (v) StartOrientation.LANDSCAPE else StartOrientation.PORTRAIT)
+    fun setStartOrientation(c: Context, v: StartOrientation) {
+        _startOrientation.value = v
+        _startFullscreen.value = v == StartOrientation.LANDSCAPE
+        put(c, "start_fullscreen", v == StartOrientation.LANDSCAPE)
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("start_orientation", v.name).apply()
+    }
     fun setShowDeviceVideos(c: Context, v: Boolean) { _showDeviceVideos.value = v; put(c, "show_device_videos", v) }
     fun setHideTitledVideos(c: Context, v: Boolean) { _hideTitledVideos.value = v; put(c, "hide_titled_videos", v) }
     fun setShowClock(c: Context, v: Boolean) { _showClock.value = v; put(c, "show_clock", v) }

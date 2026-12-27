@@ -76,7 +76,9 @@ internal object UpdateNotifier {
         val n = progressNotification(context, tagName, downloaded, total, waiting)
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, n)
-        } catch (_: SecurityException) { }
+        } catch (_: SecurityException) {
+            // The notification permission was taken back after canNotify(): the update goes on, without a notification.
+        }
     }
 
     /** Updater task: the foreground notification of [UpdateDownloadWorker] (own id: WorkManager removes it at the end). */
@@ -130,7 +132,9 @@ internal object UpdateNotifier {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, n)
-        } catch (_: SecurityException) { }
+        } catch (_: SecurityException) {
+            // The notification permission was taken back after canNotify(): the update goes on, without a notification.
+        }
     }
 
     fun notifyFailed(context: Context, message: String) {
@@ -145,7 +149,9 @@ internal object UpdateNotifier {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, n)
-        } catch (_: SecurityException) { }
+        } catch (_: SecurityException) {
+            // The notification permission was taken back after canNotify(): the update goes on, without a notification.
+        }
     }
 
     fun cancel(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)

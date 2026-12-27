@@ -41,7 +41,7 @@ class PlayerControlsCardTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<android.content.Context>()
 
     @After fun reset() {
-        VideoPrefs.setControls(ctx, Control.entries.toList(), emptySet())
+        VideoPrefs.setControls(ctx, Control.entries.toList(), VideoPrefs.DEFAULT_HIDDEN)
         VideoPrefs.setBarCount(ctx, VideoPrefs.BAR_DEFAULT)
         VideoPrefs.Extra.entries.forEach { VideoPrefs.setExtra(ctx, it, true) }
     }

@@ -8,7 +8,6 @@ package dev.asfakul.yumeiro.online
 import android.content.Context
 import androidx.media3.common.MimeTypes
 import dev.asfakul.yumeiro.stream.IncomingMedia
-import dev.asfakul.yumeiro.stream.StreamAudio
 import dev.asfakul.yumeiro.stream.StreamFormat
 import dev.asfakul.yumeiro.stream.StreamRequest
 import dev.asfakul.yumeiro.stream.StreamSubtitle
@@ -32,7 +31,10 @@ object OnlinePlayback {
             formatFromSource = !isYouTubePage(link.url),
             // Like CloudStream: a desktop-browser UA unless the extension asks for another one. Many
             // video hosts answer 401/403 to the player's default UA.
-            userAgent = link.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: com.lagradost.cloudstream3.USER_AGENT,
+            // 22-Dec item 20: Settings → Video user agent can replace it.
+            userAgent = dev.asfakul.yumeiro.player.VideoAgent.agentFor(
+                link.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value, com.lagradost.cloudstream3.USER_AGENT,
+            ),
             referer = link.referer ?: link.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value,
             headers = headers,
             logoUrl = poster,
@@ -40,7 +42,7 @@ object OnlinePlayback {
             subtitles = subtitles.distinctBy { it.url }.take(40).map { s ->
                 StreamSubtitle(url = s.url, label = s.language, language = languageTag(s.language), mimeType = subtitleMime(s.url), headers = s.headers)
             },
-            audioTracks = link.audioTracks.map { (url, h) -> StreamAudio(url = url, headers = h) },
+            audioTracks = link.audioTracks.map { (url, h) -> AudioLabels.audio(url, h) },
             // Q1 (r52): DRM links from extensions play like Live TV's licensed channels (and are never saved).
             drmScheme = link.drm?.scheme ?: dev.asfakul.yumeiro.stream.DrmScheme.NONE,
             drmLicenseUrl = link.drm?.licenseUrl,

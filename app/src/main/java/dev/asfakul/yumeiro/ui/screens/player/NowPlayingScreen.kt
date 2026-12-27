@@ -296,7 +296,7 @@ fun NowPlayingScreen(
                             onSeek = onSeek,
                             onReload = { lyricsReload++ },
                         )
-                        PANEL_QUEUE -> QueuePanel(playbackState, onPlayQueueIndex)
+                        PANEL_QUEUE -> QueuePanel(playbackState, onPlayQueueIndex, LocalQueueOps.current)
                         PANEL_INFO -> if (track != null) SongInfoPanel(track, playbackState.audioCodec, playbackState.durationMs) else EmptyPanel(tr(R.string.nothing_is_playing, "Nothing is playing"))
                         else -> ArtworkPanel(
                             track = track,
@@ -630,7 +630,9 @@ private fun SyncedLyricsList(lyrics: Lyrics, positionMs: () -> Long, onSeek: (Lo
 }
 
 @Composable
-private fun QueuePanel(playbackState: PlaybackState, onPlayQueueIndex: (Int) -> Unit) {
+private fun QueuePanel(playbackState: PlaybackState, onPlayQueueIndex: (Int) -> Unit, ops: QueueOps) {
+    val swipeCtx = LocalContext.current
+    LaunchedEffect(Unit) { dev.asfakul.yumeiro.music.QueueSwipe.load(swipeCtx) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = playbackState.currentQueueIndex.coerceAtLeast(0))
     Column(Modifier.fillMaxSize()) {
         Text(
@@ -651,6 +653,7 @@ private fun QueuePanel(playbackState: PlaybackState, onPlayQueueIndex: (Int) -> 
         ) {
             itemsIndexed(playbackState.queue, key = { i, t -> "${i}_${t.id}" }) { index, item ->
                 val isCurrent = index == playbackState.currentQueueIndex
+                QueueSwipeRow(index, playbackState.currentQueueIndex, ops) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -672,6 +675,8 @@ private fun QueuePanel(playbackState: PlaybackState, onPlayQueueIndex: (Int) -> 
                     }
                     if (isCurrent) EqualizerBars(SpotifyGreen, playing = playbackState.isPlaying)
                     else Text(formatDuration(item.durationMs), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    if (!isCurrent) QueueSongMenu(item, index, playbackState.currentQueueIndex, ops)
+                }
                 }
             }
         }
@@ -937,3 +942,4 @@ private fun SeekBar(durationMs: Long, positionMs: () -> Long, onSeek: (Long) -> 
         }
     }
 }
+

@@ -101,10 +101,14 @@ class GroupR41ProfilesDeviceTest {
         switchTo(second)
         val secondProviders = ExtensionManager.providers().map { it.name }
         log("a second installed=${ExtensionManager.state.value.installed.map { it.name }} providers=$secondProviders")
-        // r62 item 7: a new profile is a complete clone of the main profile's extensions, then each is its own.
-        assertTrue("a new profile starts with the main profile's extension", iaHere())
+        // 22-Dec item 21: a new profile is a fresh instance: none of the main profile's extensions.
+        assertFalse("a new profile starts without the main profile's extension", iaHere())
         runCatching { FirstRun.tapVisible(rule, "nav_tab_yumix"); settle(1_500) }
         FirstRun.shot("r41_57_a_second_profile_sources")
+        // It installs its own; removing it there keeps the main profile's.
+        installedKeys += runBlocking { ExtensionManager.install(ctx, ia!!, ExtensionReview.Mode.AUTO) }.key
+        switchTo(second)
+        assertTrue("installed in the second profile", iaHere())
         runBlocking { ExtensionManager.uninstall(ctx, ExtensionManager.state.value.installed.first { it.internalName == ia!!.internalName }.key) }
         switchTo(second)
         assertFalse("removed in the second profile", iaHere())
@@ -127,7 +131,7 @@ class GroupR41ProfilesDeviceTest {
         log("b second history=${OnlineHistory.entries.value.size} list=${OnlineBookmarks.items.value.size} setting=${prefs().getString(KEY, null)}")
         assertTrue("history is the profile's own", OnlineHistory.entry(API, URL) == null)
         assertFalse("My List is the profile's own", OnlineBookmarks.isSaved(API, URL))
-        assertEquals("a new profile starts with the main profile's settings", "main", prefs().getString(KEY, null))
+        assertEquals("22-Dec item 21: a new profile starts at the default settings", null, prefs().getString(KEY, null))
         prefs().edit().putString(KEY, "second").commit()
         FirstRun.shot("r41_57_b_second_profile_home")
         switchTo(Profiles.DEFAULT)

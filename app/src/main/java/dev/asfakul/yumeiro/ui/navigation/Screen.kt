@@ -129,6 +129,9 @@ sealed class Screen(val route: String) {
     data object AiSettings : Screen("settings/ai")
     /** r53 item 27: YTG Cloud (files, insights, settings). */
     data object Cloud : Screen("cloud")
+    /** 22-Dec item 19: Audio Stories (general and gated 18+ story providers). */
+    data object AudioStories : Screen("audio_stories")
+    data object Shorts : Screen("shorts")
     /** R28 item 31: the person's instructions, translation style, glossary and notes for Yumeiro AI. */
     data object AiPersonal : Screen("settings/ai/personal")
     /** B21: the assistant space; [ARG] = a MediaCategory code or empty (everything). */

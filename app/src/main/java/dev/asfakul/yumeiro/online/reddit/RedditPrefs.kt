@@ -10,34 +10,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** R28 item 23 / r31 §12: the person's subreddits and the order they open in. Stored on the device only. */
+/** R28 item 23 / r31 §12: the person's saved subreddits (quick links to reddit.com). Stored on the device only. */
 object RedditPrefs {
     private const val FILE = "reddit_prefs"
     val DEFAULT_SUBS = listOf("anime", "AnimeClips", "manga", "movies")
 
-    data class Settings(
-        /** Order a subreddit opens in. */
-        val sort: RedditWeb.Sort = RedditWeb.Sort.HOT,
-    )
-
     private val _subs = MutableStateFlow(DEFAULT_SUBS)
     val subs: StateFlow<List<String>> = _subs.asStateFlow()
-    private val _settings = MutableStateFlow(Settings())
-    val settings: StateFlow<Settings> = _settings.asStateFlow()
     @Volatile private var loaded = false
 
     fun load(context: Context) {
         if (loaded) return
         val sp = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         _subs.value = sp.getString("subs", null)?.split(',')?.mapNotNull { RedditWeb.nameOf(it) }?.distinctBy { it.lowercase() } ?: DEFAULT_SUBS
-        _settings.value = Settings(sort = runCatching { RedditWeb.Sort.valueOf(sp.getString("sort", "HOT")!!) }.getOrDefault(RedditWeb.Sort.HOT))
         loaded = true
-    }
-
-    fun update(context: Context, s: Settings) {
-        _settings.value = s
-        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-            .putString("sort", s.sort.name).apply()
     }
 
     /** Adds a subreddit (any form [RedditWeb.nameOf] reads); returns its name, or null when it isn't one. */

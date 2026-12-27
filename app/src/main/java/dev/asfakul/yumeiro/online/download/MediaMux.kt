@@ -182,11 +182,17 @@ object MediaMux {
         require(audios.isNotEmpty()) { "No audio to join" }
         out.delete()
         val media3 = useMedia3(webm = webm)
-        val inputs = listOf(Audio(video) to "video/") + audios.take(MAX_AUDIO).map { it to "audio/" }
+        // r73: an audio file that holds a track but no samples (TV api34 run 51585560081: the first of four Ravok
+        // renditions decoded to nothing and the player never started) is left out; the next one becomes the default.
+        val sounding = audios.filter { a -> runCatching { TsRuns.unifyInPlace(a.file); hasSamples(a.file, "audio/", media3) }.getOrDefault(true) }
+        if (sounding.isEmpty()) throw JoinFailed("No audio track has any sound")
+        val inputs = listOf(Audio(video) to "video/") + sounding.take(MAX_AUDIO).map { it to "audio/" }
         val sources = ArrayList<Pair<Reader, MediaFormat>>(inputs.size)
         try {
             for ((input, prefix) in inputs) {
                 val f = input.file
+                // r72 item 42: a TS track whose program changes partway is read as one program.
+                TsRuns.unifyInPlace(f)
                 val ex: Reader = if (media3) Media3Reader(f.absolutePath) else PlatformReader(f.absolutePath)
                 val track = (0 until ex.trackCount).firstOrNull { ex.format(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true }
                     ?: run { ex.release(); throw IOException("No ${prefix.trimEnd('/')} track in ${f.name}") }
@@ -245,6 +251,17 @@ object MediaMux {
             muxer?.let { m -> runCatching { m.release() } }
             sources.forEach { runCatching { it.first.release() } }
         }
+    }
+
+    /** True when [f]'s first [prefix] track gives at least one sample (a reader of its own; released). */
+    private fun hasSamples(f: File, prefix: String, media3: Boolean): Boolean {
+        val ex: Reader = if (media3) Media3Reader(f.absolutePath) else PlatformReader(f.absolutePath)
+        try {
+            val track = (0 until ex.trackCount).firstOrNull { ex.format(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true } ?: return false
+            ex.select(track)
+            val buffer = ByteBuffer.allocateDirect(4 * 1024 * 1024)
+            return ex.read(buffer) > 0
+        } finally { runCatching { ex.release() } }
     }
 
     /** The three-letter code an MP4 track keeps (\"en\" / \"en-US\" / \"eng\" → \"eng\"); null when unknown. Pure. */
@@ -379,12 +396,17 @@ object MediaMux {
     /**
      * NF-2b-4: after a TS HLS download, turns [part] into MP4 when [enabled] (kill switch `dl_ts_remux`)
      * and the free space ([freeBytes], below 0 = unknown) holds a second copy. Writes `part.remux`, then
-     * replaces [part]. Returns the container of [part] afterwards: "mp4", or "ts" when it was kept as it
-     * was (switch off, no space, or the remux failed). A pause or delete during it is rethrown.
+     * replaces [part]. Returns the container of [part] afterwards: "mp4", or "ts" when it was kept as TS
+     * (switch off, no space, or the remux failed). r72: a file whose program changes partway is made one program
+     * first ([TsRuns.unifyInPlace]), whether or not it then becomes MP4. A pause or delete during it is rethrown.
      */
     fun tsToMp4(part: File, enabled: Boolean, freeBytes: Long, keepGoing: () -> Boolean = { true }): String {
-        if (!enabled || !part.isFile) return "ts"
+        if (!part.isFile) return "ts"
         if (freeBytes in 0 until part.length() + DiskFull.MARGIN) return "ts"
+        // r72 item 42: one program for the whole file first (an intro without audio made it silent), also when the
+        // MP4 step is off or refuses the audio codec and the TS file is kept.
+        TsRuns.unifyInPlace(part, keepGoing)
+        if (!enabled) return "ts"
         val tmp = File(part.parentFile, part.name + ".remux")
         return try {
             remux(part, tmp, keepGoing)

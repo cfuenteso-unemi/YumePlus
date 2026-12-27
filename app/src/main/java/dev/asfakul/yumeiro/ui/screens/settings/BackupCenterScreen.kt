@@ -388,7 +388,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     val info = Backup.inspect(open, typed)
                     preview = Triple(info, open, typed)
                 } catch (e: dev.asfakul.yumeiro.backup.BackupCrypt.WrongPassword) {
-                    typed.fill(' '); AppMessages.error(context, e.message ?: "Wrong password"); askPassword = open
+                    typed.fill(' '); AppMessages.error(context, e.message?.takeUnless { dev.asfakul.yumeiro.online.OnlineErrors.looksTechnical(it) } ?: tr(R.string.wrong_password, "Wrong password")); askPassword = open
                 } catch (t: Throwable) { typed.fill(' '); throw t }
             }
         }

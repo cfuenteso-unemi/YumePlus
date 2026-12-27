@@ -42,6 +42,7 @@ object IncomingMedia {
      */
     fun open(context: Context, request: StreamRequest, recent: Recent = Recent.NONE, id: String? = null, positionMs: Long = 0L, folder: String? = null) {
         StreamRepository.register(request)
+        dev.asfakul.yumeiro.player.PlaybackSession.opening() // r76: keep a closed player through its grace
         when (recent) {
             Recent.NONE -> Unit
             Recent.LINK -> StreamRepository.addToHistory(context, request)
@@ -49,6 +50,8 @@ object IncomingMedia {
             Recent.KEEP -> StreamRepository.touch(context, request)
         }
         val item = request.toVideoItem()
+        // r72 item 46: a channel from a Live TV list opens in the "Play Live TV in" player.
+        if (recent == Recent.LIVE) dev.asfakul.yumeiro.player.LivePlayer.markLive(id ?: item.id)
         _pending.value = item.copy(
             id = id ?: item.id,
             playbackPositionMs = positionMs.coerceAtLeast(0L),

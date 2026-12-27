@@ -56,11 +56,13 @@ object OnlineBookmarks {
         val newEpisodes: Int = 0,
         /** F-09: marked as a Favorite (independent of the status). */
         val favorite: Boolean = false,
+        /** 22-Dec item 5: the title's score out of 10 (the source's, else TMDB/IMDb from its page), for the Library poster. */
+        val score: Double? = null,
     ) {
         /** In My List (a Favorite-only title is not). */
         val listed: Boolean get() = status != Status.NONE
         val key: String get() = "$api|$url"
-        fun toItem() = OnlineItem(name, url, api, posterUrl, posterHeaders, type)
+        fun toItem() = OnlineItem(name, url, api, posterUrl, posterHeaders, type, score = score)
     }
 
     private val _items = MutableStateFlow<List<Bookmark>>(emptyList())
@@ -98,7 +100,7 @@ object OnlineBookmarks {
             item.api, item.url, item.name, item.posterUrl ?: old?.posterUrl, item.posterHeaders.ifEmpty { old?.posterHeaders.orEmpty() },
             item.type ?: old?.type, status, old?.addedAt ?: System.currentTimeMillis(),
             if (episodes >= 0) episodes else old?.episodes ?: -1, old?.notify ?: (status != Status.NONE), old?.newEpisodes ?: 0,
-            old?.favorite ?: false,
+            old?.favorite ?: false, item.score?.takeIf { it > 0 } ?: old?.score,
         )
         update { list -> listOf(b) + list.filterNot { it.key == b.key } }
         taste(context, item.api, item.url)
@@ -169,6 +171,14 @@ object OnlineBookmarks {
     fun setNotify(context: Context, api: String, url: String, notify: Boolean) {
         ensureLoaded(context)
         update { list -> list.map { if (it.api == api && it.url == url) it.copy(notify = notify) else it } }
+    }
+
+    /** 22-Dec item 5: the title page found its score: the saved title shows it on its Library poster. */
+    fun setScore(context: Context, api: String, url: String, score: Double?) {
+        val s = score?.takeIf { it > 0 && it <= 10 } ?: return
+        ensureLoaded(context)
+        if (get(api, url)?.let { it.score != s } != true) return
+        update { list -> list.map { if (it.api == api && it.url == url) it.copy(score = s) else it } }
     }
 
     /** The title was opened: remember its episode count and clear its "new" badge. */
@@ -252,6 +262,7 @@ object OnlineBookmarks {
         .put("status", if (b.status == Status.NONE) Status.PLAN.name else b.status.name)
         .apply { if (b.status == Status.NONE) put("nostatus", true); if (b.favorite) put("fav", true) }
         .put("at", b.addedAt).put("episodes", b.episodes).put("notify", b.notify).put("new", b.newEpisodes)
+        .apply { b.score?.let { put("score", it) } }
 
     internal fun from(o: JSONObject): Bookmark? {
         val api = o.optString("api").ifBlank { return null }
@@ -262,7 +273,7 @@ object OnlineBookmarks {
             o.optString("type").ifBlank { null },
             if (o.optBoolean("nostatus")) Status.NONE else runCatching { Status.valueOf(o.optString("status")) }.getOrDefault(Status.PLAN),
             o.optLong("at"), o.optInt("episodes", -1), o.optBoolean("notify", true), o.optInt("new", 0),
-            o.optBoolean("fav"),
+            o.optBoolean("fav"), o.optDouble("score").takeIf { !it.isNaN() && it > 0 && it <= 10 },
         )
     }
 

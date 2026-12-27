@@ -14,7 +14,7 @@ import {
   FANOUT_PER_MESSAGE, buildMessage, buildWake, needsFanout, parseNotice, parseServiceAccount, parseTopics, send, sameSecret, topicFor, validFid, type Notice,
 } from "./fcm.ts";
 import { apiSig, signRequest } from "./lastfm.ts";
-import { plan as hubPlan, shape as hubShape, shelves as hubShelves } from "./hub.ts";
+import { ownKey, plan as hubPlan, tmdbCall, shape as hubShape, shelves as hubShelves } from "./hub.ts";
 import {
   CACHE_CONTROL, REFRESH_AFTER_S, REFRESH_MIN_GAP_S, buildManifest, etagOf, neededTags, parseSums, retryAfterS,
   type Channel, type GhRelease,
@@ -151,13 +151,26 @@ async function hub(req: Request, env: Env, url: URL, ctx?: ExecutionContext): Pr
   const p = hubPlan(url.pathname, url.searchParams);
   if ("error" in p) return fail(p.error === "not_found" ? 404 : 400, p.error);
   if (url.pathname === "/v1/hub/shelves") return cached(json(hubShelves()), p.ttl);
-  if (!env.TMDB_TOKEN) return fail(503, "hub_off");
+  // r75: the person's own key first; the shared token is the small default and the fallback.
+  const own = ownKey(req.headers.get("x-tmdb-key"));
+  if (!env.TMDB_TOKEN && !own) return fail(503, "hub_off");
   const key = new Request(`https://hub.cache${url.pathname}?${[...url.searchParams].sort().map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`);
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
   const hit = cache ? await cache.match(key) : undefined;
   if (hit) return hit;
-  if (env.HUB && !(await env.HUB.limit({ key: `hub:${req.headers.get("cf-connecting-ip") ?? "?"}` })).success) return fail(429, "slow_down");
-  const r = await fetch(`https://api.themoviedb.org/3${p.tmdb}`, { headers: { authorization: `Bearer ${env.TMDB_TOKEN}`, accept: "application/json" } });
+  // The shared token's per-address limit; calls on a person's own key are TMDB's limit on that key.
+  if (!own && env.HUB && !(await env.HUB.limit({ key: `hub:${req.headers.get("cf-connecting-ip") ?? "?"}` })).success) return fail(429, "slow_down");
+  const ask = async (path: string): Promise<Response> => {
+    if (own) {
+      const c = tmdbCall(path, own);
+      const r0 = await fetch(c.url, { headers: c.headers });
+      // A key TMDB refuses (revoked, mistyped) falls back to the shared token: a wrong key never empties a page.
+      if ((r0.status !== 401 && r0.status !== 403) || !env.TMDB_TOKEN) return r0;
+    }
+    const c = tmdbCall(path, env.TMDB_TOKEN!);
+    return fetch(c.url, { headers: c.headers });
+  };
+  const r = await ask(p.tmdb);
   if (r.status === 404) return fail(404, "not_found");
   if (!r.ok) return fail(502, "upstream");
   const region = /^[A-Z]{2}$/.test(url.searchParams.get("region") ?? "") ? url.searchParams.get("region")! : "US";
@@ -165,7 +178,7 @@ async function hub(req: Request, env: Env, url: URL, ctx?: ExecutionContext): Pr
   // drops its part.
   let also: Record<string, unknown> | undefined;
   if (p.also) {
-    const r2 = await fetch(`https://api.themoviedb.org/3${p.also}`, { headers: { authorization: `Bearer ${env.TMDB_TOKEN}`, accept: "application/json" } }).catch(() => null);
+    const r2 = await ask(p.also).catch(() => null);
     if (r2?.ok) also = await r2.json<Record<string, unknown>>();
   }
   const body = hubShape(url.pathname, await r.json<Record<string, unknown>>(), p.kind, region, also);

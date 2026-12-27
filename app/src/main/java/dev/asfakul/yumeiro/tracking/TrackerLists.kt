@@ -20,7 +20,8 @@ import org.json.JSONObject
  */
 object TrackerLists {
     enum class Service(val label: String, val manga: Boolean) {
-        ANILIST("AniList", true), MAL("MyAnimeList", true), SIMKL("Simkl", false), TRAKT("Trakt", false), KITSU("Kitsu", true), REFRACT("Refract", false)
+        ANILIST("AniList", true), MAL("MyAnimeList", true), SIMKL("Simkl", false), TRAKT("Trakt", false), KITSU("Kitsu", true), REFRACT("Refract", false),
+        MANGABAKA("MangaBaka", true)
     }
 
     /** What a list holds: anime and manga for the anime trackers, films and series for Simkl/Trakt. */
@@ -32,7 +33,20 @@ object TrackerLists {
     data class Entry(
         val service: Service, val id: String, val title: String, val poster: String?, val status: Status,
         val progress: Int, val total: Int?, val kind: Kind, val year: Int? = null,
+        /** 22-Dec item 15: the catalog (TMDB) id and kind ("movie" / "tv") when the tracker gives them. */
+        val tmdb: Long? = null, val tmdbKind: String? = null,
+        /** 22-Dec item 15: the title's other names (English, romaji, native…), to find its catalog page. */
+        val altTitles: List<String> = emptyList(),
+        /** 22-Dec item 5: the tracker's own community score out of 10 (AniList/Kitsu /10, MAL mean, Trakt rating). */
+        val score: Double? = null,
     )
+
+    /** Pure: a real score out of 10 from a 0..[max] value (0 / missing = none), one decimal. */
+    internal fun score10(v: Double?, max: Int): Double? = v?.takeIf { it > 0 && it <= max }?.let { kotlin.math.round(it * 100 / max) / 10.0 }
+
+    /** Pure: the names of a JSON title object / array, blanks and repeats dropped. */
+    internal fun names(vararg values: String?): List<String> =
+        values.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct()
 
     /** Base URLs; a device test points them at a local server. */
     internal data class Hosts(
@@ -54,6 +68,7 @@ object TrackerLists {
         if (Trakt.signedIn) add(Service.TRAKT)
         if (Kitsu.signedIn) add(Service.KITSU)
         if (Refract.signedIn) add(Service.REFRACT)
+        if (MangaBaka.signedIn) add(Service.MANGABAKA)
     }
 
     class ListError(val code: Int) : java.io.IOException("tracker list HTTP $code")
@@ -77,6 +92,7 @@ object TrackerLists {
             Service.TRAKT -> trakt(context, client)
             Service.KITSU -> kitsu(context, client, m)
             Service.REFRACT -> RefractLists.library(client)
+            Service.MANGABAKA -> if (m) MangaBakaApi.library(context, client) else emptyList() // manga and novels only
         }
         cache["$service/$manga"] = System.currentTimeMillis() to list
         return list
@@ -94,7 +110,7 @@ object TrackerLists {
 
     private const val ANILIST_QUERY =
         "query(\$u:String,\$t:MediaType){MediaListCollection(userName:\$u,type:\$t){lists{entries{status progress " +
-            "media{id episodes chapters seasonYear title{userPreferred} coverImage{large}}}}}}"
+            "media{id episodes chapters seasonYear averageScore title{userPreferred english romaji native} coverImage{large}}}}}}"
 
     private fun aniList(client: OkHttpClient, manga: Boolean): List<Entry> {
         val token = AniList.token() ?: throw ListError(401)
@@ -114,7 +130,7 @@ object TrackerLists {
 
     private fun myAnimeList(context: Context, client: OkHttpClient, manga: Boolean): List<Entry> {
         val token = MyAnimeList.validToken(context, client) ?: throw ListError(401)
-        val fields = if (manga) "list_status,num_chapters,start_date" else "list_status,num_episodes,start_date"
+        val fields = if (manga) "list_status,num_chapters,start_date,alternative_titles,mean" else "list_status,num_episodes,start_date,alternative_titles,mean"
         var url: String? = "${hosts.mal}/users/@me/${if (manga) "mangalist" else "animelist"}?fields=$fields&limit=500&nsfw=true"
         val out = ArrayList<Entry>()
         var pages = 0
@@ -141,9 +157,9 @@ object TrackerLists {
 
     private fun trakt(context: Context, client: OkHttpClient): List<Entry> {
         val token = Trakt.validToken(context, client) ?: throw ListError(401)
-        val watchlist = JSONArray(call(client, traktReq("/sync/watchlist?limit=500", token).build()))
+        val watchlist = JSONArray(call(client, traktReq("/sync/watchlist?limit=500&extended=full", token).build()))
         val shows = JSONArray(call(client, traktReq("/sync/watched/shows?extended=full", token).build()))
-        val movies = JSONArray(call(client, traktReq("/sync/watched/movies", token).build()))
+        val movies = JSONArray(call(client, traktReq("/sync/watched/movies?extended=full", token).build()))
         return parseTraktWatchlist(watchlist) + parseTraktWatched(shows) + parseTraktWatched(movies)
     }
 
@@ -181,12 +197,15 @@ object TrackerLists {
                 val id = media.optInt("id").takeIf { it > 0 }?.toString() ?: continue
                 // A custom list repeats entries of the standard ones: keep each title once.
                 if (!seen.add(id)) continue
-                val title = media.optJSONObject("title")?.optString("userPreferred").orEmpty()
+                val t = media.optJSONObject("title")
+                val title = t?.optString("userPreferred").orEmpty()
                 if (title.isBlank()) continue
+                val alt = names(t?.optString("english"), t?.optString("romaji"), t?.optString("native")) - title
                 val total = media.optInt(if (manga) "chapters" else "episodes").takeIf { it > 0 }
                 out += Entry(Service.ANILIST, id, title, media.optJSONObject("coverImage")?.optString("large")?.takeIf { it.isNotBlank() },
                     aniListStatus(e.optString("status")) ?: continue, e.optInt("progress"), total,
-                    if (manga) Kind.MANGA else Kind.ANIME, media.optInt("seasonYear").takeIf { it > 0 })
+                    if (manga) Kind.MANGA else Kind.ANIME, media.optInt("seasonYear").takeIf { it > 0 }, altTitles = alt,
+                    score = score10(media.optDouble("averageScore"), 100))
             }
         }
         return out
@@ -195,6 +214,12 @@ object TrackerLists {
     internal fun malStatus(s: String): Status? = when (s) {
         "watching", "reading" -> Status.CURRENT; "plan_to_watch", "plan_to_read" -> Status.PLANNING
         "completed" -> Status.COMPLETED; "on_hold" -> Status.PAUSED; "dropped" -> Status.DROPPED; else -> null
+    }
+
+    /** MAL's other names: English, Japanese, then the synonyms. */
+    private fun malNames(a: JSONObject?): List<String> {
+        val syn = a?.optJSONArray("synonyms")
+        return (names(a?.optString("en"), a?.optString("ja")) + (0 until (syn?.length() ?: 0)).mapNotNull { syn?.optString(it)?.trim()?.ifEmpty { null } }).distinct()
     }
 
     internal fun parseMal(o: JSONObject, manga: Boolean): List<Entry> {
@@ -210,7 +235,8 @@ object TrackerLists {
                 if (ls.optBoolean(if (manga) "is_rereading" else "is_rewatching")) Status.REPEATING else status,
                 ls.optInt(if (manga) "num_chapters_read" else "num_episodes_watched"),
                 node.optInt(if (manga) "num_chapters" else "num_episodes").takeIf { it > 0 },
-                if (manga) Kind.MANGA else Kind.ANIME, node.optString("start_date").take(4).toIntOrNull())
+                if (manga) Kind.MANGA else Kind.ANIME, node.optString("start_date").take(4).toIntOrNull(),
+                altTitles = malNames(node.optJSONObject("alternative_titles")) - title, score = score10(node.optDouble("mean"), 10))
         }
     }
 
@@ -232,23 +258,28 @@ object TrackerLists {
                 val title = item.optString("title")
                 if (title.isBlank()) continue
                 val status = simklStatus(row.optString("status")) ?: continue
-                val id = item.optJSONObject("ids")?.opt("simkl")?.toString() ?: title
+                val ids = item.optJSONObject("ids")
+                val id = ids?.opt("simkl")?.toString() ?: title
                 out += Entry(Service.SIMKL, id, title, simklPoster(item.optString("poster")), status,
                     row.optInt("watched_episodes_count"), row.optInt("total_episodes_count").takeIf { it > 0 }, kind,
-                    item.optInt("year").takeIf { it > 0 })
+                    item.optInt("year").takeIf { it > 0 }, tmdbOf(ids), if (key == "movies") "movie" else "tv")
             }
         }
         return out
     }
 
     private fun traktItem(row: JSONObject): JSONObject? = row.optJSONObject("show") ?: row.optJSONObject("movie")
+    private fun traktKind(row: JSONObject): String = if (row.has("movie")) "movie" else "tv"
+
+    /** Pure: a positive TMDB id from an `ids` object (number or numeric string), else null. */
+    internal fun tmdbOf(ids: JSONObject?): Long? = ids?.opt("tmdb")?.toString()?.toLongOrNull()?.takeIf { it > 0 }
 
     internal fun parseTraktWatchlist(a: JSONArray): List<Entry> = (0 until a.length()).mapNotNull { i ->
         val row = a.optJSONObject(i) ?: return@mapNotNull null
         val item = traktItem(row) ?: return@mapNotNull null
         val title = item.optString("title").ifBlank { return@mapNotNull null }
         Entry(Service.TRAKT, "w" + (item.optJSONObject("ids")?.opt("trakt") ?: title), title, null, Status.PLANNING, 0, null, Kind.VIDEO,
-            item.optInt("year").takeIf { it > 0 })
+            item.optInt("year").takeIf { it > 0 }, tmdbOf(item.optJSONObject("ids")), traktKind(row), score = score10(item.optDouble("rating"), 10))
     }
 
     internal fun parseTraktWatched(a: JSONArray): List<Entry> = (0 until a.length()).mapNotNull { i ->
@@ -260,7 +291,8 @@ object TrackerLists {
         val seasons = row.optJSONArray("seasons")
         val plays = if (seasons != null) (0 until seasons.length()).sumOf { seasons.optJSONObject(it)?.optJSONArray("episodes")?.length() ?: 0 } else row.optInt("plays")
         Entry(Service.TRAKT, "h" + (item.optJSONObject("ids")?.opt("trakt") ?: title), title, null,
-            if (aired != null && plays < aired) Status.CURRENT else Status.COMPLETED, plays, aired, Kind.VIDEO, item.optInt("year").takeIf { it > 0 })
+            if (aired != null && plays < aired) Status.CURRENT else Status.COMPLETED, plays, aired, Kind.VIDEO, item.optInt("year").takeIf { it > 0 },
+            tmdbOf(item.optJSONObject("ids")), traktKind(row), score = score10(item.optDouble("rating"), 10))
     }
 
     internal fun kitsuStatus(s: String): Status? = when (s) {
@@ -281,11 +313,14 @@ object TrackerLists {
             val mid = e.optJSONObject("relationships")?.optJSONObject(kind)?.optJSONObject("data")?.optString("id") ?: return@mapNotNull null
             val media = included[mid]?.optJSONObject("attributes") ?: return@mapNotNull null
             val title = media.optString("canonicalTitle").ifBlank { return@mapNotNull null }
+            val titles = media.optJSONObject("titles")
+            val alt = names(titles?.optString("en"), titles?.optString("en_jp"), titles?.optString("ja_jp")) - title
             val status = kitsuStatus(attrs.optString("status")) ?: return@mapNotNull null
             val poster = media.optJSONObject("posterImage")?.let { it.optString("medium").ifBlank { it.optString("small") } }?.ifBlank { null }
             Entry(Service.KITSU, mid, title, poster, if (attrs.optBoolean("reconsuming")) Status.REPEATING else status, attrs.optInt("progress"),
                 media.optInt(if (manga) "chapterCount" else "episodeCount").takeIf { it > 0 }, if (manga) Kind.MANGA else Kind.ANIME,
-                media.optString("startDate").take(4).toIntOrNull())
+                media.optString("startDate").take(4).toIntOrNull(), altTitles = alt,
+                score = score10(media.optString("averageRating").toDoubleOrNull(), 100))
         }
     }
 

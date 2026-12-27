@@ -73,11 +73,15 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 object SourceSettings {
     /** The extension's screen, or null when it has no settings or fails to build them. */
     @SuppressLint("RestrictedApi")
-    fun build(context: Context, provider: MangaProvider): PreferenceScreen? {
-        val key = provider.settingsKey() ?: return null
+    fun build(context: Context, provider: MangaProvider): PreferenceScreen? = build(context, provider.settingsKey(), provider::setupSettings)
+
+    /** r72 item 44: the same screen for any source whose settings live in the [key] file (Seanime video extensions). */
+    @SuppressLint("RestrictedApi")
+    fun build(context: Context, key: String?, setup: (PreferenceScreen) -> Unit): PreferenceScreen? {
+        key ?: return null
         return runCatching {
             val manager = PreferenceManager(context).apply { sharedPreferencesName = key }
-            manager.createPreferenceScreen(context).also { provider.setupSettings(it) }
+            manager.createPreferenceScreen(context).also(setup)
         }.getOrNull()
     }
 
@@ -96,12 +100,19 @@ object SourceSettings {
 @Composable
 fun SourceSettingsSheet(provider: MangaProvider, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val screen = remember(provider.id) { SourceSettings.build(context, provider) }
+    SourceSettingsSheet(provider.name, provider.id, { SourceSettings.build(context, provider) }, onDismiss)
+}
+
+/** r72 item 44: the source-settings sheet for a source that is not a manga provider (same look and rows). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun SourceSettingsSheet(name: String, id: String, build: () -> PreferenceScreen?, onDismiss: () -> Unit) {
+    val screen = remember(id) { build() }
     var tick by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Preference?>(null) }
     YuSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("source_settings_sheet")) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text(tr(R.string.sst_title, "%1\$s settings", provider.name), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(tr(R.string.sst_title, "%1\$s settings", name), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text(tr(R.string.sst_sub, "The source's own settings. Some apply the next time the source is opened."), color = TextTertiary, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             if (screen == null) {

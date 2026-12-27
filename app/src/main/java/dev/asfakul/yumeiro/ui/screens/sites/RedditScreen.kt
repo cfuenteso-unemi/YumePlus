@@ -31,20 +31,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Whatshot
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.animation.togetherWith
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -59,11 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -76,7 +65,6 @@ import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.online.reddit.RedditPrefs
 import dev.asfakul.yumeiro.online.reddit.RedditWeb
 import dev.asfakul.yumeiro.stream.IncomingMedia
-import dev.asfakul.yumeiro.ui.components.PillTabRow
 import dev.asfakul.yumeiro.ui.components.SubPageHeader
 import dev.asfakul.yumeiro.ui.components.YuSectionHeader
 import dev.asfakul.yumeiro.ui.components.sheetDragHandle
@@ -96,9 +84,11 @@ internal fun RedditMark(size: Dp, modifier: Modifier = Modifier) {
 }
 
 /**
- * r31 §12: the Reddit page. Reddit's own site, inside Yumeiro: saved subreddits, the order they open in, search,
- * Home, Popular and sign-in. Every one opens reddit.com in Yumeiro's browser tab (kept while a video plays, Yumeiro
- * plays the page's videos). Why the site and not a feed of Yumeiro's own: see [RedditWeb].
+ * r31 §12 / r75 Q3 (owner decision, 26 Dec 2026): the Reddit page is the real reddit.com in Yumeiro's browser tab.
+ * Reddit ended its RSS feeds on 13 Nov 2026 and closed new Data API apps on 31 Oct 2026, so the old in-app post list
+ * could only fail. Now: one "Open Reddit" card (the person's home feed; search, sort, comments and sign-in all work
+ * on the site, and the WebView keeps the sign-in per profile), plus the saved subreddits as quick links to
+ * reddit.com/r/<name>. The browser tab is kept while a video plays, and Yumeiro plays the page's videos.
  */
 @Composable
 fun RedditScreen(onBack: () -> Unit) {
@@ -106,23 +96,7 @@ fun RedditScreen(onBack: () -> Unit) {
     val p = LocalMtPalette.current
     remember { RedditPrefs.load(context); true }
     val subs by RedditPrefs.subs.collectAsState()
-    val settings by RedditPrefs.settings.collectAsState()
-    val sort = settings.sort
-    var query by rememberSaveable { mutableStateOf("") }
     var adding by rememberSaveable { mutableStateOf(false) }
-    // r31c item 17: search waits behind a Search icon beside Sign in; the page has its own dock (Home, Subreddits).
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var section by rememberSaveable { mutableStateOf(RedditNav.HOME) }
-    // r33 item 33: what Home shows — null = every saved subreddit together, "popular", or one subreddit — the Top
-    // range, and a submitted search (shown here, not on the website).
-    var source by rememberSaveable { mutableStateOf<String?>(null) }
-    var time by rememberSaveable { mutableStateOf(dev.asfakul.yumeiro.online.reddit.RedditFeed.Time.DAY) }
-    var searched by rememberSaveable { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        dev.asfakul.yumeiro.ui.navigation.InnerPage.set(true)
-        onDispose { dev.asfakul.yumeiro.ui.navigation.InnerPage.set(false) }
-    }
-    androidx.activity.compose.BackHandler(enabled = searchOpen) { searchOpen = false; query = "" }
     // Without website tabs (flag off) the page opens here and closes with Back.
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     val tabs = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.WEBSITE_TAB) }
@@ -159,8 +133,6 @@ fun RedditScreen(onBack: () -> Unit) {
             title = tr(R.string.reddit, "Reddit"), onBack = onBack,
             subtitle = tr(R.string.reddit_hub_line, "The real Reddit, inside Yumeiro"),
         ) {
-            dev.asfakul.yumeiro.ui.components.SearchIconButton(searchOpen, { searchOpen = !searchOpen; if (!searchOpen) query = "" }, "reddit_search_toggle",
-                tr(R.string.reddit_search_hint, "Search Reddit or type r/name"))
             IconButton(onClick = { open(RedditWeb.loginUrl(), tr(R.string.reddit, "Reddit")) }, modifier = Modifier.testTag("reddit_sign_in")) {
                 Icon(Icons.AutoMirrored.Filled.Login, tr(R.string.sign_in, "Sign in"), tint = p.textPrimary)
             }
@@ -168,47 +140,13 @@ fun RedditScreen(onBack: () -> Unit) {
                 Icon(Icons.Default.Add, tr(R.string.reddit_add_sub, "Add subreddit"), tint = p.textPrimary)
             }
         }
-        if (searchOpen) {
-            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-            androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-            fun go() {
-                if (query.isBlank()) return
-                val sub = dev.asfakul.yumeiro.online.reddit.RedditFeed.subOf(query)
-                if (sub != null) { source = sub; searched = null } else searched = query.trim()
-                section = RedditNav.HOME; searchOpen = false; query = ""
-            }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it.take(120) }, singleLine = true,
-                placeholder = { Text(tr(R.string.reddit_search_hint, "Search Reddit or type r/name"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Default.Search, null, tint = p.textSecondary) },
-                trailingIcon = {
-                    if (query.isNotBlank()) IconButton(onClick = { go() }, modifier = Modifier.testTag("reddit_search_go")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, tr(R.string.search, "Search"), tint = p.accentBright)
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go() }),
-                shape = yuRound(24),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = p.accent, unfocusedBorderColor = p.outline, focusedTextColor = p.textPrimary, unfocusedTextColor = p.textPrimary),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus).testTag("reddit_search"),
-            )
-            // r34 item 14: the order (Hot / New / Top with its range / Rising) waits behind the Search icon too.
-            RedditSortBar(sort, time, onSort = { RedditPrefs.update(context, settings.copy(sort = it)) }, onTime = { time = it })
-        }
-        androidx.compose.animation.AnimatedContent(
-            targetState = section, label = "reddit_section",
-            transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-        ) { sec ->
-        if (sec == RedditNav.HOME) RedditHome(
-            subs = subs, sort = sort, source = source, time = time, searched = searched,
-            onSort = { RedditPrefs.update(context, settings.copy(sort = it)) }, onTime = { time = it },
-            onSource = { source = it; searched = null }, onClearSearch = { searched = null },
-            onOpenPost = { post -> open(post.permalink, post.sub?.let { "r/$it" } ?: tr(R.string.reddit, "Reddit")) },
-            onOpenSite = { url -> open(url, tr(R.string.reddit, "Reddit")) },
-        )
-        else LazyColumn(Modifier.fillMaxSize().testTag("reddit_subs_list"), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f).testTag("reddit_subs_list"),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        ) {
+            item("open") { OpenRedditCard { open(RedditWeb.homeUrl(), tr(R.string.reddit, "Reddit")) } }
             item("subs_head") {
-                YuSectionHeader(tr(R.string.reddit_your_subs, "Your subreddits"), hint = sortLabel(sort), modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+                YuSectionHeader(tr(R.string.reddit_your_subs, "Your subreddits"), modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
             }
             if (subs.isEmpty()) item("subs_empty") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 20.dp).testTag("reddit_subs_empty"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -220,45 +158,34 @@ fun RedditScreen(onBack: () -> Unit) {
                 }
             }
             items(subs, key = { "s_" + it.lowercase() }) { name ->
-                SubRow(name, onOpen = { source = name; searched = null; section = RedditNav.HOME }, onRemove = { RedditPrefs.remove(context, name); if (source == name) source = null })
+                SubRow(name, onOpen = { open(RedditWeb.subUrl(name), "r/$name") }, onRemove = { RedditPrefs.remove(context, name) })
             }
         }
+    }
+
+    if (adding) AddSubSheet(onDismiss = { adding = false }) { name -> adding = false; open(RedditWeb.subUrl(name), "r/$name") }
+}
+
+/** The one way into Reddit: its home feed on reddit.com, in Yumeiro's browser tab. */
+@Composable
+private fun OpenRedditCard(onOpen: () -> Unit) {
+    val p = LocalMtPalette.current
+    val label = tr(R.string.reddit_open, "Open Reddit")
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(yuRound(20))
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onOpen)
+            .heightIn(min = 72.dp).padding(14.dp).testTag("reddit_open"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RedditMark(44.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr(R.string.reddit_open_line, "Your feed, search and comments on reddit.com. Sign in once there."), color = p.textSecondary,
+                fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
-        RedditDock(section) { section = it }
+        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = p.accentBright)
     }
-
-    if (adding) AddSubSheet(onDismiss = { adding = false }) { name -> adding = false; source = name; searched = null; section = RedditNav.HOME }
-}
-
-/** r31c item 17: the Reddit page's own links, in dock order. */
-internal object RedditNav {
-    const val HOME = 0
-    const val SUBS = 1
-    val tags = listOf("reddit_nav_home", "reddit_nav_subs")
-}
-
-/** r31c item 17: the Reddit page's dock, the app's own dock (same capsule, glass and motion) with Reddit's links. */
-@Composable
-internal fun RedditDock(current: Int, onSelect: (Int) -> Unit) {
-    val items = listOf(
-        dev.asfakul.yumeiro.ui.navigation.BottomNavItem("reddit/home", tr(R.string.home, "Home"), Icons.Filled.Home, Icons.Outlined.Home, RedditNav.tags[0]),
-        dev.asfakul.yumeiro.ui.navigation.BottomNavItem("reddit/subs", tr(R.string.reddit_subreddits, "Subreddits"), Icons.AutoMirrored.Filled.List, Icons.AutoMirrored.Outlined.List, RedditNav.tags[1]),
-    )
-    Box(Modifier.fillMaxWidth().testTag("reddit_dock")) {
-        dev.asfakul.yumeiro.ui.components.MTBottomBar(
-            currentRoute = items[current.coerceIn(0, items.lastIndex)].route,
-            onNavigateToRoute = { r -> items.indexOfFirst { it.route == r }.takeIf { it >= 0 }?.let(onSelect) },
-            items = items,
-        )
-    }
-}
-
-@Composable
-internal fun sortLabel(s: RedditWeb.Sort): String = when (s) {
-    RedditWeb.Sort.HOT -> stringResource(R.string.reddit_sort_hot)
-    RedditWeb.Sort.NEW -> stringResource(R.string.reddit_sort_new)
-    RedditWeb.Sort.TOP -> stringResource(R.string.reddit_sort_top)
-    RedditWeb.Sort.RISING -> stringResource(R.string.reddit_sort_rising)
 }
 
 @Composable

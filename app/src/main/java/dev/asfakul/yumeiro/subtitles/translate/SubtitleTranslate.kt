@@ -24,6 +24,7 @@ import dev.asfakul.yumeiro.online.subtitles.SubtitleHub
 import dev.asfakul.yumeiro.online.subtitles.SubtitleNet
 import dev.asfakul.yumeiro.profiles.Profiles
 import dev.asfakul.yumeiro.sources.manga.MangaTlPlan
+import dev.asfakul.yumeiro.sources.manga.MangaTlOnline
 import dev.asfakul.yumeiro.sources.manga.MangaTranslate
 import dev.asfakul.yumeiro.subtitles.SubtitleCharset
 import kotlinx.coroutines.CancellationException
@@ -66,7 +67,10 @@ object SubtitleTranslate {
     internal const val PACK_MS = 120_000L
 
     enum class Engine(val code: String, val label: String) {
-        DEVICE("device", tr(R.string.on_this_phone, "On this phone")), AI("ai", tr(R.string.yumeiro_ai, "Yumeiro AI"));
+        DEVICE("device", tr(R.string.on_this_phone, "On this phone")),
+        /** #109 item 1: Google Translate (online, no key), the same engine the manga and novel readers offer. */
+        GOOGLE("google", tr(R.string.mtl_engine_google, "Google Translate (online)")),
+        AI("ai", tr(R.string.yumeiro_ai, "Yumeiro AI"));
         companion object { fun of(c: String?) = entries.firstOrNull { it.code == c } }
     }
 
@@ -215,6 +219,8 @@ object SubtitleTranslate {
         if (MangaTranslate.allowedOn(c)) add(Engine.DEVICE)
         val ai = AiSettings.get(c)
         if (ai.ready && ai.forSubtitles) add(Engine.AI)
+        // #109 item 1: last, so it is the default only where nothing else can translate (a TV with no AI key).
+        add(Engine.GOOGLE)
     }
 
     /** The engine to use: the chosen one when it can write [Settings.target], otherwise one that can. */
@@ -414,6 +420,7 @@ that meaning. Keep native words where people use them. Short, easy to read at su
             val src = todo.map { units[it].text }
             val out = when (engine) {
                 Engine.DEVICE -> MangaTranslate.texts(app, src, "en", s.target, wifiOnly = false)
+                Engine.GOOGLE -> google(src, s.target)
                 Engine.AI -> ai(app, src, s.target, state.title, s.everyday, countryFor(s.target).ifBlank { countryFor(s.target, dev.asfakul.yumeiro.l10n.AppLanguage.deviceLocale()) })
             }
             todo.forEachIndexed { i, u -> out.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { done[u] = it } ?: failures++ }
@@ -447,6 +454,14 @@ that meaning. Keep native words where people use them. Short, easy to read at su
      */
     internal fun countryFor(target: String, locale: java.util.Locale = java.util.Locale.getDefault()): String =
         if (locale.language == target && locale.country.isNotBlank()) locale.getDisplayCountry(java.util.Locale.ENGLISH) else ""
+
+    /** #109 item 1: Google Translate; nothing back (the lines stay English) when it cannot be reached. */
+    private suspend fun google(lines: List<String>, target: String): List<String> =
+        runCatching { MangaTlOnline.googleTexts(lines, "en", target) }.getOrElse { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "google: ${e.javaClass.simpleName}")
+            emptyList()
+        }
 
     private suspend fun ai(app: Context, lines: List<String>, target: String, title: String, everyday: Boolean = false, country: String = ""): List<String> {
         // Two tries: models now and then return one line too few; the second try sends the same lines again.

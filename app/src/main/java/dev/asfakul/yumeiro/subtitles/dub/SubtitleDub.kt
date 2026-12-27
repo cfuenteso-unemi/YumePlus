@@ -121,7 +121,7 @@ object SubtitleDub {
         _status.value = Status.Off
     }
 
-    private fun fail(app: Context, message: String, announce: Boolean = true) {
+    internal fun fail(app: Context, message: String, announce: Boolean = true) {
         Log.i(TAG, "unavailable: $message")
         DubMixer.on = false
         DubMixer.clear()

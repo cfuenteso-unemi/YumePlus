@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -70,6 +71,7 @@ internal fun ScriptReposTab() {
     var loading by remember { mutableStateOf(false) }
     var add by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<EcosystemRegistry.Repo?>(null) }
+    var settingsFor by remember { mutableStateOf<EcosystemRegistry.Installed?>(null) }
     // R28 item 18: search and filters (provider type, category) over the providers the repositories offer.
     var q by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var typeF by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -144,13 +146,18 @@ internal fun ScriptReposTab() {
             item("inst") { SectionTitle(tr(R.string.installed, "Installed"), tr(R.string.sources, "%1\$s sources", state.installed.size.toString())) }
             items(state.installed, key = { "i" + it.key }) { p ->
                 // R28 item 39: a Sora module says where it opens (video in Sources, manga in the reader, novel in Novels).
-                val where = if (p.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SORA) when (dev.asfakul.yumeiro.sources.ecosystem.SoraAdapter.kind(p)) {
+                val where = if (p.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SORA || p.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.MIRUTIME) when (dev.asfakul.yumeiro.sources.ecosystem.MiruTimeAdapter.kindOf(p)) {
                     dev.asfakul.yumeiro.sources.ecosystem.SoraAdapter.Kind.MANGA -> " · " + tr(R.string.manga, "Manga")
                     dev.asfakul.yumeiro.sources.ecosystem.SoraAdapter.Kind.NOVEL -> " · " + tr(R.string.novel, "Novel")
                     else -> ""
-                } else ""
-                HubCard(p.name, "v${p.version}$where", badge = p.ecosystem.label, warning = problems[p.key]?.let { tr(R.string.not_loaded_2, "Not loaded: %1\$s", it) },
+                } else if (p.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SEANIME) " · " + seanimeKindLabel(dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.kind(p)) else ""
+                val problem = problems[p.key] ?: dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.problem(p).takeIf { p.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SEANIME }
+                HubCard(p.name, "v${p.version}$where", badge = p.ecosystem.label, warning = problem?.let { tr(R.string.not_loaded_2, "Not loaded: %1\$s", it) },
                     modifier = Modifier.testTag("script_installed")) {
+                    // r72 item 44: a Seanime extension's own settings (its userConfig), the Manga reader's settings sheet.
+                    if (p.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SEANIME && dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.fieldsOf(p.extra[dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.CONFIG]).isNotEmpty()) {
+                        IconButton(onClick = { settingsFor = p }, modifier = Modifier.testTag("script_settings")) { Icon(Icons.Default.Settings, tr(R.string.sst_title, "%1\$s settings", p.name), tint = TextSecondary) }
+                    }
                     IconButton(onClick = {
                         scope.launch { withContext(Dispatchers.IO) { EcosystemRegistry.uninstall(context, p.key) }; OnlineRepository.clearCaches() }
                     }) { Icon(Icons.Default.Delete, stringResource(R.string.uninstall_2, p.name), tint = TextSecondary) }
@@ -160,10 +167,18 @@ internal fun ScriptReposTab() {
                 item("avail") { SectionTitle(tr(R.string.available, "Available"), if (shown.size == available.size) tr(R.string.script_n_providers, "%1\$s providers", available.size.toString()) else tr(R.string.script_n_of_m, "%1\$s of %2\$s", shown.size.toString(), available.size.toString()), tr(R.string.refresh, "Refresh") to { scope.launch { refresh() } }) }
                 items(shown.take(400), key = { (r, e) -> "a" + r.url + "|" + e.id }) { (r, e) ->
                     val have = installed[r.url to e.id]
-                    val upd = have != null && have.version != e.version
-                    HubCard(e.name, "${r.ecosystem.label} · v${e.version}" + (e.types.firstOrNull()?.let { " · $it" } ?: ""),
-                        badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null, modifier = Modifier.testTag("script_available")) {
-                        if (have == null || upd) IconButton(onClick = {
+                    // A Seanime marketplace often gives no version (it is read from the manifest at install), so only a
+                    // version it does give can mean an update.
+                    val upd = have != null && e.version.isNotBlank() && have.version != e.version
+                    // r72 item 44: Seanime plugins are listed, marked as not supported, and offer no install.
+                    val plugin = r.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SEANIME && e.types.firstOrNull() == dev.asfakul.yumeiro.sources.ecosystem.SeanimeParser.PLUGIN
+                    val kindText = if (r.ecosystem == dev.asfakul.yumeiro.sources.SourceHub.Ecosystem.SEANIME) e.types.firstOrNull()?.let { " · " + seanimeKindLabel(dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.kindOf(it)) } ?: ""
+                        else e.types.firstOrNull()?.let { " · $it" } ?: ""
+                    HubCard(e.name, "${r.ecosystem.label}" + (if (e.version.isNotBlank()) " · v${e.version}" else "") + kindText,
+                        badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null,
+                        warning = if (plugin) tr(R.string.seanime_plugin_unsupported, "Not supported: Seanime plugins change Seanime's own desktop screens") else null,
+                        modifier = Modifier.testTag("script_available")) {
+                        if (!plugin && (have == null || upd)) IconButton(onClick = {
                             dev.asfakul.yumeiro.online.ExtensionJobs.launch {
                                 loading = true
                                 EcosystemRegistry.install(context, r, e)
@@ -181,6 +196,11 @@ internal fun ScriptReposTab() {
         add = false
         addRepo(url)
     }
+    settingsFor?.let { p ->
+        dev.asfakul.yumeiro.ui.screens.manga.SourceSettingsSheet(p.name, p.key,
+            { dev.asfakul.yumeiro.ui.screens.manga.SourceSettings.build(context, dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.prefsName(p)) { dev.asfakul.yumeiro.sources.ecosystem.SeanimeSettings.fill(it, p) } },
+            onDismiss = { settingsFor = null; OnlineRepository.clearCaches() })
+    }
     confirmRemove?.let { r ->
         TsukiDialog(
             onDismissRequest = { confirmRemove = null },
@@ -190,4 +210,14 @@ internal fun ScriptReposTab() {
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+}
+
+/** r72 item 44: what a Seanime extension gives, in words. */
+@Composable
+private fun seanimeKindLabel(k: dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.Kind): String = when (k) {
+    dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.Kind.VIDEO -> tr(R.string.seanime_kind_video, "Streaming")
+    dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.Kind.TORRENT -> tr(R.string.seanime_kind_torrent, "Torrents")
+    dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.Kind.MANGA -> tr(R.string.manga, "Manga")
+    dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.Kind.CUSTOM -> tr(R.string.seanime_kind_custom, "Custom source")
+    dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter.Kind.PLUGIN -> tr(R.string.seanime_kind_plugin, "Plugin")
 }

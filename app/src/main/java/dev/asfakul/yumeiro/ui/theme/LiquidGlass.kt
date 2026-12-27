@@ -43,7 +43,54 @@ object LiquidGlass {
      * 46-72 % of main-thread time waiting on the render thread, GroupR34NavLagDeviceTest).
      */
     const val INPUT_SCALE = 1f / 3f
-    val InputScale: dev.chrisbanes.haze.HazeInputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(INPUT_SCALE)
+    private val FullScale: dev.chrisbanes.haze.HazeInputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(INPUT_SCALE)
+
+    /**
+     * r75 (owner, 25 Dec: keep the blur, make it smooth on 4 GB phones with a weak CPU / GPU). Two tiers, as Telegram
+     * keeps its blur for its middle class and up and Android drops window blur on weak GPUs and in battery saver:
+     *  - FULL: as tuned in r34.
+     *  - LITE: a quarter-size copy (a sixteenth of the pixels, against a ninth), and the first blur waits until the
+     *    app has drawn its first screens (Haze measured its only frozen frames on a 2 GB phone at the first blur
+     *    after a cold start). The look is the same glass: the blur hides the smaller copy.
+     */
+    enum class Tier { FULL, LITE }
+
+    const val LITE_INPUT_SCALE = 1f / 4f
+    private val LiteScale: dev.chrisbanes.haze.HazeInputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(LITE_INPUT_SCALE)
+
+    /** A "4 GB" phone reports 3.5 to 3.9 GB to apps; 4.5 GB keeps every one of them in [Tier.LITE]. */
+    const val LITE_RAM_BYTES = 4_831_838_208L
+
+    /** How long a [Tier.LITE] phone shows the solid glass before the first blur (the opening and first page draw). */
+    const val LITE_FIRST_BLUR_MS = 1_500L
+
+    /**
+     * Pure: [Tier.LITE] on a low-end phone ([dev.asfakul.yumeiro.DeviceClass]), 4 GB of RAM or less, a phone whose
+     * maker turned window blur off (its GPU is weak for it: [android.view.WindowManager.isCrossWindowBlurEnabled]) or
+     * battery saver.
+     */
+    fun tier(lowEnd: Boolean, totalMemBytes: Long, osBlur: Boolean, powerSave: Boolean): Tier =
+        if (listOf(lowEnd, totalMemBytes in 1..LITE_RAM_BYTES, !osBlur, powerSave).any { it }) Tier.LITE else Tier.FULL
+
+    /** This phone's tier, set once at start ([init]). */
+    @Volatile var deviceTier: Tier = Tier.FULL
+        private set
+
+    fun init(context: android.content.Context) {
+        val app = context.applicationContext
+        val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val mem = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }.totalMem
+        val osBlur = android.os.Build.VERSION.SDK_INT < 31 || runCatching {
+            (app.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).isCrossWindowBlurEnabled
+        }.getOrDefault(true)
+        val saver = (app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+        deviceTier = tier(dev.asfakul.yumeiro.DeviceClass.lowEnd, mem, osBlur, saver)
+        android.util.Log.i("LiquidGlass", "glass tier $deviceTier (lowEnd=${dev.asfakul.yumeiro.DeviceClass.lowEnd} mem=${mem shr 20} MB osBlur=$osBlur saver=$saver)")
+    }
+
+    /** The blur input scale for [tier]. */
+    fun inputScale(tier: Tier): dev.chrisbanes.haze.HazeInputScale = if (tier == Tier.LITE) LiteScale else FullScale
+    val InputScale: dev.chrisbanes.haze.HazeInputScale get() = inputScale(deviceTier)
 
     /** Test hook (device A/B only): true turns the chrome's backdrop blur off for the whole app. */
     val testBlurOff = androidx.compose.runtime.mutableStateOf(false)

@@ -1,5 +1,5 @@
 # R28-24: fills missing interface translations (tools/l10n/ai_translate.py). Manual only; the result is an artifact
-# that is checked and committed by hand (nothing is pushed from here). GEMINI_API_KEY stays a repository secret.
+# that is checked and committed by hand (nothing is pushed from here). GEMINI_API_KEY(S)(_2)(_3)(_4) stay repository secrets (_4 tried first).
 # Started by pushing a throwaway branch l10n-run/<name> whose tools/l10n/RUN_TAGS holds the tags (one line, comma
 # separated) and optionally a second line with the models to try.
 name: l10n-translate
@@ -23,7 +23,7 @@ jobs:
       - name: Translate
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS_4 }},${{ secrets.GEMINI_API_KEYS_3 }},${{ secrets.GEMINI_API_KEYS_2 }},${{ secrets.GEMINI_API_KEYS }}
         run: |
           tags=$(sed -n 1p tools/l10n/RUN_TAGS)
           models=$(sed -n 2p tools/l10n/RUN_TAGS)

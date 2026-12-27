@@ -10,13 +10,14 @@ import android.content.Context
 /** r62 item 7: a profile's preference files on disk ([ProfilePrefs] decides the names): new, removed, reset. */
 object ProfilePrefFiles {
     /**
-     * r62 item 7: [id] was made just now: its [ProfilePrefs.DATA] files start empty (no copy of the main profile's history-like
-     * data). Settings still start as a copy of the main profile's.
+     * [id] was made (or reset) just now. 22-Dec item 21: none of its files is a copy of the main profile's: settings,
+     * extension settings and data all start at their defaults, like a new install ([ProfilePrefs.FRESH]).
      */
     fun markNew(context: Context, id: String) {
         if (id == Profiles.DEFAULT) return
         val e = ProfilePrefs.raw(context, ProfilePrefs.SEEDED).edit()
         ProfilePrefs.DATA.forEach { e.putBoolean("$it@p$id", true) }
+        e.putBoolean(ProfilePrefs.FRESH + "@p$id", true)
         e.commit()
     }
 
@@ -45,8 +46,8 @@ object ProfilePrefFiles {
     }
 
     /**
-     * r62 item 7: [id]'s settings and data files are emptied (reset). Another profile's settings start again as a
-     * copy of the main profile's at their next open; its data starts empty. The main profile's go back to defaults.
+     * r62 item 7: [id]'s settings and data files are emptied (reset). 22-Dec item 21: every profile starts again at
+     * the defaults (another profile's files are no longer copied from the main profile's).
      */
     fun resetProfile(context: Context, id: String) {
         val app = context.applicationContext

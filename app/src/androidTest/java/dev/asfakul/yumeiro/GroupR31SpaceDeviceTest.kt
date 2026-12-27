@@ -14,6 +14,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.asfakul.yumeiro.ui.space.SpacePrefs
@@ -31,7 +33,7 @@ import org.junit.runners.MethodSorters
 import kotlin.math.abs
 
 /**
- * r31 §5 in the real app: the Yumix logo opens Yumeiro Space (centred title, 15 default tools, 5 a row, the
+ * r31 §5 in the real app: the Yumix logo opens Yumeiro Space (centred title, 18 default tools, 5 a row, the
  * last row centred), a tool opens and the sheet closes, Back closes it and Yumix keeps its place, Add tool
  * edits persist, and on TV the tiles take focus. Log tag YuR31Space; R31SPACE_RESULT_<x> PASS; shots r31_space_*.
  */
@@ -73,17 +75,20 @@ class GroupR31SpaceDeviceTest {
         openYumix(); openSpace()
         assertTrue("centred title", has("space_title"))
         val ids = SpacePrefs.DEFAULTS.map { it.id }
-        assertEquals(15, ids.size)
+        assertEquals(18, ids.size) // r53 Cloud, 22-Dec items 19/23 Audio stories + Offline, r76 Shorts
         ids.forEach { assertTrue("tile $it", has("space_tile_$it")) }
         assertTrue("Add tool tile", has("space_add_tool"))
-        val cells = ids.map { bounds("space_tile_$it") } + bounds("space_add_tool")
+        // 22-Dec item 32: the "Add anything" tile sits before "Add tool" in the grid.
+        val adds = listOfNotNull("space_add_anything".takeIf { has(it) }, "space_add_tool")
+        val cells = ids.map { bounds("space_tile_$it") } + adds.map { bounds(it) }
         val rows = cells.chunked(5)
         log("R31SPACE a rows=${rows.map { r -> r.map { it.left.toInt() } }}")
         rows.forEach { r -> r.forEach { assertTrue("tiles of one row level", abs(it.top - r[0].top) < 2f) } }
         rows.zipWithNext().forEach { (a, b) -> assertTrue("next row below", b[0].top >= a[0].bottom - 1f) }
         val mid = (rows[0].first().left + rows[0].last().right) / 2
-        val last = rows.last().first()
-        assertTrue("last row centred", abs((last.left + last.right) / 2 - mid) < 4f)
+        // The last row (full or not) is centred under the first.
+        val last = rows.last()
+        assertTrue("last row centred", abs((last.first().left + last.last().right) / 2 - mid) < 4f)
         FirstRun.shot("r31_space_a_sheet")
         log("R31SPACE_RESULT_A PASS")
     }
@@ -102,6 +107,12 @@ class GroupR31SpaceDeviceTest {
         val list = has("online_home_list")
         if (list) runCatching { rule.onAllNodesWithTag("online_home_list", true)[0].performScrollToIndex(2) }
         settle()
+        // Phones hide the header on scroll (by design, since r3x): a short pull down brings the logo back, as a
+        // person would do before tapping it. The position is read after that.
+        if (list && !has("yumix_logo")) {
+            runCatching { rule.onAllNodesWithTag("online_home_list", true)[0].performTouchInput { swipeDown(centerY, centerY + 120f, 300) } }
+            settle()
+        }
         val before = scrollY("online_home_list")
         openSpace()
         androidx.test.espresso.Espresso.pressBackUnconditionally(); settle()
@@ -123,7 +134,10 @@ class GroupR31SpaceDeviceTest {
         FirstRun.shot("r31_space_d_edit")
         val ids = SpacePrefs.current(ctx).map { it.id }
         assertFalse("Telegram removed", "telegram" in ids)
-        assertEquals("Audio moved up one", ids.indexOf("device_videos") - 1, ids.indexOf("audio"))
+        // Audio swaps with the tool before it in the defaults (r76: Offline gallery sits between Device videos and Audio).
+        val want = SpacePrefs.DEFAULTS.map { it.id }.filter { it != "telegram" }.toMutableList()
+        val a = want.indexOf("audio"); java.util.Collections.swap(want, a, a - 1)
+        assertEquals("Audio moved up one", want, ids)
         assertTrue("Telegram now in More tools", has("space_add_telegram"))
         androidx.test.espresso.Espresso.pressBackUnconditionally(); settle()
         if (has("space_edit_sheet")) { androidx.test.espresso.Espresso.pressBackUnconditionally(); settle() }

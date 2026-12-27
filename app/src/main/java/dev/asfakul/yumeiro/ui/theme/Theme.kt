@@ -79,7 +79,7 @@ private fun MtPalette.amoled(): MtPalette = if (!isDark) this else copy(
 @Composable
 fun rememberMtPalette(): MtPalette {
     val context = LocalContext.current
-    remember(context) { ThemeSettings.init(context); ThemeSettings }
+    remember(context) { ThemeSettings.init(context); dev.asfakul.yumeiro.ui.components.ProviderLogoSettings.load(context); ThemeSettings }
     val mode by ThemeSettings.mode.collectAsStateWithLifecycle()
     val amoled by ThemeSettings.amoled.collectAsStateWithLifecycle()
     val accent by ThemeSettings.accent.collectAsStateWithLifecycle()

@@ -36,7 +36,7 @@ object AdultContent {
     fun loadedAdultApis(): Map<String, Boolean> = memo.get(ExtensionManager.providerStamp()) {
         runCatching {
             val extensionOf = ExtensionManager.extensionLookup()
-            ExtensionManager.providers().associate { p ->
+            ExtensionManager.allProviders().associate { p ->
                 val types = p.supportedTypes
                 p.name to ((types.isNotEmpty() && types.all { it == TvType.NSFW }) ||
                     extensionOf(p)?.let { ext -> ext.tvTypes.any { it.equals("NSFW", true) } } == true)

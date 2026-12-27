@@ -1,0 +1,75 @@
+name: Extension compatibility scan
+
+# r75 bundle parity (tools/compat/README.md). Downloads every extension the in-app market lists and checks each
+# class, method and field it calls is present in the Yumeiro release APK, and in the competitor app it was built for
+# (CloudStream, Aniyomi, Mihon). The job summary lists the Yumeiro-only gaps: references the competitor resolves
+# and Yumeiro doesn't. Report only (the plugin ecosystem changes daily); manual runs, one at a time.
+on:
+  workflow_dispatch:
+    inputs:
+      ecosystem:
+        description: Which extensions to scan
+        type: choice
+        options: [all, cloudstream, aniyomi, mihon]
+        default: all
+      yumeiro_tag:
+        description: Yumeiro release tag to scan (empty = latest release)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { kind: cloudstream, repo: recloudstream/cloudstream, pattern: "*.apk" }
+          - { kind: aniyomi, repo: aniyomiorg/aniyomi, pattern: "aniyomi-v*.apk" }
+          - { kind: mihon, repo: mihonapp/mihon, pattern: "mihon-v*[0-9].apk" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.ecosystem == 'all' || inputs.ecosystem == matrix.kind
+        with:
+          sparse-checkout: tools/compat
+          persist-credentials: false
+
+      - name: Download Yumeiro and ${{ matrix.kind }}
+        if: inputs.ecosystem == 'all' || inputs.ecosystem == matrix.kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.yumeiro_tag }}
+          REF_REPO: ${{ matrix.repo }}
+          REF_PATTERN: ${{ matrix.pattern }}
+        run: |
+          mkdir -p host ref
+          gh release download ${TAG:+"$TAG"} -R "$GITHUB_REPOSITORY" -p 'Yumeiro-v*-arm64-v8a.apk' -D host
+          gh release download -R "$REF_REPO" -p "$REF_PATTERN" -D ref
+          ls -l host ref
+
+      - name: Collect extensions
+        if: inputs.ecosystem == 'all' || inputs.ecosystem == matrix.kind
+        run: python3 tools/compat/collect.py "${{ matrix.kind }}" plugins
+
+      - name: Scan
+        if: inputs.ecosystem == 'all' || inputs.ecosystem == matrix.kind
+        run: |
+          echo "### ${{ matrix.kind }}" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/compat/linkscan.py --host "$(ls host/*.apk | head -1)" --ref "$(ls ref/*.apk | head -1)" \
+            --index plugins/index.json --out "${{ matrix.kind }}.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.ecosystem == 'all' || inputs.ecosystem == matrix.kind
+        with:
+          name: compat-${{ matrix.kind }}
+          path: ${{ matrix.kind }}.json
+          retention-days: 30

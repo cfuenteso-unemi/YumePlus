@@ -98,6 +98,52 @@
     };
   }
 
+  // r75 bundle parity: the rest of Zangetsu's documented helper set (its tests stub exactly these). Promise-shaped,
+  // as in Zangetsu; the bytes go to the host (ScriptCrypto), hex in / hex out. Before this, animecube failed here only.
+  function hostHex(ch, args) {
+    var r = host(ch, args);
+    if (r === "") throw new Error("Crypto operation failed");
+    return r;
+  }
+  function hexOfText(t) {
+    var u = unescape(encodeURIComponent(str(t))), o = "";
+    for (var i = 0; i < u.length; i++) o += (u.charCodeAt(i) < 16 ? "0" : "") + u.charCodeAt(i).toString(16);
+    return o;
+  }
+  G.bytesToB64 = function (b) {
+    var s = "";
+    for (var i = 0; i < (b ? b.length : 0); i++) s += String.fromCharCode(b[i] & 255);
+    return G.btoa(s);
+  };
+  // sha256Hex(text) → Promise of the lowercase hex SHA-256 of the text's UTF-8 bytes.
+  G.sha256Hex = function (message) {
+    return Promise.resolve().then(function () { return hostHex("crypto_hash", ["SHA256", hexOfText(message)]); });
+  };
+  // aesCtrDecrypt({keyHex, counterHex, dataB64}) → Promise of the plaintext as UTF-8 text.
+  G.aesCtrDecrypt = function (o) {
+    return Promise.resolve().then(function () {
+      o = o || {};
+      var data = G.bytesToHex(G.base64ToBytes(str(o.dataB64)));
+      if (!data) return "";
+      var out = hostHex("crypto_aes", ["dec", "CTR", str(o.keyHex).toLowerCase(), str(o.counterHex).toLowerCase(), data, "", "128"]);
+      var b = new Uint8Array(out.length >> 1);
+      for (var i = 0; i < b.length; i++) b[i] = parseInt(out.substr(i * 2, 2), 16);
+      return new G.TextDecoder().decode(b);
+    });
+  };
+  // extractVideo(embedUrl, {referer}) → Promise of [{url, quality, headers, subtitles}], from Yumeiro's own host
+  // extractors (Zangetsu routes to its extractor scripts; the answer has the shape getVideoSources returns).
+  G.extractVideo = function (embedUrl, opts) {
+    return Promise.resolve().then(function () {
+      opts = opts || {};
+      var ref = opts.referer || (opts.headers && (opts.headers.Referer || opts.headers.referer)) || "";
+      var r = host("sky_extract", [str(embedUrl), str(ref)]);
+      var list = r ? JSON.parse(r) : [];
+      if (!list.length) throw new Error("No extractor for " + str(embedUrl).replace(/^https?:\/\/([^\/]+).*$/i, "$1"));
+      return list;
+    });
+  };
+
   // Dean Edwards style packed scripts, through the host's unpacker.
   G.unpackJs = function (js) { return str(host("sky_unpack", [str(js)])); };
 

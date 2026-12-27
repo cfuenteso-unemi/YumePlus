@@ -15,6 +15,9 @@ package dev.asfakul.yumeiro.player
  * 1b. H-3: a decoder error (4xxx) under the Auto decoder → switch this video to software decoders once and retry
  *     at the same position. Comes before every source-level step, so local files, online sources and plain links
  *     all get it (before, only plain links reached it, inside [PlaybackRecovery.decide]).
+ * 1c. r65: still a decoder error once software decoders were tried, or a container Media3 can't read (3001 / 3003),
+ *     with the Auto engine on Media3 → hand the video to the second engine, libmpv, at the same position (once; see
+ *     [dev.asfakul.yumeiro.player.mpv.MpvEngine]). Network, access and manifest errors never switch engines.
  * 2. Local file → next item in the queue, else a plain explanation.
  * 3. Network error while offline → wait for the connection (no attempts are burned).
  * 4. Refused / network error on a refreshable source (YouTube) → fetch a fresh link (2 times max).
@@ -33,6 +36,10 @@ object RecoveryRouter {
         data object DropGpuEffect : Step<Nothing>
         /** H-3: Auto decoder: retry this video on software decoders (once). */
         data object SwitchToSoftwareDecoder : Step<Nothing>
+        /** r65: play this video on the other engine (libmpv) from the same position. */
+        data object SwitchEngine : Step<Nothing>
+        /** r72 item 40: re-detect a format that was only guessed from the address (once). */
+        data object ReprobeFormat : Step<Nothing>
         data object LocalFailure : Step<Nothing>
         data object WaitForNetwork : Step<Nothing>
         data object RefreshLink : Step<Nothing>
@@ -43,6 +50,9 @@ object RecoveryRouter {
         data object Generic : Step<Nothing>
     }
 
+    // The router's input is a plain set of facts about one error, each named at the call site; grouping them
+    // into sub-objects would only hide what the router decides on.
+    @Suppress("LongParameterList")
     class Input(
         val facts: ErrorFacts,
         val gpuEffectFailed: Boolean,
@@ -58,6 +68,35 @@ object RecoveryRouter {
         val autoDecoderCanSwitch: Boolean = false,
         /** r34 item 30: HTTP answers that may be a disguised refusal (AccessLadder.HINT_CODES). */
         val hintCodes: Set<Int> = emptySet(),
+        /** r65: the Auto engine is on, Media3 is playing and the video has no DRM (MpvEngine.canSwitch). */
+        val engineCanSwitch: Boolean = false,
+        /** r72 item 40: the format was guessed from the address and not re-detected yet ([formatGuessed]). */
+        val formatCanReprobe: Boolean = false,
+    )
+
+    /** Address endings that name a file container: such a link really is a plain file. */
+    private val FILE_ENDINGS = setOf(
+        "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "wmv", "ts", "m2ts", "mts", "3gp", "ogv", "mpg", "mpeg",
+        "mp3", "m4a", "aac", "ac3", "eac3", "flac", "ogg", "opus", "wav", "mka",
+    )
+
+    /**
+     * r72 item 40: true when [current] plays as a plain file only because neither the source nor the address named a
+     * format (IPTV `/live/user/pass/1234`, `/play?id=`): the source left it to us ([original] is AUTO or the format
+     * came from the source's link type) and the address has no file ending. A format already re-detected is not.
+     */
+    fun formatGuessed(current: dev.asfakul.yumeiro.stream.StreamRequest, original: dev.asfakul.yumeiro.stream.StreamRequest): Boolean {
+        val plain = current.format == dev.asfakul.yumeiro.stream.StreamFormat.PROGRESSIVE
+        val leftToUs = original.format == dev.asfakul.yumeiro.stream.StreamFormat.AUTO || original.formatFromSource
+        val last = current.url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        val ending = last.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        return plain && leftToUs && ending !in FILE_ENDINGS
+    }
+
+    /** r65: container errors mpv reads where Media3 can't (odd MKV / AVI / TS); manifest errors are not among them. */
+    val ENGINE_PARSING_CODES = setOf(
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
     )
 
     const val MAX_REFRESHES = 2
@@ -67,6 +106,10 @@ object RecoveryRouter {
         val f = i.facts
         if (i.gpuEffectFailed) return Step.DropGpuEffect
         if (f.isDecoder && i.autoDecoderCanSwitch) return Step.SwitchToSoftwareDecoder
+        // r72 item 40: a parsing error on a format we only guessed: learn what the link really is before trying
+        // the other engine or giving up on the source.
+        if (f.isParsing && i.formatCanReprobe && i.networkStream) return Step.ReprobeFormat
+        if ((f.isDecoder || f.errorCode in ENGINE_PARSING_CODES) && i.engineCanSwitch) return Step.SwitchEngine
         if (!i.networkStream) return Step.LocalFailure
         val refused = f.httpStatus in i.accessCodes
         if (f.isNetwork && !i.online) return Step.WaitForNetwork

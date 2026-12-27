@@ -28,7 +28,9 @@ its own privacy policy.
 | YouTube and YouTube Music | When you browse, search or play YouTube content | Your searches and the videos you open |
 | AniList | Only if you sign in to AniList | An access token you approve, and the progress you choose to sync |
 | MyAnimeList | Only if you sign in to MyAnimeList | An access token you approve, and the progress you choose to sync |
+| MangaBaka | Only if you sign in to MangaBaka | An access token you approve (or a personal access token you paste), the series you search for, and the chapter, status, score, volumes and dates you choose to sync |
 | OpenSubtitles | Only when you search subtitles online | The title you search for |
+| Yumeiro Cloud (api.yumeiro.click), for TMDB data | Movie and series pages, shelves and search | The title or TMDB id asked for. If you add your own TMDB API key (Settings → Title pages), it goes with these requests and is used for that request only: never stored or logged on the server. The key is also given to Nuvio sources you install, as Nuvio does |
 | AniSkip | When intro and outro skip is used for anime | The anime and episode number |
 | Playlist and stream hosts | When you play a stream or IPTV playlist | Standard media requests to that host |
 | Third-party extensions | Only extensions you install | Whatever that extension requests; extensions are written by third parties |
@@ -50,6 +52,9 @@ without contact.
 Signing in is optional. Yumeiro uses the official OAuth login of each service. The token stays on your device and is
 used only to read your list and update your progress. You can sign out in Settings or revoke access at any time
 from your AniList or MyAnimeList account settings.
+
+MangaBaka works the same way, for manga and novels only. Signing out in Settings also revokes the browser sign-in at
+MangaBaka; a personal access token can be deleted in MangaBaka's Developer settings.
 
 ## Children
 

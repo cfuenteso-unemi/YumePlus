@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- R28-24: Canadian French (Quebec) (fr-CA). Made by tools/l10n/ai_translate.py; reviewed strings are kept on rerun. -->
 <resources>
+    <string name="widget_name">Poursuivre le visionnement</string>
     <string name="widget_description">Reprenez là où vous en étiez</string>
+    <string name="widget_overline">POURSUIVRE LE VISIONNEMENT</string>
+    <string name="widget_empty_title">Rien à poursuivre pour le moment</string>
     <string name="widget_empty_body">Ouvrez Yumeiro et lancez une lecture</string>
+    <string name="processor_installed_build">Processeur %1$s · version installée : %2$s</string>
     <string name="update_didnt_finish">La mise à jour n\'a pas pu se terminer</string>
+    <string name="bug_fixes_and_improvements">Correction de bogues et améliorations.</string>
+    <string name="equalizer">Égalisateur</string>
+    <string name="response">RÉPONSE</string>
     <string name="ads_and_pop_ups_are_blocked">Les publicités et les fenêtres contextuelles sont bloquées.</string>
+    <string name="nothing_loaded_yet">Rien n\'a encore été chargé.</string>
+    <string name="play">Faire jouer</string>
+    <string name="on">Activé</string>
     <string name="yumeiro_doesnt_host_own_or_check">Yumeiro n\'héberge, ne possède ni ne vérifie le contenu des extensions. Utilisez uniquement des sources que vous êtes autorisé à regarder chez vous.</string>
     <string name="extensions_are_third_party_code_found">Les extensions sont du code tiers trouvé automatiquement. Yumeiro n\'héberge ni ne vérifie leur contenu et ne contourne jamais les DRM ou les connexions. Installez uniquement ce en quoi vous avez confiance et que vous êtes autorisé à regarder.</string>
     <string name="curated">Sélectionnés</string>

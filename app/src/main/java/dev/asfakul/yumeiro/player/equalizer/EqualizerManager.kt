@@ -307,17 +307,26 @@ class EqualizerManager private constructor(context: Context) {
     private fun releaseNow() {
         try {
             equalizer?.release()
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+            // The audio effect died with its session; nothing is left to free. Recorded for diagnostics.
+            dev.asfakul.yumeiro.diagnostics.DiagLog.error("equalizer: release $fx", e)
+        }
         equalizer = null
 
         try {
             bassBoost?.release()
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+            // The audio effect died with its session; nothing is left to free. Recorded for diagnostics.
+            dev.asfakul.yumeiro.diagnostics.DiagLog.error("equalizer: release $fx", e)
+        }
         bassBoost = null
 
         try {
             virtualizer?.release()
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+            // The audio effect died with its session; nothing is left to free. Recorded for diagnostics.
+            dev.asfakul.yumeiro.diagnostics.DiagLog.error("equalizer: release $fx", e)
+        }
         virtualizer = null
     }
 }

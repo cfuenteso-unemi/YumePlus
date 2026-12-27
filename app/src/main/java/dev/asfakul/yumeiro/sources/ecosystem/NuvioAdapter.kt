@@ -222,10 +222,12 @@ object NuvioStreams : StreamAddon {
                         app, p.storeName, listOf(ScriptRuntime.Module(NuvioAdapter.MODULE, File(dir, NuvioAdapter.FILE))),
                         NuvioAdapter.MODULE, "getStreams", NuvioAdapter.argsOf(request),
                         invoker = "__invokePositional",
-                        globals = mapOf(
-                            "SCRAPER_ID" to JsonPrimitive(p.id).toString(),
-                            "SCRAPER_SETTINGS" to "{}",
-                        ),
+                        globals = buildMap {
+                            put("SCRAPER_ID", JsonPrimitive(p.id).toString())
+                            put("SCRAPER_SETTINGS", "{}")
+                            // r75: the person's own TMDB key, as Nuvio passes its own; unset = the scraper's built-in key.
+                            dev.asfakul.yumeiro.network.TmdbKey.forScrapers()?.let { put("TMDB_API_KEY", it) }
+                        },
                     )
                     for (ev in NuvioAdapter.eventsOf(p.name, result)) { if (ev is LinkEvent.Link) any.set(true); send(ev) }
                 } catch (e: kotlinx.coroutines.TimeoutCancellationException) {

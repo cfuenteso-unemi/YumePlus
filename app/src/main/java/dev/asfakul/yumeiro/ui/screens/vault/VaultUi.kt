@@ -151,7 +151,7 @@ fun VaultSaveDialog(draft: VaultDraft, onDismiss: () -> Unit, onSaved: (String) 
                     val r = runCatching { VaultStore.save(context, e) }
                     saving = false
                     r.onSuccess { where -> onSaved(if (where != null) tr(R.string.saved_to_vault, "Saved to Vault · %1\$s", where) else tr(R.string.saved_to_vault_2, "Saved to Vault")) }
-                        .onFailure { AppMessages.show(context, it.message ?: tr(R.string.couldnt_save_to_the_vault, "Couldn't save to the Vault")) }
+                        .onFailure { AppMessages.show(context, it.message?.takeUnless { m -> dev.asfakul.yumeiro.online.OnlineErrors.looksTechnical(m) } ?: tr(R.string.couldnt_save_to_the_vault, "Couldn't save to the Vault")) }
                 }
             }, modifier = Modifier.testTag("vault_save_confirm")) { Text(if (saving) "Saving…" else "Save") }
         },

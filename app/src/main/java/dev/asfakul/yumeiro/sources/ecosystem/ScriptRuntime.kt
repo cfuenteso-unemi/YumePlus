@@ -47,7 +47,11 @@ object ScriptRuntime {
 
     /** r56: the whole call's time. A SkyStream title page or stream lookup gets [SLOW_CALL_BUDGET_MS]. */
     internal fun budgetOf(invoker: String, fn: String): Long =
-        if (invoker == "__invokeSky" && (fn == "load" || fn == "loadStreams")) SLOW_CALL_BUDGET_MS else CALL_BUDGET_MS
+        if (invoker == "__invokeSky" && (fn == "load" || fn == "loadStreams")) SLOW_CALL_BUDGET_MS
+        // r72 item 44: Seanime gives an extension call no short limit; episode lists and servers often take several pages.
+        else if (invoker == "__invokeSea" && fn in SEA_SLOW) SLOW_CALL_BUDGET_MS
+        else CALL_BUDGET_MS
+    private val SEA_SLOW = setOf("findEpisodes", "findEpisodeServer", "findChapters", "findChapterPages", "getAnimeMetadata", "__strip")
 
     const val EVAL_TIMEOUT_MS = 20_000L
     /**
@@ -106,7 +110,7 @@ object ScriptRuntime {
         /** F-05-S (ADR-058): extra runtime files from assets/js, run after provider_runtime.js (`sky_runtime.js`). */
         preludes: List<String> = emptyList(),
     ): JsonElement {
-        require(invoker == "__invoke" || invoker == "__invokePositional" || invoker == "__invokeSky" || invoker == "__invokeZan" || invoker == "__invokeSora") { "Unknown invoker" }
+        require(invoker == "__invoke" || invoker == "__invokePositional" || invoker == "__invokeSky" || invoker == "__invokeZan" || invoker == "__invokeSora" || invoker == "__invokeSea") { "Unknown invoker" }
         require(preludes.all { it in PRELUDES }) { "Unknown runtime file" }
         val app = context.applicationContext
         val budget = budgetOf(invoker, fn)
@@ -156,7 +160,7 @@ object ScriptRuntime {
                         }
                         q.evaluationTimeoutMillis = left()
                         // __invokeSky looks the function up among the globals: no module name.
-                        val call = if (invoker == "__invokeSky" || invoker == "__invokeZan" || invoker == "__invokeSora") "$invoker(${quote(fn)}, ${quote(argsJson)})"
+                        val call = if (invoker == "__invokeSky" || invoker == "__invokeZan" || invoker == "__invokeSora" || invoker == "__invokeSea") "$invoker(${quote(fn)}, ${quote(argsJson)})"
                             else "$invoker(${quote(entry)}, ${quote(fn)}, ${quote(argsJson)})"
                         q.evaluate<Any?>(call, "call.js", false)
                         EventLoop(q, host, deadline).run { result != null || failure != null }
@@ -223,7 +227,7 @@ object ScriptRuntime {
         ?: context.assets.open("js/provider_runtime.js").bufferedReader().use { it.readText() }.also { runtimeJs = it }
 
     /** F-05-S: runtime files a call may add, read once each. */
-    val PRELUDES = setOf("sky_runtime.js", "zangetsu_runtime.js", "sora_runtime.js")
+    val PRELUDES = setOf("sky_runtime.js", "zangetsu_runtime.js", "sora_runtime.js", "seanime_runtime.js", "seanime_ts.js")
     private val preludeJs = java.util.concurrent.ConcurrentHashMap<String, String>()
     private fun asset(context: Context, name: String): String =
         preludeJs.getOrPut(name) { context.assets.open("js/$name").bufferedReader().use { it.readText() } }

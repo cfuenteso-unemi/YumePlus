@@ -133,7 +133,7 @@ internal fun YtChannelPage(url: String, fallbackName: String, onBack: () -> Unit
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(pal.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                         if (c?.avatar != null) PosterImage(c.avatar, emptyMap(), Modifier.fillMaxSize())
-                        else Text((c?.name ?: fallbackName).take(1).uppercase(), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                        else dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.UserCircle, TextPrimary, 64.dp, fraction = 0.6f)
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {

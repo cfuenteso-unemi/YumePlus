@@ -25,12 +25,18 @@ object PhoneCopy {
     internal fun wanted(item: OnlineDownloads.Item, fileExists: Boolean): Boolean =
         item.keep && !item.hidden && item.publicUri == null && item.fileName.isNotBlank() && fileExists
 
-    /** Pure: the sub folder under Movies/Yumeiro (the series folder; YouTube items keep the old place). */
-    internal fun subFolder(item: OnlineDownloads.Item): String = when (item.kind) {
-        OnlineDownloads.Kind.YT_VIDEO, OnlineDownloads.Kind.YT_AUDIO -> ""
-        // clean() turns a blank name into "video"; no series name = straight into Movies/Yumeiro.
-        else -> item.folder.takeIf { it.isNotBlank() }?.let { "/" + DownloadNaming.clean(it, 80) }.orEmpty()
+    /**
+     * Pure: the sub folder under Movies/Yumeiro. r73 item 52 (StreamLah #39): `/<Anime | Shows | Movies>/<Title>`, the
+     * folder named after the title ([DownloadFolders]); YouTube items and songs keep their old place.
+     */
+    internal fun subFolder(item: OnlineDownloads.Item): String = when {
+        !byTitle(item) -> ""
+        else -> "/" + DownloadFolders.relative(DownloadFolders.categoryOf(item), item.title.ifBlank { item.folder })
     }
+
+    /** r73 item 52: videos from extensions and links are sorted by title; YouTube and songs are not. */
+    internal fun byTitle(item: OnlineDownloads.Item): Boolean =
+        item.kind != OnlineDownloads.Kind.YT_VIDEO && item.kind != OnlineDownloads.Kind.YT_AUDIO && !item.toMusic
 
     /** Pure: the name shown in the gallery (YouTube and link files carry "-<id>" in the app; it is dropped). */
     internal fun displayName(item: OnlineDownloads.Item, fileName: String): String {
@@ -60,7 +66,10 @@ object PhoneCopy {
     fun ensure(context: Context, item: OnlineDownloads.Item, file: File = OnlineDownloads.fileOf(context, item)): Uri? {
         if (!wanted(item, file.isFile && file.length() > 0)) return null
         val music = item.kind == OnlineDownloads.Kind.YT_AUDIO
-        val uri = YtDownloads.publish(context, file, displayName(item, file.name), mimeOf(item, file.name), music, item.profile, subFolder(item))
+        // r73 item 52: the folder picked in Settings › Downloads first (<folder>/<category>/<title>/), else Movies/Yumeiro.
+        val picked = if (byTitle(item) && DownloadFolders.root(context) != null) DownloadFolders.write(context, DownloadFolders.categoryOf(item),
+            item.title.ifBlank { item.folder }, DownloadFolders.videoName(displayName(item, file.name), item.version), mimeOf(item, file.name), file) else null
+        val uri = picked ?: YtDownloads.publish(context, file, DownloadFolders.videoName(displayName(item, file.name), item.version), mimeOf(item, file.name), music, item.profile, subFolder(item))
             ?: return null.also { Log.w(TAG, "phone copy failed for ${item.id}; the app copy stays") }
         // The list is saved before the app copy goes, so a crash in between never loses the download.
         OnlineDownloads.replace(item.id) { it.copy(publicUri = uri.toString()) }

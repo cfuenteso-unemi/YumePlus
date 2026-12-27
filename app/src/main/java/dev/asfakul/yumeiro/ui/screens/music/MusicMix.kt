@@ -99,7 +99,14 @@ fun MusicMixScreen(
     dev.asfakul.yumeiro.ui.components.RemoveFromHistorySheet(removeDevice?.title ?: removeOnline?.title, {
         removeDevice?.let { t -> onRemoveRecent?.invoke(setOf(t.id))?.let { before -> undo(tr(R.string.rh_removed, "Removed %1\$s from history", t.title)) { onRestoreRecent(before) } } }
         removeOnline?.let { y -> val before = YtHistory.removeWhere(context) { it.id == y.id && it.music }; undo(tr(R.string.rh_removed, "Removed %1\$s from history", y.title)) { YtHistory.restore(context, before) } }
-    }, { removeDevice = null; removeOnline = null })
+    }, { removeDevice = null; removeOnline = null }, onDontPlayAgain = {
+        val i = dev.asfakul.yumeiro.intel.Interest
+        val undoL = tr(R.string.hx_undo, "Undo")
+        val before = removeDevice?.let { t -> i.setSong(context, t.id, t.title, t.artist, 0L) }
+            ?: removeOnline?.let { y -> i.setSong(context, y.id, y.title, y.channel, 0L) }
+        val name = removeDevice?.title ?: removeOnline?.title.orEmpty()
+        if (before != null) dev.asfakul.yumeiro.ui.components.AppMessages.undo(context, tr(R.string.fb_wont_play, "%1\$s won't play again", name), undoL) { i.restore(context, before) }
+    })
     dev.asfakul.yumeiro.ui.components.YuMenu(expanded = clearAsk != null, onDismissRequest = { clearAsk = null }, title = tr(R.string.music_history_clear_ask, "Clear this list? Your songs and playlists stay.")) {
         dev.asfakul.yumeiro.ui.components.YuMenuItem(
             text = { Text(tr(R.string.rh_clear, "Clear history"), color = LocalMtPalette.current.danger) },
@@ -120,32 +127,56 @@ fun MusicMixScreen(
     val p = LocalMtPalette.current
 
     // Artists this phone plays most: the seeds for "Because you play…".
-    val seeds = remember(mostPlayed, tracks) {
-        (mostPlayed + tracks).map { it.artist }.filter { it.isNotBlank() && !it.equals("<unknown>", true) && !it.equals("Unknown artist", true) }
-            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(2)
+    // 22-Dec item 61: the on-device taste profile (full plays, repeats, early skips) and Recommend more / Don't
+    // recommend choose the seeds first; the old most-played order fills the rest.
+    val feedback by dev.asfakul.yumeiro.intel.Interest.state.collectAsState()
+    val seeds = remember(mostPlayed, tracks, feedback) {
+        val fallback = (mostPlayed + tracks).map { it.artist }.filter { it.isNotBlank() && !it.equals("<unknown>", true) && !it.equals("Unknown artist", true) }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+        val creators = feedback.weights.values.filter { it.creator && it.kind == dev.asfakul.yumeiro.intel.Interest.Kind.MUSIC }
+        dev.asfakul.yumeiro.intel.MusicTaste.seeds(
+            dev.asfakul.yumeiro.intel.MusicTaste.profile(context), fallback,
+            more = creators.filter { it.lean == dev.asfakul.yumeiro.intel.Interest.Lean.MORE }.map { it.name }.toSet(),
+            less = creators.filter { it.lean == dev.asfakul.yumeiro.intel.Interest.Lean.LESS }.map { it.name }.toSet(), max = 2,
+        )
     }
+    fun keep(id: String, artist: String) = !feedback.blockedSong(id, artist, System.currentTimeMillis()) &&
+        feedback.lean(dev.asfakul.yumeiro.intel.Interest.Kind.MUSIC, artist, creator = true) >= 0
     var quick by remember { mutableStateOf<List<YtItem>>(emptyList()) }
     var because by remember { mutableStateOf<List<Pair<String, List<YtItem>>>>(emptyList()) }
+    var fans by remember { mutableStateOf<Pair<String, List<YtItem>>?>(null) } // 22-Dec item 61: similar-artist radio
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(online, seeds) {
         if (!online) { loading = false; return@LaunchedEffect }
         loading = true
         val home = runCatching { dev.asfakul.yumeiro.youtube.music.YtMusicApi.home(context) }.getOrNull()
         quick = home?.shelves.orEmpty().flatMap { it.items }.filterIsInstance<dev.asfakul.yumeiro.youtube.music.YmItem.Song>()
-            .filter { !it.video }.distinctBy { it.videoId }.take(40).map { it.toYt() }
+            .filter { !it.video }.distinctBy { it.videoId }.take(40).map { it.toYt() }.filter { keep(it.id, it.channel) }
         because = seeds.mapNotNull { artist ->
             val page = runCatching { dev.asfakul.yumeiro.youtube.music.YtMusicApi.search(context, artist, dev.asfakul.yumeiro.youtube.music.YtMusicApi.Filter.SONGS) }.getOrNull()
-            val songs = page?.shelves.orEmpty().flatMap { it.items }.filterIsInstance<dev.asfakul.yumeiro.youtube.music.YmItem.Song>().take(15).map { it.toYt() }
+            val songs = page?.shelves.orEmpty().flatMap { it.items }.filterIsInstance<dev.asfakul.yumeiro.youtube.music.YmItem.Song>().take(15).map { it.toYt() }.filter { keep(it.id, it.channel) }
             if (songs.isEmpty()) null else artist to songs
+        }
+        // 22-Dec item 61: "Fans of X also play": two Last.fm similar artists of the top seed, Don't recommend honoured.
+        fans = seeds.firstOrNull()?.let { seed ->
+            val similar = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.asfakul.yumeiro.intel.SimilarArtists.fetch(dev.asfakul.yumeiro.network.NetworkClient.get(context), seed, dev.asfakul.yumeiro.scrobble.LastFm.apiKey())
+            }
+            val picked = dev.asfakul.yumeiro.intel.SimilarArtists.pick(seed, similar, seeds, 2) { feedback.lean(dev.asfakul.yumeiro.intel.Interest.Kind.MUSIC, it, creator = true) >= 0 }
+            val songs = picked.flatMap { a ->
+                val page = runCatching { dev.asfakul.yumeiro.youtube.music.YtMusicApi.search(context, a, dev.asfakul.yumeiro.youtube.music.YtMusicApi.Filter.SONGS) }.getOrNull()
+                page?.shelves.orEmpty().flatMap { it.items }.filterIsInstance<dev.asfakul.yumeiro.youtube.music.YmItem.Song>().take(8).map { it.toYt() }
+            }.filter { keep(it.id, it.channel) }.distinctBy { it.id }
+            if (songs.isEmpty()) null else seed to songs.shuffled(java.util.Random(java.time.LocalDate.now().toEpochDay()))
         }
         loading = false
     }
-    val onlinePool = remember(quick, because, onlineSongs) {
-        (quick + because.flatMap { it.second } + onlineSongs.take(20)).distinctBy { it.id }
+    val onlinePool = remember(quick, because, fans, onlineSongs, feedback) {
+        (quick + because.flatMap { it.second } + fans?.second.orEmpty() + onlineSongs.take(20)).distinctBy { it.id }.filter { keep(it.id, it.channel) }
     }
     // One device song, one online song, repeated: a real mix rather than two lists glued together.
-    val woven: List<MixEntry> = remember(tracks, onlinePool) {
-        val dev = tracks.shuffled(java.util.Random(java.time.LocalDate.now().toEpochDay())).take(40)
+    val woven: List<MixEntry> = remember(tracks, onlinePool, feedback) {
+        val dev = tracks.filter { keep(it.id, it.artist) }.shuffled(java.util.Random(java.time.LocalDate.now().toEpochDay())).take(40)
         val net = onlinePool.shuffled(java.util.Random(java.time.LocalDate.now().toEpochDay() + 7)).take(40)
         buildList {
             val n = maxOf(dev.size, net.size)
@@ -263,6 +294,7 @@ fun MusicMixScreen(
             itemsIndexed(woven.take(12), key = { i, e -> "w$i" + e.key }) { i, e -> MixRow(e, e.key == currentTrackId) { playAt(i) } }
         }
         if (quick.isNotEmpty()) item("quick") { OnlineShelf("Quick picks", tr(R.string.from_youtube_music_2, "From YouTube Music"), quick.take(16), onOpenOnline, onPlayOnline) }
+        fans?.let { (seed, songs) -> item("fans_of") { OnlineShelf(tr(R.string.fans_also_play, "Fans of %1\$s also play", seed), tr(R.string.similar_artists_lastfm, "Similar artists from Last.fm"), songs, null, onPlayOnline) } }
         because.forEach { (artist, songs) -> item("because_$artist") { OnlineShelf(tr(R.string.because_you_play, "Because you play %1\$s", artist), tr(R.string.on_youtube_music, "On YouTube Music"), songs, null, onPlayOnline) } }
         if (loading && online && quick.isEmpty()) item("loading") {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

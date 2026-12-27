@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -77,6 +78,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.border
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
@@ -316,8 +318,12 @@ fun AspectRatioDialog(
 fun AudioTrackDialog(
     audioTracks: List<AudioTrackInfo>,
     onSelectTrack: (groupIndex: Int, trackIndex: Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAiDub: (() -> Unit)? = null,
+    dubReady: Boolean = false,
 ) {
+    val dubContext = androidx.compose.ui.platform.LocalContext.current
+    val dubOn by dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.on.collectAsState()
     // Round 9 redesign: language names instead of raw codes, the playing track is obvious
     // (check + "Playing"), unsupported tracks explain why, and the sheet follows the app theme.
     // Round 12: grouped by language, only the playing one open, "Show more" for long lists.
@@ -358,59 +364,18 @@ fun AudioTrackDialog(
                 ) {
                     trackGroupItems("audio_track", audioTracks.map { it.language }, audioTracks.indexOfFirst { it.isSelected }, audioToggled, audioPages) { index ->
                         val track = audioTracks[index]
-                        val isSelected = track.isSelected
-                        val channelStr = when (track.channels) {
-                            1 -> tr(R.string.mono, "Mono")
-                            2 -> tr(R.string.stereo, "Stereo")
-                            6 -> "5.1 surround"
-                            8 -> "7.1 surround"
-                            else -> if (track.channels > 0) "${track.channels} ch" else null
-                        }
-                        val langName = track.language?.takeIf { it.isNotBlank() && it != "und" }?.let { code ->
-                            runCatching { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH) }.getOrNull()
-                                ?.takeIf { it.isNotBlank() && !it.equals(code, true) } ?: code.uppercase()
-                        }
-                        val title = track.label?.takeIf { it.isNotBlank() } ?: langName ?: tr(R.string.track_2, "Track %1\$s", index + 1)
-                        val pick = { if (track.supported) { onSelectTrack(track.groupIndex, track.trackIndex); onDismiss() } }
-                        Surface(
-                            shape = yuRound(14),
-                            color = if (isSelected) SpotifyGreen.copy(alpha = 0.14f) else DarkSurfaceContainer,
-                            border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, SpotifyGreen.copy(alpha = 0.55f)) else null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clip(yuRound(14))
-                                .clickable(enabled = track.supported, onClickLabel = tr(R.string.play_3, "Play %1\$s", title)) { pick() }
-                                .testTag("audio_track_item_$index")
-                        ) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = isSelected, onClick = { pick() }, enabled = track.supported,
-                                    colors = RadioButtonDefaults.colors(selectedColor = SpotifyGreen, unselectedColor = TextSecondary)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                                        color = if (track.supported) TextPrimary else TextSecondary, maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = listOfNotNull(
-                                            langName?.takeIf { it != title },
-                                            track.codec, channelStr,
-                                            if (track.sampleRate > 0) "${track.sampleRate / 1000} kHz" else null,
-                                            if (!track.supported) "this phone can't decode it" else null,
-                                        ).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall, color = TextSecondary, fontSize = 11.sp
-                                    )
-                                }
-                                if (isSelected) Text(stringResource(R.string.playing), color = SpotifyGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        // 22-Dec #22: the AI dub is a track of its own; picking a real track leaves it (back to that sound).
+                        AudioTrackRow(track, index, dubOn) {
+                            if (track.supported) {
+                                if (dubOn) dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.setEnabled(dubContext, false)
+                                onSelectTrack(track.groupIndex, track.trackIndex); onDismiss()
                             }
                         }
                     }
                 }
             }
+            if (audioTracks.size <= 1) NoDubLine(aiDub = onAiDub != null)
+            if (onAiDub != null) AiDubRow(onAiDub, dubReady)
             // H-1: the dynamic range compressor, changed live while the video plays.
             dev.asfakul.yumeiro.ui.screens.video.DrcPresetRow()
             // F15: its controls too, live while the video plays.
@@ -433,6 +398,8 @@ fun SubtitleOptionsDialog(
     onSearchOnline: () -> Unit = {},
     /** R28 item 6: opens the subtitle translation for this video (null: not offered). */
     onTranslate: (() -> Unit)? = null,
+    /** #109 item 5: opens "Subtitles from speech" (null: not offered). */
+    onAutoSubs: (() -> Unit)? = null,
     onSelectInternalTrack: (groupIndex: Int, trackIndex: Int) -> Unit,
     onDisableSubtitles: () -> Unit,
     onAdjustDelay: (Long) -> Unit,
@@ -523,6 +490,20 @@ fun SubtitleOptionsDialog(
                             Icon(imageVector = Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(text = stringResource(R.string.st_title), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    if (onAutoSubs != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onAutoSubs,
+                            shape = yuRound(10),
+                            border = BorderStroke(1.dp, SpotifyGreen.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SpotifyGreen),
+                            modifier = Modifier.fillMaxWidth().testTag("auto_subs_btn"),
+                        ) {
+                            Icon(imageVector = Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = tr(dev.asfakul.yumeiro.R.string.auto_subs_title, "Subtitles from speech"), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                     TimeBySpeechButton()
@@ -1264,5 +1245,138 @@ private fun TimeBySpeechButton() {
             text = if (t.busy) stringResource(R.string.time_by_speech_listening) else stringResource(R.string.time_by_speech),
             fontWeight = FontWeight.Bold, fontSize = 13.sp,
         )
+    }
+}
+
+/** A language tag in English ("ja" → "Japanese"); the code itself when unknown, null for none / "und". */
+private fun trackLanguageName(language: String?): String? = language?.takeIf { it.isNotBlank() && it != "und" }?.let { code ->
+    runCatching { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH) }.getOrNull()
+        ?.takeIf { it.isNotBlank() && !it.equals(code, true) } ?: code.uppercase()
+}
+
+/** The track's name and its detail line (language, codec, channels, rate, why it can't play). */
+@Composable
+private fun audioTrackText(track: AudioTrackInfo, index: Int): Pair<String, String> {
+    val channelStr = when (track.channels) {
+        1 -> tr(R.string.mono, "Mono")
+        2 -> tr(R.string.stereo, "Stereo")
+        6 -> "5.1 surround"
+        8 -> "7.1 surround"
+        else -> if (track.channels > 0) "${track.channels} ch" else null
+    }
+    val langName = trackLanguageName(track.language)
+    val title = track.label?.takeIf { it.isNotBlank() } ?: langName ?: tr(R.string.track_2, "Track %1\$s", index + 1)
+    val details = listOfNotNull(
+        langName?.takeIf { it != title },
+        track.codec, channelStr,
+        if (track.sampleRate > 0) "${track.sampleRate / 1000} kHz" else null,
+        if (!track.supported) "this phone can't decode it" else null,
+    ).joinToString(" · ")
+    return title to details
+}
+
+/** One audio track of the Audio menu (round 9 look): radio, name, details, "Playing" / "Under the AI dub". */
+@Composable
+private fun AudioTrackRow(track: AudioTrackInfo, index: Int, dubOn: Boolean, pick: () -> Unit) {
+    val isSelected = track.isSelected
+    val (title, details) = audioTrackText(track, index)
+    Surface(
+        shape = yuRound(14),
+        color = if (isSelected) SpotifyGreen.copy(alpha = 0.14f) else DarkSurfaceContainer,
+        border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, SpotifyGreen.copy(alpha = 0.55f)) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(yuRound(14))
+            .clickable(enabled = track.supported, onClickLabel = tr(R.string.play_3, "Play %1\$s", title)) { pick() }
+            .testTag("audio_track_item_$index")
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(
+                selected = isSelected, onClick = { pick() }, enabled = track.supported,
+                colors = RadioButtonDefaults.colors(selectedColor = SpotifyGreen, unselectedColor = TextSecondary)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                    color = if (track.supported) TextPrimary else TextSecondary, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = details,
+                    style = MaterialTheme.typography.bodySmall, color = TextSecondary, fontSize = 11.sp
+                )
+            }
+            if (isSelected) Text(
+                if (dubOn) tr(R.string.r71_under_ai_dub, "Under the AI dub") else stringResource(R.string.playing),
+                color = if (dubOn) TextSecondary else SpotifyGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/** 22-Dec item 26: one sound only says so, instead of a dub that is quietly missing; the AI dub follows. */
+@Composable
+private fun NoDubLine(aiDub: Boolean) = Text(
+    if (aiDub) tr(R.string.r71_no_dub_ai, "No dub on this source. The AI dub below can speak it in your language.")
+    else tr(R.string.r71_no_dub, "No dub on this source"),
+    color = TextSecondary, fontSize = 12.sp, modifier = Modifier.testTag("audio_no_dub"),
+)
+
+/** What the AI dub does now, in one line. */
+@Composable
+private fun aiDubLine(st: dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status, ready: Boolean): String {
+    return when (val s = st) {
+        is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Preparing -> stringResource(R.string.dub_preparing)
+        is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Speaking -> stringResource(R.string.dub_speaking, s.language)
+        is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Unavailable -> s.message
+        else -> if (ready) tr(R.string.r71_ai_dub_ready, "Ready: tap to hear the subtitle that's on, spoken")
+        else tr(R.string.ai_dub_summary, "Hear this video in your language: Yumeiro writes, translates and speaks it")
+    }
+}
+
+/**
+ * 22-Dec #1 / #22: "AI dub" in the Audio menu, a playable track like the others. Says what the dub does now (off,
+ * ready, getting ready, speaking a language, or why it can't). Off with a dub ready (a made or loaded subtitle is
+ * on): one tap plays it. Nothing ready: opens the one-step dub (speech → subtitles → translation → voice).
+ * "New dub" makes another one (other language); "Turn off" goes back to the original sound.
+ */
+@Composable
+private fun AiDubRow(onAiDub: () -> Unit, ready: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dub = dev.asfakul.yumeiro.subtitles.dub.SubtitleDub
+    val on by dub.on.collectAsState()
+    val st by dub.status.collectAsState()
+    val line = aiDubLine(st, ready)
+    Row(
+        Modifier.fillMaxWidth().clip(yuRound(14))
+            .background(if (on) SpotifyGreen.copy(alpha = 0.14f) else DarkSurfaceContainer)
+            .then(if (on) Modifier.border(width = 1.dp, color = SpotifyGreen.copy(alpha = 0.55f), shape = yuRound(14)) else Modifier)
+            .clickable(onClickLabel = tr(R.string.ai_dub_title, "AI dub")) {
+                when {
+                    on -> Unit
+                    ready -> dub.setEnabled(context, true)
+                    else -> onAiDub()
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp).testTag("ai_dub_btn"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.RecordVoiceOver, null, tint = SpotifyGreen, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(tr(R.string.ai_dub_title, "AI dub"), color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+            Text(line, color = if (st is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Unavailable) MaterialTheme.colorScheme.error else TextSecondary,
+                fontSize = 11.sp, modifier = Modifier.testTag("ai_dub_status"))
+        }
+        if (on) Text(stringResource(R.string.playing), color = SpotifyGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.testTag("ai_dub_playing"))
+        if (on || ready) TextButton(onClick = onAiDub, modifier = Modifier.testTag("ai_dub_new")) {
+            Text(tr(R.string.r71_ai_dub_new, "New dub"), color = SpotifyGreen)
+        }
+        if (on) TextButton(onClick = { dub.setEnabled(context, false) }, modifier = Modifier.testTag("ai_dub_off")) {
+            Text(tr(R.string.ai_dub_turn_off, "Turn off"), color = SpotifyGreen)
+        }
     }
 }

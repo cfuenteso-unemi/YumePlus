@@ -34,7 +34,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * r62 item 7 on a real phone / TV emulator: every profile is a complete clone keyed by its id.
+ * r62 item 7 on a real phone / TV emulator: every profile's data is its own, keyed by its id.
  * History, My List and a setting written in profile 2 are not in profile 1 (main) or profile 3; deleting profile 3
  * leaves 1 and 2 as they were; the main profile cannot be deleted; resetting it (staged, applied at the next start
  * as the app does) empties it and leaves profile 2 alone.

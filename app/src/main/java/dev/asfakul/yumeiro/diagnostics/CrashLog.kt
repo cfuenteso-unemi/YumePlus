@@ -33,6 +33,7 @@ import java.util.TimeZone
 object CrashLog {
     private const val DIR = "crash"
     private const val KEEP = 25
+    private const val TAG = "YuCrashLog"
     private const val PREFS = "yumeiro_crashlog"
     @Volatile private var dir: File? = null
     @Volatile private var appContext: Context? = null
@@ -41,7 +42,7 @@ object CrashLog {
 
     data class Report(val file: File, val time: Long, val kind: String, val headline: String)
 
-    /** Call first in Application.onCreate; chains to the previous handler (the system's crash dialog). */
+    /** Call first in Application.onCreate. A crash the user saw ends on [CrashRecovery]; any other goes on to the previous handler. */
     fun install(context: Context) {
         val d = File(context.filesDir, DIR).apply { mkdirs() }
         dir = d
@@ -52,14 +53,25 @@ object CrashLog {
             reserve = null
             runCatching { DiagLog.log(DiagLog.Cat.CRASH, "thread ${thread.name}", error.javaClass.simpleName + (error.message?.let { ": $it" } ?: "")); DiagLog.flushNow() }
             val oom = generateSequence(error) { it.cause }.any { it is OutOfMemoryError }
+            // 22-Dec item 72 C: a crash before the main screen was stable counts toward Safe Mode.
+            appContext?.let { c -> runCatching { StartupGuard.crashed(c) } }
             runCatching {
                 val f = write(d, if (oom) "Out of memory" else "Crash", "Thread: ${thread.name}", error,
                     body = tr(R.string.last_memory_thread_samples, "\n\n--- Last memory / thread samples ---\n") + runCatching { MemoryWatch.currentTrail() }.getOrDefault(""))
                 // R15 (Phase 5): the report is copied to Downloads right away; the user doesn't have to open Settings.
                 appContext?.let { CrashExport.export(it, f) }
             }
-            previous?.uncaughtException(thread, error)
+            // Item 70 A/B: a crash the user saw ends on Yumeiro's own recovery screen (Try again), not Android's dialog.
+            val recovered = runCatching {
+                val c = appContext
+                // Unit tests (Robolectric) share one JVM with Gradle: ending "the process" there ends the whole test run.
+                if (c != null && android.os.Build.FINGERPRINT != "robolectric" && CrashRecovery.shouldShow(CrashRecovery.onScreenNow(), dev.asfakul.yumeiro.backup.Restart.isRestartProcess(c))) {
+                    CrashRecovery.showAndEnd(c, if (oom) "Out of memory" else "Crash"); true
+                } else false
+            }.getOrDefault(false)
+            if (!recovered) previous?.uncaughtException(thread, error)
         }
+        (context.applicationContext as? android.app.Application)?.let { app -> runCatching { CrashRecovery.watch(app) } }
         Thread({
             runCatching { importExitReasons(context) }
             runCatching { CrashExport.exportPending(context) }
@@ -72,6 +84,46 @@ object CrashLog {
         val d = dir ?: return
         runCatching { write(d, "Handled", where, error) }
     }
+
+    /**
+     * Item 70 C: the main thread is frozen right now; kept as a "Freeze" report with its stack (written before an ANR
+     * kill). One report per frozen place a minute, and at most [FREEZE_CAP] in [FREEZE_WINDOW_MS]: a stuck app must not
+     * fill the 25 slots, and one freeze (a slow first draw) must not hide a different one right after it.
+     */
+    fun freeze(where: String, mainStack: Array<StackTraceElement>) {
+        val d = dir ?: run { android.util.Log.w(TAG, "freeze report skipped: not installed"); return }
+        val key = freezeGate.keyOf(mainStack)
+        if (!freezeGate.allow(key, android.os.SystemClock.uptimeMillis())) { android.util.Log.i(TAG, "freeze report skipped (rate limit): $key"); return }
+        val trace = MainThreadFrozen(where).apply { stackTrace = mainStack }
+        runCatching { write(d, "Freeze", where, trace) }
+            .onSuccess { android.util.Log.i(TAG, "freeze report written: ${it.name} (${it.length()} bytes)") }
+            .onFailure { android.util.Log.w(TAG, "freeze report not written", it) }
+    }
+
+    /** Pure rate limit for [freeze] (unit-tested). */
+    internal class FreezeGate(private val samePlaceMs: Long = 60_000L, private val cap: Int = FREEZE_CAP, private val windowMs: Long = FREEZE_WINDOW_MS) {
+        private val lastByKey = HashMap<String, Long>()
+        private val recent = ArrayDeque<Long>()
+
+        /** The frozen place: the first app frame, else the top frame. */
+        fun keyOf(stack: Array<StackTraceElement>): String =
+            (stack.firstOrNull { it.className.startsWith("dev.asfakul.") } ?: stack.firstOrNull())?.let { "${it.className}.${it.methodName}" } ?: "?"
+
+        @Synchronized fun allow(key: String, now: Long): Boolean {
+            while (recent.isNotEmpty() && now - recent.first() >= windowMs) recent.removeFirst()
+            val last = lastByKey[key]
+            val ok = (last == null || now - last >= samePlaceMs) && recent.size < cap
+            if (ok) { lastByKey[key] = now; recent.addLast(now) }
+            return ok
+        }
+    }
+
+    private const val FREEZE_CAP = 3
+    private const val FREEZE_WINDOW_MS = 10 * 60_000L
+    private val freezeGate = FreezeGate()
+
+    /** Carries the frozen main thread's stack in a report; never thrown. */
+    class MainThreadFrozen(message: String) : Throwable(message)
 
     fun list(context: Context): List<Report> =
         (File(context.filesDir, DIR).listFiles { f -> f.name.endsWith(".txt") } ?: emptyArray())
@@ -92,6 +144,11 @@ object CrashLog {
             append(tr(R.string.yumeiro_crash_report, "Yumeiro crash report\n"))
             append("Kind: ").append(kind).append('\n')
             append("Error: ").append(scrub(error?.let { it.javaClass.name + (it.message?.let { m -> ": $m" } ?: "") } ?: body?.lineSequence()?.firstOrNull().orEmpty()).take(300)).append('\n')
+            // Item 70 B: the typed kind and severity (Network, Parse, Auth, Player, Extension, Storage, Unknown).
+            error?.let { e ->
+                runCatching { YuError.of(e, uncaught = kind == "Crash" || kind == "Out of memory", isExtension = dev.asfakul.yumeiro.online.ExtensionGuard::isFromExtension) }
+                    .getOrNull()?.let { append("Type: ").append(it.toString()).append('\n') }
+            }
             append("When: ").append(stamp(at)).append('\n')
             append("Where: ").append(where).append('\n')
             append("App: ").append(BuildConfig.VERSION_NAME).append(" (").append(BuildConfig.VERSION_CODE).append(") ").append(BuildConfig.FLAVOR).append(' ').append(BuildConfig.BUILD_TYPE).append('\n')
@@ -104,7 +161,9 @@ object CrashLog {
         }
         val f = File(d, "${kind.lowercase()}-$at.txt")
         f.writeText(text.take(256_000))
-        (d.listFiles { x -> x.name.endsWith(".txt") } ?: emptyArray()).sortedByDescending { it.lastModified() }.drop(KEEP).forEach { it.delete() }
+        // The report just written is never pruned, even when the wall clock went back (an emulator or a phone after a
+        // time sync can stamp older files later than this one).
+        (d.listFiles { x -> x.name.endsWith(".txt") && x != f } ?: emptyArray()).sortedByDescending { it.lastModified() }.drop(KEEP - 1).forEach { it.delete() }
         return f
     }
 
@@ -139,7 +198,6 @@ object CrashLog {
         else -> "background / cached"
     }
 
-    private fun stamp(t: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).apply { timeZone = TimeZone.getDefault() }.format(Date(t))
 
     /** r61: exits whose report gets the last memory / thread samples (a native crash too: 2.7.1's came at PSS 1012 MB). */
     private val TRAIL_REASONS = setOf(
@@ -183,3 +241,5 @@ object CrashLog {
         if (newest > seen) prefs.edit().putLong("last_exit", newest).apply()
     }
 }
+
+private fun stamp(t: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).apply { timeZone = TimeZone.getDefault() }.format(Date(t))

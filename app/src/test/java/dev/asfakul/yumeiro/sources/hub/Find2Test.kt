@@ -124,6 +124,25 @@ class Find2Test {
         catch (e: SourceFinder2.NotFound) { assertEquals("B is blocking this phone for now (site security). Try again later.", e.message) }
     }
 
+    /** 22-Dec item 35 B: a slow first wave (Yumeiro's own part, or a remembered source) never holds the others back. */
+    @Test fun aSlowFirstWaveDoesNotHoldBackTheNext() = runBlocking {
+        val t = System.currentTimeMillis()
+        val out = SourceFinder2.sweep(listOf(listOf("own"), listOf("a", "b", "c")), { it }, { false },
+            ask = { s -> if (s == "own") { delay(60_000); SourceFinder2.Answer(SourceFinder2.Reason.NO_LINKS) } else if (s == "b") SourceFinder2.Answer(SourceFinder2.Reason.FOUND) else { delay(60_000); SourceFinder2.Answer(SourceFinder2.Reason.NO_LINKS) } },
+            onFound = { _, _ -> })
+        val ms = System.currentTimeMillis() - t
+        assertTrue("found in the next wave: $out", out.any { it.source == "b" && it.reason == SourceFinder2.Reason.FOUND })
+        assertTrue("next wave asked within the stagger, ended a grace after the hit ($ms ms)", ms < SourceFinder2.STAGGER_MS + SourceFinder2.GRACE_MS + 1_500)
+    }
+
+    @Test fun aQuickHitAsksNoLaterWave() = runBlocking {
+        val asked = java.util.Collections.synchronizedSet(HashSet<String>())
+        SourceFinder2.sweep(listOf(listOf("a"), listOf("b"), listOf("c")), { it }, { false },
+            ask = { s -> asked += s; if (s == "a") SourceFinder2.Answer(SourceFinder2.Reason.FOUND) else SourceFinder2.Answer(SourceFinder2.Reason.NO_LINKS) },
+            onFound = { _, _ -> }, graceMs = 200)
+        assertEquals(setOf("a"), asked.toSet())
+    }
+
     @Test fun timeoutsAreReportedAsSlowNotAsMissing() = runBlocking {
         val out = SourceFinder2.sweep(listOf(listOf("x", "y")), { it }, { false },
             ask = { s -> if (s == "x") { delay(5_000); SourceFinder2.Answer(SourceFinder2.Reason.FOUND) } else SourceFinder2.Answer(SourceFinder2.Reason.NO_TITLE_MATCH) },

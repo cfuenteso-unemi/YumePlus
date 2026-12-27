@@ -103,6 +103,9 @@ object AudioLanguages {
         return null
     }
 
+    /** 22-Dec item 34: the language code of one written word ("Hindi", "eng"), or null. */
+    fun codeOfName(w: String): String? = codeOfWord(w)
+
     private fun codeOfWord(w: String): String? {
         return wordToCode[w.lowercase()]
     }

@@ -58,8 +58,16 @@ class ExtensionsDeviceTest {
     private fun has(tag: String) = rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().isNotEmpty()
     private fun waitTag(tag: String, ms: Long = 30_000) {
         // Bar shortcuts are on the side rail on TV (tv_nav_shortcut_*); FirstRun.hasNav maps them.
-        val ok = runCatching { rule.waitUntil(ms) { if (tag.startsWith("nav_")) FirstRun.hasNav(rule, tag) else has(tag) }; true }.getOrDefault(false)
-        assertTrue("no '$tag' after ${ms}ms · ${FirstRun.onScreen(rule)}", ok)
+        // r73 (weekly 51632555911, api36): this gave up 16 s into a 60 s wait while the tag was on screen; the swallowed
+        // exception is now part of the message, and a check that throws (window change mid-read) is retried.
+        var last: Throwable? = null
+        val ok = runCatching {
+            rule.waitUntil(ms) {
+                runCatching { if (tag.startsWith("nav_")) FirstRun.hasNav(rule, tag) else has(tag) }
+                    .onFailure { last = it; log("waitTag('$tag') check threw: $it") }.getOrDefault(false)
+            }; true
+        }.onFailure { if (it !is androidx.compose.ui.test.ComposeTimeoutException) last = it }.getOrDefault(false)
+        assertTrue("no '$tag' after ${ms}ms · last error=$last · ${FirstRun.onScreen(rule)}", ok)
     }
     private fun waitGone(tag: String, ms: Long = 10_000) {
         val ok = runCatching { rule.waitUntil(ms) { !has(tag) }; true }.getOrDefault(false)
@@ -242,6 +250,17 @@ class ExtensionsDeviceTest {
     }
 
     /** E11: Source status loads the installed sources (even when opened right after start) and checks them off the main thread. */
+    /**
+     * Item 67 redesign: the header no longer says "N of M working"; a finished check shows "Check again" on the run
+     * button, enabled again (it is disabled while the check runs).
+     */
+    private fun checkFinished(): Boolean {
+        val again = rule.onAllNodesWithText("Check again", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        val enabled = rule.onAllNodesWithTag("source_health_run", useUnmergedTree = true).fetchSemanticsNodes()
+            .any { !it.config.contains(SemanticsProperties.Disabled) }
+        return again && enabled
+    }
+
     @Test fun e11_sourceStatusChecksInstalledSources() {
         inst.runOnMainSync { NavPrefs.setShortcut(ctx, NavPrefs.Shortcut.HEALTH, true) }
         try {
@@ -250,7 +269,7 @@ class ExtensionsDeviceTest {
             waitFor("the installed source is listed") { rule.onAllNodesWithText("Not checked", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             assertFalse("no false empty state", has("source_status_empty"))
             tap("source_health_run")
-            waitFor("the check finished", 90_000) { rule.onAllNodesWithText(" working", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            waitFor("the check finished", 90_000) { checkFinished() }
             log("E11_RESULT PASS")
             // EXT-T1: which windows are up when the cleanup Back is sent.
             log("EXT_T1 before Back: focused=${FirstRun.focusedWindow()} added=${WindowSpy.added.map { "${it.root} type=${it.type} texts=${it.texts.take(3)} foreign=${it.foreign.take(2)}" }}")
@@ -303,7 +322,7 @@ class ExtensionsDeviceTest {
                 health.prewarm(c)
             }
             tap("source_health_run")
-            waitFor("the check finished", 90_000) { rule.onAllNodesWithText(" working", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            waitFor("the check finished", 90_000) { checkFinished() }
             waitFor("five feeds failed", 60_000) { seeded.get() >= 5 }
             Thread.sleep(3_000) // let the failures land (the original window came after the timeouts)
             val focused = FirstRun.focusedWindow()

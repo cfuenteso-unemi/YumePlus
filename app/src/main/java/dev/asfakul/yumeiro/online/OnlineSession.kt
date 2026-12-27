@@ -100,6 +100,8 @@ object OnlineSession {
         val ownDone: Boolean = false,
         /** r37 item 24: the own extension found nothing playable, other extensions did: the player says so and goes on. */
         val fallback: Boolean = false,
+        /** 22-Dec item 30: Streaming → "Let me pick" (or a failed source with auto-switch off): waiting for a pick. */
+        val picking: Boolean = false,
     ) {
         /** r37 item 24: "Show similar sources" is offered once the own extension finished and others found links. */
         val canShowSimilar: Boolean get() = focused && ownDone && !fallback && held.any { !it.audioOnly }
@@ -137,6 +139,11 @@ object OnlineSession {
     /** r37 item 24: the fallback (or Show similar) already started playback outside the gathering loop. */
     @Volatile private var startedOutside = false
     @Volatile private var fallbackResume: Long? = null
+    /** 22-Dec item 30: where a picked source starts (the resume point, or where the failed one stopped). */
+    @Volatile private var pickResume: Long? = null
+
+    /** 22-Dec item 30: the person picked source [linkIndex] while [State.picking]. */
+    fun pick(context: Context, linkIndex: Int) = switchSource(context, linkIndex, pickResume ?: 0L)
 
     /** r37 item 24, pure: whether a title of [api] was opened from one extension picked in "Show videos from". */
     internal fun focusedOn(api: String, picked: String?, ownInstalled: Boolean): Boolean = ownInstalled && picked != null && picked == api
@@ -163,16 +170,20 @@ object OnlineSession {
     /** OWN-1: the title page is already pushed under the loading layer; Back belongs to the page. */
     val handoff: StateFlow<Boolean> = _handoff.asStateFlow()
 
+    private fun showsPageFirst(app: Context, item: OnlineItem, always: Boolean): Boolean = always ||
+        OpenFlow.pageFirst(dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FAST_TITLE_OPEN), OpeningKinds.opensPage(app, item))
+
     /**
      * Tap on a poster: movies and live streams start playing straight away; series (or anything
      * that can't play directly) go to [onShowTitle] — the episode list.
      */
-    fun open(context: Context, item: OnlineItem, onShowTitle: (OnlineItem) -> Unit) {
+    fun open(context: Context, item: OnlineItem, pageFirst: Boolean = false, onShowTitle: (OnlineItem) -> Unit) {
         val app = context.applicationContext
         job?.cancel()
         // OWN-6: a source known to open a title page goes there at once; the page shows the card while the
         // details load (CloudStream / Hikari open the details shell first too).
-        if (OpenFlow.pageFirst(dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FAST_TITLE_OPEN), OpeningKinds.opensPage(app, item))) {
+        // 22-Dec item 15: [pageFirst] (Library): always the title page first, also for a film; Play there starts it.
+        if (showsPageFirst(app, item, pageFirst)) {
             _opening.value = null
             onShowTitle(item)
             job = scope.launch {
@@ -187,7 +198,9 @@ object OnlineSession {
             val provider = kotlinx.coroutines.withContext(Dispatchers.Default) { ExtensionManager.provider(item.api) }
             val detail = provider?.let { p -> runCatching { OnlineRepository.load(p, item.url) }.onFailure { Log.w(TAG, "open ${item.name}", it) }.getOrNull() }
             if (_opening.value != item) return@launch
-            val direct = detail != null && OpenFlow.direct(detail)
+            // 22-Dec item 25: a film plays at once only when the site answered the tapped title; another answer opens
+            // the page, so the person sees what it is instead of another film starting.
+            val direct = OpenFlow.playsAtOnce(item.name, detail)
             if (!direct && dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FAST_TITLE_OPEN)) {
                 // OWN-1: the page slides in under the loading layer, which goes only after the slide. Before, the
                 // layer vanished first, the feed flashed, then the page came in: it looked like a page closing.
@@ -425,18 +438,38 @@ object OnlineSession {
      * once with the session's own player path and failover. An alternative from another source is offered first
      * unless the person chose "Never show again". False: nothing usable was prepared, the normal resolve runs.
      */
+    /**
+     * The links prepared for [s]'s episode that may be used now; null = none with video.
+     * Item 82: prepared from another extension while that was allowed, then Other extensions was turned Off:
+     * it is not played, offered or announced; the title's own extension is asked as usual.
+     */
+    private fun usablePrepared(app: Context, s: State): dev.asfakul.yumeiro.online.anticipation.Anticipator.Prepared? {
+        val e = s.episode ?: return null
+        val p = runCatching { dev.asfakul.yumeiro.online.anticipation.Anticipator.take(s.api, s.detail.url, s.version, e.data) }.getOrNull()
+        val allowed = p != null && p.links.any { !it.audioOnly } && OtherSources.preparedAllowed(OtherSources.modeNow(app), p.via)
+        if (p != null && !allowed && p.via != null) Log.i(TAG, "prepared alternative from ${p.via} dropped: Other extensions is Off")
+        return p.takeIf { allowed }
+    }
+
     private fun startPrepared(app: Context, s: State, resumeMs: Long?): Boolean {
-        val e = s.episode ?: return false
-        val p = runCatching { dev.asfakul.yumeiro.online.anticipation.Anticipator.take(s.api, s.detail.url, s.version, e.data) }.getOrNull() ?: return false
-        if (p.links.none { !it.audioOnly }) return false
+        val p = usablePrepared(app, s) ?: return false
         job?.cancel() // the previous episode's gathering, if still running
         dev.asfakul.yumeiro.player.StartTimeline.mark("prepared", "${p.links.size} links")
         // r48 item 39: the chosen audio first among the prepared links too.
-        val seeded = s.copy(links = OnlineRepository.audioFirst(p.links, AudioLanguages.preferred.value ?: defaultAudioKey(), s.version), subtitles = p.subtitles, others = p.others, linksDone = true, linkIndex = 0, offer = null)
+        val off = OtherSources.modeNow(app) == OtherSources.Mode.OFF
+        val ownLinks = if (off) p.links.filter { it.via == null || it.via == p.via } else p.links
+        if (ownLinks.none { !it.audioOnly }) return false
+        val seeded = s.copy(links = OnlineRepository.audioFirst(ownLinks, AudioLanguages.preferred.value ?: defaultAudioKey(), s.version), subtitles = p.subtitles, others = if (off) emptyList() else p.others, linksDone = true, linkIndex = 0, offer = null)
         val via = p.via
         if (via != null && dev.asfakul.yumeiro.online.anticipation.AnticipationPrefs.askBeforeAlternative.value) {
             Log.i(TAG, "prepared alternative from $via for ${s.title}: asking first")
             _state.value = seeded.copy(phase = Phase.RESOLVING, offer = Offer(via, s.api))
+            return true
+        }
+        // r72: "Let me pick" holds a prepared next episode too: its sources are listed and wait for a tap.
+        if (StreamPrefs.pick.value == StreamPrefs.Pick.ASK) {
+            pickResume = resumeMs
+            _state.value = seeded.copy(phase = Phase.RESOLVING, picking = true)
             return true
         }
         _state.value = seeded
@@ -567,6 +600,14 @@ object OnlineSession {
                 started = true
                 lastPublish = 0L
                 publish(false)
+                // 22-Dec item 30: "Let me pick": the list stays up (and keeps filling), nothing starts by itself.
+                // r72 (run 51420219544): also when the list finishes first (the forced start at the end of the
+                // gathering used to skip this check and played the first source).
+                if (StreamPrefs.pick.value == StreamPrefs.Pick.ASK) {
+                    pickResume = resumeMs
+                    _state.update { cur -> if (cur?.data == data) cur.copy(picking = true) else cur }
+                    return
+                }
                 kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
                     // r55 i33 (run 50040194488, phones): links were gathered, the start never reached the player and the
                     // session sat on RESOLVING for good. A start that finds the session changed or its list still empty
@@ -712,7 +753,7 @@ object OnlineSession {
         // and the session sat on the old error forever (the last resort was never reached).
         val id = videoIdFor(s.api, data) + ":" + link.url.hashCode().toUInt().toString(16) + (if (s.refreshed) "r" else "")
         val resume = resumeMs ?: OnlineHistory.progressFor(s.api, s.detail.url, data, s.episode)?.takeIf { !it.finished }?.positionMs ?: 0L
-        _state.update { cur -> (cur ?: s).copy(phase = Phase.PLAYING, linkIndex = linkIndex, videoId = id, message = null, visible = maxOf(s.visible, linkIndex + 1), offer = null) }
+        _state.update { cur -> (cur ?: s).copy(phase = Phase.PLAYING, linkIndex = linkIndex, videoId = id, message = null, visible = maxOf(s.visible, linkIndex + 1), offer = null, picking = false) }
         dev.asfakul.yumeiro.player.StartTimeline.mark("player start", link.qualityLabel)
         Log.i(TAG, "play ${s.title} via ${link.name}${link.via?.let { " from $it" }.orEmpty()} (${link.qualityLabel}, ${link.formatLabel}) ${link.url.take(120)}")
         // B17: a link from another extension uses that extension's interceptors and site address.
@@ -845,6 +886,15 @@ object OnlineSession {
         if (fromVideoId != null && s.videoId != null && fromVideoId != s.videoId) return true
         if (s.phase == Phase.RESOLVING) return true
         val app = context.applicationContext
+        // 22-Dec item 30: Streaming → "Switch to the next source" off: the failed source is marked and the person picks.
+        val dead = s.link
+        if (!StreamPrefs.autoSwitch.value && dead != null) {
+            dead.takeIf { it.via == null && it.url !in s.failed }?.let { runCatching { ServerMemory.failed(app, s.api, it) } }
+            pickResume = positionMs
+            _state.update { cur -> (cur ?: s).copy(failed = s.failed + dead.url, picking = true, phase = Phase.RESOLVING,
+                message = tr(R.string.r71_source_failed_pick, "This source didn't play. Pick another one.")) }
+            return true
+        }
         s.link?.takeIf { it.via == null && it.url !in s.failed }?.let { runCatching { ServerMemory.failed(app, s.api, it) } } // R28-26
         val failed = s.failed + (s.link?.url ?: "")
         val next = s.links.indices.firstOrNull { it != s.linkIndex && s.links[it].url !in failed }

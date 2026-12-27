@@ -37,6 +37,10 @@ object SourceHub {
         HIKARI("Hikari"),
         // R28 item 39: Sora (Sulfur) modules (one JSON manifest + one script; video, manga or novel).
         SORA("Sora"),
+        // #109 item 6: MiruTime Lua plugins (index.yaml + one .lua each; novel, manga or video).
+        MIRUTIME("MiruTime"),
+        // r72 item 44: Seanime extensions (marketplace JSON + one manifest and one JS/TS payload each).
+        SEANIME("Seanime"),
         // r54 item 33: websites added as sources (sources/websites, one engine for every site).
         WEBSITE("Website"),
     }

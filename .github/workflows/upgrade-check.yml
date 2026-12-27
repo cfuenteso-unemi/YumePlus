@@ -76,6 +76,7 @@ jobs:
           MT_KEY_PASSWORD: ${{ secrets.MT_KEY_PASSWORD }}
           ANILIST_CLIENT_ID: ${{ secrets.ANILIST_CLIENT_ID }}
           MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+          MANGABAKA_CLIENT_ID: ${{ secrets.MANGABAKA_CLIENT_ID }}
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
           SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
           # FINAL-46: the same build inputs as review-apk.yml / release.yml. Without these four groups R8

@@ -11,7 +11,11 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -52,6 +56,14 @@ class LocalPlayerDeviceTest {
 
     private fun log(s: String) = Log.i("YuLocalPlayer", s)
     private fun has(tag: String) = rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().isNotEmpty()
+
+    /** Scrolls the innermost list that holds [anchor] until [target] is composed (no-op if no such list). */
+    private fun scrollSheetTo(anchor: String, target: String) {
+        val lists = rule.onAllNodes(hasScrollToNodeAction() and hasAnyDescendant(hasTestTag(anchor)), true)
+        val n = lists.fetchSemanticsNodes().size
+        if (n > 0) runCatching { lists[n - 1].performScrollToNode(hasTestTag(target)) }
+        rule.waitForIdle()
+    }
     private fun hasText(t: String) = rule.onAllNodesWithText(t, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     private fun wait(what: String, ms: Long = 30_000, cond: () -> Boolean) {
         val ok = runCatching { rule.waitUntil(ms) { cond() }; true }.getOrDefault(false)
@@ -156,15 +168,22 @@ class LocalPlayerDeviceTest {
         // P7: the embedded subtitle track can be picked and turned off; delay moves.
         control("video_subtitle_btn")
         wait("subtitle dialog") { has("subtitle_track_item_0") || has("disable_subtitles_item") }
+        // r77 (TV 52004247875 / 52005550893): the track rows are lazy items under "Disable"; on a landscape TV the
+        // sheet is short, so they are not composed until the list scrolls (as a D-pad user does). Scroll the sheet's
+        // own list to the row, then the same assertion as before.
+        if (!has("subtitle_track_item_0")) scrollSheetTo("disable_subtitles_item", "subtitle_track_item_0")
         assertTrue("embedded subtitle listed · ${FirstRun.onScreen(rule)}", has("subtitle_track_item_0"))
-        rule.onAllNodesWithTag("subtitle_track_item_0", true)[0].performClick()
+        rule.onAllNodesWithTag("subtitle_track_item_0", true)[0].also { n -> runCatching { n.performScrollTo() } }.performClick()
         wait("text track selected", 10_000) { onPlayer { p -> p.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected } } == true }
         log("P7 subtitle on")
         if (has("subtitle_delay_add_250ms")) { tap("subtitle_delay_add_250ms"); log("P7 delay +250 ms tapped") }
         if (has("subtitle_track_item_0")) back()
         control("video_subtitle_btn")
         wait("subtitle dialog again") { has("disable_subtitles_item") }
-        rule.onAllNodesWithTag("disable_subtitles_item", true)[0].performClick()
+        // r77 (TV 52009680551): performClick is a touch at the row's centre; on a landscape TV the row was composed
+        // just under the sheet's visible part, so the touch hit the scrim and closed the sheet. Bring it into view
+        // first (a D-pad user's focus does the same), like control() does for buttons.
+        rule.onAllNodesWithTag("disable_subtitles_item", true)[0].also { n -> runCatching { n.performScrollTo() } }.performClick()
         wait("text track off", 10_000) { onPlayer { p -> p.currentTracks.groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected } } == true }
         if (has("disable_subtitles_item")) back()
         log("P7 subtitle off")
@@ -200,14 +219,16 @@ class LocalPlayerDeviceTest {
 
     @Test fun b_reopeningTheClipResumes() {
         openClipFromDevice()
-        // Seek to 7 s, let it play a moment, then close.
-        rule.runOnUiThread { PlaybackSession.playerForTest?.seekTo(7_000) }
-        wait("past 7 s", 10_000) { (onPlayer { it.currentPosition } ?: 0) >= 7_000 }
+        // The app must play at normal speed: a real speed bug fails here, not as a lost resume point.
+        assertEquals("plays at 1x", 1f, onPlayer { it.playbackParameters.speed } ?: 1f, 0.001f)
+        // r73 (weekly 51632555911 and main 51646959608, api36 + api33): the CI emulator's audio sink runs fast
+        // ("AudioTrack: device stall time corrected"), so 7 s -> 12 s passed in 1.3-1.6 s of wall time and the
+        // clip ended before the close, which clears the resume point by design (past 95 % = finished,
+        // MediaRepository.updateVideoProgress). Pause first, then seek: the resume point is the same, and it no
+        // longer depends on how fast the emulator plays audio.
+        rule.runOnUiThread { PlaybackSession.playerForTest?.let { it.playWhenReady = false; it.seekTo(7_000) } }
+        wait("at 7 s", 10_000) { (onPlayer { it.currentPosition } ?: 0) >= 6_500 }
         pause(1_500)
-        // Pause before closing: the clip is 12 s and a close past 95 % counts as finished (the
-        // resume point is cleared, MediaRepository.updateVideoProgress), which api36 reached in
-        // 43709093938 while walking to the floating window's Close button.
-        rule.runOnUiThread { PlaybackSession.playerForTest?.playWhenReady = false }
         val left = onPlayer { it.currentPosition } ?: 0
         log("left at ${left}ms")
         // Back is stepped by design (VideoPlayerModal BackHandler): a key Back first hides the

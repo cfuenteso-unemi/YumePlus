@@ -193,8 +193,10 @@ object PictureChain {
      * surface while 120 frames a second come out); the window asks for the target rate instead. Otherwise Media3's
      * own seamless frame-rate matching stays on.
      */
+    /** r65: Media3 only; mpv sets no frame-rate strategy. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    fun syncFrameRate(player: androidx.media3.exoplayer.ExoPlayer) {
+    fun syncFrameRate(target: androidx.media3.common.Player) {
+        val player = target as? androidx.media3.exoplayer.ExoPlayer ?: return
         val hz = lastMotionHz
         runCatching {
             player.videoChangeFrameRateStrategy = if (hz != null) androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
@@ -233,6 +235,7 @@ object PictureChain {
     }
 
     /** True when the player's current video track is HDR (PQ or HLG). */
-    fun isHdr(player: androidx.media3.exoplayer.ExoPlayer): Boolean =
+    fun isHdr(target: androidx.media3.common.Player): Boolean = (target as? androidx.media3.exoplayer.ExoPlayer)?.let { player ->
         player.videoFormat?.colorInfo?.let { androidx.media3.common.ColorInfo.isTransferHdr(it) } == true
+    } == true
 }

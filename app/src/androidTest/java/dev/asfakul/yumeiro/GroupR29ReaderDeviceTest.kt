@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -74,6 +75,8 @@ import java.util.zip.DeflaterOutputStream
  *  g: novel auto-scroll — the text moves on its own, faster / slower change the speed, stop stops.
  *  h: novel chapters — the next chapter is fetched ahead; the chapter list opens chapter 3.
  *  i: novel remote — D-pad down scrolls the text a screen.
+ *  k: #109 item 2 — a translated chapter is kept: after re-opening the reader it shows the translation at once with no
+ *     second engine call; "Delete saved translation" brings the original back and removes the file.
  *  j: novel read aloud — the read-aloud bar opens; with a voice engine a paragraph is marked as read, without one
  *     the reader says so (logged as TTS_ENGINE=yes/no; real voices are in MANUAL_TESTS).
  * Log tag GR29_READER: R_… lines, RESULT_<x> PASS. Shots r29r_<x>.
@@ -447,6 +450,119 @@ exports.default = new Yu();
         log("R_I y0=$y0 after DPAD_DOWN=$y1")
         assertTrue("D-pad down did not scroll the text ($y0 → $y1)", y1 < y0 - 200f)
         log("RESULT_I PASS")
+    }
+
+    /** #109 item 2: a fake engine ("ES:" + text) counts the calls; the real store and reader do the rest. */
+    @Test fun k_novelTranslationIsKept() {
+        startNovel()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val fake = object : dev.asfakul.yumeiro.sources.manga.MangaTlEngine {
+            override fun ocr(bitmap: android.graphics.Bitmap, src: dev.asfakul.yumeiro.sources.manga.MangaTlPlan.Src, quality: dev.asfakul.yumeiro.sources.manga.MangaTranslate.Quality) = emptyList<dev.asfakul.yumeiro.sources.manga.MangaTlPlan.Box>()
+            override fun ready(from: String, dst: String) = true
+            override fun prepare(from: String, dst: String, wifiOnly: Boolean) {}
+            override fun translate(texts: List<String>, from: String, dst: String): List<String> { calls.incrementAndGet(); return texts.map { "ES:$it" } }
+            override fun close() {}
+        }
+        val tl = dev.asfakul.yumeiro.sources.manga.MangaTranslate
+        val keepSettings = tl.settings(ctx); val keepFactory = tl.engineFactory
+        try {
+            tl.release(); tl.engineFactory = { fake }
+            tl.save(ctx, keepSettings.copy(dst = "es"))
+            dev.asfakul.yumeiro.sources.novel.NovelTranslations.delete(ctx, dev.asfakul.yumeiro.sources.novel.NovelTranslations.Key("yur29", "novel/three/1", "es"))
+            fun texts(): List<String> = runCatching {
+                compose.onAllNodes(hasAnyAncestor(hasTestTag("novel_text")), true).fetchSemanticsNodes()
+                    .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
+            }.getOrDefault(emptyList())
+            fun translatedShown() = texts().any { it.startsWith("ES:C1P1 ") }
+            fun originalShown() = texts().let { t -> t.any { it.startsWith("C1P1 ") } && t.none { it.startsWith("ES:") } }
+            openNovel()
+            compose.onNodeWithTag("novel_translate", true).performClick()
+            if (!tl.allowedOn(ctx)) {
+                // A TV: ML Kit's terms exclude TVs, so the on-device engine is refused with a note (Google Translate on
+                // a TV is test l). Nothing may be translated or saved.
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("novel_tl_note"), true).fetchSemanticsNodes().isNotEmpty()
+                }
+                val saved = dev.asfakul.yumeiro.sources.novel.NovelTranslations.has(ctx, dev.asfakul.yumeiro.sources.novel.NovelTranslations.Key("yur29", "novel/three/1", "es"))
+                log("R_K tv refused calls=${calls.get()} saved=$saved")
+                assertTrue("a TV ran the on-device engine (${calls.get()} calls, saved=$saved)", calls.get() == 0 && !saved && !translatedShown())
+                log("RESULT_K PASS (tv)")
+                return
+            }
+            compose.waitUntil(20_000) { translatedShown() }
+            compose.waitUntil(10_000) { dev.asfakul.yumeiro.sources.novel.NovelTranslations.has(ctx, dev.asfakul.yumeiro.sources.novel.NovelTranslations.Key("yur29", "novel/three/1", "es")) }
+            val first = calls.get()
+            log("R_K translated calls=$first")
+            // Leave the reader and come back (a new reader, the chapter read again from the cache).
+            novelKey++; compose.waitForIdle()
+            runCatching { compose.waitUntil(20_000) { shown("novel_text") && translatedShown() } }
+            SystemClock.sleep(1_000); compose.waitForIdle()
+            log("R_K reopened calls=${calls.get()} shown=${translatedShown()}")
+            FirstRun.shot("r29r_k_saved")
+            assertTrue("re-opening translated the chapter again (${calls.get()} vs $first calls)", calls.get() == first && translatedShown())
+            compose.onNodeWithTag("novel_more", true).performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("novel_menu_tl_delete", true).performClick(); compose.waitForIdle()
+            compose.waitUntil(10_000) { originalShown() }
+            val gone = !dev.asfakul.yumeiro.sources.novel.NovelTranslations.has(ctx, dev.asfakul.yumeiro.sources.novel.NovelTranslations.Key("yur29", "novel/three/1", "es"))
+            log("R_K deleted file_gone=$gone original=${originalShown()}")
+            assertTrue("the saved translation was not deleted", gone)
+            log("RESULT_K PASS")
+        } finally {
+            tl.release(); tl.engineFactory = keepFactory; tl.save(ctx, keepSettings)
+            dev.asfakul.yumeiro.sources.novel.NovelTranslations.delete(ctx, dev.asfakul.yumeiro.sources.novel.NovelTranslations.Key("yur29", "novel/three/1", "es"))
+        }
+    }
+
+    /** #109 item 1: Google Translate picked in the reader's Aa panel translates the chapter (a local server stands in for Google). */
+    @Test fun l_novelGoogleTranslate() {
+        startNovel()
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val server = mockwebserver3.MockWebServer()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): mockwebserver3.MockResponse {
+                asked.incrementAndGet()
+                val q = request.body?.utf8().orEmpty().substringAfter("q=").let { java.net.URLDecoder.decode(it, "UTF-8") }
+                val out = q.split('\n').joinToString("\n") { "G:$it" }
+                val body = org.json.JSONArray().put(org.json.JSONArray().put(org.json.JSONArray().put(out).put(q))).put(org.json.JSONObject.NULL).put("en")
+                return mockwebserver3.MockResponse.Builder().body(body.toString()).build()
+            }
+        }
+        server.start()
+        val tl = dev.asfakul.yumeiro.sources.manga.MangaTranslate
+        val online = dev.asfakul.yumeiro.sources.manga.MangaTlOnline
+        val key = dev.asfakul.yumeiro.sources.novel.NovelTranslations.Key("yur29", "novel/three/1", "es")
+        val keepSettings = tl.settings(ctx)
+        try {
+            online.googleBase = server.url("/translate_a/single").toString()
+            tl.save(ctx, keepSettings.copy(dst = "es", engine = dev.asfakul.yumeiro.sources.manga.MangaTlEngineKind.MLKIT))
+            dev.asfakul.yumeiro.sources.novel.NovelTranslations.delete(ctx, key)
+            openNovel()
+            compose.onNodeWithTag("novel_text_size", true).performClick(); compose.waitForIdle()
+            compose.waitUntil(5_000) { shown("novel_tl_engine_google") }
+            runCatching { compose.onNodeWithTag("novel_tl_engine_google", true).performScrollTo() }
+            compose.onNodeWithTag("novel_tl_engine_google", true).performClick(); compose.waitForIdle()
+            val picked = tl.settings(ctx).engine
+            FirstRun.shot("r29r_l_engine")
+            log("R_G picked=$picked")
+            assertEquals(dev.asfakul.yumeiro.sources.manga.MangaTlEngineKind.GOOGLE, picked)
+            compose.onNodeWithTag("novel_text_size", true).performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("novel_translate", true).performClick()
+            fun texts(): List<String> = runCatching {
+                compose.onAllNodes(hasAnyAncestor(hasTestTag("novel_text")), true).fetchSemanticsNodes()
+                    .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
+            }.getOrDefault(emptyList())
+            runCatching { compose.waitUntil(30_000) { texts().any { it.startsWith("G:C1P1 ") } } }
+            val shownNow = texts().any { it.startsWith("G:C1P1 ") }
+            SystemClock.sleep(500); FirstRun.shot("r29r_l_google")
+            log("R_G requests=${asked.get()} translated=$shownNow")
+            assertTrue("the chapter was not translated by Google (${asked.get()} requests)", shownNow && asked.get() >= 1)
+            log("RESULT_G PASS")
+        } finally {
+            online.googleBase = dev.asfakul.yumeiro.sources.manga.MangaTlOnline.GOOGLE_BASE
+            tl.save(ctx, keepSettings)
+            dev.asfakul.yumeiro.sources.novel.NovelTranslations.delete(ctx, key)
+            server.close()
+        }
     }
 
     @Test fun j_novelReadAloud() {

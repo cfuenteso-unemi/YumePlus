@@ -85,7 +85,7 @@ formats you already use, so your repositories just work.
 - Extension **markets** for every format, with search, ranking and one-tap Add
 - **Source Finding**: the same title on every installed extension, ranked, and your pick remembered
 - **Other extensions**: when a title won't play, try the same title in your other extensions
-- **Tracking** for AniList, MyAnimeList, Kitsu, Trakt and Simkl, with an offline-safe queue
+- **Tracking** for AniList, MyAnimeList, Kitsu, Trakt, Simkl, Refract and MangaBaka (manga and novels), with an offline-safe queue
 - Skip intro and outro from AniSkip and IntroDB
 - **Home servers**: Jellyfin, Emby, Plex, DLNA, WebDAV, SMB
 

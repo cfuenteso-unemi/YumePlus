@@ -7,6 +7,11 @@
 - [ ] `./gradlew assembleMobileDebug assembleTvDebug testMobileDebugUnitTest lintMobileDebug` passes locally
 - [ ] Tried on a device or emulator (Android version: )
 
+## Module tree (item 74)
+
+- [ ] Does it belong here? New code sits in the right layer (UI / domain / data / core) and module
+- [ ] Does it break the tree? No core → app or feature → feature dependency; `scripts/ci/module_rules.sh` and `scripts/ci/layer_rules.sh` pass
+
 ## Security checklist
 
 - [ ] No secrets, keystores, tokens, `.env` or `local.properties` in this PR

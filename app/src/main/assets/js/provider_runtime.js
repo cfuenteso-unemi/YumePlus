@@ -638,6 +638,151 @@
   })();
   G.CryptoJS = CJ;
 
+  // ---- WebCrypto (r75 bundle parity, owner MEGA RULE 3) ----------------------------------------
+  // Every other host these plugins run in gives them `crypto`: Nuvio's (same QuickJS engine, its own polyfill),
+  // and the browser-based ones (Vega's sandbox Worker, Sora, SkyStream's WebView). 42 real Nuvio providers call
+  // crypto.subtle with no fallback, so here they failed only in Yumeiro. Written for Yumeiro from the W3C Web
+  // Crypto API: promises, ArrayBuffer results, CryptoKey-shaped keys; the bytes are done by the host
+  // (ScriptCrypto, javax.crypto), hex in / hex out. Supported: digest SHA-1/256/384/512; HMAC sign / verify;
+  // AES-CBC / AES-CTR / AES-GCM encrypt / decrypt (and AES-ECB, which Nuvio plugins import); PBKDF2 and HKDF
+  // deriveBits / deriveKey; "raw" importKey / exportKey; AES and HMAC generateKey; getRandomValues, randomUUID.
+  // Anything else rejects with NotSupportedError, as a browser does for an algorithm it lacks.
+  if (!G.crypto || !G.crypto.subtle) (function () {
+    var HX = "0123456789abcdef";
+    function bytesOf(d) {
+      // Tag checks, not instanceof: a plugin's bundled polyfills may hand over buffers from another realm.
+      var t = Object.prototype.toString.call(d);
+      if (t === "[object ArrayBuffer]") return new Uint8Array(d);
+      if (d && typeof d.byteLength === "number" && Object.prototype.toString.call(d.buffer) === "[object ArrayBuffer]")
+        return new Uint8Array(d.buffer, d.byteOffset || 0, d.byteLength);
+      throw new TypeError("Expected an ArrayBuffer, a typed array or a DataView");
+    }
+    function toHex(u) { var s = ""; for (var i = 0; i < u.length; i++) s += HX[(u[i] >> 4) & 15] + HX[u[i] & 15]; return s; }
+    function fromHex(h) { var u = new Uint8Array(h.length >> 1); for (var i = 0; i < u.length; i++) u[i] = parseInt(h.substr(i * 2, 2), 16); return u; }
+    function fail(name, msg) { var e = new Error(msg); e.name = name; return e; }
+    function call(ch, args) {
+      var r = host(ch, args);
+      if (r === "") throw fail("OperationError", "The operation failed for an operation-specific reason");
+      return fromHex(r).buffer;
+    }
+    function algo(a) { var o = typeof a === "string" ? { name: a } : (a || {}); return { o: o, n: str(o.name).toUpperCase() }; }
+    var HASH = { "SHA-1": "SHA1", "SHA-256": "SHA256", "SHA-384": "SHA384", "SHA-512": "SHA512" };
+    function hashOf(h) { var n = algo(h).n, r = HASH[n]; if (!r) throw fail("NotSupportedError", "Unrecognized hash " + n); return r; }
+    function hmacBits(h) { return h === "SHA384" || h === "SHA512" ? 1024 : 512; }  // the hash's block size, per spec
+    var AES = { "AES-CBC": "CBC", "AES-CTR": "CTR", "AES-GCM": "GCM", "AES-ECB": "ECB" };
+    function CryptoKey(alg, extractable, usages, raw) {
+      this.type = "secret"; this.algorithm = alg; this.extractable = !!extractable;
+      this.usages = Array.prototype.slice.call(usages || []);
+      Object.defineProperty(this, "_raw", { value: raw, enumerable: false });
+    }
+    function makeKey(a, raw, extractable, usages) {
+      if (AES[a.n]) {
+        if (raw.length !== 16 && raw.length !== 24 && raw.length !== 32) throw fail("DataError", "AES key data must be 128, 192 or 256 bits");
+        return new CryptoKey({ name: a.n, length: raw.length * 8 }, extractable, usages, raw);
+      }
+      if (a.n === "HMAC") {
+        var h = hashOf(a.o.hash);
+        return new CryptoKey({ name: "HMAC", hash: { name: h.replace("SHA", "SHA-") }, length: raw.length * 8 }, extractable, usages, raw);
+      }
+      if (a.n === "PBKDF2" || a.n === "HKDF") return new CryptoKey({ name: a.n }, false, usages, raw);
+      throw fail("NotSupportedError", "Unrecognized algorithm " + a.n);
+    }
+    function keyOf(key, name) {
+      if (!(key instanceof CryptoKey)) throw new TypeError("Expected a CryptoKey");
+      if (key.algorithm.name !== name) throw fail("InvalidAccessError", "The key is not a " + name + " key");
+      return key;
+    }
+    function aes(enc, params, key, data) {
+      var a = algo(params), m = AES[a.n];
+      if (!m) throw fail("NotSupportedError", "Unrecognized algorithm " + a.n);
+      keyOf(key, a.n);
+      var bytes = bytesOf(data);
+      if (m === "CTR" && !bytes.length) return new ArrayBuffer(0);  // the host answers "" for no bytes
+      var iv = m === "ECB" ? "" : toHex(bytesOf(m === "CTR" ? a.o.counter : a.o.iv));
+      var aad = m === "GCM" && a.o.additionalData ? toHex(bytesOf(a.o.additionalData)) : "";
+      var tag = m === "GCM" && a.o.tagLength !== undefined ? String(a.o.tagLength) : "128";
+      return call("crypto_aes", [enc ? "enc" : "dec", m, toHex(key._raw), iv, toHex(bytes), aad, tag]);
+    }
+    function derive(params, key, bits) {
+      var a = algo(params);
+      if (a.n !== "PBKDF2" && a.n !== "HKDF") throw fail("NotSupportedError", "Unrecognized algorithm " + a.n);
+      keyOf(key, a.n);
+      if (typeof bits !== "number" || bits <= 0 || bits % 8) throw fail("OperationError", "length must be a positive multiple of 8");
+      if (a.n === "PBKDF2") return call("crypto_pbkdf2", [hashOf(a.o.hash), toHex(key._raw), toHex(bytesOf(a.o.salt)), String(a.o.iterations), String(bits)]);
+      return call("crypto_hkdf", [hashOf(a.o.hash), toHex(key._raw), toHex(bytesOf(a.o.salt)), toHex(bytesOf(a.o.info)), String(bits)]);
+    }
+    function randomBytes(n) { return n ? new Uint8Array(call("crypto_random", [String(n)])) : new Uint8Array(0); }
+    function later(fn) { return Promise.resolve().then(fn); }
+    function rawOnly(format) { if (format !== "raw") throw fail("NotSupportedError", "Only \"raw\" keys are supported"); }
+    var subtle = {
+      digest: function (h, data) { return later(function () { return call("crypto_hash", [hashOf(h), toHex(bytesOf(data))]); }); },
+      importKey: function (format, data, alg, extractable, usages) {
+        return later(function () { rawOnly(format); return makeKey(algo(alg), new Uint8Array(bytesOf(data)), extractable, usages); });
+      },
+      exportKey: function (format, key) {
+        return later(function () {
+          rawOnly(format);
+          if (!(key instanceof CryptoKey)) throw new TypeError("Expected a CryptoKey");
+          if (!key.extractable) throw fail("InvalidAccessError", "The key is not extractable");
+          return new Uint8Array(key._raw).buffer;
+        });
+      },
+      generateKey: function (alg, extractable, usages) {
+        return later(function () {
+          var a = algo(alg), bits = a.o.length;
+          if (a.n === "HMAC" && !bits) bits = hmacBits(hashOf(a.o.hash));
+          if (!AES[a.n] && a.n !== "HMAC") throw fail("NotSupportedError", "Unrecognized algorithm " + a.n);
+          if (typeof bits !== "number" || bits <= 0 || bits % 8) throw fail("OperationError", "Bad key length");
+          return makeKey(a, randomBytes(bits / 8), extractable, usages);
+        });
+      },
+      encrypt: function (p, k, d) { return later(function () { return aes(true, p, k, d); }); },
+      decrypt: function (p, k, d) { return later(function () { return aes(false, p, k, d); }); },
+      sign: function (alg, key, data) {
+        return later(function () {
+          var a = algo(alg);
+          if (a.n !== "HMAC") throw fail("NotSupportedError", "Unrecognized algorithm " + a.n);
+          keyOf(key, "HMAC");
+          return call("crypto_hmac", [hashOf(key.algorithm.hash), toHex(key._raw), toHex(bytesOf(data))]);
+        });
+      },
+      verify: function (alg, key, sig, data) {
+        return subtle.sign(alg, key, data).then(function (s) {
+          var x = new Uint8Array(s), y = bytesOf(sig), d = x.length ^ y.length;
+          for (var i = 0; i < x.length && i < y.length; i++) d |= x[i] ^ y[i];
+          return d === 0;
+        });
+      },
+      deriveBits: function (p, k, bits) { return later(function () { return derive(p, k, bits); }); },
+      deriveKey: function (p, k, dAlg, extractable, usages) {
+        return later(function () {
+          var a = algo(dAlg), bits = a.o.length;
+          if (a.n === "HMAC" && !bits) bits = hmacBits(hashOf(a.o.hash));
+          if (!AES[a.n] && a.n !== "HMAC") throw fail("NotSupportedError", "Unrecognized algorithm " + a.n);
+          return makeKey(a, new Uint8Array(derive(p, k, bits)), extractable, usages);
+        });
+      },
+    };
+    var webCrypto = {
+      subtle: subtle,
+      getRandomValues: function (arr) {
+        if (!arr || typeof arr.BYTES_PER_ELEMENT !== "number" || /Float/.test(Object.prototype.toString.call(arr)))
+          throw fail("TypeMismatchError", "getRandomValues needs an integer typed array");
+        if (arr.byteLength > 65536) throw fail("QuotaExceededError", "getRandomValues asks for at most 65536 bytes");
+        new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength).set(randomBytes(arr.byteLength));
+        return arr;
+      },
+      randomUUID: function () {
+        var b = randomBytes(16);
+        b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+        var h = toHex(b);
+        return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) + "-" + h.substr(20);
+      },
+    };
+    G.CryptoKey = CryptoKey;
+    if (G.crypto && typeof G.crypto === "object") { for (var k in webCrypto) G.crypto[k] = webCrypto[k]; } else G.crypto = webCrypto;
+  })();
+
   // ---- small web / Node shapes scrapers expect (F-05-N) -------------------------------------
   if (typeof Promise.allSettled !== "function") {
     Promise.allSettled = function (ps) {

@@ -86,6 +86,23 @@ export const GENRES: Record<number, string> = {
 };
 const ADULT = /\b(xxx|porn\w*|erotic\w*|hentai|nude|nudity|18\+)\b/i;
 export const MAX_PAGE = 20;
+
+// r75 (owner, 25 Dec): a person's own TMDB key, sent by the app as X-Tmdb-Key (as Nuvio's "Personal API key").
+// Used for that call only: never stored, never logged, never part of the cache key (the answers are public data).
+
+/** A TMDB v3 API key (32 hex) or a v4 read access token (a JWT); anything else is ignored. */
+export function ownKey(raw: string | null | undefined): string | undefined {
+  const k = (raw ?? "").trim();
+  if (k.length > 1024) return undefined;
+  return /^[0-9a-f]{32}$/.test(k) || /^eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}$/.test(k) ? k : undefined;
+}
+
+/** The TMDB call for [path] (`/discover/tv?...`): a v3 key goes in `api_key=`, a token in the bearer header. */
+export function tmdbCall(path: string, key: string): { url: string; headers: Record<string, string> } {
+  const base = `https://api.themoviedb.org/3${path}`;
+  if (/^[0-9a-f]{32}$/.test(key)) return { url: `${base}${path.includes("?") ? "&" : "?"}api_key=${key}`, headers: { accept: "application/json" } };
+  return { url: base, headers: { authorization: `Bearer ${key}`, accept: "application/json" } };
+}
 export const MAX_QUERY = 80;
 
 type Raw = Record<string, unknown>;

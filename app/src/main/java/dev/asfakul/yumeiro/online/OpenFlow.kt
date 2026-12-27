@@ -15,4 +15,24 @@ object OpenFlow {
 
     /** A title that plays straight away (a film or a live stream), not a page. */
     fun direct(d: OnlineDetail): Boolean = d.episodes.values.all { it.isEmpty() } && d.playData != null && d.unsupportedReason == null
+
+    /**
+     * 22-Dec item 25 ("I tap Movie A's poster and Movie B plays"): what the site answered for the tapped card is the
+     * same title. Some sites answer an old or moved address with another page (their front page's featured film,
+     * the title that took the slug), and the film used to play at once. False only when both names can be compared
+     * (Latin letters) and share nothing: no common word, neither name inside the other. Pure.
+     */
+    fun sameTitle(tapped: String, answered: String): Boolean {
+        val a = TitleDedupe.compute(tapped, null).base
+        val b = TitleDedupe.compute(answered, null).base
+        if (!LATIN.matches(a) || !LATIN.matches(b)) return true
+        return a in b || b in a || words(a).intersect(words(b)).isNotEmpty()
+    }
+
+    /** The answered [d] plays at once (a film) only when it is the [tapped] title; else its page opens. */
+    fun playsAtOnce(tapped: String, d: OnlineDetail?): Boolean = d != null && sameTitle(tapped, d.name) && direct(d)
+
+    private val LATIN = Regex("[a-z0-9 ]+") // blank and all-noise ("\u0000…") names never match: left alone
+    private val SMALL = setOf("the", "a", "an", "of", "and", "in", "on", "to", "la", "le", "de", "el", "movie", "film", "part", "season")
+    private fun words(s: String): Set<String> = s.split(' ').filter { it.length >= 2 && it !in SMALL && it.any(Char::isLetter) }.toSet()
 }

@@ -181,6 +181,14 @@ class FeedPositionDeviceTest {
         FirstRun.shell("input motionevent UP $x $y2")
     }
 
+    /** Every vertical list on screen is scrolled to its start (so a further drag down pulls to refresh). */
+    private fun atTop(): Boolean {
+        val key = androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange
+        val lists = rule.onAllNodes(SemanticsMatcher.keyIsDefined(key), true).fetchSemanticsNodes()
+            .map { it.config[key] }.filter { it.maxValue() > 0f }
+        return lists.isNotEmpty() && lists.all { it.value() <= 0.5f }
+    }
+
     private var probedMotionevent = false
 
     /**
@@ -241,6 +249,16 @@ class FeedPositionDeviceTest {
         steps.forEachIndexed { i, up ->
             swipe(up); idle(1_500)
             val now = snap()
+            // FEEDPOS-PTR (weekly 51950847119 api36, gate 51936955529 lowram): a short Music Home ran out of
+            // page after 2 swipes up, and the way back reached the top mid-swipe; the rest of the drag was a
+            // pull-to-refresh, which builds a new Home (new hero shelf, new strapline). Not a jump; not judged.
+            if (!up && atTop()) {
+                log("feed $feed/swipe${i + 1}↓ ended at the top of the list: a pull there refreshes the feed, not judged")
+                if (prev.any { c -> now.none { it.key == c.key && abs(it.y - c.y) < 2f } }) moved++
+                seen.addAll(now.map { it.key }); prev = now
+                if (i == 9) stillCheck("idle-deep")
+                return@forEachIndexed
+            }
             val p = compare("$feed/swipe${i + 1}${if (up) "↑" else "↓"}", prev, now, still = false, swipeUp = up)
             problems += p
             if (p.isNotEmpty()) {

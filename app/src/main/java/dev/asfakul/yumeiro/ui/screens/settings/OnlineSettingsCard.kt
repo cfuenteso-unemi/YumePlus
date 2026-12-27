@@ -38,11 +38,12 @@ import dev.asfakul.yumeiro.ui.theme.TextSecondary
 import dev.asfakul.yumeiro.ui.theme.TextTertiary
 
 /** Which rows of the online-video settings to show (FINAL-47: each part lives on its own page). */
-enum class OnlinePart { ADULT, SKIP, SUBTITLES }
+enum class OnlinePart { ADULT, SKIP, SUBTITLES, TMDB }
 
 /**
  * 18+ content (Settings → Profiles, it is per profile), intro skip and subtitle search (both on
- * Settings → Subtitles & intros). One composable so the dialogs and state stay in one place.
+ * Settings → Subtitles & intros) and the TMDB key (Settings → Title pages). One composable so the dialogs and state
+ * stay in one place.
  */
 @Composable
 fun OnlineSettingsCard(part: OnlinePart) {
@@ -55,6 +56,7 @@ fun OnlineSettingsCard(part: OnlinePart) {
     val osKey by OnlineSettings.openSubtitlesKey.collectAsState()
     val subdlKey by OnlineSettings.subdlKey.collectAsState()
     val subsourceKey by OnlineSettings.subsourceKey.collectAsState()
+    val tmdbKey by OnlineSettings.tmdbKey.collectAsState()
     var confirmAdult by remember { mutableStateOf(false) }
     var adultMainCheck by remember { mutableStateOf(false) }
     // PR-1: with the main profile locked, another profile turns 18+ on only after the main profile's lock.
@@ -82,28 +84,34 @@ fun OnlineSettingsCard(part: OnlinePart) {
         title = tr(R.string.subtitle_search_language, "Subtitle search language"), selected = lang, onDismiss = { edit = null },
     ) { code -> OnlineSettings.setSubtitleLang(context, code); edit = null }
     edit?.takeIf { it != "subdl" && it != "lang" }?.let { which ->
-        var text by remember(which) { mutableStateOf(when (which) { "os" -> osKey; "subdl" -> subdlKey; "subsource" -> subsourceKey; else -> lang }) }
+        var text by remember(which) { mutableStateOf(when (which) { "os" -> osKey; "subdl" -> subdlKey; "subsource" -> subsourceKey; "tmdb" -> tmdbKey; else -> lang }) }
+        // r75: a TMDB key is saved only in a form TMDB issues (blank = Yumeiro Cloud's shared key again).
+        val wrongTmdb = which == "tmdb" && text.isNotBlank() && !dev.asfakul.yumeiro.network.TmdbKey.valid(text.trim())
         TsukiDialog(
             onDismissRequest = { edit = null },
-            title = { Text(when (which) { "os" -> tr(R.string.opensubtitles_api_key, "OpenSubtitles API key"); "subdl" -> tr(R.string.subdl_api_key, "SubDL API key"); "subsource" -> tr(R.string.subsource_api_key, "SubSource API key"); else -> tr(R.string.subtitle_language, "Subtitle language") }) },
+            title = { Text(when (which) { "os" -> tr(R.string.opensubtitles_api_key, "OpenSubtitles API key"); "subdl" -> tr(R.string.subdl_api_key, "SubDL API key"); "subsource" -> tr(R.string.subsource_api_key, "SubSource API key"); "tmdb" -> tr(R.string.tmdb_api_key, "TMDB API key"); else -> tr(R.string.subtitle_language, "Subtitle language") }) },
             text = {
                 Column {
                     Text(when (which) {
                         "os" -> tr(R.string.free_key_sign_up_at_opensubtitles, "Free key: sign up at opensubtitles.com, open Consumers, create one and paste its API key. Used only to search subtitles.")
                         "subdl" -> tr(R.string.free_key_sign_in_at_subdl, "Free key: sign in at subdl.com, open your account panel and copy the API key. Used only to search and download subtitles.")
                         "subsource" -> tr(R.string.free_key_sign_in_at_subsource, "Free key: sign in at subsource.net, open your profile and create an API key. Used only to search and download subtitles.")
+                        "tmdb" -> tr(R.string.tmdb_api_key_hint, "Optional. Free key: sign in at themoviedb.org, open Settings → API and copy the API key (v3) or the read access token. With it, titles and Nuvio sources ask TMDB with your key instead of Yumeiro Cloud's shared one. Leave empty to use the shared key.")
                         else -> tr(R.string.two_letter_code_e_g_en, "Two-letter code, e.g. en, bn, hi, es, ar (pt-br for Brazilian Portuguese).")
                     }, color = TextSecondary, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("setting_key_field"))
+                    OutlinedTextField(text, { text = it }, singleLine = true, isError = wrongTmdb, modifier = Modifier.fillMaxWidth().testTag("setting_key_field"))
+                    if (wrongTmdb) Text(tr(R.string.tmdb_api_key_wrong, "This doesn't look like a TMDB key: the API key has 32 letters and digits, the token starts with eyJ."),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("setting_key_error"))
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !wrongTmdb, onClick = {
                     when (which) {
                         "os" -> OnlineSettings.setOpenSubtitlesKey(context, text)
                         "subdl" -> OnlineSettings.setSubdlKey(context, text)
                         "subsource" -> OnlineSettings.setSubsourceKey(context, text)
+                        "tmdb" -> OnlineSettings.setTmdbKey(context, text)
                         else -> OnlineSettings.setSubtitleLang(context, text.trim().lowercase().take(5).ifBlank { "en" })
                     }
                     edit = null
@@ -143,6 +151,10 @@ fun OnlineSettingsCard(part: OnlinePart) {
                 ValueRow(tr(R.string.opensubtitles_api_key, "OpenSubtitles API key"), when { osKey.isNotBlank() -> tr(R.string.your_key, "Your key"); dev.asfakul.yumeiro.online.subtitles.OpenSubtitles.builtIn -> tr(R.string.built_in, "Built-in"); else -> tr(R.string.not_set, "Not set") }) { edit = "os" }
                 ValueRow(tr(R.string.subdl_api_key_title, "SubDL API key"), if (subdlKey.isBlank()) tr(R.string.not_set, "Not set") else dev.asfakul.yumeiro.online.subtitles.SubDL.account() ?: tr(R.string.set, "Set")) { edit = "subdl" }
                 ValueRow(tr(R.string.subsource_api_key, "SubSource API key"), if (subsourceKey.isBlank()) tr(R.string.not_set, "Not set") else tr(R.string.set, "Set")) { edit = "subsource" }
+            }
+            OnlinePart.TMDB -> {
+                ValueRow(tr(R.string.tmdb_api_key, "TMDB API key"), if (tmdbKey.isBlank()) tr(R.string.tmdb_shared_key, "Yumeiro Cloud (shared)") else tr(R.string.your_key, "Your key"), "setting_tmdb_key") { edit = "tmdb" }
+                Text(tr(R.string.tmdb_api_key_note, "Optional. Your own free key keeps titles loading when the shared key is busy."), color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }

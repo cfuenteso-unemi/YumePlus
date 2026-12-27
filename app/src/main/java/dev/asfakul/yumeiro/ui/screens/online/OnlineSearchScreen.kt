@@ -324,14 +324,17 @@ fun OnlineSearchScreen(onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, on
         val suggestions by androidx.compose.runtime.produceState(emptyList<dev.asfakul.yumeiro.ui.components.Suggestion>(), text, historyNow, bookmarks, watched, all.size) {
             if (text.isBlank()) { value = emptyList(); return@produceState }
             val liveTitles = all.take(60)
+            // Item 58-D: autocomplete leaves out titles marked Not interested (the results list itself still shows them).
+            val interest = dev.asfakul.yumeiro.intel.Interest.snapshot(context)
+            val hidden: (OnlineItem) -> Boolean = { interest.notInterested(it.interestKind(), dev.asfakul.yumeiro.intel.TasteRefs.onlineKey(it.api, it.url)) }
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 fun S(t: String, k: SuggestionKind, d: String?) = dev.asfakul.yumeiro.ui.components.Suggestion(t, k, d)
                 val c = buildList {
                     historyNow.forEach { add(S(it, SuggestionKind.RECENT, null)) }
                     bookmarks.forEach { add(S(it.name, SuggestionKind.TITLE, (if (it.listed) tr(R.string.my_list, "My List") else tr(R.string.favorites, "Favorites")) + " · ${it.api}")) }
                     watched.forEach { add(S(it.name, SuggestionKind.TITLE, tr(R.string.watched_2, "Watched · %1\$s", it.api))) }
-                    liveTitles.forEach { add(S(it.name, SuggestionKind.TITLE, it.api)) }
-                    OnlineRepository.previews.values.take(300).forEach { add(S(it.name, SuggestionKind.TITLE, it.api)) }
+                    liveTitles.filterNot(hidden).forEach { add(S(it.name, SuggestionKind.TITLE, it.api)) }
+                    OnlineRepository.previews.values.take(300).filterNot(hidden).forEach { add(S(it.name, SuggestionKind.TITLE, it.api)) }
                 }
                 dev.asfakul.yumeiro.ui.components.SearchSuggest.rank(text, c, limit = 6)
             }
@@ -668,6 +671,7 @@ internal object SearchHistory {
     // SEARCH-ML-1: kept as a JSON array, so a search with line breaks stays one search (see SearchHistoryCodec).
     fun load(c: Context): List<String> = dev.asfakul.yumeiro.ui.components.SearchHistoryCodec.decode(prefs(c).getString(KEY, ""))
     fun add(c: Context, q: String) {
+        if (dev.asfakul.yumeiro.security.Privacy.incognito.value) return // 22-Dec item 62-D
         val t = dev.asfakul.yumeiro.ui.components.SearchHistoryCodec.clean(q).ifEmpty { return }
         val list = dev.asfakul.yumeiro.ui.components.SearchHistoryCodec.push(load(c), t, 12)
         prefs(c).edit().putString(KEY, dev.asfakul.yumeiro.ui.components.SearchHistoryCodec.encode(list)).apply()

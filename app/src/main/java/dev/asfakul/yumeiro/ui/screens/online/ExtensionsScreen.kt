@@ -134,6 +134,7 @@ fun ExtensionsScreen(
     val providers = remember(providerKeys) { providerKeys.mapNotNull { k -> ExtensionShelf.Provider.entries.firstOrNull { it.name == k } }.toSet() }
     var toolsOpen by remember { mutableStateOf(false) }
     var reposOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) } // 22-Dec item 65
     // The other managers start with the extension engine (ExtensionManager.start → Bridges); novels load on demand.
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { dev.asfakul.yumeiro.sources.novel.NovelSources.ensureLoaded(context.applicationContext) } } }
     val tachi by dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.state.collectAsState()
@@ -143,8 +144,18 @@ fun ExtensionsScreen(
     // r56 item 33: added websites are shelf rows too, so the shelf follows them (an added site shows at once).
     val websites by dev.asfakul.yumeiro.sources.websites.WebsiteSources.sites.collectAsState()
     val shelfRows = remember(engine.installed, tachi.installed, jsState.installed, scripts.installed, novelState.installed, stremio, websites) { ExtensionShelf.rows() }
-    val otherRows = remember(shelfRows, media, providers, query) {
+    // 22-Dec item 80: the shelf's extensions by manifest language; the languages turned off are saved per profile and shelf.
+    remember { dev.asfakul.yumeiro.online.ExtensionLanguages.init(context); true }
+    val langOffAll by dev.asfakul.yumeiro.online.ExtensionLanguages.off.collectAsState()
+    val langList = media.name.lowercase()
+    val langOff = langOffAll[langList].orEmpty()
+    val langCounts = remember(shelfRows, media) {
+        val rows = shelfRows.filter { it.media == media }
+        dev.asfakul.yumeiro.online.ExtensionLanguages.counts(rows.map { it.key }) { k -> rows.firstOrNull { it.key == k }?.lang }
+    }
+    val otherRows = remember(shelfRows, media, providers, query, langOff) {
         ExtensionShelf.page(shelfRows, media, providers, query).filter { it.provider != ExtensionShelf.Provider.CLOUDSTREAM }
+            .filter { langOff.isEmpty() || dev.asfakul.yumeiro.online.ExtensionLanguages.codeOf(it.lang) !in langOff }
     }
     val showCs = media == ExtensionShelf.Media.ANIME && (providers.isEmpty() || ExtensionShelf.Provider.CLOUDSTREAM in providers)
     val shelfEmpty = shelfRows.none { it.media == media }
@@ -246,8 +257,8 @@ fun ExtensionsScreen(
     }
 
     // Rows on screen (after search and filter); "Select all" acts on these.
-    val shown = remember(engine.installed, engine.runtime, query, status, updates) {
-        engine.installed.sortedBy { it.name.lowercase() }.filter { ext ->
+    val shown = remember(engine.installed, engine.runtime, query, status, updates, langOff) {
+        engine.installed.sortedBy { it.name.lowercase() }.filter { ext -> langOff.isEmpty() || dev.asfakul.yumeiro.online.ExtensionLanguages.codeOf(ext.language) !in langOff }.filter { ext ->
                 val q = query.trim()
                 (q.isEmpty() || ext.name.contains(q, true) || ext.internalName.contains(q, true) || ext.repoName.orEmpty().contains(q, true)) &&
                     when (status) {
@@ -261,6 +272,19 @@ fun ExtensionsScreen(
     }
     val shownKeys = remember(shown) { shown.map { it.key } }
     if (reposOpen) { AllReposPage(onBack = { reposOpen = false }, onChanged = { afterChange(); scope.launch { check(false) } }); return }
+    if (settingsOpen) {
+        ExtensionSettingsPage(
+            ExtSettingsActions(
+                onBack = { settingsOpen = false },
+                onAddRepo = { settingsOpen = false; showRepoDialog = true },
+                onAddFile = { picker.launch(arrayOf("*/*")) },
+                onAddLink = { settingsOpen = false; showLinkDialog = true },
+                onMarket = onOpenMarket,
+                onChanged = { afterChange(); scope.launch { check(false) } },
+            ),
+        )
+        return
+    }
     Column(Modifier.fillMaxSize().testTag("extensions_screen")) {
         SubPageHeader(
             title = tr(R.string.extensions, "Extensions"), onBack = { if (selecting) endSelection() else onBack() },
@@ -320,6 +344,11 @@ fun ExtensionsScreen(
                         }
                     }
                 }
+                if (!shelfEmpty && langCounts.size >= 2) item("languages") {
+                    LanguageSection(langCounts, langOff, "extensions") { codes ->
+                        dev.asfakul.yumeiro.online.ExtensionLanguages.set(context, langList, codes)
+                    }
+                }
                 if (shelfEmpty) item("empty") {
                     if (media != ExtensionShelf.Media.ANIME) StateMessage(Icons.Default.Extension, tr(R.string.ext_shelf_empty, "No %1\$s extensions yet", ExtensionShelf.mediaLabel(media)),
                         tr(R.string.ext_shelf_empty_hint, "Add a repository from a provider you trust, then install what you want."),
@@ -367,8 +396,19 @@ fun ExtensionsScreen(
                         }
                     }
                 }
-                item("popups") { ExtensionPopupsCard() }
-                item("security_checks") { SecurityChecksCard() }
+                // 22-Dec item 65: pop-ups and site checks moved into Extension settings (repositories, security, popup manager, tools).
+                item("ext_settings") {
+                    Surface(shape = yuRound(18), color = GlassFill, onClick = { settingsOpen = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("extensions_settings_entry")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Settings, null, tint = SpotifyGreen)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(tr(R.string.es_title, "Extension settings"), color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text(tr(R.string.es_entry_hint, "Repositories, security checks, pop-ups and tools"), color = TextTertiary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 item("note") {
                     Text(
                         stringResource(R.string.extensions_run_code_from_their_authors),
@@ -491,7 +531,7 @@ private fun InstalledCard(
     // F7: the extension's clone sites are listed with it (they share its file).
     val cloneTick by dev.asfakul.yumeiro.online.SiteClones.versionFlow.collectAsState()
     val apis = remember(info.loaded, info.providers, cloneTick) {
-        ExtensionManager.providers().filter { it.name in info.providers || dev.asfakul.yumeiro.online.SiteClones.originOf(it.name) in info.providers }
+        ExtensionManager.allProviders().filter { it.name in info.providers || dev.asfakul.yumeiro.online.SiteClones.originOf(it.name) in info.providers }
     }
     var cloneOf by remember { mutableStateOf<com.lagradost.cloudstream3.MainAPI?>(null) }
     LaunchedEffect(ext.fileName) { report = ExtensionManager.reportFor(context, ext) }
@@ -499,6 +539,11 @@ private fun InstalledCard(
     fun signIn(api: com.lagradost.cloudstream3.MainAPI) {
         dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(api.mainUrl.trimEnd('/') + "/", dev.asfakul.yumeiro.online.web.BrowserCheck.Purpose.LOGIN) { ok ->
             if (ok) { signedIn = true; OnlineRepository.clearCaches(); AppMessages.success(context, "${api.name} will use your sign-in") }
+        }
+    }
+    fun openSiteInApp(api: com.lagradost.cloudstream3.MainAPI, site: String) {
+        dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(site) { ok ->
+            if (ok) { OnlineRepository.clearCaches(); AppMessages.success(context, tr(R.string.site_opened_reload, "%1\$s will reload with this visit", api.name)) }
         }
     }
     fun signOut() {
@@ -562,9 +607,9 @@ private fun InstalledCard(
                 // F-21: shared label — name + language chip, then "3 sources • CloudStream • Repo • v12".
                 val rich = remember { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.EXTENSION_LABELS) }
                 val label = remember(rich, ext.name, ext.language, ext.repoName, ext.version, info.loaded, info.providers.size) {
-                    if (!rich) dev.asfakul.yumeiro.online.ExtensionLabels.Label(ext.name, null, "v${ext.version} · ${ext.repoName}")
+                    if (!rich) dev.asfakul.yumeiro.online.ExtensionLabels.Label(ext.name, null, "v${ext.version} · ${dev.asfakul.yumeiro.online.ExtensionLabels.repoLabel(ext.repoName, ext.repoUrl).orEmpty()}")
                     else dev.asfakul.yumeiro.online.ExtensionLabels.build(
-                        ext.name, ext.language, info.providers.size.takeIf { info.loaded }, "CloudStream", ext.repoName, listOf("v${ext.version}"),
+                        ext.name, ext.language, info.providers.size.takeIf { info.loaded }, "CloudStream", dev.asfakul.yumeiro.online.ExtensionLabels.repoLabel(ext.repoName, ext.repoUrl), listOf("v${ext.version}"),
                     )
                 }
                 Column(Modifier.weight(1f)) {
@@ -580,7 +625,7 @@ private fun InstalledCard(
                 if (!selecting && plugin?.openSettings != null && ext.enabled) IconButton(onClick = { openSettings() }, modifier = Modifier.testTag("extension_settings_${ext.internalName}")) {
                     Icon(Icons.Default.Settings, stringResource(R.string.settings), tint = TextSecondary)
                 }
-                if (!selecting) IconButton(onClick = { menu = true }) {
+                if (!selecting) IconButton(onClick = { menu = true }, modifier = Modifier.testTag("extension_more_${ext.internalName}")) {
                     Icon(Icons.Default.MoreVert, stringResource(R.string.more), tint = TextSecondary)
                     dev.asfakul.yumeiro.ui.components.YuMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (plugin?.openSettings != null && ext.enabled) dev.asfakul.yumeiro.ui.components.YuMenuItem(text = { Text(stringResource(R.string.settings)) }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { menu = false; openSettings() })
@@ -599,6 +644,14 @@ private fun InstalledCard(
                         }
                         if (update != null) dev.asfakul.yumeiro.ui.components.YuMenuItem(text = { Text(stringResource(R.string.update_to_v, update.version)) }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = { menu = false; onUpdate() })
                         dev.asfakul.yumeiro.ui.components.YuMenuItem(text = { Text(stringResource(R.string.check_for_update)) }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onCheckUpdate() })
+                        // r73 item 50: open the source's site in Yumeiro's browser (pass Cloudflare or whatever the site wants).
+                        if (ext.enabled) apis.forEach { api ->
+                            val site = dev.asfakul.yumeiro.online.web.OpenSite.urlOf(api.mainUrl)
+                            if (site != null) dev.asfakul.yumeiro.ui.components.YuMenuItem(
+                                text = { Text(if (apis.size > 1) tr(R.string.open_site_in_app, "Open site in the app") + " · ${api.name}" else tr(R.string.open_site_in_app, "Open site in the app")) },
+                                leadingIcon = { Icon(Icons.Default.Language, null) },
+                                onClick = { menu = false; openSiteInApp(api, site) }, modifier = Modifier.testTag("extension_open_site_${api.name}"))
+                        }
                         if (ext.enabled) apis.forEach { api ->
                             dev.asfakul.yumeiro.ui.components.YuMenuItem(text = { Text(if (apis.size > 1) "Sign in to site · ${api.name}" else tr(R.string.sign_in_to_site, "Sign in to site")) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Login, null) }, onClick = { menu = false; signIn(api) })
                         }
@@ -640,11 +693,32 @@ private fun InstalledCard(
                     Text(stringResource(R.string.sign_in_to_site), color = SpotifyGreen, fontSize = 12.sp)
                 }
             }
-            info.error?.takeIf { ext.enabled }?.let {
-                Row(Modifier.padding(top = 8.dp, end = 8.dp), verticalAlignment = Alignment.Top) {
+            info.error?.takeIf { ext.enabled }?.let { err ->
+                // 22-Dec item 76 A/B: a plain "Extension unavailable" (the reason only when it is written for people)
+                // and one-tap Reload, instead of the raw error text.
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                var reloading by remember(ext.key) { mutableStateOf(false) }
+                val reason = err.takeUnless { dev.asfakul.yumeiro.online.OnlineErrors.looksTechnical(it) }?.take(160)
+                Row(Modifier.padding(top = 8.dp, end = 8.dp).testTag("extension_unavailable_${ext.internalName}"), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Warning, null, tint = ErrorColor, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.couldnt_start, it), color = TextSecondary, fontSize = 12.sp)
+                    Text(
+                        if (reason != null) tr(R.string.extension_unavailable_reason, "Extension unavailable: %1\$s", reason) else tr(R.string.extension_unavailable, "Extension unavailable"),
+                        color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = !reloading && !busy,
+                        onClick = {
+                            reloading = true
+                            scope.launch {
+                                val ok = runCatching { ExtensionManager.reload(context, ext.key) }.getOrDefault(false)
+                                reloading = false
+                                if (ok) AppMessages.success(context, tr(R.string.extension_reloaded, "%1\$s is working again", ext.name))
+                                else AppMessages.error(context, tr(R.string.extension_still_unavailable, "%1\$s is still unavailable. Try updating it", ext.name))
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp).testTag("extension_reload_${ext.internalName}"),
+                    ) { Text(tr(R.string.reload, "Reload"), color = SpotifyGreen, fontSize = 12.sp) }
                 }
             }
             if (info.loaded && info.providers.isNotEmpty()) Text(info.providers.joinToString(", "), color = TextTertiary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, end = 8.dp))

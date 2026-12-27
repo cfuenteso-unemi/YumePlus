@@ -38,12 +38,20 @@ object ExitReasons {
         ApplicationExitInfo.REASON_ANR -> "Freeze"
         ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
         ApplicationExitInfo.REASON_CRASH -> if (handlerWrote) null else "Crash"
+        ApplicationExitInfo.REASON_SIGNALED -> signaled(importance, handlerWrote)
         ApplicationExitInfo.REASON_LOW_MEMORY -> if (userFacing(importance)) "Out of memory" else null
         in NORMAL -> null
         // Restart.now() (after a restore) exits with 0; an extension's System.exit(n) or a failed start is not 0.
         ApplicationExitInfo.REASON_EXIT_SELF -> if (userFacing(importance) && status != 0) "Closed by code" else null
         else -> if (userFacing(importance)) "Closed unexpectedly" else null
     }
+
+    /**
+     * r76: after writing its report the crash handler opens the recovery screen and ends its own process
+     * (CrashRecovery.showAndEnd → killProcess), which Android records as SIGNALED: not a second report.
+     */
+    private fun signaled(importance: Int, handlerWrote: Boolean): String? =
+        if (handlerWrote || !userFacing(importance)) null else "Closed unexpectedly"
 
     private val NAMES: Map<Int, String> = mapOf(
         ApplicationExitInfo.REASON_UNKNOWN to "UNKNOWN",

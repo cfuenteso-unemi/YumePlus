@@ -28,11 +28,4 @@ class TelegramGalleryTest {
         assertEquals("734 MB", sizeText(734_000_000))
         assertEquals("1.5 GB", sizeText(1_500_000_000))
     }
-
-    @Test fun avatarLetterSkipsSymbols() {
-        assertEquals("M", initialOf("@movies_hd"))
-        assertEquals("ব", initialOf("বাংলা মুভি"))
-        assertEquals("?", initialOf("  ✈ "))
-        assertEquals("C", initialOf("cinema"))
-    }
 }

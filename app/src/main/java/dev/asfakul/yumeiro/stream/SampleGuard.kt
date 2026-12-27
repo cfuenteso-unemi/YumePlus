@@ -39,10 +39,13 @@ import java.util.concurrent.atomic.AtomicLong
  */
 @OptIn(UnstableApi::class, androidx.media3.common.util.ExperimentalApi::class)
 class SampleGuardExtractorsFactory(private val delegate: ExtractorsFactory) : ExtractorsFactory {
-    override fun createExtractors(): Array<Extractor> = delegate.createExtractors().map(::GuardedExtractor).toTypedArray()
+    // r77: [ForeignContainerExtractor] goes first, so a WMV/RealMedia file under another name fails in 16 bytes
+    // (and moves to mpv) instead of after every Media3 sniff.
+    override fun createExtractors(): Array<Extractor> =
+        (listOf<Extractor>(ForeignContainerExtractor()) + delegate.createExtractors().map(::GuardedExtractor)).toTypedArray()
 
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        delegate.createExtractors(uri, responseHeaders).map(::GuardedExtractor).toTypedArray()
+        (listOf<Extractor>(ForeignContainerExtractor()) + delegate.createExtractors(uri, responseHeaders).map(::GuardedExtractor)).toTypedArray()
 
     override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): ExtractorsFactory {
         delegate.setSubtitleParserFactory(subtitleParserFactory); return this

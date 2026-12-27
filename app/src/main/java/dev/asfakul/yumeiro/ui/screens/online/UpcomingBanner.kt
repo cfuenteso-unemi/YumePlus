@@ -5,6 +5,7 @@
  */
 package dev.asfakul.yumeiro.ui.screens.online
 
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import dev.asfakul.yumeiro.R
 import androidx.compose.foundation.background
@@ -131,10 +132,16 @@ internal fun UpcomingBanner(onOpenUpcoming: () -> Unit, onSearch: (String) -> Un
  * to the extra-large shape, posters cropped. Used by Yumix's "Coming up" card and at the top of the Upcoming page.
  * Profiled with the jank bench (lane go-f10). No auto-rotation: a carousel already shows several titles.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun UpcomingCarousel(list: List<UpcomingSoon.Pick>, today: LocalDate, tag: String, onClick: (UpcomingSoon.Pick) -> Unit) {
     val state = androidx.compose.material3.carousel.rememberCarouselState { list.size }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // TV (D-pad): the pager's own "bring the focused card into view" fought the carousel's keylines: each scroll
+    // re-sized the cards, which asked for another scroll, so Compose never went idle on Yumix (StabilityStress on
+    // tv-api24, also on v2.7.2). Inside the carousel that request scrolls nothing; the focused card is moved to its
+    // place once with the carousel's own scroll. Touch scrolling is unchanged.
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides CarouselNoBringIntoView) {
     androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel(
         state = state,
         preferredItemWidth = CAROUSEL_ITEM_WIDTH,
@@ -149,6 +156,7 @@ internal fun UpcomingCarousel(list: List<UpcomingSoon.Pick>, today: LocalDate, t
             Modifier.fillMaxSize()
                 .maskClip(androidx.compose.material3.MaterialTheme.shapes.extraLarge)
                 .background(GlassFill)
+                .onFocusChanged { f -> if (f.isFocused && state.currentItem != i) scope.launch { state.animateScrollToItem(i) } }
                 .clickable(role = Role.Button) { onClick(pick) }
                 .semantics { contentDescription = "${e.title}, ${pick.kind.label}, $whenText. Search your sources" }
                 .testTag(tag),
@@ -163,6 +171,13 @@ internal fun UpcomingCarousel(list: List<UpcomingSoon.Pick>, today: LocalDate, t
             }
         }
     }
+    }
+}
+
+/** No scroll for a focus request inside the carousel (see [UpcomingCarousel]); the outer list still scrolls. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private object CarouselNoBringIntoView : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 
 /**

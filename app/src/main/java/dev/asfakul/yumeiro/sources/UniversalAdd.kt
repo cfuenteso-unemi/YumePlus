@@ -76,6 +76,10 @@ object UniversalAdd {
         HIKARI_REPO(tr(R.string.ua_kind_hikari, "Hikari extensions repository")),
         /** R28 item 39: Sora (Sulfur) modules: video ones join Sources, manga ones the reader, novel ones Novels. */
         SORA_MODULE(tr(R.string.ua_kind_sora, "Sora module")),
+        /** #109 item 6: a MiruTime index.yaml (or one plugin .lua): novel, manga and video Lua plugins. */
+        MIRUTIME_REPO(tr(R.string.ua_kind_mirutime, "MiruTime plugins")),
+        /** r72 item 44: a Seanime marketplace (raw JSON list) or one Seanime extension manifest. */
+        SEANIME(tr(R.string.ua_kind_seanime, "Seanime extensions")),
         /** R28 item 39: Legado (阅读) book sources, read in Novels. */
         LEGADO_SOURCES(tr(R.string.ua_kind_legado, "Legado book sources")),
         /** R28 item 39: an LNReader plugin list, read in Novels. */
@@ -95,7 +99,8 @@ object UniversalAdd {
         tr(R.string.ua_not_yet, "This is a %1\$s. Yumeiro recognises it, but can't run it in this version yet. Nothing was added.", kind.label)
 
     /** What happened. [needsSignIn] is set for home servers: the user still has to sign in. */
-    data class Outcome(val kind: Kind, val message: String, val needsSignIn: HomeServers.Kind? = null, val url: String? = null)
+    /** [extensionKey]: the installed extension (item 84 F: the sheet then asks Videos / Shorts / Both). */
+    data class Outcome(val kind: Kind, val message: String, val needsSignIn: HomeServers.Kind? = null, val url: String? = null, val extensionKey: String? = null)
 
     /** A link cleaned up, with the kind its scheme already tells (if any). */
     data class Hint(val url: String, val kind: Kind? = null, val shortCode: String? = null)
@@ -159,7 +164,11 @@ object UniversalAdd {
             if (p.contains('.')) { out += "$raw/${branch.ifBlank { "HEAD" }}/$p"; return out.toList() }
             val branches = if (branch.isNotBlank()) listOf(branch) else listOf("builds", "repo", "main", "master")
             val sub = if (p.isBlank()) "" else "$p/"
-            for (b in branches) for (f in listOf("repo.json", "index.min.json", "plugins.json", "index.json", "manifest.json")) out += "$raw/$b/$sub$f"
+            // r72 item 41: each file on every branch before the next file, so a repository file anywhere wins over a bare
+            // plugin list (Kekik keeps plugins.json on builds and repo.json on master).
+            for (f in listOf("repo.json", "index.min.json", "plugins.json", "index.json", "manifest.json")) for (b in branches) out += "$raw/$b/$sub$f"
+            // #109 item 6: MiruTime repositories keep an index.yaml on their default branch.
+            out += "$raw/${branch.ifBlank { "HEAD" }}/${sub}index.yaml"
             return out.toList()
         }
         out += clean
@@ -180,6 +189,10 @@ object UniversalAdd {
         if (text.startsWith("<")) {
             return if (text.contains("<MediaContainer") && text.contains("machineIdentifier")) Kind.PLEX else null
         }
+        // r72 item 44: Seanime marketplaces and manifests (id, name, a Seanime type and a manifest, payload or code).
+        if ((text.startsWith("{") || text.startsWith("[")) &&
+            runCatching { dev.asfakul.yumeiro.sources.ecosystem.SeanimeParser.accepts(kotlinx.serialization.json.Json.parseToJsonElement(text)) }.getOrDefault(false)
+        ) return Kind.SEANIME
         if (text.startsWith("{")) {
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
             return when {
@@ -219,6 +232,8 @@ object UniversalAdd {
                 else -> null
             }
         }
+        // #109 item 6: MiruTime repositories are YAML (sources: / languages:) or a single plugin .lua.
+        if (dev.asfakul.yumeiro.sources.ecosystem.MiruIndexParser.looksLike(text)) return Kind.MIRUTIME_REPO
         // Protobuf store index (Mihon v2) has no text marker; trust the file name.
         val path = url.substringBefore('?').lowercase()
         if (path.endsWith("/index.pb") || path.endsWith("/index.pb.gz")) return Kind.TACHI_REPO
@@ -283,6 +298,48 @@ object UniversalAdd {
     }
 
     /**
+     * 22-Dec item 32: what a pasted link is, found before anything is added, so Yumeiro Space › Add anything can say
+     * "CloudStream repository" (or Stremio add-on, Nuvio, website…) and add it with one tap. [body] is the file already
+     * downloaded, so adding doesn't fetch it again. A link with no extension format is offered as a [Kind.WEBSITE].
+     */
+    class Detection(val kind: Kind, val url: String, internal val body: ByteArray?)
+
+    suspend fun detect(context: Context, raw: String): Result<Detection> = withContext(Dispatchers.IO) {
+        runCatching {
+            var h = hint(raw)
+            h.shortCode?.let { code -> h = hint(resolveShortCode(context, code)) }
+            val known = h.kind
+            if (known in DIRECT) return@runCatching Detection(known!!, h.url, null)
+            var lastError: Throwable? = null
+            var pageOpened = false
+            for (url in if (known != null) listOf(h.url) else candidates(h.url)) {
+                val body = runCatching { download(context, url) }.onFailure { lastError = it }.getOrNull() ?: continue
+                if (url == h.url.trim().removeSuffix("/")) pageOpened = true
+                val kind = sniff(url, body) ?: known?.takeIf { it in BY_SCHEME } ?: continue
+                return@runCatching Detection(kind, url, body)
+            }
+            // The link opened but holds no extension format: a website (its titles are checked when it is added).
+            if (known == null && pageOpened) return@runCatching Detection(Kind.WEBSITE, h.url, null)
+            throw IllegalStateException(
+                if (lastError != null) tr(R.string.couldnt_open_that_link, "Couldn't open that link: ") + dev.asfakul.yumeiro.online.OnlineErrors.friendly(lastError!!, "it didn't answer")
+                else tr(R.string.yumeiro_couldnt_find_an_extension_repository, "Yumeiro couldn't find an extension, repository, add-on or server at that link"),
+            )
+        }
+    }
+
+    /** Adds what [detect] found, with the engine for its kind. */
+    suspend fun addDetected(context: Context, d: Detection): Result<Outcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            Bridges.start(context.applicationContext)
+            if (d.kind.notYet) error(notYetMessage(d.kind))
+            addAs(context, d.kind, d.url, d.body)
+        }
+    }
+
+    private val DIRECT = setOf(Kind.CS_REPO, Kind.STREMIO, Kind.ANIYOMI_REPO, Kind.TACHI_REPO, Kind.JS_REPO)
+    private val BY_SCHEME = setOf(Kind.SORA_MODULE, Kind.LEGADO_SOURCES, Kind.LNREADER_REPO)
+
+    /**
      * r54 item 33: [url] added as a website source, or null when it isn't one (the caller then says no
      * extension was found, as before). A site behind a browser check says so instead.
      */
@@ -321,17 +378,32 @@ object UniversalAdd {
             when (sniff(displayName.orEmpty(), head)) {
                 Kind.CS_PLUGIN -> {
                     val ext = ExtensionManager.installFromFile(context, uri, displayName)
-                    Outcome(Kind.CS_PLUGIN, tr(R.string.ua_installed, "%1\$s installed", ext.name))
+                    Outcome(Kind.CS_PLUGIN, tr(R.string.ua_installed, "%1\$s installed", ext.name), extensionKey = ext.key)
                 }
                 Kind.TACHI_APK -> Outcome(Kind.TACHI_APK, installApk(context, head))
                 Kind.SKY_PLUGIN -> error(notYetMessage(Kind.SKY_PLUGIN))
-                else -> error(tr(R.string.ua_unknown_file, "This file isn't an extension Yumeiro knows (.cs3, Aniyomi or Mihon .apk)"))
+                Kind.MIRUTIME_REPO -> Outcome(Kind.MIRUTIME_REPO, installLua(context, uri, displayName))
+                else -> error(tr(R.string.ua_unknown_file, "This file isn't an extension Yumeiro knows (.cs3, Aniyomi or Mihon .apk, MiruTime .lua)"))
             }
         }
     }
 
+    /** #109 item 6: a MiruTime plugin `.lua` from storage is kept as a one-file repository and installed right away. */
+    private suspend fun installLua(context: Context, uri: Uri, displayName: String?): String {
+        val reg = dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(MAX_BYTES) } ?: error(tr(R.string.ua_could_not_open_file, "Could not open the file"))
+        require(dev.asfakul.yumeiro.sources.ecosystem.MiruIndexParser.single(String(bytes, Charsets.UTF_8), "x.lua") != null) {
+            tr(R.string.ua_unknown_file, "This file isn't an extension Yumeiro knows (.cs3, Aniyomi or Mihon .apk, MiruTime .lua)")
+        }
+        val url = reg.saveLocal(context, displayName ?: "plugin.lua", bytes)
+        val parsed = reg.addRepo(context, url).getOrThrow()
+        val repo = reg.state.value.repos.first { it.url == url }
+        val done = reg.install(context, repo, parsed.plugins.single()).getOrThrow()
+        return tr(R.string.ua_installed, "%1\$s installed", done.name)
+    }
+
     private suspend fun addAs(context: Context, kind: Kind, url: String, body: ByteArray?): Outcome = when (kind) {
-        Kind.CS_PLUGIN -> ExtensionManager.installFromUrl(context, url).let { Outcome(kind, tr(R.string.ua_installed, "%1\$s installed", it.name)) }
+        Kind.CS_PLUGIN -> ExtensionManager.installFromUrl(context, url).let { Outcome(kind, tr(R.string.ua_installed, "%1\$s installed", it.name), extensionKey = it.key) }
         Kind.CS_REPO, Kind.CS_LIST -> ExtensionManager.addRepository(context, url).let { Outcome(kind, tr(R.string.ua_cs_repo_added, "%1\$s added. Its extensions are in the market", it.name)) }
         Kind.ANIYOMI_REPO, Kind.MIHON_REPO, Kind.TACHI_REPO -> {
             val k = when (kind) {
@@ -339,7 +411,14 @@ object UniversalAdd {
                 Kind.MIHON_REPO -> TachiyomiExtensions.Kind.MANGA
                 else -> tachiKind(context, url)
             }
-            val n = TachiyomiExtensions.addRepo(context, url, k).getOrThrow()
+            // r73 item 48: a Tsundoku (NovelSourcery) repository goes to Novels → Novel sources.
+            // A repository sniffed as Mihon (its index.min.json) can still hold only novel extensions: same route.
+            val tried = if (k == TachiyomiExtensions.Kind.NOVEL) null else TachiyomiExtensions.addRepo(context, url, k)
+            if (tried == null || tried.exceptionOrNull()?.message == TachiyomiExtensions.NOVEL_REPO_HERE) {
+                return dev.asfakul.yumeiro.sources.novel.NovelSources.addRepo(context, url).getOrThrow()
+                    .let { Outcome(Kind.LNREADER_REPO, tr(R.string.ua_novel_repo_added, "%1\$s added (%2\$s). Install them in Novels → Novel sources", TachiyomiExtensions.Kind.NOVEL.label, it.toString())) }
+            }
+            val n = tried.getOrThrow()
             Outcome(if (k == TachiyomiExtensions.Kind.ANIME) Kind.ANIYOMI_REPO else Kind.MIHON_REPO, tr(R.string.ua_tachi_repo_added, "%1\$s repository added (%2\$s extensions)", k.label, n.toString()))
         }
         Kind.TACHI_APK -> Outcome(kind, installApk(context, body ?: download(context, url)))
@@ -353,7 +432,7 @@ object UniversalAdd {
             .let { Outcome(kind, tr(R.string.ua_nuvio_repo_added, "%1\$s added (%2\$s). Install them in Sources → Script sources; their streams join a title's sources", it.name, it.plugins.size.toString())) }
         Kind.SKYSTREAM_REPO -> if (kind.notYet) error(notYetMessage(kind)) else dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.addRepo(context, url).getOrThrow()
             .let { Outcome(kind, tr(R.string.ua_script_repo_added, "%1\$s added (%2\$s). Install them in Sources → Script sources", it.name, it.plugins.size.toString())) }
-        Kind.ZANGETSU_REPO, Kind.SORA_MODULE -> dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.addRepo(context, url).getOrThrow()
+        Kind.ZANGETSU_REPO, Kind.SORA_MODULE, Kind.MIRUTIME_REPO, Kind.SEANIME -> dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.addRepo(context, url).getOrThrow()
             .let { Outcome(kind, tr(R.string.ua_script_repo_added, "%1\$s added (%2\$s). Install them in Sources → Script sources", it.name, it.plugins.size.toString())) }
         Kind.LEGADO_SOURCES, Kind.LNREADER_REPO -> dev.asfakul.yumeiro.sources.novel.NovelSources.addRepo(context, url).getOrThrow()
             .let { Outcome(kind, tr(R.string.ua_novel_repo_added, "%1\$s added (%2\$s). Install them in Novels → Novel sources", kind.label, it.toString())) }
@@ -372,7 +451,11 @@ object UniversalAdd {
     private suspend fun tachiKind(context: Context, url: String): TachiyomiExtensions.Kind {
         val base = TachiyomiExtensions.normalizeRepo(url)
         val idx = TachiyomiExtensions.fetchRepoIndex(context, TachiyomiExtensions.Repo(base, TachiyomiExtensions.Kind.MANGA))
-        return if (idx.entries.any { it.pkg.contains(".animeextension.") }) TachiyomiExtensions.Kind.ANIME else TachiyomiExtensions.Kind.MANGA
+        return when {
+            idx.entries.any { it.pkg.contains(".animeextension.") } -> TachiyomiExtensions.Kind.ANIME
+            idx.entries.isNotEmpty() && idx.entries.all { dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.isNovelPackage(it.pkg) } -> TachiyomiExtensions.Kind.NOVEL
+            else -> TachiyomiExtensions.Kind.MANGA
+        }
     }
 
     private suspend fun installApk(context: Context, bytes: ByteArray): String {
@@ -381,6 +464,8 @@ object UniversalAdd {
             tmp.writeBytes(bytes)
             val k = TachiyomiExtensions.apkKind(context, tmp) ?: error(tr(R.string.ua_apk_not_extension, "This APK isn't an Aniyomi or Mihon extension"))
             TachiyomiExtensions.installFile(context, tmp, k)
+            // r73 item 48: a novel extension is read in Novels (trusted there when no repository vouches for it).
+            if (k == TachiyomiExtensions.Kind.NOVEL) return "${k.label} novel extension installed. It is in Novels → Novel sources"
             return "${k.label} extension installed"
         } finally { tmp.delete() }
     }

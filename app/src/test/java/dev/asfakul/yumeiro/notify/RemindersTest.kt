@@ -75,6 +75,13 @@ class RemindersTest {
         assertEquals("opened the support page: two months", Reminders.AFTER_ACTION_MS, Reminders.interval(Kind.SUPPORT, state(support = 1)))
     }
 
+    /** 22-Dec item 36: the strict follow card closes 10 s after a link is opened; after a follow it waits two months. */
+    @Test fun strictFollowCountdownAndTwoMonthsAfterAFollow() {
+        assertEquals(10, Reminders.FOLLOW_COUNTDOWN_S)
+        assertEquals(Reminders.FOLLOW_MS, Reminders.interval(Kind.FOLLOW, state()))
+        assertEquals("followed once: two months", Reminders.AFTER_ACTION_MS, Reminders.interval(Kind.FOLLOW, state(follows = 1)))
+    }
+
     @Test fun oldestDueGoesFirst() {
         val now = t0 + 200 * d
         val s = state(mapOf(Kind.FOLLOW to now - 30 * d, Kind.STAR to now - 40 * d, Kind.SUPPORT to now - 35 * d))

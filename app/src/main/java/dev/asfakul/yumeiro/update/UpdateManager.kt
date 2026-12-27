@@ -670,7 +670,14 @@ class UpdateManager private constructor(context: Context) {
     internal fun onUserActionRequired(confirm: Intent) {
         if (AppVisibility.isForeground || !silentFlow) {
             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try { app.startActivity(confirm); return } catch (_: Exception) { }
+            try {
+                app.startActivity(confirm); return
+            } catch (e: android.content.ActivityNotFoundException) {
+                // No screen may start from here: the quiet notification below asks instead.
+                dev.asfakul.yumeiro.diagnostics.DiagLog.error("update: confirm screen", e)
+            } catch (e: SecurityException) {
+                dev.asfakul.yumeiro.diagnostics.DiagLog.error("update: confirm screen", e)
+            }
         }
         val s = _state.value
         if (s is UpdateState.Installing) scope.launch { restoreDownload() }

@@ -56,7 +56,15 @@ class HomeNavigationDeviceTest {
         assertTrue("tab page ${TabPagerProbe.page}, wanted $p · ${FirstRun.onScreen(rule)}", ok)
     }
     private fun tap(tag: String) = FirstRun.tapVisible(rule, tag)
-    private fun back() { closeGuide(); FirstRun.shell("input keyevent 4") }
+    // r76 (api33-lowram weekly 51937003276): right after the player opened, the window had no focus, so Android
+    // cancelled the key ("Cancelling event (no window focus)") and the keyboard got it. Without focus, back goes
+    // to the activity's back dispatcher, the same path the system back key ends in.
+    private fun back() {
+        closeGuide()
+        var focused = true
+        rule.runOnUiThread { focused = rule.activity.hasWindowFocus() }
+        if (focused) FirstRun.shell("input keyevent 4") else rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+    }
     /** The "Keep notifications on time" guide opens by itself 8 s after start (ReminderHost);
      *  a back would close it instead of acting on the page under test. */
     private fun closeGuide() {

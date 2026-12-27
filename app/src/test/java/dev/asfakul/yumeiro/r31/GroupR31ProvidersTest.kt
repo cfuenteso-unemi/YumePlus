@@ -28,14 +28,14 @@ class GroupR31ProvidersTest {
 
     @Test fun b_videoProvidersInTheWrittenOrder() {
         assertEquals(
-            listOf(Entry.CLOUDSTREAM, Entry.ANIYOMI, Entry.SORA, Entry.MANGAYOMI, Entry.STREMIO, Entry.NUVIO, Entry.VEGA, Entry.LEGACY, Entry.SERVERS, Entry.WEBSITES), // r54 item 33 adds Websites
+            listOf(Entry.CLOUDSTREAM, Entry.ANIYOMI, Entry.SORA, Entry.MIRUTIME, Entry.SEANIME, Entry.MANGAYOMI, Entry.STREMIO, Entry.NUVIO, Entry.VEGA, Entry.LEGACY, Entry.SERVERS, Entry.WEBSITES), // r54 item 33 adds Websites; r72 item 44 adds Seanime
             section(Section.VIDEO),
         )
     }
 
     @Test fun c_mangaAndNovelProviders() {
-        assertEquals(listOf(Entry.MIHON, Entry.MANGAYOMI_MANGA, Entry.SORA_MANGA), section(Section.MANGA))
-        assertEquals(listOf(Entry.LNREADER, Entry.LEGADO, Entry.MANGAYOMI_NOVEL, Entry.SORA_NOVEL), section(Section.NOVEL))
+        assertEquals(listOf(Entry.MIHON, Entry.MANGAYOMI_MANGA, Entry.SORA_MANGA, Entry.MIRUTIME_MANGA, Entry.SEANIME_MANGA), section(Section.MANGA))
+        assertEquals(listOf(Entry.LNREADER, Entry.LEGADO, Entry.MANGAYOMI_NOVEL, Entry.SORA_NOVEL, Entry.MIRUTIME_NOVEL), section(Section.NOVEL))
         assertEquals("every row has its own tag", Entry.entries.size, Entry.entries.map { it.tag }.toSet().size)
     }
 

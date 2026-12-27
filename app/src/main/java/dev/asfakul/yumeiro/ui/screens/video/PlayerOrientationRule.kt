@@ -35,6 +35,13 @@ internal object PlayerOrientationRule {
     fun startFullscreen(tv: Boolean, minimized: Boolean, setting: Boolean): Boolean = !minimized && (tv || setting)
 
     /**
+     * r72 item 49, "Match the video": once the first picture size is known, a wide video goes full screen landscape;
+     * an upright one stays in the normal layout (vertical mode takes it from there as before). Asked once per video.
+     */
+    fun matchVideo(mode: dev.asfakul.yumeiro.player.PlayerSettings.StartOrientation, tv: Boolean, minimized: Boolean, width: Int, height: Int): Boolean =
+        mode == dev.asfakul.yumeiro.player.PlayerSettings.StartOrientation.VIDEO && !tv && !minimized && width > 0 && height > 0 && width > height
+
+    /**
      * r34 item 2: auto-rotate. With Android's auto-rotate on, turning a phone sideways opens full screen and turning it
      * upright again leaves it (like the big video apps). The player pins its orientation, so the sensor angle is read
      * directly. [armed] is false right after a button press until the phone agrees with the new state once; otherwise

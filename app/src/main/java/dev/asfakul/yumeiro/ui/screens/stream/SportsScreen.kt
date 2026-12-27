@@ -389,7 +389,7 @@ private fun SideLine(s: SportsScores.Side, state: State) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(22.dp).clip(CircleShape).background(TextPrimary.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
             if (s.logo != null) dev.asfakul.yumeiro.ui.components.AdaptiveLogo(s.logo, null, Modifier.size(22.dp), shape = CircleShape, inset = 2.dp)
-            else Text(s.short.take(1).uppercase(), color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+            else dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Football, TextSecondary, 22.dp, fraction = 0.6f)
         }
         Spacer(Modifier.width(10.dp))
         Text(

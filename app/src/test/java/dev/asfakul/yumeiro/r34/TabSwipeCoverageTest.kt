@@ -23,7 +23,6 @@ class TabSwipeCoverageTest {
     private val notPages = mapOf(
         "online/DetailTabs.kt" to "defines DetailTabRow; OnlineDetailScreen swipes",
         "online/ExtensionShelfUi.kt" to "the shelf's SegmentedTabs; ExtensionsScreen swipes",
-        "sites/RedditHome.kt" to "RedditSortBar: Hot/New/Top sort filter (behind Search), not tabs",
     )
 
     @Test fun everyTabbedPageSwipes() {

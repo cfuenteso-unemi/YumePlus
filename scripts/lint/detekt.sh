@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 source scripts/lint/tools.sh
 JAR=$(detekt_jar)
-INPUTS="app/src/main/java/dev/asfakul,benchmark/src,build-logic/src"
+INPUTS="app/src/main/java/dev/asfakul,benchmark/src,build-logic/src,core-common/src,core-error/src,core-circuit-breaker/src,core-diagnostics/src,core-metrics/src,core-network/src"
 mkdir -p build/lint
 ARGS=(--input "$INPUTS" --excludes '**/build/**' --config config/detekt/detekt.yml --build-upon-default-config
       --baseline config/detekt/baseline.xml --parallel)

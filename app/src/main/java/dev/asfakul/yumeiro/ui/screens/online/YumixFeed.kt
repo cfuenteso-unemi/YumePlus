@@ -48,6 +48,38 @@ internal object YumixFeed {
         return out
     }
 
+    /** Item 78: why an installed extension has its own row in "Show videos from" (it has no provider in the feed). */
+    enum class PendingKind { LOADING, FAILED, NO_VIDEOS }
+
+    /** Item 78: one installed extension of any ecosystem; [key] matches the keys in [pendingRows]'s feedKeys. */
+    data class PendingExt(val key: String, val name: String, val loaded: Boolean, val failed: Boolean, val waiting: Boolean, val types: List<String>)
+
+    /**
+     * 22-Dec item 78 (owner: "8 installed extensions show in Settings > Extension but not in Show videos from, not even
+     * by search"). [pendingExtensions] skipped every extension that had loaded, so one that loaded but added no video
+     * provider (CNCVerse's M3U Playlist Player and Subscription Manager register none) had no row. It went by name too:
+     * a loaded extension's providers are renamed later (PIN-2 "Name · Repo"), so a name test missed them. Bridged
+     * script extensions (Vega, SkyStream, Nuvio, Hikari, Zangetsu…) that failed to build were never listed at all.
+     * Now each installed, enabled extension with no provider in the feed ([feedKeys], by extension key) is a row:
+     * still loading (or held back until the screen settles), failed, or loaded with no videos of its own.
+     * A name already in the list ([inFeed]) is not added twice. 18+ ones stay hidden while 18+ is hidden.
+     */
+    fun pendingRows(ready: Boolean, installed: List<PendingExt>, feedKeys: Set<String>, inFeed: Set<String>, hideAdult: Boolean): Map<String, PendingKind> {
+        val out = LinkedHashMap<String, PendingKind>()
+        installed.forEach { e ->
+            if (e.key in feedKeys || e.name.isBlank() || e.name in inFeed) return@forEach
+            if (hideAdult && e.types.isNotEmpty() && e.types.all { dev.asfakul.yumeiro.online.AdultContent.isAdultType(it) }) return@forEach
+            val kind = when {
+                e.failed -> PendingKind.FAILED
+                e.loaded -> PendingKind.NO_VIDEOS
+                e.waiting || !ready -> PendingKind.LOADING
+                else -> PendingKind.FAILED
+            }
+            out.putIfAbsent(e.name, kind)
+        }
+        return out
+    }
+
     fun stillLoading(withHome: List<String>, settled: (String) -> Boolean): Set<String> =
         withHome.filterTo(LinkedHashSet()) { !settled(it) }
 
@@ -86,6 +118,8 @@ internal object YumixFeed {
         SCIFI("Sci-fi & Fantasy", emptySet(), Regex("sci-?fi|science fiction|fantasy|isekai", RegexOption.IGNORE_CASE)),
         KIDS("Kids", setOf("cartoon"), Regex("kids|cartoon|family|children", RegexOption.IGNORE_CASE)),
         DOCS("Documentary", setOf("documentary"), Regex("documentar", RegexOption.IGNORE_CASE)),
+        // 22-Dec item 39: WWE gets its own chip (before Sports, which also matches it).
+        WWE("WWE", emptySet(), Regex("\\b(wwe|wwf|wcw|nxt|smack ?down|wrestlemania|royal rumble|summerslam|survivor series|wrestling)\\b", RegexOption.IGNORE_CASE)),
         SPORTS("Sports", emptySet(), Regex("sport|football|soccer|cricket|nba|nfl|ufc|wwe|f1\\b|racing|\\bmatch(es)?\\b", RegexOption.IGNORE_CASE)),
         LIVE("Live", setOf("live"), Regex("\\blive\\b|\\bchannels?\\b", RegexOption.IGNORE_CASE)),
     }

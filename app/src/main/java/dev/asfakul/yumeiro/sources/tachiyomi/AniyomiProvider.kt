@@ -127,6 +127,11 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                 this.headers = headers
                 referer = headers["Referer"] ?: headers["referer"] ?: ""
                 quality = video.resolution ?: qualityOf(video.videoTitle)
+                // 22-Dec item 26: the source's separate audio files (often the dub) play as tracks, with their names.
+                audioTracks = video.audioTracks.filter { it.url.isNotBlank() }.map { t ->
+                    dev.asfakul.yumeiro.online.AudioLabels.note(t.url, t.lang)
+                    com.lagradost.cloudstream3.newAudioFile(t.url) { this.headers = headers }
+                }
             })
             video.subtitleTracks.forEach { subtitleCallback(SubtitleFile(it.lang, it.url)) }
             any = true

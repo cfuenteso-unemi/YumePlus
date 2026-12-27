@@ -71,8 +71,9 @@ class EcosystemRegistryTest {
     @Test fun vegaRunsAndTheOthersAreRecognisedOnly() {
         // F-05-N (ADR-057): Nuvio has an adapter now. F-05-N-ON: scripts_nuvio is on by default, so Nuvio repos are added.
         // F-05-S (ADR-058): SkyStream has an adapter too; F-05-S-ON: scripts_skystream is on, so its repos are added.
+        // Item 44: Seanime plugins run through their own adapter too.
         // A lone .sky file is still recognised only (it has no repository to update from).
-        assertEquals(setOf(SourceHub.Ecosystem.VEGA, SourceHub.Ecosystem.NUVIO, SourceHub.Ecosystem.SKYSTREAM, SourceHub.Ecosystem.ZANGETSU, SourceHub.Ecosystem.HIKARI, SourceHub.Ecosystem.SORA), EcosystemRegistry.adapters.keys)
+        assertEquals(setOf(SourceHub.Ecosystem.VEGA, SourceHub.Ecosystem.NUVIO, SourceHub.Ecosystem.SKYSTREAM, SourceHub.Ecosystem.ZANGETSU, SourceHub.Ecosystem.HIKARI, SourceHub.Ecosystem.SORA, SourceHub.Ecosystem.MIRUTIME, SourceHub.Ecosystem.SEANIME), EcosystemRegistry.adapters.keys)
         assertFalse("Vega repos are added now", UniversalAdd.Kind.VEGA_REPO.notYet)
         assertFalse("Nuvio repos are added now (scripts_nuvio on)", UniversalAdd.Kind.NUVIO_REPO.notYet)
         assertFalse("SkyStream repos are added now (scripts_skystream on)", UniversalAdd.Kind.SKYSTREAM_REPO.notYet)

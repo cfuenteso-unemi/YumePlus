@@ -68,21 +68,38 @@ object BackupCrypt {
 
     // region key
 
-    /** PBKDF2-HMAC-SHA256 (RFC 8018) of the UTF-8 password; 32 bytes. */
-    internal fun pbkdf2(password: CharArray, salt: ByteArray, iterations: Int): ByteArray {
+    /**
+     * PBKDF2-HMAC-SHA256 (RFC 8018) of the UTF-8 password, [length] bytes (32 by default). Also used by YTG Cloud
+     * and Miru plugins: the platform's `PBKDF2WithHmacSHA256` is missing on Android 7 (TV api24 run 51492730963).
+     */
+    internal fun pbkdf2(password: CharArray, salt: ByteArray, iterations: Int, length: Int = 32): ByteArray {
         val pw = utf8(password)
         try {
             val mac = Mac.getInstance("HmacSHA256")
             mac.init(if (pw.isEmpty()) emptyKey() else SecretKeySpec(pw, "HmacSHA256"))
-            mac.update(salt); mac.update(byteArrayOf(0, 0, 0, 1))
-            var u = mac.doFinal()
-            val t = u.copyOf()
-            for (i in 1 until iterations) {
-                u = mac.doFinal(u)
-                for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
+            val out = ByteArray(length)
+            var block = 1
+            var at = 0
+            while (at < length) {
+                val t = pbkdf2Block(mac, salt, iterations, block)
+                t.copyInto(out, at, 0, minOf(t.size, length - at))
+                at += t.size; block++
             }
-            return t
+            return out
         } finally { pw.fill(0) }
+    }
+
+    /** One RFC 8018 F(P, S, c, i) block: U1 xor U2 xor ... Uc. */
+    private fun pbkdf2Block(mac: Mac, salt: ByteArray, iterations: Int, block: Int): ByteArray {
+        mac.update(salt)
+        mac.update(byteArrayOf((block ushr 24).toByte(), (block ushr 16).toByte(), (block ushr 8).toByte(), block.toByte()))
+        var u = mac.doFinal()
+        val t = u.copyOf()
+        for (i in 1 until iterations) {
+            u = mac.doFinal(u)
+            for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
+        }
+        return t
     }
 
     /** SecretKeySpec refuses an empty key; HMAC pads an empty key with zeros, so one zero byte is the same key. */

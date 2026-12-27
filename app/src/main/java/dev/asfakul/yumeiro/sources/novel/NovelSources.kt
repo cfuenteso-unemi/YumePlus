@@ -122,21 +122,31 @@ object NovelSources {
 
     suspend fun addRepo(context: Context, raw: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = normalizeRepo(raw)
-            val n = fetchIndex(context, url).size
-            require(n > 0) { "That link has no novel sources (an LNReader plugins.min.json or Legado book sources are expected)" }
-            change(context) { otherRepos = otherRepos - url; it.copy(repos = (it.repos - url) + url) }
+            var url = normalizeRepo(raw)
+            val own = runCatching { fetchIndex(context, url).size }
+            var n = own.getOrDefault(0)
+            if (n == 0) {
+                // r73 item 48: a Tsundoku / NovelSourcery repository (Mihon-format novel extensions).
+                val ts = runCatching { dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.addRepo(context, raw) }
+                ts.onSuccess { (base, count) -> url = base; n = count }
+                if (ts.isFailure && own.isFailure) throw own.exceptionOrNull()!!
+            }
+            require(n > 0) { "That link has no novel sources (an LNReader plugins.min.json, Legado book sources or a Tsundoku repository are expected)" }
+            val saved = url
+            change(context) { otherRepos = otherRepos - saved; it.copy(repos = (it.repos - saved) + saved) }
             ProfileScope.claim(context, ProfileScope.NOVEL_REPOS, url)
             n
         }
     }
 
     fun removeRepo(context: Context, url: String) {
+        if (dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.isRepo(url)) dev.asfakul.yumeiro.diagnostics.OffMain.block("novel: remove repo") { dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.removeRepo(context, url) }
         val kept = ProfileScope.release(context, ProfileScope.NOVEL_REPOS, url)
         change(context) { if (kept) otherRepos = otherRepos - url + url; it.copy(repos = it.repos - url) }
     }
 
     suspend fun fetchIndex(context: Context, url: String): List<NovelPlugin> = withContext(Dispatchers.IO) {
+        if (dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.isRepo(url)) return@withContext dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.index(context, url)
         val body = NetworkClient.get(context).newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) error("Repository answered HTTP ${r.code}")
             r.body.string()
@@ -168,6 +178,7 @@ object NovelSources {
 
     suspend fun install(context: Context, p: NovelPlugin): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            if (p.format == NovelBackends.TSUNDOKU) { dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.install(context, p); return@runCatching }
             require(p.owner == null) { "${p.name} is installed from another screen" }
             if (p.format == NovelBackends.LEGADO) {
                 // A Legado source is its rules: nothing to download. They must read before it is listed.
@@ -228,6 +239,8 @@ object NovelSources {
     fun sizeOf(context: Context, id: String): Long = codeFile(context, id).takeIf { it.isFile }?.length() ?: 0L
 
     fun uninstall(context: Context, id: String) {
+        // r73 item 48: a Tsundoku extension is removed with all its sources (the file is kept by TachiyomiExtensions).
+        if (plugin(id)?.owner == dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.BRIDGE) { dev.asfakul.yumeiro.diagnostics.OffMain.block("novel: uninstall") { dev.asfakul.yumeiro.sources.tachiyomi.TsundokuNovels.uninstall(context, id) }; return }
         if (plugin(id)?.owner != null) return // removed where it was installed (Script sources / Mangayomi sources)
         synchronized(legado) { legado.remove(id) }
         val kept = ProfileScope.release(context, ProfileScope.NOVEL_PLUGINS, id)

@@ -559,6 +559,9 @@ private fun YtBrowse(
             val shorts = store.shorts.items
             val anyLoading = feeds.any { shelves[it.id] == null || shelves[it.id] is Load.Loading } || paged.any { it.loading }
             val allFailed = feeds.isNotEmpty() && feeds.all { shelves[it.id] is Load.Failed }
+            // r75 crash audit: read once here (same snapshot as allFailed). Inside the item, "Try again" had already set
+            // the shelf to Loading when the item recomposed, and the hard cast closed the app.
+            val failMessage = if (allFailed) (shelves[feeds.first().id] as? Load.Failed)?.message.orEmpty() else ""
             val listState = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("yt_foryou")
             LaunchedEffect(topAsk) { if (topAsk > 0) listState.scrollToItem(0) }
             val pageable = feeds.indices.filter { feeds[it].pages && paged[it].canLoadMore }
@@ -580,7 +583,7 @@ private fun YtBrowse(
                         }
                     }
                 }
-                if (videos.isEmpty() && allFailed) item("home_err") { YtProblem((shelves[feeds.first().id] as Load.Failed).message) { loadShelves(true) } }
+                if (videos.isEmpty() && allFailed) item("home_err") { YtProblem(failMessage) { loadShelves(true) } }
                 // G15-2 (TV-YT-1, ADR-031): wide screens (TV, tablets) lay the stream out in rows of
                 // 2–4 cards; phones keep one column. Rows are keyed by their first card, so a row that
                 // fills up as pages append stays in place (append-only, R15).
@@ -921,7 +924,7 @@ internal fun YtVideoCard(item: YtItem, wide: Boolean, showChannel: Boolean = tru
             if (wide && showChannel) {
                 Box(Modifier.size(36.dp).clip(CircleShape).background(Brush.linearGradient(listOf(SpotifyGreen, AccentSecondary))).then(channelTap).testTag("youtube_card_avatar"), contentAlignment = Alignment.Center) {
                     if (item.channelAvatar != null) PosterImage(item.channelAvatar, emptyMap(), Modifier.fillMaxSize())
-                    else Text(item.channel.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+                    else dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.UserCircle, Color.White, 36.dp, fraction = 0.6f)
                 }
                 Spacer(Modifier.width(12.dp))
             }

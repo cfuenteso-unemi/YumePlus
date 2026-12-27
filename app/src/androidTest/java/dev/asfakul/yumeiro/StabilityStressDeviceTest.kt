@@ -61,8 +61,15 @@ class StabilityStressDeviceTest {
 
     private fun log(line: String) { Log.i("YuStress", line); synchronized(report) { report.append(line).append('\n') } }
 
+    /** r74: Android's one-time "Viewing full screen" window; marked seen like F12-TEST-CLING, restored after. */
+    private var clingSetting: String? = null
+
     @Before fun setUp() {
         val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+        // r74 (run 51761124402, api33-lowram): the first full-screen player shows ImmersiveModeConfirmation, a system
+        // window that takes focus, so the tab-bar probe failed at round 5. A user dismisses it once per install.
+        clingSetting = FirstRun.shell("settings get secure immersive_mode_confirmations").trim()
+        FirstRun.shell("settings put secure immersive_mode_confirmations confirmed")
         listOf("android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_AUDIO", "android.permission.POST_NOTIFICATIONS")
             .forEach { runCatching { ui.grantRuntimePermission(ctx.packageName, it) } }
         // A real extension so the video home has posters, rows and paging to stress.
@@ -94,6 +101,7 @@ class StabilityStressDeviceTest {
     }
 
     @After fun tearDown() {
+        clingSetting?.let { v -> if (v.isEmpty() || v == "null") FirstRun.shell("settings delete secure immersive_mode_confirmations") else FirstRun.shell("settings put secure immersive_mode_confirmations $v") }
         watching = false
         val dir = File(ctx.getExternalFilesDir(null), "stress").apply { mkdirs() }
         File(dir, "report.txt").writeText(synchronized(report) { report.toString() })

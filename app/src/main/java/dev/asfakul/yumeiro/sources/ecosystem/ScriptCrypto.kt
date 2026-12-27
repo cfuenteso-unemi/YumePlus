@@ -32,18 +32,9 @@ internal object ScriptCrypto {
         return hex(MessageDigest.getInstance(name).digest(unhex(dataHex)))
     }
 
-    fun hmac(alg: String, keyHex: String, dataHex: String): String {
-        val name = when (alg.uppercase()) {
-            "MD5" -> "HmacMD5"; "SHA1" -> "HmacSHA1"; "SHA224" -> "HmacSHA224"; "SHA256" -> "HmacSHA256"
-            "SHA384" -> "HmacSHA384"; "SHA512" -> "HmacSHA512"
-            else -> error("Unsupported HMAC $alg")
-        }
-        val key = unhex(keyHex)
-        val mac = Mac.getInstance(name)
-        // An empty HMAC key is legal in crypto-js; javax.crypto refuses a zero-length SecretKeySpec.
-        mac.init(if (key.isEmpty()) EmptyKey(name) else SecretKeySpec(key, name))
-        return hex(mac.doFinal(unhex(dataHex)))
-    }
+    fun hmac(alg: String, keyHex: String, dataHex: String): String =
+        // An empty HMAC key is legal in crypto-js; javax.crypto refuses a zero-length SecretKeySpec ([mac] handles it).
+        hex(mac(alg, unhex(keyHex)).doFinal(unhex(dataHex)))
 
     private class EmptyKey(private val alg: String) : javax.crypto.SecretKey {
         override fun getAlgorithm() = alg
@@ -97,6 +88,16 @@ internal object ScriptCrypto {
             prev = md.digest(); out.write(prev)
         }
         return hex(out.toByteArray().copyOf(need))
+    }
+
+    /** HMAC-[alg] keyed with [key]; an empty key works, as in crypto-js and WebCrypto. */
+    internal fun mac(alg: String, key: ByteArray): Mac {
+        val name = when (alg.uppercase()) {
+            "MD5" -> "HmacMD5"; "SHA1" -> "HmacSHA1"; "SHA224" -> "HmacSHA224"; "SHA256" -> "HmacSHA256"
+            "SHA384" -> "HmacSHA384"; "SHA512" -> "HmacSHA512"
+            else -> error("Unsupported HMAC $alg")
+        }
+        return Mac.getInstance(name).apply { init(if (key.isEmpty()) EmptyKey(name) else SecretKeySpec(key, name)) }
     }
 
     private const val HEX = "0123456789abcdef"

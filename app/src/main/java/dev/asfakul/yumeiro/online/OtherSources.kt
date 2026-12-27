@@ -51,7 +51,7 @@ object OtherSources {
     enum class Mode(val label: String, val detail: String) {
         PARALLEL(tr(R.string.at_the_same_time, "At the same time"), tr(R.string.other_extensions_are_searched_while_the, "Other extensions are searched while the title's own one loads. The first working source plays")),
         WHEN_NEEDED(tr(R.string.when_needed, "When needed"), tr(R.string.other_extensions_are_searched_only_when, "Other extensions are searched only when the title's own one is slow, empty or fails")),
-        OFF("Off", "Only the title's own extension is used"),
+        OFF(tr(R.string.off, "Off"), tr(R.string.only_the_titles_own_extension_is_used, "Only the title's own extension is used")),
     }
 
     private val _mode = MutableStateFlow(Mode.PARALLEL)
@@ -65,6 +65,16 @@ object OtherSources {
         _mode.value = saved ?: defaultMode(dev.asfakul.yumeiro.DeviceClass.lowEnd)
         loaded = true
     }
+
+    /**
+     * Item 82: the saved choice, loaded first. Every reader outside Settings and the player (title-page warm-up,
+     * background preparing) must use this: before it, [mode] still held the default (At the same time) when nothing
+     * had loaded the choice yet, and Off was not respected.
+     */
+    fun modeNow(context: Context): Mode { init(context); return _mode.value }
+
+    /** Pure (item 82): a next episode prepared from another extension ([via]) may only play while that is allowed. */
+    fun preparedAllowed(mode: Mode, via: String?): Boolean = via == null || mode != Mode.OFF
 
     /** Low-end phones search other extensions only when it is needed (less network, heat and memory). */
     fun defaultMode(lowEnd: Boolean): Mode = if (lowEnd) Mode.WHEN_NEEDED else Mode.PARALLEL

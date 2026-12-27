@@ -33,7 +33,7 @@ internal fun DownloadSpeedSection() {
     val context = LocalContext.current
     val chosen by DownloadSettings.connections.collectAsState()
     Text(stringResource(R.string.download_connections), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-    Text(stringResource(R.string.download_connections_desc), color = TextTertiary, fontSize = 12.sp)
+    Text(stringResource(R.string.download_connections_desc_r85), color = TextTertiary, fontSize = 12.sp)
     FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DownloadSettings.CONNECTION_CHOICES.forEach { n ->
             FilterChip(

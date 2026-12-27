@@ -110,6 +110,8 @@ object SeekIndex {
         val kind = probe(part)
         if (kind != Kind.FRAGMENTED && !(tsToo && kind == Kind.MPEG_TS)) return null
         if (freeBytes in 0 until part.length() + DiskFull.MARGIN) return null
+        // r72 item 42: a TS file whose program changes partway (an intro without audio) is made one program first.
+        if (kind == Kind.MPEG_TS) TsRuns.unifyInPlace(part, keepGoing)
         val tmp = File(part.parentFile, part.name + ".index")
         return try {
             MediaMux.remux(part, tmp, keepGoing)

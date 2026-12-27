@@ -1,0 +1,12 @@
+{
+  "name": "yumeiro-seanime-ts",
+  "private": true,
+  "description": "Builds app/src/main/assets/js/seanime_ts.js: Sucrase's TypeScript transform for Seanime extensions written in TypeScript (r72 item 44).",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "sucrase": "3.35.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
+}

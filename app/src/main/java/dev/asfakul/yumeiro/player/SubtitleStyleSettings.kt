@@ -21,12 +21,13 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * The default follows Android's own caption settings (Settings → Accessibility → Captions), which is
  * exactly how the player looked before this existed. Picking any option switches to Yumeiro's style.
- * ASS / SSA files drawn by libass keep their own styling.
+ * ASS / SSA files drawn by libass keep their own styling, except the font (22-Dec item 18): the chosen font applies
+ * to every subtitle, loaded, embedded or downloaded, on both engines.
  */
 data class SubtitleStyle(
     /** Use Android's caption settings (the previous behaviour). */
     val followSystem: Boolean = true,
-    /** Text size multiplier: 0.75 – 2.0. */
+    /** Text size multiplier: 0.4 – 2.0. */
     val size: Float = 1f,
     val color: TextColor = TextColor.WHITE,
     val edge: Edge = Edge.OUTLINE,
@@ -35,6 +36,8 @@ data class SubtitleStyle(
     val lift: Float = 0f,
     /** Keep colours / positions / sizes that come inside SRT / VTT / TTML files. */
     val keepFileStyling: Boolean = true,
+    /** 22-Dec item 18: [SubtitleFonts] id: a built-in family or an added font file. */
+    val font: String = SubtitleFonts.DEFAULT,
 ) {
     /** r60: bottom padding at rest: Media3's 8 % gap for the system style, the bottom edge for the user's own. */
     val restingPadding: Float
@@ -50,7 +53,9 @@ data class SubtitleStyle(
     enum class Edge(val label: String) { OUTLINE("Outline"), SHADOW("Shadow"), BOX("Box"), NONE("None") }
 
     companion object {
-        val SIZES = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+        // r72 item 49: down to 40 % (StreamLah #32 asked below 60 %).
+        val SIZES = listOf(0.4f, 0.5f, 0.6f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        const val MIN_SIZE = 0.4f
         const val MAX_LIFT = 0.30f
     }
 }
@@ -74,6 +79,7 @@ object SubtitleStyleSettings {
                 bold = p.getBoolean("bold", false),
                 lift = p.getFloat("lift", 0f),
                 keepFileStyling = p.getBoolean("keep_file", true),
+                font = p.getString("font", null) ?: SubtitleFonts.DEFAULT,
             )
         )
         loaded = true
@@ -85,7 +91,7 @@ object SubtitleStyleSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("system", v.followSystem).putFloat("size", v.size).putString("color", v.color.name)
             .putString("edge", v.edge.name).putBoolean("bold", v.bold).putFloat("lift", v.lift)
-            .putBoolean("keep_file", v.keepFileStyling).apply()
+            .putBoolean("keep_file", v.keepFileStyling).putString("font", v.font).apply()
     }
 
     /** Any change made in the style editor switches off "follow Android". */
@@ -96,19 +102,18 @@ object SubtitleStyleSettings {
 
     /** Clamps values read from disk or the UI (corrupt prefs never break playback). */
     fun sanitize(s: SubtitleStyle): SubtitleStyle = s.copy(
-        size = if (s.size.isFinite()) s.size.coerceIn(0.75f, 2f) else 1f,
+        size = if (s.size.isFinite()) s.size.coerceIn(SubtitleStyle.MIN_SIZE, 2f) else 1f,
         lift = if (s.lift.isFinite()) s.lift.coerceIn(0f, SubtitleStyle.MAX_LIFT) else 0f,
     )
 
-    fun captionStyle(s: SubtitleStyle): CaptionStyleCompat {
+    fun captionStyle(s: SubtitleStyle, typeface: Typeface = if (s.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT): CaptionStyleCompat {
         val bg = if (s.edge == SubtitleStyle.Edge.BOX) 0xB3000000.toInt() else Color.TRANSPARENT
         val edgeType = when (s.edge) {
             SubtitleStyle.Edge.OUTLINE -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
             SubtitleStyle.Edge.SHADOW -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
             SubtitleStyle.Edge.BOX, SubtitleStyle.Edge.NONE -> CaptionStyleCompat.EDGE_TYPE_NONE
         }
-        return CaptionStyleCompat(s.color.argb, bg, Color.TRANSPARENT, edgeType, Color.BLACK,
-            if (s.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT)
+        return CaptionStyleCompat(s.color.argb, bg, Color.TRANSPARENT, edgeType, Color.BLACK, typeface)
     }
 
     /** Space kept between the captions and the top of the seek bar, as a fraction of the picture. */
@@ -198,7 +203,7 @@ object SubtitleStyleSettings {
             sv.setApplyEmbeddedFontSizes(true)
             return
         }
-        sv.setStyle(captionStyle(s))
+        sv.setStyle(captionStyle(s, SubtitleFonts.typeface(view.context, s.font, s.bold)))
         sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * s.size)
         sv.setBottomPaddingFraction(padding)
         sv.setApplyEmbeddedStyles(s.keepFileStyling)

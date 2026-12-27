@@ -66,6 +66,12 @@ object MemoryWatch {
         if (dev.asfakul.yumeiro.BuildConfig.DEBUG) MainThreadWatchdog.start()
     }
 
+    /**
+     * r70 item 8: one sample the moment the app is back on screen. A cached app is frozen by Android, so the
+     * 30 s tick stops; v2.7.2's SIGABRT reports (RSS 953 MB) had only a sample from 18 minutes before the kill.
+     */
+    fun onForeground() { handler?.post { runCatching { sample("foreground") } } }
+
     /** A short, non-personal note (screen opened, player started). Safe from any thread. */
     fun breadcrumb(note: String) = add("crumb " + note.take(120))
 
@@ -234,8 +240,17 @@ object MainThreadWatchdog {
                     val kinds = ArrayList<String>().apply { add(kindOf(Looper.getMainLooper().thread.stackTrace)) }
                     var oursSeen = appFrames(Looper.getMainLooper().thread.stackTrace)
                     var extSeen = extensionFrames(Looper.getMainLooper().thread.stackTrace)
+                    var earlyWritten = false
                     while (ran.get() == 0L && running) {
                         runCatching { Thread.sleep(100) }
+                        // Item 70 C: Android shows "isn't responding" (and may kill the app) at 5 s, so a freeze
+                        // still going at 3 s (4 s at most, the ping is once a second) is written now, to disk, with the main-thread stack. The entry made after
+                        // recovery never came when the system killed the frozen app.
+                        if (!earlyWritten && ran.get() == 0L && SystemClock.uptimeMillis() - posted >= EARLY_FREEZE_MS) {
+                            earlyWritten = true
+                            val trace = Looper.getMainLooper().thread.stackTrace
+                            if (kindOf(trace) != "harness") runCatching { reportStillFrozen(SystemClock.uptimeMillis() - posted, trace) }
+                        }
                         if (ran.get() == 0L && SystemClock.uptimeMillis() >= nextSample) {
                             nextSample += 1000
                             val trace = Looper.getMainLooper().thread.stackTrace
@@ -263,6 +278,18 @@ object MainThreadWatchdog {
                 runCatching { Thread.sleep(1000) }
             }
         }, "yu-watchdog").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** Item 70 C: a freeze this long (measured from the late ping, so at most 1 s more in fact) is reported while it lasts; Android's input ANR comes at 5 s. */
+    internal const val EARLY_FREEZE_MS = 3_000L
+
+    /** Writes the still-frozen main thread to diagnostics and a "Freeze" crash report, synchronously (the app may die next). */
+    private fun reportStillFrozen(ms: Long, trace: Array<StackTraceElement>) {
+        val where = stallWhere(appFrames(trace), extensionFrames(trace))
+        DiagLog.log(DiagLog.Cat.FREEZE, "main thread", "still not responding after $ms ms · $where", key = "early|" + where.take(80))
+        DiagLog.flushNow()
+        MemoryWatch.breadcrumb("freeze ${ms}ms " + (trace.firstOrNull()?.toString() ?: "?"))
+        CrashLog.freeze("Main thread not responding for $ms ms", trace)
     }
 
     /** GATE-1-T11: told about every stall over [STALL_MS] once it ends (length, kind); the gate walk counts them. */

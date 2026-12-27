@@ -6,6 +6,7 @@
 package dev.asfakul.yumeiro.ui.screens.manga
 
 import dev.asfakul.yumeiro.ui.screens.details.richTabItems
+import dev.asfakul.yumeiro.ui.components.tabItems
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.ui.res.stringResource
 import dev.asfakul.yumeiro.R
@@ -609,8 +610,14 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     val richRequest = remember(item.title) { dev.asfakul.yumeiro.meta.MediaDetailService.Request(dev.asfakul.yumeiro.meta.MediaDetails.Kind.MANGA, item.title) }
     val rich = dev.asfakul.yumeiro.ui.screens.details.rememberMediaDetails(richRequest)
     val richTabs = remember(rich) { dev.asfakul.yumeiro.ui.screens.details.RichTab.available(rich) }
+    // 22-Dec item 5: the saved title keeps its score for its Reading poster.
+    LaunchedEffect(rich?.score, entry != null) {
+        rich?.score?.let { sc -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.sources.manga.MangaLibrary.setScore(context, providerId, url, sc) } }
+    }
     var richTabId by rememberSaveable(url) { mutableStateOf("chapters") }
     val richTab = richTabs.firstOrNull { it.id == richTabId } ?: dev.asfakul.yumeiro.ui.screens.details.RichTab.CHAPTERS
+    // r70 item 7: the new tab's rows glide in like every other in-page tab (TabItems.kt).
+    val tabSwitch = dev.asfakul.yumeiro.ui.components.rememberTabSwitch(richTabs.indexOf(richTab))
     val readCount = entry?.readChapters?.size ?: 0
     val richProgress = dev.asfakul.yumeiro.ui.screens.details.RichDetails.Progress(readCount, rich?.chapters ?: chapters?.size, dev.asfakul.yumeiro.ui.screens.details.RichDetails.Measure.CHAPTER)
     val openRecManga = dev.asfakul.yumeiro.ui.screens.intel.LocalRecOpener.current
@@ -744,11 +751,18 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             } }
             item("note") { dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey, Modifier.padding(top = 10.dp)) }
             if (details != null) item("taste") { dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp)) }
+            // 22-Dec item 58: Interested / Not interested for this manga (a cover's long press is Save).
+            item("interest") {
+                dev.asfakul.yumeiro.ui.screens.online.InterestEntry(
+                    dev.asfakul.yumeiro.ui.screens.online.InterestTarget(dev.asfakul.yumeiro.intel.Interest.Kind.MANGA, dev.asfakul.yumeiro.intel.TasteRefs.mangaKey(providerId, url), item.title, details?.genres.orEmpty(), tasteRef),
+                    "manga_detail_interest", Modifier.padding(top = 8.dp),
+                )
+            }
             // B20: manga alike in characters and story (AniList tags).
             if (details != null) item("similar_story") { dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp)) }
             if (richTabs.size > 1) item("md_tabs") { dev.asfakul.yumeiro.ui.screens.details.RichTabRow(richTabs, richTab, dev.asfakul.yumeiro.meta.MediaDetails.Kind.MANGA) { richTabId = it.id } }
             if (richTab != dev.asfakul.yumeiro.ui.screens.details.RichTab.CHAPTERS) rich?.let {
-                richTabItems(richTab, it, richProgress, showSynopsis = details?.description.isNullOrBlank(), onOpen = openRecManga)
+                tabItems(tabSwitch) { richTabItems(richTab, it, richProgress, showSynopsis = details?.description.isNullOrBlank(), onOpen = openRecManga) }
             }
             error?.let { e -> item("err") { StateMessage(Icons.Default.ErrorOutline, tr(R.string.couldnt_load, "Couldn't load"), e, primary = tr(R.string.retry, "Retry") to { attempt++ }) } }
             if (richTab == dev.asfakul.yumeiro.ui.screens.details.RichTab.CHAPTERS && chapters == null && error == null) item("loading") {
@@ -770,7 +784,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                         IconButton(onClick = { newestFirst = !newestFirst }) { Icon(Icons.Default.SwapVert, stringResource(R.string.sort), tint = TextSecondary) }
                     }
                 }
-                items(list, key = { it.url }) { ch ->
+                tabItems(tabSwitch) { items(list, key = { it.url }) { ch ->
                     val read = entry?.readChapters?.contains(ch.url) == true
                     Surface(shape = yuRound(12), color = GlassFill, modifier = Modifier.fillMaxWidth().clip(yuRound(12))
                         .combinedClickable(onLongClick = { markFor = ch }) { openChapter(item, ch) }.testTag("manga_chapter")) {
@@ -807,7 +821,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                         }
                       }
                     }
-                }
+                } }
             }
         }
     }
@@ -953,6 +967,9 @@ private suspend fun decodeStrips(bytes: ByteArray, width: Int, plan: dev.asfakul
 @Composable
 fun MangaReaderScreen(providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit) {
     var cur by rememberSaveable { mutableStateOf(chapterUrl to chapterName) }
+    // r76 DRP: "Reading — <title>" on Discord (no-op unless turned on); clears when the reader closes.
+    LaunchedEffect(cur.first) { dev.asfakul.yumeiro.discord.DiscordPresence.reading(mangaTitle, cur.second) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { dev.asfakul.yumeiro.discord.DiscordPresence.clear("reader") } }
     var chapters by remember { mutableStateOf<List<MangaChapter>>(emptyList()) }
     val readerContext = LocalContext.current
     // r62 (crash lane): leaving the reader keeps only a quarter of the decoded pages in memory.
@@ -1219,7 +1236,7 @@ private fun MangaReaderChapter(
             error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 StateMessage(Icons.Default.ErrorOutline, tr(R.string.couldnt_open_chapter, "Couldn't open chapter"), error, primary = tr(R.string.retry, "Retry") to { attempt++ })
             }
-            list == null -> dev.asfakul.yumeiro.ui.components.YuLoader(Modifier.align(Alignment.Center))
+            list == null -> dev.asfakul.yumeiro.ui.components.ReaderPageSkeleton()
             vertical -> {
                 val startPage = anchor.first.coerceIn(0, (list.size - 1).coerceAtLeast(0))
                 val state = rememberLazyListState(initialFirstVisibleItemIndex = startPage)

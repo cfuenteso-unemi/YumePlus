@@ -262,10 +262,14 @@ private fun BookmarkCard(b: OnlineBookmarks.Bookmark, downloaded: Int, onClick: 
     Column(Modifier.clip(yuRound(12)).clickable(onClick = onClick).testTag("library_bookmark").padding(bottom = 10.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(yuRound(12)).background(DarkSurfaceContainer)) {
             PosterImage(b.posterUrl, b.posterHeaders, Modifier.fillMaxSize())
-            if (b.newEpisodes > 0) Text(
-                if (b.newEpisodes == 1) tr(R.string.new_ep, "NEW EP") else "+${b.newEpisodes} EPS", color = dev.asfakul.yumeiro.ui.theme.OnAccent, fontSize = 9.sp, fontWeight = FontWeight.Black,
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(yuRound(6)).background(SpotifyGreen).padding(horizontal = 6.dp, vertical = 2.dp),
-            )
+            // The ⋮ menu holds the top end here, so the score (22-Dec item 5) sits under the NEW EP badge on the left.
+            Column(Modifier.align(Alignment.TopStart)) {
+                if (b.newEpisodes > 0) Text(
+                    if (b.newEpisodes == 1) tr(R.string.new_ep, "NEW EP") else "+${b.newEpisodes} EPS", color = dev.asfakul.yumeiro.ui.theme.OnAccent, fontSize = 9.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(6.dp).clip(yuRound(6)).background(SpotifyGreen).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                dev.asfakul.yumeiro.ui.components.ScoreBadge(b.score)
+            }
             // r53 item 27 (10): saved in YTG Cloud (plays from Telegram, needs internet).
             val cloud = dev.asfakul.yumeiro.cloud.CloudIndex.data.collectAsState().value.entries.count { it.titleKey == b.key }
             if (cloud > 0) Text(
