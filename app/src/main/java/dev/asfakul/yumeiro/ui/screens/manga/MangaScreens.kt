@@ -856,6 +856,11 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey)
                     if (details != null) {
                         dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp))
+                        // 2.7.3 item 58: Interested / Not interested, here in the fork's title page.
+                        dev.asfakul.yumeiro.ui.screens.online.InterestEntry(
+                            dev.asfakul.yumeiro.ui.screens.online.InterestTarget(dev.asfakul.yumeiro.intel.Interest.Kind.MANGA, dev.asfakul.yumeiro.intel.TasteRefs.mangaKey(providerId, url), item.title, details?.genres.orEmpty(), tasteRef),
+                            "manga_detail_interest", Modifier.padding(top = 8.dp),
+                        )
                         dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp))
                         if (provider != null && onOpenTitle != null) {
                             dev.asfakul.yumeiro.fork.MangaRelatedRow(

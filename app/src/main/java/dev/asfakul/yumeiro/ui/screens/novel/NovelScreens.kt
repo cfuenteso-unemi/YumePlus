@@ -891,6 +891,10 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 dev.asfakul.yumeiro.fork.TitleExtras(artKey) {
                     dev.asfakul.yumeiro.ui.components.TitleNoteCard(artKey)
                     dev.asfakul.yumeiro.ui.screens.intel.TasteRateButton(tasteRef, Modifier.padding(top = 10.dp))
+                    dev.asfakul.yumeiro.ui.screens.online.InterestEntry(
+                        dev.asfakul.yumeiro.ui.screens.online.InterestTarget(dev.asfakul.yumeiro.intel.Interest.Kind.NOVEL, dev.asfakul.yumeiro.intel.TasteRefs.novelKey(pluginId, path), item.name, d?.genres.orEmpty(), tasteRef),
+                        "novel_detail_interest", Modifier.padding(top = 8.dp),
+                    )
                     dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(tasteRef, Modifier.padding(top = 8.dp))
                 }
                 if (richTabs.size > 1) dev.asfakul.yumeiro.ui.screens.details.RichTabRow(richTabs, richTab, dev.asfakul.yumeiro.meta.MediaDetails.Kind.NOVEL) { richTabId = it.id }
