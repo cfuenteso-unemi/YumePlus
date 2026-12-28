@@ -75,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.flow.flowOn
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.isActive
 import androidx.compose.runtime.collectAsState
@@ -135,7 +136,14 @@ private sealed interface DetailState {
 fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onOpenExtensions: () -> Unit, onPlayVideo: ((dev.asfakul.yumeiro.data.model.VideoItem) -> Unit)? = null, onOpenSearch: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val engine by ExtensionManager.state.collectAsState()
+    // Resolve this source off the UI thread, including partial CloudStream and bridged APK registrations.
+    val resolved by remember(api) {
+        kotlinx.coroutines.flow.combine(ExtensionManager.state, dev.asfakul.yumeiro.sources.SourceHub.state) { engine, _ ->
+            val source = ExtensionManager.provider(api)
+            source to (source == null && engine.ready)
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+    }.collectAsState(initial = null)
+    val provider = resolved?.first
     LaunchedEffect(Unit) { ExtensionManager.start(context) }
     val preview = remember(api, url) { OnlineRepository.previews["$api|$url"] }
 
@@ -144,8 +152,8 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             ?.takeIf { it.api == api && it.url == url }
         mutableStateOf<DetailState>(playing?.let { DetailState.Ready(it) } ?: DetailState.Loading)
     }
-    var attempt by remember { mutableIntStateOf(0) }
-    var refreshing by remember { mutableStateOf(false) }
+    var attempt by remember(api, url) { mutableIntStateOf(0) }
+    var refreshing by remember(api, url) { mutableStateOf(false) }
     // B4 (Group M): the title page failed on the site's check; once the check is passed it loads again by itself.
     LaunchedEffect(api) {
         dev.asfakul.yumeiro.online.web.VerificationCenter.passed.collect { host ->
@@ -153,10 +161,11 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             if (state is DetailState.Failed && dev.asfakul.yumeiro.online.web.SitePass.matches(site ?: url, host)) attempt++
         }
     }
-    LaunchedEffect(api, url, engine.ready, engine.generation, attempt) {
-        if (!engine.ready) return@LaunchedEffect
-        val provider = ExtensionManager.provider(api)
+    // Unrelated extension registrations must not restart an in-flight request or a manual refresh.
+    LaunchedEffect(api, url, resolved, attempt) {
         if (provider == null) {
+            if (resolved?.second != true) return@LaunchedEffect
+            refreshing = false
             // r39 item 38: the extension was removed, but the title has downloads: its kept page still opens in full.
             val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.online.download.OfflineMeta.snapshot(api, url) }
             state = if (kept != null) DetailState.Ready(kept) else (state as? DetailState.Ready) ?: DetailState.MissingSource(api)
@@ -164,11 +173,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         }
         if (state !is DetailState.Ready) state = DetailState.Loading
         val result = runCatching { OnlineRepository.load(provider, url, force = attempt > 0) }
-        // R16 G4 (Y7): a load cancelled by a restart of this effect (an extension finished loading,
-        // so engine.generation changed) used to show "Couldn't open this title" for a moment.
-        // A failed refresh (pull down while offline) used to replace the page with that error;
-        // it now keeps the page and says so.
-        if (!isActive) { refreshing = false; return@LaunchedEffect }
+        if (!isActive) return@LaunchedEffect
         val shown = state as? DetailState.Ready
         state = result.fold(
             { DetailState.Ready(it) },
@@ -215,7 +220,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
                 }
                 DetailContent(
                     d = s.detail, shownName = dev.asfakul.yumeiro.online.meta.RawTitles.shown(titlePrefs.rawTitles, rawName, s.detail.name),
-                    onBack = onBack, onOpenTitle = onOpenTitle,
+                    sourceApi = provider, onBack = onBack, onOpenTitle = onOpenTitle,
                     onPlay = { version, index -> playOrSaved(context, scope, s.detail, version, index, onPlayVideo) },
                     onOpenSearch = onOpenSearch,
                 )
@@ -252,9 +257,8 @@ internal fun savedCopy(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (version: String, index: Int) -> Unit, onOpenSearch: (() -> Unit)? = null) {
-    val versions = d.versions
-    val sourceApi = ExtensionManager.provider(d.api)
+private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3.MainAPI?, shownName: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (version: String, index: Int) -> Unit, onOpenSearch: (() -> Unit)? = null) {
+    val versions = remember(d) { d.versions }
     val sourceMetadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
         sourceApi?.let { dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).label },
         sourceApi?.lang,
@@ -276,7 +280,8 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
     // r50 items 46 / 47: the whole watch history of this title (this source in any version, other sources too).
     val allHistory by OnlineHistory.entries.collectAsState()
     val titleSeries = d.playData == null || d.episodes.values.any { it.isNotEmpty() }
-    val titleHistory = remember(allHistory, historyVersion, d.api, d.url, d.name) { dev.asfakul.yumeiro.online.DetailProgress.sameTitle(allHistory, d.api, d.url, d.name, titleSeries) }
+    val titleHistory = remember(allHistory, d.api, d.url, d.name, titleSeries) { dev.asfakul.yumeiro.online.DetailProgress.sameTitle(allHistory, d.api, d.url, d.name, titleSeries) }
+    val watchedIndex = remember(titleHistory) { dev.asfakul.yumeiro.online.DetailProgress.WatchedIndex(titleHistory) }
     val newestHistory = remember(titleHistory) { titleHistory.maxByOrNull { it.updatedAt } }
     // Episode to continue: the one in history (by its data; else watched in the other version / on another source:
     // the same season and number), else none.
@@ -291,7 +296,10 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
     // runs, the page shows one run (one card per episode) and a picker switches runs. Play indexes stay the full ones.
     val runs = remember(labelled) { labelled.mapNotNull { it.second }.distinct() }
     var pickedRun by rememberSaveable(d.url, version) { mutableStateOf<String?>(null) }
-    val run = OnlineSession.runToShow(runs, pickedRun, resumeRunOf(labelled, d, version))
+    val resumeRun = remember(labelled, version, historyVersion) {
+        if (runs.size > 1) resumeRunOf(labelled, d, version) else null
+    }
+    val run = OnlineSession.runToShow(runs, pickedRun, resumeRun)
     val episodes = remember(ordered, season, run) {
         ordered.withIndex().filter { (season == null || it.value.season == season.number) && (run == null || labelled[it.index].second == run) }
     }
@@ -381,8 +389,10 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
     // r50 items 46 / 47: the overview counts the season on screen (when there are several) against the whole watch
     // history of the title: finished here, or watched past on any source / version (DetailProgress).
     val overviewEps = remember(ordered, seasons.size, season) { dev.asfakul.yumeiro.online.DetailProgress.overviewEpisodes(ordered, seasons.size, season?.number) }
-    val watched = remember(historyVersion, overviewEps, titleHistory) {
-        dev.asfakul.yumeiro.online.DetailProgress.watchedCount(overviewEps, { e -> OnlineHistory.progressOf(d.api, e.data)?.finished == true }, titleHistory)
+    val watched = remember(historyVersion, overviewEps, watchedIndex, page.progress, d.api) {
+        if (!page.progress) 0 else overviewEps.count { e ->
+            watchedIndex.contains(e) || OnlineHistory.progressOf(d.api, e.data)?.finished == true
+        }
     }
     val richProgress = remember(watched, rich, ordered.size, overviewEps.size, seasons.size, d.kind, page.progress) {
         val film = d.kind == OnlineKind.MOVIE || (ordered.size <= 1 && rich?.kind == dev.asfakul.yumeiro.meta.MediaDetails.Kind.MOVIE)
@@ -408,7 +418,10 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
     val arranged = remember(episodes, newestFirst) { EpisodeOrder.arrange(episodes, newestFirst == true) }
     val resumePos = remember(arranged, resumeIndex) { EpisodeOrder.placeOf(arranged, resumeIndex) }
     var epLimit by rememberSaveable(d.url, version, seasonIndex, newestFirst) { mutableIntStateOf(maxOf(EpisodeWindow.FIRST, resumePos + 1)) }
-    val shownEpisodes = arranged.take(EpisodeWindow.shown(epLimit, arranged.size))
+    val shownEpisodes = remember(arranged, epLimit) { arranged.take(EpisodeWindow.shown(epLimit, arranged.size)) }
+    val tileRows = remember(shownEpisodes, tileCols, gridMode) {
+        if (gridMode) shownEpisodes.chunked(tileCols) else emptyList()
+    }
     // r36 B1 (#62-1): the episode whose long-press sheet is open.
     var markFor by remember { mutableStateOf<IndexedValue<OnlineEpisode>?>(null) }
     val markDone = historyVersion.let { markFor?.let { m -> OnlineHistory.progressOf(d.api, m.value.data)?.finished == true } ?: false }
@@ -606,19 +619,19 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
                     }
                     if (gridMode) {
                         // Numbered tiles: fastest way through long anime seasons.
-                        items(shownEpisodes.chunked(tileCols), key = { "epg_" + it.first().index }) { line ->
+                        items(tileRows, key = { "epg_" + it.first().index }, contentType = { "episode_tiles" }) { line ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 line.forEach { (i, e) ->
                                     val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || titleHistory.any { h -> dev.asfakul.yumeiro.online.DetailProgress.watchedBy(e, h) }, downloaded = e.data in savedData, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
+                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloaded = e.data in savedData, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
                                 }
                                 repeat(tileCols - line.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     } else {
-                        items(shownEpisodes, key = { "ep_" + it.index + it.value.data }) { (i, e) ->
+                        items(shownEpisodes, key = { "ep_" + it.index + it.value.data }, contentType = { "episode" }) { (i, e) ->
                             val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || titleHistory.any { h -> dev.asfakul.yumeiro.online.DetailProgress.watchedBy(e, h) }, status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
+                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
                         }
                     }
                     if (EpisodeWindow.hasMore(epLimit, episodes.size)) item("ep_more") {

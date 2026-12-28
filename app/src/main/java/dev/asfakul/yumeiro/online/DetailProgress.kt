@@ -39,9 +39,33 @@ object DetailProgress {
         return ep < n || (ep == n && h.fraction >= DONE_FRACTION)
     }
 
-    /** How many of [episodes] count watched: finished here ([finishedHere]) or watched past in [history]. */
-    fun watchedCount(episodes: List<OnlineEpisode>, finishedHere: (OnlineEpisode) -> Boolean, history: List<OnlineHistory.Entry>): Int =
-        episodes.count { e -> finishedHere(e) || history.any { watchedBy(e, it) } }
+    /** Highest episode reached per season. A missing season matches every season in either direction. */
+    class WatchedIndex(history: List<OnlineHistory.Entry>) {
+        private val seasons = HashMap<Int?, OnlineHistory.Entry>()
+        private var furthest: OnlineHistory.Entry? = null
+
+        init {
+            for (entry in history) {
+                val number = entry.number ?: continue
+                fun advances(previous: OnlineHistory.Entry?): Boolean =
+                    previous == null || number > requireNotNull(previous.number) ||
+                        (number == previous.number && entry.fraction > previous.fraction)
+                if (advances(seasons[entry.season])) seasons[entry.season] = entry
+                if (advances(furthest)) furthest = entry
+            }
+        }
+
+        fun contains(episode: OnlineEpisode): Boolean {
+            val season = episode.season ?: return furthest?.let { watchedBy(episode, it) } == true
+            return seasons[season]?.let { watchedBy(episode, it) } == true ||
+                seasons[null]?.let { watchedBy(episode, it) } == true
+        }
+    }
+
+    fun watchedCount(episodes: List<OnlineEpisode>, finishedHere: (OnlineEpisode) -> Boolean, history: List<OnlineHistory.Entry>): Int {
+        val index = WatchedIndex(history)
+        return episodes.count { finishedHere(it) || index.contains(it) }
+    }
 
     /** The episodes the overview counts: the season on screen when there are several, else all of them. */
     fun overviewEpisodes(all: List<OnlineEpisode>, seasonCount: Int, seasonNumber: Int?): List<OnlineEpisode> =

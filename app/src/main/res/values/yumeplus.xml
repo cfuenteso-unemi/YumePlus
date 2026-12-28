@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_welcome">Your library, your way</string>
+    <string name="plus_intro">Keep anime, manga and novels together. Pick up where you left off or download episodes and chapters for later.</string>
+    <string name="plus_first">Where do I start?</string>
+    <string name="plus_how">Choose sources in Explore. Customize the navigation bar to keep your favorite sections one tap away.</string>
+    <string name="plus_explore">Explore YumePlus</string>
+    <string name="plus_quick">Set up sources and permissions</string>
+    <string name="plus_start">Start using YumePlus</string>
+    <string name="plus_media">Allow YumePlus to find music and videos on this device.</string>
+    <string name="plus_video">Anime and streaming sources</string>
+    <string name="plus_video_how">Add Aniyomi APKs or streaming extensions. Only trust sources you recognize.</string>
+    <string name="plus_tour_home">Welcome to YumePlus</string>
+    <string name="plus_tour_spaces">Open your favorite sections from here. In Explore you can choose manga, novels, anime and streaming sources.</string>
+    <string name="plus_tour_library">Save a title to your library, organize it into categories and follow new chapters and episodes.</string>
+    <string name="plus_tour_sources">Manage APK extensions in Settings. Review their names and signatures before trusting them.</string>
+    <string name="plus_tools">YumePlus tools</string>
+    <string name="plus_trust_all">Trust all (%1$d)</string>
+    <string name="plus_trust_title">Trust %1$d installed extensions?</string>
+    <string name="plus_trust_info">These APKs can run code with the permissions of YumePlus. Only continue if you recognize every extension and its signer. Future installations are not included.</string>
+    <string name="plus_trust_done">Extensions loaded: %1$d. Failed: %2$d.</string>
+    <string name="plus_trusting">Trusting extensions…</string>
+    <string name="plus_inside">Inside YumePlus</string>
+</resources>

@@ -12,6 +12,12 @@ object OpenFlow {
 
     /** Go to the title page at once (without waiting for the extension) when the source is known to open one. */
     fun pageFirst(flagOn: Boolean, opensPage: Boolean?): Boolean = flagOn && opensPage == true
+    /** On a first visit we can already show the episode screen for explicitly episodic cards. */
+    internal fun episodicCard(item: OnlineItem): Boolean = when (item.type) {
+        "Anime", "TV series", "Asian drama", "TvSeries", "AsianDrama" -> true
+        null, "Video" -> (item.episodes ?: 0) > 1
+        else -> false
+    }
 
     /** A title that plays straight away (a film or a live stream), not a page. */
     fun direct(d: OnlineDetail): Boolean = d.episodes.values.all { it.isEmpty() } && d.playData != null && d.unsupportedReason == null

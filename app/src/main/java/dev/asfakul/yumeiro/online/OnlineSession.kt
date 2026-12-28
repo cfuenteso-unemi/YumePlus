@@ -190,8 +190,12 @@ object OnlineSession {
     /** OWN-1: the title page is already pushed under the loading layer; Back belongs to the page. */
     val handoff: StateFlow<Boolean> = _handoff.asStateFlow()
 
-    private fun showsPageFirst(app: Context, item: OnlineItem, always: Boolean): Boolean = always ||
-        OpenFlow.pageFirst(dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FAST_TITLE_OPEN), OpeningKinds.opensPage(app, item))
+    private fun showsPageFirst(app: Context, item: OnlineItem, always: Boolean): Boolean {
+        if (always) return true
+        if (!dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.FAST_TITLE_OPEN)) return false
+        // A known direct-play result still takes priority over an ambiguous extension label.
+        return OpeningKinds.opensPage(app, item) ?: OpenFlow.episodicCard(item)
+    }
 
     /**
      * Tap on a poster: movies and live streams start playing straight away; series (or anything

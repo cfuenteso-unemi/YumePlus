@@ -1217,19 +1217,52 @@ object TachiyomiExtensions {
 
     const val BACKUP_CAT = "tachiyomi"
 
-    /** Trusts the signing certificate the user reviewed, then loads only that APK instead of rescanning every extension. */
-    suspend fun trust(context: Context, pkg: String, signature: String) = mutex.withLock {
-        check(saveTrusted(context, trustedSet(context) + "$pkg:$signature")) {
-            "Couldn't securely save the trusted extension signature"
+    /** A confirmation covers only the installed packages and signers that were shown. */
+    internal fun pendingTrust(installed: List<Installed>, kind: Kind, adult: Boolean): List<Installed> =
+        installed.filter { it.kind == kind && !it.trusted && !it.signature.isNullOrBlank() &&
+            it.error == null && (adult || !it.nsfw) }
+
+    suspend fun trustBatch(context: Context, reviewed: List<Installed>): Int = withContext(Dispatchers.IO) {
+        var loaded = 0
+        for (item in reviewed) {
+            val signature = item.signature ?: continue
+            try {
+                mutex.withLock {
+                    val current = _state.value.installed.firstOrNull { it.pkg == item.pkg }
+                    if (current != item || item.trusted || item.error != null ||
+                        (item.nsfw && !OnlineSettings.adult.value)) return@withLock
+                    trustLocked(context, item.pkg, signature)
+                    if (_state.value.installed.any { it.pkg == item.pkg && it.trusted && it.error == null }) loaded++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("TachiyomiExtensions", "Could not load ${item.pkg}", e)
+            }
         }
+        loaded
+    }
+
+    suspend fun trust(context: Context, pkg: String, signature: String) = withContext(Dispatchers.IO) {
+        mutex.withLock { trustLocked(context, pkg, signature) }
+    }
+
+    private suspend fun trustLocked(context: Context, pkg: String, signature: String) {
         if (!_state.value.ready) reloadLocked(context.applicationContext)
         val existing = _state.value.installed.firstOrNull { it.pkg == pkg } ?: error("Extension is no longer installed")
-        if (existing.trusted) return@withLock
+        require(signature.isNotBlank() && signature == existing.signature) { "Extension signer changed" }
+        if (existing.trusted) return
         val file = if (existing.installedInAndroid) {
             val info = context.packageManager.getPackageInfo(pkg, FLAGS)
             File(info.applicationInfo?.sourceDir ?: error("Android didn't provide the extension APK path"))
         } else File(extDir(context, existing.kind), "$pkg.ext")
         require(file.isFile) { "Extension APK is missing" }
+        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, FLAGS)
+        require(archive != null && archive.packageName == pkg && signatures(archive).lastOrNull() == signature &&
+            dev.asfakul.yumeiro.OsCompat.versionCode(archive) == existing.versionCode) { "Extension changed since review" }
+        check(saveTrusted(context, trustedSet(context) + "$pkg:$signature")) {
+            "Couldn't securely save the trusted extension signature"
+        }
 
         val result = try {
             withContext(Dispatchers.IO) { load(context, file, existing.kind, existing.installedInAndroid) }

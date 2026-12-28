@@ -551,7 +551,7 @@ fun SubPageHeader(
         content = {
         YumeIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack, modifier = Modifier.testTag("subpage_back"))
         Column(Modifier.padding(start = 4.dp)) {
-            // Editorial overline: the page's kanji in the accent, then the brand (設定 · YUMEIRO).
+            // Editorial overline with the optional kanji and fork name.
             // The kanji is decorative, so TalkBack skips it; the title below is the heading.
             val kana = if (kanaEnabled()) androidx.compose.runtime.remember(title) { Kana.forTitle(title) } else null
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -560,7 +560,7 @@ fun SubPageHeader(
                         modifier = Modifier.testTag("subpage_kana").clearAndSetSemantics { })
                     Text("  ·  ", style = dev.asfakul.yumeiro.ui.theme.OverlineStyle, color = TextTertiary, modifier = Modifier.clearAndSetSemantics { })
                 }
-                Text(stringResource(R.string.yumeiro_3), style = dev.asfakul.yumeiro.ui.theme.OverlineStyle, color = if (kana != null) TextTertiary else dev.asfakul.yumeiro.ui.theme.SpotifyGreen, maxLines = 1,
+                Text("YUMEPLUS", style = dev.asfakul.yumeiro.ui.theme.OverlineStyle, color = if (kana != null) TextTertiary else dev.asfakul.yumeiro.ui.theme.SpotifyGreen, maxLines = 1,
                     modifier = Modifier.testTag("yumeiro_mark").clearAndSetSemantics { })
             }
             Text(title, color = TextPrimary, style = dev.asfakul.yumeiro.ui.theme.PageTitleCompactStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,

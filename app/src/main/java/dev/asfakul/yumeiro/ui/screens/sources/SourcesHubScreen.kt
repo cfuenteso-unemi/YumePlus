@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -290,7 +291,12 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     val state by TachiyomiExtensions.state.collectAsState()
     val adult by OnlineSettings.adult.collectAsState()
     val repos = state.repos.filter { it.kind == kind }
-    val installed = state.installed.filter { it.kind == kind }
+    val installed = remember(state.installed, kind) { state.installed.filter { it.kind == kind } }
+    val pendingTrust = remember(installed, kind, adult) {
+        TachiyomiExtensions.pendingTrust(installed, kind, adult)
+    }
+    var review by remember(kind) { mutableStateOf<List<TachiyomiExtensions.Installed>?>(null) }
+    var trusting by remember(kind) { mutableStateOf(false) }
     var installMode by remember(kind) { mutableStateOf(TachiyomiExtensions.installMode(context)) }
     val cacheKey = kind.name + "/" + repos.size
     var available by remember(kind) { mutableStateOf(HubAvailable.tachi[cacheKey] ?: emptyList()) }
@@ -347,7 +353,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
             dev.asfakul.yumeiro.ui.components.AddIconButton(tr(R.string.add_a_repository_2, "Add a %1\$s repository", kind.label), kTag + "_add_plus", { addOpen = true })
             dev.asfakul.yumeiro.ui.components.HelpIconButton(tr(R.string.about_extensions, "About %1\$s extensions", kind.label), help, kTag + "_help", guide = if (kind == TachiyomiExtensions.Kind.ANIME) dev.asfakul.yumeiro.ui.screens.settings.SetupGuides.aniyomi else dev.asfakul.yumeiro.ui.screens.settings.SetupGuides.mihon)
         }
-        if (loading || busy != null) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
+        if (loading || trusting || busy != null) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
         LazyColumn(Modifier.fillMaxSize().testTag("hub_tachiyomi_${kind.name.lowercase()}"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("hub_tachiyomi_" + kind.name + part.tag), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (part) {
                 HubPart.INSTALLED -> {
@@ -363,11 +369,25 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                             SubPageLink("src_go_repos", tr(R.string.repositories, "Repositories"), "${repos.size} added · Discover more") { nav.open(HubPart.REPOS) }
                         }
                     }
-                    item("installed") { SectionTitle(tr(R.string.installed, "Installed"), "${installed.size} extension${if (installed.size == 1) "" else "s"}") }
+                    item(key = "installed", contentType = "header") {
+                        SectionTitle(tr(R.string.installed, "Installed"), "${installed.size}")
+                        if (pendingTrust.isNotEmpty() || trusting) {
+                            TextButton(
+                                onClick = { review = pendingTrust },
+                                enabled = !trusting && busy == null && state.ready,
+                                modifier = Modifier.testTag(kTag + "_trust_all"),
+                            ) {
+                                Icon(Icons.Default.Verified, null, tint = SpotifyGreen)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (trusting) stringResource(R.string.plus_trusting)
+                                    else stringResource(R.string.plus_trust_all, pendingTrust.size), color = SpotifyGreen)
+                            }
+                        }
+                    }
                     if (installed.isEmpty()) item("noinst") {
                         HubEmpty(tr(R.string.nothing_installed_yet, "Nothing installed yet."), if (repos.isEmpty()) tr(R.string.add_a_repository, "Add a repository") to { nav.open(HubPart.REPOS) } else tr(R.string.browse_extensions, "Browse extensions") to { nav.open(HubPart.BROWSE) })
                     }
-                    items(installed, key = { "i" + it.pkg }) { e ->
+                    items(installed, key = { "i" + it.pkg }, contentType = { "installed_apk" }) { e ->
                         val lang = (e.languages + available.firstOrNull { it.entry.pkg == e.pkg }?.entry?.lang.orEmpty())
                             .filter { it.isNotBlank() }.distinct().joinToString(" / ") { extensionLanguageLabel(it) }
                         val configurable = animeProviders.filter { it.source.id in e.sourceIds && it.hasSettings }
@@ -378,7 +398,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                                 "v${e.versionName}",
                                 "${e.sources} source${if (e.sources == 1) "" else "s"}",
                                 "18+".takeIf { e.nsfw },
-                                if (e.installedInAndroid) "Android APK" else "Yumeiro",
+                                if (e.installedInAndroid) "Android APK" else "YumePlus",
                             ).joinToString(" · "),
                             badge = if (e.trusted) tr(R.string.trusted, "Trusted") else null,
                             warning = e.error ?: if (!e.trusted) tr(R.string.not_trusted_yet_its_code_wont, "Not trusted yet. Its code won't run until you trust it.") else null,
@@ -386,7 +406,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                             if (configurable.isNotEmpty()) IconButton(onClick = {
                                 if (configurable.size == 1) settingsSource = configurable.single() else settingsChoices = configurable
                             }) { Icon(Icons.Default.Settings, "Source settings", tint = TextSecondary) }
-                            if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }, enabled = busy != e.pkg) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
+                            if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }, enabled = !trusting && busy != e.pkg) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
                             if (e.trusted && e.sites.isNotEmpty()) TachiOpenSite(e)
                             IconButton(onClick = { scope.launch {
                                 try {
@@ -484,7 +504,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                     installMode = TachiyomiExtensions.InstallMode.PRIVATE
                     TachiyomiExtensions.setInstallMode(context, installMode)
                     installModeDialog = false
-                }) { Text("Inside Yumeiro") }
+                }) { Text(stringResource(R.string.plus_inside)) }
                 TextButton(onClick = {
                     installMode = TachiyomiExtensions.InstallMode.ANDROID
                     TachiyomiExtensions.setInstallMode(context, installMode)
@@ -494,6 +514,41 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
         },
         confirmButton = { TextButton(onClick = { installModeDialog = false }) { Text(stringResource(R.string.done)) } },
     )
+    review?.let { batch ->
+        val resultFormat = stringResource(R.string.plus_trust_done)
+        TsukiDialog(
+            tone = dev.asfakul.yumeiro.ui.components.DialogTone.WARNING,
+            onDismissRequest = { review = null },
+            icon = { Icon(Icons.Default.Verified, null) },
+            title = { Text(stringResource(R.string.plus_trust_title, batch.size)) },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item(key = "warning", contentType = "warning") { Text(stringResource(R.string.plus_trust_info)) }
+                    items(batch, key = { it.pkg }, contentType = { "signer" }) { item ->
+                        Column {
+                            Text(item.name, fontWeight = FontWeight.Bold)
+                            Text(item.pkg, color = TextSecondary, fontSize = 12.sp)
+                            Text("SHA-256 · " + item.signature.orEmpty().chunked(2).joinToString(":").uppercase(),
+                                color = TextTertiary, fontSize = 11.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                review = null
+                trusting = true
+                dev.asfakul.yumeiro.online.ExtensionJobs.launch {
+                    try {
+                        val loaded = TachiyomiExtensions.trustBatch(context.applicationContext, batch)
+                        if (loaded > 0) afterChange()
+                        val message = resultFormat.format(loaded, batch.size - loaded)
+                        if (loaded == batch.size) AppMessages.success(context, message) else AppMessages.error(context, message)
+                    } finally { trusting = false }
+                }
+            }) { Text(stringResource(R.string.plus_trust_all, batch.size)) } },
+            dismissButton = { TextButton(onClick = { review = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     trustAsk?.let { e ->
         TsukiDialog(
             tone = dev.asfakul.yumeiro.ui.components.DialogTone.WARNING,

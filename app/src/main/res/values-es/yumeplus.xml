@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_welcome">Tu biblioteca a tu manera</string>
+    <string name="plus_intro">Organiza tus animes, mangas y novelas. Retoma donde lo dejaste o descarga episodios y capítulos para después.</string>
+    <string name="plus_first">¿Por dónde empiezo?</string>
+    <string name="plus_how">Elige tus fuentes en Explorar. Personaliza la barra de navegación para tener a mano tus secciones favoritas.</string>
+    <string name="plus_explore">Explorar YumePlus</string>
+    <string name="plus_quick">Configurar fuentes y permisos</string>
+    <string name="plus_start">Empezar a usar YumePlus</string>
+    <string name="plus_media">Permite que YumePlus encuentre la música y los vídeos de este dispositivo.</string>
+    <string name="plus_video">Fuentes de anime y streaming</string>
+    <string name="plus_video_how">Añade APK de Aniyomi o extensiones de streaming. Confía solo en fuentes que reconozcas.</string>
+    <string name="plus_tour_home">Te damos la bienvenida a YumePlus</string>
+    <string name="plus_tour_spaces">Abre tus secciones favoritas desde aquí. En Explorar puedes elegir fuentes de manga, novelas, anime y streaming.</string>
+    <string name="plus_tour_library">Guarda una ficha en la biblioteca, organízala por categorías y sigue los nuevos capítulos y episodios.</string>
+    <string name="plus_tour_sources">Gestiona las extensiones APK en Ajustes. Revisa sus nombres y firmas antes de confiar en ellas.</string>
+    <string name="plus_tools">Herramientas de YumePlus</string>
+    <string name="plus_trust_all">Confiar en todas (%1$d)</string>
+    <string name="plus_trust_title">¿Confiar en %1$d extensiones instaladas?</string>
+    <string name="plus_trust_info">Estos APK pueden ejecutar código con los permisos de YumePlus. Continúa solo si reconoces cada extensión y su firmante. Las instalaciones futuras quedan fuera.</string>
+    <string name="plus_trust_done">Extensiones cargadas: %1$d. Fallos: %2$d.</string>
+    <string name="plus_trusting">Aprobando extensiones…</string>
+    <string name="plus_inside">Dentro de YumePlus</string>
+</resources>

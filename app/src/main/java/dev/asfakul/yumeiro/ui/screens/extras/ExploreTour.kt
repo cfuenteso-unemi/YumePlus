@@ -120,10 +120,10 @@ data class TourStop(
  */
 object ExploreTour {
     val stops: List<TourStop> = listOf(
-        TourStop("home", "topbar_title", tr(R.string.hi_im_yume_your_guide, "Hi, I'm Yume — your guide"),
+        TourStop("home", "topbar_title", tr(R.string.plus_tour_home, "Welcome to YumePlus"),
             tr(R.string.this_is_home_the_greeting_follows, "This is Home. The greeting follows the time of day, and everything waiting for you — new episodes, where you left off — gathers below it. Two minutes, and you'll know your way around."), TourPlace.HOME),
         TourStop("spaces", "home_spaces_grid", tr(R.string.spaces_every_feature_one_tap_away, "Spaces: every feature, one tap away"),
-            tr(R.string.each_tile_opens_a_part_of, "Each tile opens a part of Yumeiro — Yumix, YouTube, Manga, Live TV and more. The small line under a tile tells you its state, like \"Add sources\"."), TourPlace.HOME),
+            tr(R.string.plus_tour_spaces, "Open your favorite sections from here. In Explore you can choose manga, novels, anime and streaming sources."), TourPlace.HOME),
         TourStop("spaces_more", "home_spaces_more", tr(R.string.more_shortcuts_live_here, "More shortcuts live here"),
             tr(R.string.see_more_unfolds_the_rest_in, "See more unfolds the rest in place — theme, DNS, tracking, network… — and See less folds them away again."), TourPlace.HOME,
             tryIt = tr(R.string.your_turn_tap_see_more, "Your turn: tap See more")),
@@ -135,13 +135,13 @@ object ExploreTour {
             tr(R.string.the_play_icon_opens_videos_extensions, "The play icon opens Videos: extensions, YouTube, this phone's videos and Live TV in one place."), TourPlace.MUSIC,
             advanceOnRoute = "videos", tryIt = tr(R.string.your_turn_tap_the_play_icon, "Your turn: tap the play icon")),
         // r31 §5: the Yumix logo opens Yumeiro Space (the source pill is gone).
-        TourStop("video_source", "topbar_yumix_logo", tr(R.string.yumeiro_space, "Yumeiro Space"),
+        TourStop("video_source", "topbar_yumix_logo", tr(R.string.plus_tools, "YumePlus tools"),
             tr(R.string.space_tour_body, "Tap the Yumix logo for every tool: YouTube, Live TV, Gallery, Audio, Downloads and more. Add tool adds, removes and reorders them."), TourPlace.VIDEOS_YUMIX,
             menuStop = true, tryIt = tr(R.string.space_tour_try, "Tap the logo to look, or Next to carry on")),
         TourStop("yumix", "yumix_sources", tr(R.string.extensions_and_sources, "Extensions and sources"),
-            tr(R.string.yumix_ext_tour_body, "The puzzle piece picks which extensions Yumix shows. Install and manage extensions in Settings, under Sources & accounts."), TourPlace.VIDEOS_YUMIX),
+            tr(R.string.plus_tour_sources, "Manage APK extensions in Settings. Review their names and signatures before trusting them."), TourPlace.VIDEOS_YUMIX),
         TourStop("tab_library", "nav_tab_library", tr(R.string.library, "Library"),
-            tr(R.string.playlists_favourites_history_downloads_and_your, "Playlists, favourites, history, downloads and your manga shelf."), TourPlace.VIDEOS_YUMIX,
+            tr(R.string.plus_tour_library, "Save a title to your library, organize it into categories and follow new chapters and episodes."), TourPlace.VIDEOS_YUMIX,
             advanceOnRoute = "library", tryIt = tr(R.string.your_turn_tap_the_library_icon, "Your turn: tap the library icon")),
         TourStop("actions", "topbar_actions", tr(R.string.search_alerts_and_settings, "Search, alerts and settings"),
             tr(R.string.the_magnifier_searches_the_tab_youre, "The magnifier searches the tab you're on. The bell collects new episodes, downloads and reminders. The gear opens Settings — sources, network, look and sound."), TourPlace.LIBRARY),

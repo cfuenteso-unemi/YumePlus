@@ -64,8 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -83,8 +82,8 @@ import dev.asfakul.yumeiro.ui.theme.yuRound
 
 /** One thing the setup guide helps with. Status is read from the real feature, never faked. */
 enum class SetupStep(val title: String, val detail: String, val action: String, val icon: ImageVector) {
-    MEDIA(tr(R.string.play_your_music_and_videos, "Play your music and videos"), tr(R.string.allow_media_access_so_yumeiro_can, "Allow media access so Yumeiro can find songs and videos on this phone."), tr(R.string.allow, "Allow"), Icons.Default.MusicNote),
-    EXTENSIONS(tr(R.string.add_yumix_sources, "Add Yumix sources"), tr(R.string.install_extensions_for_anime_movies_and, "Install extensions for anime, movies and shows. They appear in Videos → Yumix."), tr(R.string.add_sources, "Add sources"), Icons.Default.Extension),
+    MEDIA(tr(R.string.play_your_music_and_videos, "Play your music and videos"), tr(R.string.plus_media, "Allow YumePlus to find music and videos on this device."), tr(R.string.allow, "Allow"), Icons.Default.MusicNote),
+    EXTENSIONS(tr(R.string.plus_video, "Anime and streaming sources"), tr(R.string.plus_video_how, "Add Aniyomi APKs or streaming extensions. Only trust sources you recognize."), tr(R.string.add_sources, "Add sources"), Icons.Default.Extension),
     MANGA(tr(R.string.add_manga_sources, "Add manga sources"), tr(R.string.install_mihon_or_javascript_sources_to, "Install Mihon or JavaScript sources to read manga, manhwa and comics."), tr(R.string.add_manga, "Add manga"), Icons.AutoMirrored.Filled.MenuBook),
     SEARCH(tr(R.string.search_for_a_video, "Search for a video"), tr(R.string.one_search_box_looks_through_every, "One search box looks through every Yumix source at once."), tr(R.string.search, "Search"), Icons.Default.Search),
     DNS(tr(R.string.set_up_dns, "Set up DNS"), tr(R.string.smart_dns_opens_sites_your_network, "Smart DNS opens sites your network blocks. Pick a provider in Network."), tr(R.string.open_network, "Open Network"), Icons.Default.Dns),
@@ -258,7 +257,7 @@ fun SetupGuideOverlay(onAction: (SetupStep) -> Unit, onExplore: () -> Unit = { E
                             .clickable(role = Role.Button) { skip() }
                             .testTag("setup_done").padding(horizontal = 28.dp, vertical = 15.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(stringResource(R.string.start_using_yumeiro), color = p.onAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp) }
+                    ) { Text(stringResource(R.string.plus_start), color = p.onAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp) }
                 }
             }
         }
@@ -276,7 +275,7 @@ private fun WelcomePage(onExplore: () -> Unit, onSkip: () -> Unit, onChecklist: 
     val textAlpha by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, if (reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(420, 160), label = "welcomeText")
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center) {
-            item {
+            item(key = "welcome", contentType = "welcome") {
                 Box(
                     Modifier.fillMaxWidth().height(168.dp)
                         .background(
@@ -286,36 +285,46 @@ private fun WelcomePage(onExplore: () -> Unit, onSkip: () -> Unit, onChecklist: 
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(dev.asfakul.yumeiro.R.drawable.ic_app_logo),
-                        contentDescription = tr(R.string.app_name, "YumePlus"),
-                        modifier = Modifier.size(96.dp).scale(markScale).clip(yuRound(28)),
-                    )
+                    Box(Modifier.size(96.dp).graphicsLayer {
+                        scaleX = markScale
+                        scaleY = markScale
+                    }.clip(yuRound(24))) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_background),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+                        )
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = "YumePlus",
+                            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
+                        )
+                    }
                 }
-                Column(Modifier.fillMaxWidth().alpha(textAlpha)) {
+                Column(Modifier.fillMaxWidth().graphicsLayer { alpha = textAlpha }) {
                     Text(
-                        stringResource(R.string.yumeiro), color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
+                        "YUMEPLUS", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(18.dp))
                     Text(
-                        stringResource(R.string.new_to_yumeiro), style = MaterialTheme.typography.headlineMedium, color = p.textPrimary, fontWeight = FontWeight.ExtraBold,
+                        stringResource(R.string.plus_welcome), style = MaterialTheme.typography.headlineMedium, color = p.textPrimary, fontWeight = FontWeight.ExtraBold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        stringResource(R.string.explore_and_discover_what_you_can),
+                        stringResource(R.string.plus_intro),
                         style = MaterialTheme.typography.bodyLarge, color = p.textSecondary,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(22.dp))
                     Text(
-                        stringResource(R.string.already_familiar_with_yumeiro), style = MaterialTheme.typography.titleMedium, color = p.textPrimary, fontWeight = FontWeight.Bold,
+                        stringResource(R.string.plus_first), style = MaterialTheme.typography.titleMedium, color = p.textPrimary, fontWeight = FontWeight.Bold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        stringResource(R.string.you_can_skip_and_start_using),
+                        stringResource(R.string.plus_how),
                         style = MaterialTheme.typography.bodyMedium, color = p.textSecondary,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                     )
@@ -327,7 +336,7 @@ private fun WelcomePage(onExplore: () -> Unit, onSkip: () -> Unit, onChecklist: 
                 Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(50)).background(p.accent)
                     .clickable(role = Role.Button, onClick = onExplore).testTag("setup_explore").padding(vertical = 16.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(stringResource(R.string.explore_yumeiro), color = p.onAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+            ) { Text(stringResource(R.string.plus_explore), color = p.onAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
             Spacer(Modifier.height(10.dp))
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(50))
@@ -337,7 +346,7 @@ private fun WelcomePage(onExplore: () -> Unit, onSkip: () -> Unit, onChecklist: 
             ) { Text(stringResource(R.string.skip_for_now), color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
             Spacer(Modifier.height(6.dp))
             Text(
-                stringResource(R.string.set_up_the_essentials_instead), color = p.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                stringResource(R.string.plus_quick), color = p.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onChecklist)
                     .testTag("setup_open_checklist").padding(horizontal = 16.dp, vertical = 12.dp),
             )
@@ -349,13 +358,13 @@ private fun WelcomePage(onExplore: () -> Unit, onSkip: () -> Unit, onChecklist: 
 private fun ChecklistPage(status: SetupStatus, onAction: (SetupStep) -> Unit) {
     val p = LocalMtPalette.current
     LazyColumn(Modifier.fillMaxSize().testTag("setup_checklist"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("setup_checklist"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
-        item {
+        item(key = "setup_header", contentType = "header") {
             Text(stringResource(R.string.set_up_the_essentials), style = MaterialTheme.typography.headlineLarge, color = p.textPrimary, modifier = Modifier.padding(horizontal = 4.dp))
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.of_ready_tap_any_step_to, status.count, status.total), style = MaterialTheme.typography.bodyMedium, color = p.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
             Spacer(Modifier.height(14.dp))
         }
-        items(SetupStep.entries, key = { it.name }) { step -> SetupStepRow(step, step in status.done) { onAction(step) } }
+        items(SetupStep.entries, key = { it.name }, contentType = { "step" }) { step -> SetupStepRow(step, step in status.done) { onAction(step) } }
     }
 }
 
