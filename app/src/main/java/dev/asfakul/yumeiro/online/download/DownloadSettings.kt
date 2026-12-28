@@ -28,6 +28,10 @@ object DownloadSettings {
     /** Highest episode quality to download (0 = best). Smaller saves space and data. */
     val quality: StateFlow<Int> = _quality.asStateFlow()
 
+    private val _perExtension = MutableStateFlow(1)
+    /** forkbycarl: downloads at once from one extension, 1..[MAX_PARALLEL]; 0 = no limit per extension. */
+    val perExtension: StateFlow<Int> = _perExtension.asStateFlow()
+
     private val _parallel = MutableStateFlow(2)
     /** Item 85: downloads at the same time, 1..[MAX_PARALLEL], honoured as set (no per-extension lock). */
     val parallel: StateFlow<Int> = _parallel.asStateFlow()
@@ -73,6 +77,7 @@ object DownloadSettings {
         _autoDeleteDays.value = p.getInt("auto_delete_days", 0).takeIf { it in AUTO_DELETE_CHOICES } ?: 0
         _quality.value = p.getInt("quality", 0).takeIf { it in QUALITY_CHOICES } ?: 0
         _parallel.value = p.getInt("parallel", 2).coerceIn(1, MAX_PARALLEL)
+        _perExtension.value = p.getInt("per_extension", 1).coerceIn(0, MAX_PARALLEL)
         _keepByDefault.value = p.getBoolean("keep_default", false)
         _saveYouTubeToPhone.value = p.getBoolean("yt_to_phone", true)
         _askFirst.value = p.getBoolean("ask_first", true)
@@ -103,6 +108,7 @@ object DownloadSettings {
 
     fun setAutoDeleteDays(context: Context, days: Int) { init(context); _autoDeleteDays.value = days; prefs?.edit()?.putInt("auto_delete_days", days)?.apply() }
     fun setQuality(context: Context, height: Int) { init(context); _quality.value = height; prefs?.edit()?.putInt("quality", height)?.apply() }
+    fun setPerExtension(context: Context, n: Int) { init(context); _perExtension.value = n.coerceIn(0, MAX_PARALLEL); prefs?.edit()?.putInt("per_extension", _perExtension.value)?.apply() }
     fun setParallel(context: Context, n: Int) { init(context); _parallel.value = n.coerceIn(1, MAX_PARALLEL); prefs?.edit()?.putInt("parallel", _parallel.value)?.apply() }
     fun setKeepByDefault(context: Context, on: Boolean) { init(context); _keepByDefault.value = on; prefs?.edit()?.putBoolean("keep_default", on)?.apply() }
     fun setSaveYouTubeToPhone(context: Context, on: Boolean) { init(context); _saveYouTubeToPhone.value = on; prefs?.edit()?.putBoolean("yt_to_phone", on)?.apply() }

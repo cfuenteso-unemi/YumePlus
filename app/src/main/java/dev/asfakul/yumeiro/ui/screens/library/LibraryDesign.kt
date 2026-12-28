@@ -556,7 +556,9 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
             ShelfCard(e.title, e.lastChapterName, spec.card, "reading_manga_cover", width = w,
                 onLongClick = { if (sel.active) { sel.toggle(e.key) } else { catFor = e } },
                 onClick = { if (sel.active) { sel.toggle(e.key) } else { onOpenTitle(MangaItem(e.providerId, e.url, e.title, e.cover)) } }) {
-                dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize(), mangaUrl = e.url)
+                dev.asfakul.yumeiro.ui.components.ScoredCover(e.score) {
+                    dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize(), mangaUrl = e.url)
+                }
                 if (sel.active) dev.asfakul.yumeiro.fork.SelectionMark(e.key in sel.keys)
                 // forkbycarl: unread chapters, known after the first library update.
                 val unread = unreadCounts.value[e.key] ?: 0

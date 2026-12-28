@@ -46,6 +46,7 @@ fun DownloadSettingsCard() {
     val days by DownloadSettings.autoDeleteDays.collectAsState()
     val quality by DownloadSettings.quality.collectAsState()
     val parallel by DownloadSettings.parallel.collectAsState()
+    val perExtension by DownloadSettings.perExtension.collectAsState()
     val keepDefault by DownloadSettings.keepByDefault.collectAsState()
     val toPhone by DownloadSettings.saveYouTubeToPhone.collectAsState()
     val askFirst by DownloadSettings.askFirst.collectAsState()
@@ -99,6 +100,11 @@ fun DownloadSettingsCard() {
         Text(stringResource(R.string.downloads_at_once_desc_r85), color = TextTertiary, fontSize = 12.sp)
         FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (n in 1..DownloadSettings.MAX_PARALLEL) FilterChip(selected = n == parallel, onClick = { DownloadSettings.setParallel(context, n) }, label = { Text("$n") }, modifier = Modifier.testTag("setting_parallel_$n"))
+        }
+        Text("Por extensión", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text("Descargas a la vez de una misma extensión. 1 es lo más seguro: varias seguidas pueden bloquear tu IP.", color = TextTertiary, fontSize = 12.sp)
+        FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (n in 0..DownloadSettings.MAX_PARALLEL) FilterChip(selected = n == perExtension, onClick = { DownloadSettings.setPerExtension(context, n) }, label = { Text(if (n == 0) "Sin límite" else "$n") }, modifier = Modifier.testTag("setting_per_extension_$n"))
         }
         DownloadSpeedSection()
         HorizontalDivider(Modifier.padding(vertical = 6.dp))

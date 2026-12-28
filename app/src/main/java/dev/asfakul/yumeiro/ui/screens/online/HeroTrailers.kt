@@ -192,7 +192,10 @@ private val muteAttributes = androidx.media3.common.AudioAttributes.Builder()
 
 /** The trailer layer of the backdrop (tag "hero_trailer", state "playing" once its first frame is drawn). */
 @Composable
-internal fun HeroTrailer(trailers: List<TitleFacts.Trailer>, ask: HeroTrailers.Ask, modifier: Modifier = Modifier) {
+internal fun HeroTrailer(
+    trailers: List<TitleFacts.Trailer>, ask: HeroTrailers.Ask, modifier: Modifier = Modifier,
+    onVisible: (Boolean) -> Unit = {},
+) {
     val context = LocalContext.current
     remember(context) { VideoPrefs.init(context); VideoPrefs }
     val mode by VideoPrefs.heroTrailer.collectAsState()
@@ -226,6 +229,10 @@ internal fun HeroTrailer(trailers: List<TitleFacts.Trailer>, ask: HeroTrailers.A
     PauseWhenStopped(player)
     player?.let { p ->
         TrailerSurface(p, framed, full, modifier)
+        if (framed) DisposableEffect(Unit) {
+            onVisible(true)
+            onDispose { onVisible(false) }
+        }
         if (framed) HeroTrailerButtons(
             muted = muted, dubLabel = targets.takeIf { it.isNotEmpty() }?.let { trailerAudioLabel(dub, choice?.lang ?: targets.first()) },
             onSound = { muted = !muted; HeroTrailers.setMuted(p, muted) },
@@ -288,7 +295,7 @@ private fun TrailerSurface(p: ExoPlayer, framed: Boolean, full: Boolean, modifie
 }
 
 /**
- * The trailer's buttons, placed by the hero under the top-right ones (My List, tracking), clear of the logo and the
+ * The shared header reserves its top strip for controls once the first frame is visible.
  * title: r72 item 43 C the Dubbed / Original switch (tag "hero_trailer_dub", only when a dub language is listed),
  * item 43 B full screen (tag "hero_trailer_fullscreen") and the sound toggle (tag "hero_trailer_sound", where it was).
  */
@@ -296,7 +303,7 @@ private fun TrailerSurface(p: ExoPlayer, framed: Boolean, full: Boolean, modifie
 private fun HeroTrailerButtons(muted: Boolean, dubLabel: String?, onSound: () -> Unit, onDub: () -> Unit, onFull: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Row(
-            Modifier.align(androidx.compose.ui.Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 8.dp),
+            Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
             if (dubLabel != null) Text(

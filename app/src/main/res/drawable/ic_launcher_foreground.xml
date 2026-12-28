@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Yumeiro: dream moon + play -->
-    <path android:pathData="M81.37,66.29 A30,30 0 1 1 51.23,24.13 A26,26 0 0 0 81.37,66.29 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="24" android:startY="84" android:endX="84" android:endY="24"><item android:offset="0" android:color="#FFFFE2A8"/><item android:offset="0.6" android:color="#FFF5C46B"/><item android:offset="1" android:color="#FFE0913A"/></gradient></aapt:attr></path>
-    <path android:pathData="M61.5,36.5 L61.5,57.5 L78.5,47 Z" android:strokeWidth="5" android:strokeLineJoin="round"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="60" android:startY="34" android:endX="80" android:endY="58"><item android:offset="0" android:color="#FFFFFFFF"/><item android:offset="1" android:color="#FFF5C46B"/></gradient></aapt:attr><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="60" android:startY="34" android:endX="80" android:endY="58"><item android:offset="0" android:color="#FFFFFFFF"/><item android:offset="1" android:color="#FFF5C46B"/></gradient></aapt:attr></path>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.129" android:scaleY="0.129"
+        android:translateX="21" android:translateY="24">
+        <path android:fillColor="#25203E" android:fillAlpha="0.18"
+            android:strokeColor="#25203E" android:strokeAlpha="0.12"
+            android:strokeWidth="32" android:strokeLineJoin="round"
+            android:pathData="M110,142 L371,273 L110,403 Z M371,40 L374,88 L419,109 L370,133 L358,185 L325,148 L273,158 L302,113 L283,69 L332,76 Z" />
+        <path android:fillColor="#ECDEFF" android:pathData="M110,142 L371,273 L110,403 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M371,40 L374,88 L419,109 L370,133 L358,185 L325,148 L273,158 L302,113 L283,69 L332,76 Z" />
+    </group>
 </vector>

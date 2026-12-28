@@ -328,11 +328,13 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.likedVideoSection(
         Column(Modifier.fillMaxWidth().testTag("lib_liked_videos")) {
             LibrarySectionHeader(tr(R.string.liked, "Liked"), tr(R.string.liked_count_n, "%1\$d liked", entries.size))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 4.dp)) {
-                items(entries, key = { it.key }) { e ->
+                items(entries, key = { it.key }, contentType = { it is LikedEntry.Title }) { e ->
                     when (e) {
                         is LikedEntry.Title -> Column(Modifier.width(112.dp).clip(yuRound(14)).clickable(role = Role.Button) { onOpenTitle(e.b.toItem()) }.testTag("lib_liked_title")) {
                             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(yuRound(14)).background(GlassFill)) {
-                                TitlePoster(e.b.api, e.b.url, e.b.posterUrl, e.b.posterHeaders, local = false)
+                                dev.asfakul.yumeiro.ui.components.ScoredCover(e.b.score) {
+                                    TitlePoster(e.b.api, e.b.url, e.b.posterUrl, e.b.posterHeaders, local = false)
+                                }
                             }
                             Text(e.b.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                         }

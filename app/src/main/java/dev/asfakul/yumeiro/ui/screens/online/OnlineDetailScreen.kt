@@ -485,13 +485,32 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
                 )
             }
         }
-        item("hero") {
+        item(key = "hero", contentType = "hero") {
+            var trailerVisible by remember(d.api, d.url) { mutableStateOf(false) }
+            val trailerAsk = remember(d.name, d.year, facts.languages) {
+                val language = facts.languages.firstOrNull()
+                val original = dev.asfakul.yumeiro.player.AudioPriority.OFFERED.firstOrNull {
+                    dev.asfakul.yumeiro.online.meta.TrailerLanguage.englishName(it).equals(language, true)
+                }
+                HeroTrailers.Ask(d.name, d.year, original)
+            }
             // forkbycarl: the manga page's header: "Status • Source" under the name, then the same small chips.
             DetailHero(
                 name = d.name, api = d.api, poster = myPoster, headers = d.posterHeaders,
                 logo = null, onPosterClick = { posterPreview = true },
                 status = dev.asfakul.yumeiro.online.meta.DetailFacts.statusLabel(d),
-                pills = {},
+                backdrop = {
+                    androidx.compose.runtime.key(d.api, d.url) {
+                        HeroTrailer(facts.trailers, trailerAsk, Modifier.fillMaxSize()) { trailerVisible = it }
+                    }
+                },
+                trailerVisible = trailerVisible,
+                pills = {
+                    if (page.ageRating) {
+                        val age = d.contentRating?.takeIf { it.isNotBlank() } ?: facts.certification
+                        if (!age.isNullOrBlank()) AgeBadge(age)
+                    }
+                },
             ) {
                 val episodeCount = ordered.size.takeIf { it > 1 }?.let { "$it episodios" }
                 dev.asfakul.yumeiro.fork.TitleMetadataChips(
@@ -499,7 +518,6 @@ private fun DetailContent(d: OnlineDetail, shownName: String, onBack: () -> Unit
                         dev.asfakul.yumeiro.online.OnlineRepository.typeLabel(d.type),
                         year?.toString(),
                         runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
-                        d.contentRating ?: facts.certification,
                     ) + sourceMetadata + listOfNotNull(episodeCount),
                 )
                 // F8 (Group O): every real score, each named by who gives it.
@@ -739,7 +757,9 @@ private const val RAW_NAME_LINES = 6
 @Composable
 private fun DetailHero(
     name: String, api: String, poster: String?, headers: Map<String, String>, logo: String?,
-    pills: @Composable () -> Unit, onPosterClick: (() -> Unit)? = null, status: String? = null, extra: @Composable () -> Unit,
+    pills: @Composable () -> Unit, onPosterClick: (() -> Unit)? = null, status: String? = null,
+    backdrop: (@Composable () -> Unit)? = null, trailerVisible: Boolean = false,
+    extra: @Composable () -> Unit,
 ) {
     dev.asfakul.yumeiro.fork.TitleHeader(
         headers = headers,
@@ -749,6 +769,8 @@ private fun DetailHero(
         status = status,
         source = api,
         modifier = Modifier.testTag("online_detail_hero"),
+        backdrop = backdrop,
+        backdropHeight = if (trailerVisible) 112.dp else 0.dp,
         onCoverClick = onPosterClick,
         titleTag = "online_detail_title",
         poster = {

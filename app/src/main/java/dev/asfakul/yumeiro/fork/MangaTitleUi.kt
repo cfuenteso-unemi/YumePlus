@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -146,12 +147,23 @@ fun TitleHeader(
     onCoverClick: (() -> Unit)? = null,
     titleTag: String? = null,
     toolbar: (@Composable RowScope.() -> Unit)? = null,
+    backdrop: (@Composable () -> Unit)? = null,
+    backdropHeight: androidx.compose.ui.unit.Dp = 0.dp,
     details: @Composable ColumnScope.() -> Unit = {},
 ) {
     Box(modifier.fillMaxWidth().clip(yuRound(18))) {
         SoftBackdrop(cover, headers, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.68f)))
-        Column(Modifier.fillMaxWidth().padding(if (toolbar == null) 14.dp else 8.dp)) {
+        if (backdrop != null) Box(Modifier.matchParentSize()) { backdrop() }
+        val scrim = MaterialTheme.colorScheme.background.copy(alpha = 0.68f)
+        Box(Modifier.matchParentSize().then(
+            if (backdropHeight > 0.dp) Modifier.drawWithCache {
+                val fade = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(androidx.compose.ui.graphics.Color.Transparent, scrim), endY = backdropHeight.toPx(),
+                )
+                onDrawBehind { drawRect(fade) }
+            } else Modifier.background(scrim)
+        ))
+        Column(Modifier.fillMaxWidth().padding(top = backdropHeight).padding(if (toolbar == null) 14.dp else 8.dp)) {
             if (toolbar != null) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).statusBarsPadding(),

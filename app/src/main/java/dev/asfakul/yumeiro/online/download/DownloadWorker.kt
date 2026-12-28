@@ -61,8 +61,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val id = inputData.getString(KEY_ID) ?: return@withContext Result.failure()
         val first = OnlineDownloads.get(id) ?: return@withContext Result.failure()
         if (first.status == OnlineDownloads.Status.DONE) return@withContext Result.success()
-        // Item 85: one shared limit sized by Settings > Downloads at once, read live (no per-extension lock).
-        DownloadGate.acquire(id)
+        // Item 85: one shared limit sized by Settings > Downloads at once, read live. forkbycarl: plus the optional
+        // per-extension limit (Settings > Downloads > Per extension); YouTube downloads have no extension.
+        val extension = if (first.kind == OnlineDownloads.Kind.YT_VIDEO || first.kind == OnlineDownloads.Kind.YT_AUDIO) null else first.api.trim().lowercase(java.util.Locale.ROOT)
+        DownloadGate.acquire(id, extension)
         val wifi = DownloadLocks.wifi(applicationContext)
         try {
             run(id)

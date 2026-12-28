@@ -13,47 +13,61 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 
 /**
- * Item 85 (owner report: "waiting for a free slot", "1 → 3 at once does nothing"): the one limit for running
- * downloads. Before, a download also waited while ANY other download of the same extension ran, so the setting
- * did nothing for several episodes of one source, and the gate polled every 700 ms.
- *
- * Now: one shared count for the whole queue, sized by [limit] (Settings > Downloads at once), read every time a
- * place is asked for, so a change applies at once (no restart). A waiter wakes on every release or limit change
- * (no polling). The place is given back in the worker's `finally`, on success, failure, stop and cancel; a
- * cancelled waiter takes nothing. First come, first served: waiters are served in arrival order.
+ * The global [limit] applies to all downloads. A positive [perKey] also caps each extension.
+ * Waiters wake on release or settings changes, in arrival order among eligible downloads.
+ * The worker releases its place in finally, and cancelled waiters leave the queue immediately.
  */
-class DownloadSlots(private val limit: StateFlow<Int>) {
+class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: StateFlow<Int> = MutableStateFlow(0)) {
     private val running = LinkedHashSet<String>()
     private val waiting = ArrayList<String>()
+    /** forkbycarl: the extension each download belongs to (null = none, e.g. YouTube). */
+    private val keys = HashMap<String, String?>()
     private val version = MutableStateFlow(0L)
     private val _active = MutableStateFlow(0)
     /** Downloads holding a place now. */
     val active: StateFlow<Int> = _active.asStateFlow()
 
-    /** Waits for a place for [id] (re-entrant: an id that already holds one returns at once). */
-    suspend fun acquire(id: String) {
-        val held = synchronized(this) { (id in running).also { if (!it) waiting += id } }
+    /**
+     * Waits for a place for [id] (re-entrant: an id that already holds one returns at once). [key] is its extension:
+     * when [perKey] is above 0, no more than that many downloads of one extension run together, and the next
+     * download of another extension goes first instead of waiting behind them.
+     */
+    suspend fun acquire(id: String, key: String? = null) {
+        val held = synchronized(this) { (id in running).also { if (!it) { waiting += id; keys[id] = key } } }
         if (held) return
         try {
-            combine(version, limit) { _, n -> n }.first { n -> tryTake(id, n) }
+            combine(version, limit, perKey) { _, n, k -> n to k }.first { (n, k) -> tryTake(id, n, k) }
         } finally {
             // A waiter that leaves (cancelled, or served) moves the others up: let them look again.
-            synchronized(this) { waiting.remove(id) }
+            synchronized(this) {
+                waiting.remove(id)
+                if (id !in running) keys.remove(id)
+            }
             version.update { it + 1 }
         }
     }
 
-    private fun tryTake(id: String, n: Int): Boolean = synchronized(this) {
-        if (id in running) return true
-        val free = n.coerceAtLeast(1) - running.size
-        // Only the first [free] waiters may take a place, so a late arrival never jumps the queue.
-        if (free <= 0 || waiting.indexOf(id) !in 0 until free) return false
-        running += id; waiting.remove(id); _active.value = running.size; true
+    private fun tryTake(id: String, n: Int, perExtension: Int): Boolean = synchronized(this) {
+        if (id in running) return@synchronized true
+        var free = n.coerceAtLeast(1) - running.size
+        val used = HashMap<String, Int>()
+        for (r in running) keys[r]?.let { used[it] = (used[it] ?: 0) + 1 }
+        // The first [free] waiters may take a place, so a late arrival never jumps the queue. One whose extension is
+        // full is skipped (it takes no place), so it cannot hold back the other extensions.
+        for (w in ArrayList(waiting)) {
+            if (free <= 0) return@synchronized false
+            val k = keys[w]
+            if (perExtension > 0 && k != null && (used[k] ?: 0) >= perExtension) continue
+            if (w == id) { running += id; waiting.remove(id); _active.value = running.size; return@synchronized true }
+            free--
+            if (k != null) used[k] = (used[k] ?: 0) + 1
+        }
+        false
     }
 
     /** Gives [id]'s place back (safe to call twice, or for an id that never got one). */
     fun release(id: String) {
-        synchronized(this) { running.remove(id); waiting.remove(id); _active.value = running.size }
+        synchronized(this) { running.remove(id); waiting.remove(id); keys.remove(id); _active.value = running.size }
         version.update { it + 1 }
     }
 
@@ -62,10 +76,10 @@ class DownloadSlots(private val limit: StateFlow<Int>) {
     fun runningNow(): Set<String> = synchronized(this) { running.toSet() }
 }
 
-/** The app's download gate: [DownloadSlots] sized by [DownloadSettings.parallel]. */
+/** The app's download gate: [DownloadSlots] sized by [DownloadSettings.parallel] and [DownloadSettings.perExtension]. */
 internal object DownloadGate {
-    val slots = DownloadSlots(DownloadSettings.parallel)
-    suspend fun acquire(id: String) = slots.acquire(id)
+    val slots = DownloadSlots(DownloadSettings.parallel, DownloadSettings.perExtension)
+    suspend fun acquire(id: String, key: String? = null) = slots.acquire(id, key)
     fun release(id: String) = slots.release(id)
 }
 

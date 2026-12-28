@@ -514,6 +514,7 @@ private fun PendingAniyomiHosters(state: OnlineSession.State, ink: Color) {
 private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Boolean = { false }, onPick: (Int) -> Unit) {
     val ink = LocalPanelInk.current
     val errInk = ErrorColor
+    val badges by dev.asfakul.yumeiro.online.StreamPrefs.streamBadges.collectAsState()
     if (!state.linksDone && state.trace == null) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(color = SpotifyGreen, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
@@ -586,6 +587,7 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
             val l = state.links[i]
             val current = i == state.linkIndex
             val failed = l.url in state.failed
+            val sd = remember(l, state.version) { dev.asfakul.yumeiro.online.SourceDetails.of(l, state.version) }
             Row(
                 Modifier.fillMaxWidth().clip(yuRound(12)).background(if (current) SpotifyGreen.copy(alpha = 0.22f) else ink.copy(alpha = 0.06f))
                     .clickable { onPick(i) }.padding(12.dp).testTag("online_player_source"),
@@ -594,17 +596,16 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
                 Column(Modifier.weight(1f)) {
                     Text(serverTitle(l, kind?.name), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val facts = remember(l, state.version) { dev.asfakul.yumeiro.online.SourceFacts.of(l, l.audioVersion(state.version)) }
-                    Text(listOf(sourceCaption(l.via ?: state.api), facts.line, if (failed) "Falló" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                    val line = if (badges) facts.line else facts.copy(quality = null).line
+                    Text(listOf(sourceCaption(l.via ?: state.api), line, if (failed) "Falló" else "").filter { it.isNotBlank() }.joinToString(" · "),
                         color = when { failed -> errInk; facts.low -> dev.asfakul.yumeiro.ui.theme.WarnTone; else -> ink.copy(alpha = 0.55f) }, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("online_player_source_detail"))
-                    val sd = remember(l, state.version) { dev.asfakul.yumeiro.online.SourceDetails.of(l, state.version) }
-                    val badges by dev.asfakul.yumeiro.online.StreamPrefs.streamBadges.collectAsState()
                     SourceBadgeRow(sd, ink.copy(alpha = 0.75f), SpotifyGreen, showQuality = badges)
                 }
                 if (current) Icon(Icons.Default.CheckCircle, stringResource(R.string.playing), tint = SpotifyGreen, modifier = Modifier.size(18.dp))
                 var info by remember { mutableStateOf(false) }
                 SourceInfoButton(ink.copy(alpha = 0.6f)) { info = true }
-                if (info) SourceDetailsSheet(dev.asfakul.yumeiro.online.SourceDetails.of(l, state.version), onDismiss = { info = false }, onPlay = if (current) null else ({ onPick(i) }))
+                if (info) SourceDetailsSheet(sd, onDismiss = { info = false }, onPlay = if (current) null else ({ onPick(i) }))
             }
         }
         }
@@ -1079,7 +1080,12 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                                 val name = serverTitle(l, g.kind?.name)
                                 // Round 12: quality, release, format, size and audio under every source.
                                 val facts = dev.asfakul.yumeiro.online.SourceFacts.of(l, l.audioVersion(v))
-                                dev.asfakul.yumeiro.ui.screens.watch.WatchServer(name, i == state.linkIndex, "online_server", detail = facts.line.ifBlank { null }, low = facts.low, extension = l.via?.let(::sourceCaption)) { OnlineSession.switchSource(context, i, pos()) }
+                                dev.asfakul.yumeiro.ui.screens.watch.WatchServer(
+                                    name, i == state.linkIndex, "online_server",
+                                    detail = dev.asfakul.yumeiro.online.StreamPrefs.factsLine(facts).ifBlank { null },
+                                    low = facts.low, extension = l.via?.let(::sourceCaption),
+                                    details = dev.asfakul.yumeiro.online.SourceDetails.of(l, v),
+                                ) { OnlineSession.switchSource(context, i, pos()) }
                             },
                             filterKey = if (groups.size > 1) g.key else null,
                             // r44 N6: inside the group, one dropdown per extension, the title's own (d.api) first.
