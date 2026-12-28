@@ -114,7 +114,7 @@ fun AniyomiSourceSettingsSheet(provider: AniyomiProvider, onDismiss: () -> Unit)
 @Composable
 private fun PreferenceSettingsSheet(title: String, key: Any, onDismiss: () -> Unit, create: (Context) -> PreferenceScreen?) {
     val context = LocalContext.current
-    SourceSettingsSheet(provider.name, provider.id, { SourceSettings.build(context, provider) }, onDismiss)
+    SourceSettingsSheet(title, key.toString(), { create(context) }, onDismiss)
 }
 
 /** r72 item 44: the source-settings sheet for a source that is not a manga provider (same look and rows). */

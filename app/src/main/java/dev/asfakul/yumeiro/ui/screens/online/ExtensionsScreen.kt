@@ -189,10 +189,6 @@ fun ExtensionsScreen(
         val rows = shelfRows.filter { it.media == media }
         dev.asfakul.yumeiro.online.ExtensionLanguages.counts(rows.map { it.key }) { k -> rows.firstOrNull { it.key == k }?.lang }
     }
-    val otherRows = remember(shelfRows, media, providers, query, langOff) {
-        ExtensionShelf.page(shelfRows, media, providers, query).filter { it.provider != ExtensionShelf.Provider.CLOUDSTREAM }
-            .filter { langOff.isEmpty() || dev.asfakul.yumeiro.online.ExtensionLanguages.codeOf(it.lang) !in langOff }
-    }
     val showCs = media == ExtensionShelf.Media.STREAMING && (providers.isEmpty() || ExtensionShelf.Provider.CLOUDSTREAM in providers)
     val shelfEmpty = shelfRows.none { it.media == media }
     fun openRow(r: ExtensionShelf.Row) = when (val o = r.provider.opens) {
@@ -421,6 +417,7 @@ fun ExtensionsScreen(
             val targets = when (ext.kind) {
                 dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.ANIME -> ext.sourceIds.mapNotNull(animeSettings::get).map { ShelfSourceSettings.Anime(it) }
                 dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.MANGA -> ext.sourceIds.mapNotNull(mangaSettings::get).map { ShelfSourceSettings.Manga(it) }
+                dev.asfakul.yumeiro.sources.tachiyomi.TachiyomiExtensions.Kind.NOVEL -> emptyList()
             }
             "ty:${ext.pkg}" to targets
         }

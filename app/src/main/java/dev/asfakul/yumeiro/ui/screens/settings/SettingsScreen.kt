@@ -259,7 +259,7 @@ internal fun Category.kana(): String = when (this) {
     Category.SOURCE_STATUS -> "診"; Category.TRACKING -> "記録"; Category.AI -> "知"; Category.YOUTUBE -> "動画"; Category.TOGETHER -> "共"
     Category.FORK_LOGS -> "記"
     Category.NOTIFICATIONS -> "通知"; Category.BACKGROUND -> "電池"; Category.FORK_UPDATES -> "更新"; Category.FORK_BACKUP -> "控"; Category.NETWORK -> "接続"; Category.PRIVACY -> "鍵"
-    Category.UPDATES -> "新"; Category.SETUP -> "始"; Category.GUIDE -> "案内"; Category.CRASHES -> "記録"; Category.ABOUT -> "夢色"
+    Category.UPDATES -> "新"; Category.SETUP -> "始"; Category.GUIDE -> "案内"; Category.CRASHES -> "記録"; Category.SYNC -> "同"; Category.ABOUT -> "夢色"
     Category.TITLE_PAGES -> "設"; Category.SHORTS -> "設"
 }
 

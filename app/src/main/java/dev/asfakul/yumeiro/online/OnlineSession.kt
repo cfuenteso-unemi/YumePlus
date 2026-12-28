@@ -235,7 +235,7 @@ object OnlineSession {
             // Round 13: remembered so the next tap on this source shows the right skeleton.
             if (detail != null) OpeningKinds.learn(app, item, opensPage = !direct)
             when {
-                direct -> play(app, detail)
+                direct && detail != null -> play(app, detail)
                 else -> onShowTitle(item) // episodes to choose, or the title page explains the problem
             }
         }
@@ -530,7 +530,7 @@ object OnlineSession {
         if (StreamPrefs.pick.value == StreamPrefs.Pick.ASK) {
             pickResume = resumeMs
             _state.value = seeded.copy(phase = Phase.RESOLVING, picking = true)
-            return true
+            return
         }
         _state.value = seeded
         Log.i(TAG, "prepared ${s.title}: ${links.size} links${via?.let { " from $it" }.orEmpty()}")

@@ -598,6 +598,7 @@ private fun SourcesPanel(state: OnlineSession.State, selectAudio: (String) -> Bo
                         color = when { failed -> errInk; facts.low -> dev.asfakul.yumeiro.ui.theme.WarnTone; else -> ink.copy(alpha = 0.55f) }, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("online_player_source_detail"))
                     val sd = remember(l, state.version) { dev.asfakul.yumeiro.online.SourceDetails.of(l, state.version) }
+                    val badges by dev.asfakul.yumeiro.online.StreamPrefs.streamBadges.collectAsState()
                     SourceBadgeRow(sd, ink.copy(alpha = 0.75f), SpotifyGreen, showQuality = badges)
                 }
                 if (current) Icon(Icons.Default.CheckCircle, stringResource(R.string.playing), tint = SpotifyGreen, modifier = Modifier.size(18.dp))
