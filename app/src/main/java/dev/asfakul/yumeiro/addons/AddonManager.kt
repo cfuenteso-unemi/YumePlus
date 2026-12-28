@@ -216,11 +216,11 @@ object AddonManager {
     val BUNDLED: List<Triple<String, String, String>> = listOf(
         Triple("Media3 (ExoPlayer)", "1.11.1", "Video and music playback"),
         Triple("NextLib FFmpeg decoders", "1.11.1-0.18.0", "Audio and video formats the phone can't decode"),
-        Triple("CloudStream library", "4.8.0", "Runs CloudStream extensions"),
+        Triple("CloudStream library", "4.9.1", "Runs CloudStream extensions"),
         Triple("Aniyomi extensions-lib", "12–17", "Runs Aniyomi extensions"),
         Triple("Mihon extensions-lib", "1.2–1.6", "Runs Mihon extensions"),
         Triple("NewPipe Extractor", "v0.26.5", "YouTube"),
-        Triple("QuickJS (quickjs-kt)", "1.0.18", "Runs script sources and Mangayomi / LNReader plugins"),
+        Triple("QuickJS (quickjs-kt)", "1.1.4", "Runs script sources and Mangayomi / LNReader plugins"),
         Triple("libtorrent4j (Java part)", "2.1.0-39", "Torrent streaming"),
         Triple("OkHttp", "5.5.1", "Network"),
         Triple("NiceHttp", "0.4.18", "CloudStream extension network helper"),

@@ -54,6 +54,15 @@ class R62ExitReasonsTest {
         }
     }
 
+    // r76: the crash handler ends its own process after the recovery screen opens (SIGNALED): one report, not two.
+    @Test fun selfEndAfterCrashIsNotASecondReport() {
+        for (i in onScreen) {
+            assertNull(ExitReasons.kind(ApplicationExitInfo.REASON_SIGNALED, i, 9, handlerWrote = true))
+            assertEquals("Closed unexpectedly", ExitReasons.kind(ApplicationExitInfo.REASON_SIGNALED, i, 9, handlerWrote = false))
+        }
+        for (i in behind) assertNull(ExitReasons.kind(ApplicationExitInfo.REASON_SIGNALED, i, 9, handlerWrote = false))
+    }
+
     @Test fun lowMemoryOnlyOnScreen() {
         for (i in onScreen) assertEquals("Out of memory", ExitReasons.kind(ApplicationExitInfo.REASON_LOW_MEMORY, i))
         for (i in behind) assertNull(ExitReasons.kind(ApplicationExitInfo.REASON_LOW_MEMORY, i)) // FINAL-50

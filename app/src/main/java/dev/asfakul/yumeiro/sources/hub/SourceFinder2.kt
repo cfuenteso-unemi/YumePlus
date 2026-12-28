@@ -24,8 +24,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * asks up to 12 sources at once and waits for all of them): a sweep after Zangetsu's play-time resolver
  * (lib/core/zmode/playback_resolver.dart, studied at 4aae490):
  *  - Remembered first: the source and page that played this title before are asked alone first, with no search.
- *  - Waves of [WAVE]: built-in parts, then the ranked sources three at a time. A wave in which a source found links
- *    gives the others [GRACE_MS] to add theirs, then the sweep ends; nothing after it is asked.
+ *  - Waves of [WAVE]: built-in parts, then the ranked sources three at a time. A wave that has not answered within
+ *    [STAGGER_MS] no longer holds the next one back (22-Dec item 35). The first hit gives everything still asking
+ *    [GRACE_MS] to add theirs, then the sweep ends; no wave after it is started.
  *  - Equal patience ([BUDGET_MS]) for every source, more for the remembered one ([CHOSEN_MS]), so "the sweep said
  *    no, picking the source said yes" cannot happen because of an early cut.
  *  - A true reason per source ([Reason]); when nothing plays the user reads what actually happened ([detail]) and
@@ -38,6 +39,12 @@ object SourceFinder2 {
     const val CHOSEN_MS = 25_000L
     const val GRACE_MS = 3_000L
     const val TOTAL_MS = 75_000L
+    /**
+     * 22-Dec item 35 B: the next wave starts once this one is done or after this long, whichever is first, so a slow
+     * first wave (Yumeiro's own part, a remembered source) never makes the others wait; a hit stops further waves.
+     */
+    const val STAGGER_MS = 1_200L
+    private const val STAGGER_TICK_MS = 25L
 
     enum class Reason { FOUND, TIMED_OUT, BLOCKED, FAILED, NO_TITLE_MATCH, EPISODE_MISSING, NO_LINKS }
 
@@ -119,46 +126,67 @@ object SourceFinder2 {
      * Runs the sweep. [ask] asks one source (it streams links itself); [name] names it; [isChosen] gets [CHOSEN_MS].
      * Returns the outcomes; the caller decides found / not found. Measured numbers go to [onMeasure].
      */
+    @Suppress("LongParameterList") // the limits are named so tests can shrink them
     suspend fun <T> sweep(
         waves: List<List<T>>, name: (T) -> String, isChosen: (T) -> Boolean,
         ask: suspend (T) -> Answer, onFound: (T, String?) -> Unit,
         budgetMs: Long = BUDGET_MS, chosenMs: Long = CHOSEN_MS, graceMs: Long = GRACE_MS, totalMs: Long = TOTAL_MS,
+        staggerMs: Long = STAGGER_MS,
     ): List<Outcome> {
         val outcomes = java.util.Collections.synchronizedList(ArrayList<Outcome>())
+        val found = AtomicBoolean(false)
+        val firstHit = CompletableDeferred<Unit>()
         withTimeoutOrNull(totalMs) {
-            for (wave in waves) {
-                val found = AtomicBoolean(false)
-                val firstHit = CompletableDeferred<Unit>()
-                coroutineScope {
-                    val jobs = wave.map { s ->
+            coroutineScope {
+                val jobs = java.util.Collections.synchronizedList(ArrayList<kotlinx.coroutines.Deferred<Unit>>())
+                // A hit: everything still asking gets [graceMs] to add alternatives, then it is cut.
+                val cutter = launch {
+                    firstHit.await()
+                    kotlinx.coroutines.delay(graceMs)
+                    synchronized(jobs) { jobs.toList() }.forEach { it.cancel() }
+                }
+                for (wave in waves) {
+                    if (found.get()) break
+                    val waveJobs = wave.map { s ->
                         async {
-                            val t0 = System.currentTimeMillis()
-                            val limit = if (isChosen(s)) chosenMs else budgetMs
-                            var err: Throwable? = null
-                            val a = withTimeoutOrNull(limit) {
-                                try { ask(s) } catch (e: Throwable) {
-                                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                                    err = e; null
-                                }
+                            val o = askOne(s, name, ask, if (isChosen(s)) chosenMs else budgetMs)
+                            outcomes += o.first
+                            if (o.first.reason == Reason.FOUND) {
+                                onFound(s, o.second)
+                                if (found.compareAndSet(false, true)) firstHit.complete(Unit)
                             }
-                            val reason = a?.reason ?: reasonOf(err)
-                            outcomes += Outcome(name(s), reason, System.currentTimeMillis() - t0)
-                            if (reason == Reason.FOUND) { found.set(true); onFound(s, a?.pageUrl); firstHit.complete(Unit) }
                         }
                     }
-                    // A hit: the rest of this wave gets [graceMs] to add alternatives, then it is cut.
-                    val cutter = launch {
-                        firstHit.await()
-                        kotlinx.coroutines.delay(graceMs)
-                        jobs.forEach { it.cancel() }
-                    }
-                    runCatching { jobs.awaitAll() }
-                    cutter.cancel()
+                    jobs.addAll(waveJobs)
+                    val until = System.currentTimeMillis() + staggerMs
+                    while (System.currentTimeMillis() < until && !found.get() && waveJobs.any { it.isActive }) kotlinx.coroutines.delay(STAGGER_TICK_MS)
                 }
-                // A source cut by the grace was still answering; it is not counted against it.
-                if (found.get()) break
+                runCatching { synchronized(jobs) { jobs.toList() }.awaitAll() }
+                cutter.cancel()
             }
         }
+        // A source cut by the grace was still answering; it is not counted against it.
         return outcomes.toList()
     }
+}
+
+/** One source asked within [limit]: its outcome and the page that matched. */
+private suspend fun <T> askOne(s: T, name: (T) -> String, ask: suspend (T) -> SourceFinder2.Answer, limit: Long): Pair<SourceFinder2.Outcome, String?> {
+    val t0 = System.currentTimeMillis()
+    var err: Throwable? = null
+    val a = withTimeoutOrNull(limit) {
+        @Suppress("TooGenericExceptionCaught") // any extension failure is that source's outcome, not the sweep's
+        try {
+            ask(s)
+        } catch (e: TimeoutCancellationException) {
+            err = e
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            err = e
+            null
+        }
+    }
+    return SourceFinder2.Outcome(name(s), a?.reason ?: SourceFinder2.reasonOf(err), System.currentTimeMillis() - t0) to a?.pageUrl
 }

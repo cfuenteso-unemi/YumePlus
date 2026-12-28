@@ -80,7 +80,8 @@ private val RX_TACHIYOMIEXTENSIONS_3 = Regex("""^https?://github\.com/([^/]+)/([
 object TachiyomiExtensions {
     private const val TAG = "TachiyomiExt"
 
-    enum class Kind(val label: String) { ANIME("Aniyomi"), MANGA("Mihon") }
+    /** r73 item 48: [NOVEL] is Mihon-format novel extensions (Tsundoku / NovelSourcery); see [TsundokuNovels]. */
+    enum class Kind(val label: String) { ANIME("Aniyomi"), MANGA("Mihon"), NOVEL("Tsundoku") }
     enum class InstallMode(val label: String) {
         PRIVATE("Inside Yumeiro"),
         ANDROID("Install APK with Android"),
@@ -133,6 +134,8 @@ object TachiyomiExtensions {
         val installedInAndroid: Boolean = false,
         val languages: List<String> = emptyList(),
         val repoUrl: String? = null,
+        /** r73 item 50: the distinct web addresses of its sources ("Open site in the app"). */
+        val sites: List<String> = emptyList(),
     )
 
     data class State(
@@ -183,6 +186,8 @@ object TachiyomiExtensions {
     internal val SUPPORTED_ANIME_LIB = listOf(12.0, 13.0, 14.0, 15.0, 16.0, 17.0)
     internal const val MIN_MANGA_LIB = 1.2
     internal const val MAX_MANGA_LIB = 1.6
+    /** r73 item 48: said when a novel repository is added on the Aniyomi or Mihon page. */
+    const val NOVEL_REPO_HERE = "This is a novel extension repository: add it in Novels → Novel sources"
 
     private fun root(context: Context) = File(context.filesDir, "tachiyomi").apply { mkdirs() }
     private fun extDir(context: Context, kind: Kind) = File(root(context), kind.name.lowercase()).apply { mkdirs() }
@@ -317,6 +322,10 @@ object TachiyomiExtensions {
             val index = fetchRepoIndex(context, Repo(base, kind, host), force = true)
             val count = index.entries.size
             require(count > 0) { "That link has no extensions" }
+            // r73 item 48: a novel repository (NovelSourcery) belongs to Novels, not to the Mihon page.
+            val novel = index.entries.count { TsundokuNovels.isNovelPackage(it.pkg) }
+            if (kind == Kind.NOVEL) require(novel > 0) { "That repository has no novel extensions" }
+            else if (novel == count) error(NOVEL_REPO_HERE)
             val repo = Repo(base, kind, index.meta.name.ifBlank { host }, index.meta.fingerprint)
             mutex.withLock {
                 // N5-1: build on the saved file, not on memory that start-up may not have filled yet.
@@ -841,9 +850,10 @@ object TachiyomiExtensions {
         mode: InstallMode = InstallMode.PRIVATE,
         repoUrl: String? = null,
         onInstallReady: () -> Unit = {},
-    ) {
-        val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error("Not a valid APK")
-        val detected = kindOf(info) ?: error("This APK isn't an Aniyomi or Mihon extension")
+    ) = mutex.withLock {
+        val pm = context.packageManager
+        val info = pm.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error(notReadable(apk))
+        val detected = kindOf(info) ?: error("This APK isn't an Aniyomi, Mihon or Tsundoku extension")
         require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
         // forkbycarl INSTALL-LOCK: the Android installer window can stay open for minutes. It used to run while the
         // list's lock was held, so every other call (reload, uninstall, another install) waited behind it and the
@@ -1278,6 +1288,7 @@ object TachiyomiExtensions {
         }
         val anime = mutableListOf<AnimeCatalogueSource>()
         val manga = mutableListOf<CatalogueSource>()
+        val novels = mutableListOf<Pair<Installed, List<CatalogueSource>>>()
         val installed = mutableListOf<Installed>()
         // F-19-EXT-2: only this profile's extensions load (both kinds split at once, so the first-use
         // seed sees all of them); a removed profile's files are deleted.
@@ -1316,11 +1327,13 @@ object TachiyomiExtensions {
                 }
                 val languages = (result.anime.map { it.lang } + result.manga.map { it.lang })
                     .filter { it.isNotBlank() }.distinct()
-                installed += result.info.copy(
+                val info = result.info.copy(
                     iconUrl = prefs(context).getString("icon:" + result.info.pkg, null),
                     repoUrl = prefs(context).getString("repo:" + result.info.pkg, null),
                     languages = languages,
                 )
+                installed += info
+                if (kind == Kind.NOVEL) { novels += info to result.manga.filterIsInstance<CatalogueSource>(); continue }
                 result.anime.filterIsInstance<AnimeCatalogueSource>().let(anime::addAll)
                 result.manga.filterIsInstance<CatalogueSource>().let(manga::addAll)
             }
@@ -1335,6 +1348,7 @@ object TachiyomiExtensions {
             val name = SourceHub.uniqueName(source.name, source.lang, takenMangaNames).also(takenMangaNames::add)
             MihonMangaProvider(source, MemoStore(File(context.filesDir, "tachiyomi/memo/${source.id}.json")), name)
         })
+        runCatching { TsundokuNovels.publish(context, novels) }.onFailure { Log.w(TAG, "novels", it) }
         cachedIndexes.awaitAll()
         publish(context, State(repos, installed.sortedBy { it.name.lowercase() }, ready = true))
         AppLog.extension(context, "recarga APK", "instaladas=${installed.size} ms=${SystemClock.elapsedRealtime() - started}")
@@ -1353,7 +1367,7 @@ object TachiyomiExtensions {
         app.publicSourceDir = file.absolutePath
         val meta = app.metaData ?: error("Missing extension metadata")
         val versionName = pkg.versionName.orEmpty()
-        val prefix = if (kind == Kind.ANIME) "tachiyomi.animeextension" else "tachiyomi.extension"
+        val prefix = when (kind) { Kind.ANIME -> "tachiyomi.animeextension"; Kind.MANGA -> "tachiyomi.extension"; Kind.NOVEL -> "tachiyomi.novelextension" }
         val x = if (kind == Kind.ANIME) "aniyomix" else "tachiyomix"
         val name = (meta.getString("$x.name") ?: meta.getString("aniyomix.name"))
             ?: pm.getApplicationLabel(app).toString().substringAfter("Aniyomi: ").substringAfter("Tachiyomi: ")
@@ -1362,7 +1376,7 @@ object TachiyomiExtensions {
         // tachiyomix.contentWarning: 0 safe, 1 mixed, 2 NSFW. Only NSFW waits for the adult switch, like
         // the store listing; without it, fall back to the old nsfw flag.
         val warning = (meta.get("$x.contentWarning") as? Number)?.toInt()
-        val nsfw = if (warning != null && kind == Kind.MANGA) warning >= 2
+        val nsfw = if (warning != null && kind != Kind.ANIME) warning >= 2
         else meta.getInt("$prefix.nsfw") == 1 || (warning ?: 0) > 0
         val sig = signatures(pkg).lastOrNull()
         val trusted = sig != null && "${pkg.packageName}:$sig" in trustedSet(context)
@@ -1395,7 +1409,10 @@ object TachiyomiExtensions {
         }
         val anime = objs.filterIsInstance<AnimeSource>()
         val manga = objs.filterIsInstance<MangaSource>()
-        return LoadResult(base.copy(sources = anime.size + manga.size, sourceIds = anime.map { it.id } + manga.map { it.id }), anime, manga)
+        val sites = (anime.map { a -> runCatching { (a as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.baseUrl }.getOrNull() } +
+            manga.map { m -> runCatching { (m as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl }.getOrNull() })
+            .mapNotNull { dev.asfakul.yumeiro.online.web.OpenSite.urlOf(it) }.distinct()
+        return LoadResult(base.copy(sources = anime.size + manga.size, sourceIds = anime.map { it.id } + manga.map { it.id }, sites = sites), anime, manga)
     }
 
     /** Reads an extension-lib meta-data value: int 16 (aniyomix), float/string 1.6 (tachiyomix). */
@@ -1416,15 +1433,18 @@ object TachiyomiExtensions {
 
     private fun supportsLibrary(kind: Kind, lib: Double): Boolean = when (kind) {
         Kind.ANIME -> lib in SUPPORTED_ANIME_LIB
-        Kind.MANGA -> lib in MIN_MANGA_LIB..MAX_MANGA_LIB
+        Kind.MANGA, Kind.NOVEL -> lib in MIN_MANGA_LIB..MAX_MANGA_LIB
     }
 
     private fun kindOf(info: PackageInfo): Kind? {
         val features = info.reqFeatures.orEmpty().mapNotNull { it.name }
         return when {
             "tachiyomi.animeextension" in features -> Kind.ANIME
+            // r73 item 48: Tsundoku / NovelSourcery novel extensions (before the manga checks: both are tachiyomix).
+            "tachiyomi.novelextension" in features -> Kind.NOVEL
             "tachiyomi.extension" in features -> Kind.MANGA
             info.applicationInfo?.metaData?.containsKey("tachiyomi.animeextension.class") == true -> Kind.ANIME
+            info.applicationInfo?.metaData?.containsKey("tachiyomi.novelextension.class") == true -> Kind.NOVEL
             info.applicationInfo?.metaData?.containsKey("tachiyomi.extension.class") == true -> Kind.MANGA
             else -> null
         }
@@ -1432,6 +1452,42 @@ object TachiyomiExtensions {
 
     /** SHA-256 fingerprints of the APK's signing certificates. */
     private fun signatures(info: PackageInfo): List<String> = dev.asfakul.yumeiro.OsCompat.signerDigests(info)
+
+    /**
+     * r73: why the system could not read [apk]. Android refuses an APK whose minSdk is above the device's (Android TV 7,
+     * run 51608593636: NovelSourcery extensions need Android 8), and the person saw only "Not a valid APK".
+     */
+    private fun notReadable(apk: File): String = unsupportedMessage(apkMinSdk(apk), android.os.Build.VERSION.SDK_INT) ?: "Not a valid APK"
+
+    /** Pure: the message when an APK needs a newer Android than [device]; null when that is not the reason. */
+    internal fun unsupportedMessage(minSdk: Int?, device: Int): String? =
+        if (minSdk == null || minSdk <= device) null
+        else "This extension needs Android ${androidName(minSdk)} or newer; this device has Android ${androidName(device)}"
+
+    /** Pure: the Android version people know for an API level. */
+    internal fun androidName(api: Int): String = when (api) {
+        21 -> "5.0"; 22 -> "5.1"; 23 -> "6"; 24 -> "7.0"; 25 -> "7.1"; 26 -> "8.0"; 27 -> "8.1"; 28 -> "9"; 29 -> "10"
+        30 -> "11"; 31 -> "12"; 32 -> "12L"; 33 -> "13"; 34 -> "14"; 35 -> "15"; 36 -> "16"
+        else -> "(API $api)"
+    }
+
+    /** The minSdkVersion in [apk]'s manifest, read without the package parser (which refuses it); null if unreadable. */
+    @Suppress("DiscouragedPrivateApi")
+    private fun apkMinSdk(apk: File): Int? = runCatching {
+        val am = android.content.res.AssetManager::class.java.getDeclaredConstructor().newInstance()
+        try {
+            val cookie = android.content.res.AssetManager::class.java.getMethod("addAssetPath", String::class.java).invoke(am, apk.absolutePath) as Int
+            if (cookie == 0) return@runCatching null
+            am.openXmlResourceParser(cookie, "AndroidManifest.xml").use { p ->
+                var found: Int? = null
+                while (found == null && p.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                    if (p.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && p.name == "uses-sdk")
+                        found = p.getAttributeIntValue("http://schemas.android.com/apk/res/android", "minSdkVersion", 1)
+                }
+                found
+            }
+        } finally { runCatching { am.close() } }
+    }.getOrNull()
 
     @Suppress("DEPRECATION")
     private val FLAGS = PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA or

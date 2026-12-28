@@ -90,6 +90,16 @@ class SiteValidatorTest {
         assertEquals(SiteValidator.noPlayer, v.reason)
     }
 
+    @Test fun b2_oneTitleWithoutAPlayerDoesNotTurnTheSiteDown() {
+        // A teaser / download-only post at the top of the home page (R62 device run 51985823281: a working site was
+        // turned down because only its first title page was read). The next title page has the player.
+        serveSite("""<iframe src="https://player.example-host.net/embed/abc123" allowfullscreen></iframe>""")
+        pages["/dune-part-three-2026/"] = 200 to titlePage("<p>Teaser only. Coming soon.</p>")
+        val v = runBlocking { SiteValidator.check(base) }
+        assertTrue(v.summary, v.ok)
+        assertEquals(SiteValidator.Outcome.PASS, v.lines.first { it.check == SiteValidator.Check.PLAYER }.outcome)
+    }
+
     @Test fun c_aPageWithoutTitlesFailsAtTitles() {
         pages["/"] = 200 to "<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>For examples.</p><a href=\"https://iana.org/\">More</a></body></html>"
         val v = runBlocking { SiteValidator.check(base) }

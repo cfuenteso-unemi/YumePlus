@@ -43,6 +43,8 @@ class UniversalAddTest {
         assertTrue(c.contains("https://raw.githubusercontent.com/owner/repo/builds/repo.json"))
         assertTrue(c.contains("https://raw.githubusercontent.com/owner/repo/repo/index.min.json"))
         assertTrue(c.contains("https://raw.githubusercontent.com/owner/repo/main/index.json"))
+        // r72 item 41: a repository file on any branch beats a bare plugin list (Kekik: builds/plugins.json, master/repo.json).
+        assertTrue(c.indexOf("https://raw.githubusercontent.com/owner/repo/master/repo.json") < c.indexOf("https://raw.githubusercontent.com/owner/repo/builds/plugins.json"))
         assertEquals(listOf("https://raw.githubusercontent.com/o/r/main/dist/plugins.json"), UniversalAdd.candidates("https://github.com/o/r/blob/main/dist/plugins.json"))
         val site = UniversalAdd.candidates("https://addon.example")
         assertEquals("https://addon.example", site.first())

@@ -8,7 +8,6 @@ package dev.asfakul.yumeiro.r31
 import androidx.test.core.app.ApplicationProvider
 import dev.asfakul.yumeiro.online.reddit.RedditPrefs
 import dev.asfakul.yumeiro.online.reddit.RedditWeb
-import dev.asfakul.yumeiro.online.reddit.RedditWeb.Sort
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** r31 §12 (group J): the addresses the Reddit page opens, and what it keeps. */
+/** r31 §12 / r75 Q3: the reddit.com addresses the Reddit page opens in the browser, and the quick links it keeps. */
 @RunWith(RobolectricTestRunner::class)
 class GroupR31RedditTest {
     private val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -33,21 +32,24 @@ class GroupR31RedditTest {
     }
 
     @Test fun addresses() {
-        assertEquals("https://www.reddit.com/r/anime/hot/", RedditWeb.subUrl("anime", Sort.HOT))
-        assertEquals("https://www.reddit.com/r/anime/rising/", RedditWeb.subUrl("anime", Sort.RISING))
-        assertEquals("https://www.reddit.com/r/popular/top/", RedditWeb.popularUrl(Sort.TOP))
-        assertEquals("https://www.reddit.com/", RedditWeb.homeUrl())
+        assertEquals("a quick link is the subreddit's own page", "https://www.reddit.com/r/anime/", RedditWeb.subUrl("anime"))
+        assertEquals("https://www.reddit.com/r/AnimeClips/", RedditWeb.subUrl("AnimeClips"))
+        assertEquals("Open Reddit is the home feed", "https://www.reddit.com/", RedditWeb.homeUrl())
         assertEquals("https://www.reddit.com/login/", RedditWeb.loginUrl())
+        for (u in listOf(RedditWeb.subUrl("anime"), RedditWeb.homeUrl(), RedditWeb.loginUrl())) assertTrue(u, RedditWeb.isReddit(u))
         RedditWeb.base = "http://127.0.0.1:5000/"
-        assertEquals("a test server replaces the site", "http://127.0.0.1:5000/r/x1/new/", RedditWeb.subUrl("x1", Sort.NEW))
+        assertEquals("a test server replaces the site", "http://127.0.0.1:5000/r/x1/", RedditWeb.subUrl("x1"))
     }
 
-    @Test fun search() {
-        assertNull(RedditWeb.searchUrl("  ", Sort.HOT))
-        assertEquals("r/name opens the subreddit", "https://www.reddit.com/r/manga/new/", RedditWeb.searchUrl("r/manga", Sort.NEW))
-        assertEquals("https://www.reddit.com/r/manga/hot/", RedditWeb.searchUrl("https://www.reddit.com/r/manga/", Sort.HOT))
-        assertEquals("https://www.reddit.com/search/?q=one+piece+%26+co", RedditWeb.searchUrl("one piece & co", Sort.HOT))
-        assertEquals("a word is a search, not a sub", "https://www.reddit.com/search/?q=anime", RedditWeb.searchUrl("anime", Sort.HOT))
+    @Test fun noFeedNoApiLeft() {
+        // r75 Q3: no Reddit client of Yumeiro's own: no feed, search, sort, token or rate-limit code.
+        val dir = java.io.File("src/main/java/dev/asfakul/yumeiro")
+        for (gone in listOf("online/reddit/RedditFeed.kt", "online/reddit/RedditBrowserFeed.kt", "ui/screens/sites/RedditHome.kt"))
+            assertFalse(gone, java.io.File(dir, gone).exists())
+        val code = java.io.File(dir, "online/reddit").walkTopDown().filter { it.isFile }.joinToString("\n") { it.readText() } +
+            java.io.File(dir, "ui/screens/sites/RedditScreen.kt").readText()
+        for (w in listOf(".rss", ".json", "oauth", "access_token", "installed_client", "X-Ratelimit", "searchUrl", "Sort.", "reddit_feed_error", "rd_load_error"))
+            assertFalse("Reddit code still has $w", code.contains(w, ignoreCase = true))
     }
 
     @Test fun isReddit() {
@@ -57,7 +59,7 @@ class GroupR31RedditTest {
         assertTrue("the test server counts", RedditWeb.isReddit("http://127.0.0.1:5000/r/x/hot/"))
     }
 
-    @Test fun prefsKeepSubsAndSort() {
+    @Test fun prefsKeepQuickLinks() {
         RedditPrefs.reset(ctx)
         assertEquals(RedditPrefs.DEFAULT_SUBS, RedditPrefs.subs.value)
         assertEquals("a saved sub keeps its saved name", "movies", RedditPrefs.add(ctx, "r/Movies"))
@@ -65,7 +67,6 @@ class GroupR31RedditTest {
         assertNull(RedditPrefs.add(ctx, "bad name"))
         assertEquals("yumeirotest", RedditPrefs.add(ctx, "https://www.reddit.com/r/yumeirotest/"))
         RedditPrefs.remove(ctx, "ANIME")
-        RedditPrefs.update(ctx, RedditPrefs.settings.value.copy(sort = Sort.TOP))
         // Read back from storage, as on the next start.
         val subs = RedditPrefs.subs.value
         val f = RedditPrefs::class.java.getDeclaredField("loaded").apply { isAccessible = true }
@@ -73,6 +74,5 @@ class GroupR31RedditTest {
         assertEquals(subs, RedditPrefs.subs.value)
         assertFalse(RedditPrefs.subs.value.any { it.equals("anime", true) })
         assertTrue(RedditPrefs.subs.value.contains("yumeirotest"))
-        assertEquals(Sort.TOP, RedditPrefs.settings.value.sort)
     }
 }

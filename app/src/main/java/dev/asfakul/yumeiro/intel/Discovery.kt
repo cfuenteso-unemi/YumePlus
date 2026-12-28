@@ -229,6 +229,8 @@ object Discovery {
     /** "Not interested": the pick leaves the shelf for good and its tags count a little against similar ones. */
     fun dismiss(c: Context, r: Rec): TasteSignals.Entry? {
         val before = TasteSignals.dismiss(c, refOf(r))
+        // Items 58/63: the same Not interested as the long-press sheet (Manage my feedback lists it, Remove preference undoes it).
+        Interest.setMark(c, Interest.Kind.of(r.category), r.key, r.title, Interest.State.NOT_INTERESTED)
         TasteSignals.applyMeta(c, Profiles.currentId(c), r.key, r.ids, r.tags, r.year)
         synchronized(lock) {
             ensure(c)
@@ -242,6 +244,7 @@ object Discovery {
     /** Undo of [dismiss]: the card goes back where it was. */
     fun undoDismiss(c: Context, r: Rec, before: TasteSignals.Entry?, index: Int) {
         TasteSignals.undoDismiss(c, r.key, before)
+        Interest.setMark(c, Interest.Kind.of(r.category), r.key, r.title, null)
         synchronized(lock) {
             ensure(c)
             shelves[r.category]?.let { s -> if (s.recs.none { it.key == r.key }) shelves[r.category] = s.copy(recs = s.recs.toMutableList().apply { add(index.coerceIn(0, size), r) }) }
@@ -280,16 +283,50 @@ object Discovery {
                 val kind = if (r.category == MediaCategory.MOVIE) "movie" else "tv"
                 HubDiscover.Item(r.title, kind, id.toLong(), r.cover, r.year, null, r.score / 10.0, r.popularity, emptyList(), false).toOnlineItem()
             }
-            MediaCategory.ANIME -> runCatching {
-                if (!HubDiscover.available()) return@runCatching null
-                val body = MetaCache.hubGet("/search?q=${java.net.URLEncoder.encode(r.title, "UTF-8")}") ?: return@runCatching null
-                val items = HubDiscover.parsePage(body)?.items.orEmpty().filter { it.anime || it.genres.any { g -> g.equals("Animation", true) } }
-                val named = items.filter { Tag.norm(it.title) == Tag.norm(r.title) }
-                (if (r.year == null) named.firstOrNull() else named.minByOrNull { i -> i.year?.let { kotlin.math.abs(it - r.year) } ?: 9 })
-                    ?.takeIf { r.year == null || it.year == null || kotlin.math.abs(it.year - r.year) <= 1 }?.toOnlineItem()
-            }.getOrNull()
+            // 22-Dec item 15: the pick's own catalog id first (it is listed, so the data is there); the name only without it.
+            MediaCategory.ANIME -> r.ids.tmdb?.let { id -> catalogItem(r.title, id.toLong(), r.ids.tmdbKind ?: "tv", r.cover, r.year) }
+                ?: catalogByName(r.title, r.year, animeOnly = true)
             else -> null
         }
+    }
+
+    /**
+     * The catalog title (TMDB through the hub) with this exact name, the nearest year within one; null when there is
+     * none or the hub can't be reached. 22-Dec item 15: a tracked-list poster opens this page, not a source search.
+     */
+    suspend fun catalogByName(title: String, year: Int?, animeOnly: Boolean): OnlineItem? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!HubDiscover.available() || title.isBlank()) return@runCatching null
+            val body = MetaCache.hubGet("/search?q=${java.net.URLEncoder.encode(title, "UTF-8")}") ?: return@runCatching null
+            pickByName(HubDiscover.parsePage(body)?.items.orEmpty(), title, year, animeOnly)?.toOnlineItem()
+        }.getOrNull()
+    }
+
+    /** The catalog title page for a known TMDB id ([kind] "movie" or "tv"): no lookup needed. Pure. */
+    fun catalogItem(title: String, id: Long, kind: String, poster: String?, year: Int?): OnlineItem =
+        HubDiscover.Item(title, if (kind == "movie") "movie" else "tv", id, poster, year, null, null, null, emptyList(), false).toOnlineItem()
+
+    /**
+     * 22-Dec item 15 (owner: "if it is listed, it has data"): where a tracked title opens. Its catalog id when the
+     * tracker sent one; else its name, then each of its other names (English, romaji, native…), on the catalog. null
+     * only when none of that finds the title: then (and only then) the caller searches the installed sources.
+     */
+    suspend fun catalogFor(e: dev.asfakul.yumeiro.tracking.TrackerLists.Entry): OnlineItem? {
+        val anime = e.kind == dev.asfakul.yumeiro.tracking.TrackerLists.Kind.ANIME
+        if (e.tmdb != null && e.tmdbKind != null) return catalogItem(e.title, e.tmdb, e.tmdbKind, e.poster, e.year)
+        return (listOf(e.title) + e.altTitles).distinct().take(MAX_NAMES).firstNotNullOfOrNull { name ->
+            catalogByName(name, e.year, anime)?.let { it.copy(posterUrl = it.posterUrl ?: e.poster) }
+        }
+    }
+
+    private const val MAX_NAMES = 4
+
+    /** Pure: the same name (letters and digits only, any case), the nearest year within one; anime only when asked. */
+    internal fun pickByName(items: List<HubDiscover.Item>, title: String, year: Int?, animeOnly: Boolean): HubDiscover.Item? {
+        val pool = if (animeOnly) items.filter { it.anime || it.genres.any { g -> g.equals("Animation", true) } } else items
+        val named = pool.filter { Tag.norm(it.title) == Tag.norm(title) }
+        return (if (year == null) named.firstOrNull() else named.minByOrNull { i -> i.year?.let { kotlin.math.abs(it - year) } ?: 9 })
+            ?.takeIf { year == null || it.year == null || kotlin.math.abs(it.year - year) <= 1 }
     }
 
     // endregion

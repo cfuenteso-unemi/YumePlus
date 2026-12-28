@@ -10,6 +10,7 @@ import com.lagradost.cloudstream3.MainAPI
 import dev.asfakul.yumeiro.online.AdultContent
 import dev.asfakul.yumeiro.online.ExtensionManager
 import dev.asfakul.yumeiro.online.LinkEvent
+import dev.asfakul.yumeiro.online.OnlineDetail
 import dev.asfakul.yumeiro.online.OnlineLink
 import dev.asfakul.yumeiro.online.OnlineRepository
 import dev.asfakul.yumeiro.online.OtherSources
@@ -38,7 +39,7 @@ internal class LiveSources(private val c: Context) : Anticipator.Sources {
     }
 
     private fun candidates(t: Anticipator.Target): List<MainAPI> {
-        if (OtherSources.mode.value == OtherSources.Mode.OFF) return emptyList()
+        if (OtherSources.modeNow(c) == OtherSources.Mode.OFF) return emptyList() // item 82: the saved choice, not the default
         return OtherSources.candidates(
             t.api, OtherSources.seriesOf(t.detail.type) ?: true, AdultContent.isAdult(t.detail.api, t.detail.type),
             ExtensionManager.providers(), { it is dev.asfakul.yumeiro.sources.lookup.StreamLookupProvider },
@@ -87,8 +88,10 @@ internal class LiveSources(private val c: Context) : Anticipator.Sources {
 
     /** Loads [url] on [api], finds the same episode and version, and streams its links. True when one was playable. */
     private suspend fun episodeFrom(api: MainAPI, url: String, t: Anticipator.Target, send: suspend (OtherSources.Hit) -> Unit): Boolean {
-        val d = withTimeoutOrNull(20_000) { runCatching { OnlineRepository.load(api, url) }.getOrNull() } ?: return false
-        val data = OtherSources.dataFor(d, t.version, t.episode) ?: return false
+        val d = withTimeoutOrNull(20_000) { runCatching { OnlineRepository.load(api, url) }.getOrNull() }
+        // 22-Dec item 25: like the player's own sweep, another source's page is used only when it is the same release
+        // (year within one, a series is not a film); a remembered or AniList-name match used to skip that check.
+        val data = d?.takeIf { accepts(t.detail, it) }?.let { OtherSources.dataFor(it, t.version, t.episode) } ?: return false
         send(OtherSources.Hit.Matched(api.name, d.name, url))
         var got = false
         OnlineRepository.links(api, data).collect { ev -> if (ev is LinkEvent.Link && !ev.link.audioOnly) got = true; send(OtherSources.Hit.Event(api.name, ev)) }
@@ -106,5 +109,10 @@ internal class LiveSources(private val c: Context) : Anticipator.Sources {
         runCatching { client.newCall(req).execute().use { it.code != 404 && it.code != 410 } }.getOrDefault(true)
     }
 
-    private companion object { @Volatile var probeClient: okhttp3.OkHttpClient? = null }
+    companion object {
+        @Volatile private var probeClient: okhttp3.OkHttpClient? = null
+
+        /** 22-Dec item 25: another source's page stands in for [want] only when it is the same release. Pure. */
+        internal fun accepts(want: OnlineDetail, other: OnlineDetail): Boolean = OtherSources.sameRelease(want, other)
+    }
 }

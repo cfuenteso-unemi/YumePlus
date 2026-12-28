@@ -19,7 +19,8 @@ import java.io.File
 class RegexGuardTest {
     private val pat = Regex("""(?<![A-Za-z0-9_.])(Regex\(|Pattern\.compile\()|\.toRegex\(""")
     private val rawLit = Regex("\"\"\"[\\s\\S]*?\"\"\"")
-    private val stringLit = Regex(""""(?:\\.|[^"\\])*"""")
+    // Possessive, so a very long literal (icon path data) can't overflow the matcher's stack.
+    private val stringLit = Regex(""""(?:[^"\\]++|\\.)*+"""")
     private val charLit = Regex("""'(?:\\.|[^'\\])'""")
     private val fnBrace = Regex("""(\bfun\b|->|=\s*$|\b(if|else|when|for|while|try|catch|finally|run|let|apply|also|with|remember|LaunchedEffect|lazy|get)\b[^{]*$|\)\s*$)""")
     private val typeDecl = Regex("""\b(object|class|interface|enum class)\b""")

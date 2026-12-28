@@ -62,7 +62,12 @@ object UniversalAddInbox {
 }
 
 /** Runs [UniversalAdd] and reports in the app's message bar. Returns the error text or null. */
-internal suspend fun runUniversalAdd(context: android.content.Context, item: UniversalAddInbox.Item, onServer: (UniversalAdd.Outcome) -> Unit = {}): String? {
+internal suspend fun runUniversalAdd(
+    context: android.content.Context,
+    item: UniversalAddInbox.Item,
+    onAdded: (UniversalAdd.Outcome) -> Unit = {},
+    onServer: (UniversalAdd.Outcome) -> Unit = {},
+): String? {
     val r = when (item) {
         is UniversalAddInbox.Item.Link -> UniversalAdd.add(context, item.text)
         is UniversalAddInbox.Item.File -> {
@@ -74,7 +79,7 @@ internal suspend fun runUniversalAdd(context: android.content.Context, item: Uni
     }
     return r.fold(
         { out ->
-            if (out.needsSignIn != null) onServer(out) else { AppMessages.success(context, out.message); OnlineRepository.clearCaches() }
+            if (out.needsSignIn != null) onServer(out) else { AppMessages.success(context, out.message); OnlineRepository.clearCaches(); onAdded(out) }
             null
         },
         { e ->

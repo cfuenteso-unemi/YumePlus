@@ -45,6 +45,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val ACTION_OPEN_DOWNLOADS = "dev.asfakul.yumeiro.OPEN_DOWNLOADS"
         private const val LOG = "DownloadWorker"
         private const val LINK_TIMEOUT_MS = 90_000L
+        /** Item 85: [OnlineDownloads.Item.stage] of a download waiting to try again after a lost connection. */
+        const val STAGE_RETRY = "retry"
         /** Extensions the worker may switch between once the real container is known. */
         private val RENAMEABLE = setOf("ts", "mp4", "webm")
     }
@@ -59,12 +61,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val id = inputData.getString(KEY_ID) ?: return@withContext Result.failure()
         val first = OnlineDownloads.get(id) ?: return@withContext Result.failure()
         if (first.status == OnlineDownloads.Status.DONE) return@withContext Result.success()
-        // Limit parallel downloads; one at a time per extension (sites ban bursts, like Aniyomi).
-        val key = if (first.kind == OnlineDownloads.Kind.YT_VIDEO || first.kind == OnlineDownloads.Kind.YT_AUDIO) null else first.api.trim().lowercase(java.util.Locale.ROOT)
-        DownloadGate.acquire(id, key)
+        // Item 85: one shared limit sized by Settings > Downloads at once, read live (no per-extension lock).
+        DownloadGate.acquire(id)
+        val wifi = DownloadLocks.wifi(applicationContext)
         try {
             run(id)
         } finally {
+            DownloadLocks.release(wifi)
             DownloadGate.release(id)
         }
     }
@@ -74,6 +77,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (item.status == OnlineDownloads.Status.DONE || item.status == OnlineDownloads.Status.PAUSED) return Result.success()
         val label = listOfNotNull(item.title.takeIf { it.isNotBlank() }, item.episodeLabel?.takeIf { item.kind == OnlineDownloads.Kind.EPISODE }).joinToString(" · ")
         val notifId = DownloadNotices.idFor(id)
+        OnlineDownloads.stage(id, null) // item 85: a retry that runs again is no longer "trying again"
         DownloadNotices.open(id)
         runCatching { setForeground(foreground(notifId, label, 0, 0, true)) }
         val client = NetworkClient.get(applicationContext).newBuilder().addInterceptor(BrowserCheck.MediaInterceptor).build()
@@ -141,6 +145,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         // they start over. Deleting it here sent every expired-link retry back to 0 %.
                         forced(client, item, part, onProgress, onExt)
                     }
+                    // r72 item 42: a web page saved in place of the video (a plugin gave the site's address).
+                    refuseWebPage(part)
                     indexForSeeking(id, part, n, onExt)
                 }
             }
@@ -190,14 +196,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     if (item.kind == OnlineDownloads.Kind.LINK) " — the link may have expired; play the episode again and retry" else " — tap retry for a fresh link"
                 } else ""
                 is NoLink -> e.message ?: tr(R.string.no_downloadable_source, "No downloadable source")
-                is IOException -> e.message?.takeIf { it.isNotBlank() && !it.startsWith("HTTP") }?.let { "Network error — $it" } ?: "Network error — will retry"
-                else -> e.message ?: tr(R.string.download_failed, "Download failed")
+                is SizeMismatch -> tr(R.string.download_size_mismatch_r85, "The file is not the expected size (%1\$s of %2\$s) — the part is kept, tap retry", mismatchSizes(e.got, e.expected).first, mismatchSizes(e.got, e.expected).second)
+                is IOException -> e.message?.takeIf { it.isNotBlank() && !it.startsWith("HTTP") && !dev.asfakul.yumeiro.online.OnlineErrors.looksTechnical(it) }?.let { "Network error — $it" } ?: "Network error — will retry"
+                // 22-Dec item 76 A: no exception text in the list or the notification.
+                else -> e.message?.takeUnless { dev.asfakul.yumeiro.online.OnlineErrors.looksTechnical(it) } ?: tr(R.string.download_failed, "Download failed")
             } }
             // A full disk doesn't get better by retrying; the partial file stays for a later resume.
             // r54: YTG Cloud's own stops (not signed in, no passphrase, another account) wait for the person, not the network.
-            val retry = cloudStop == null && (!diskFull && e is IOException && e !is HttpStatus && e !is NoLink && runAttemptCount < 3)
-            // r57: waiting for the retry shows as queued, not as a download that sits still.
-            if (retry) { OnlineDownloads.stopped(id); return Result.retry() }
+            // Item 85: a network error was a permanent failure from the 4th run on (a long download met its 4th Wi-Fi
+            // blip and failed "after 3 GB"). Each run already rides out ~23 min without a byte (DownloadRetry), so
+            // only [DownloadRetry.MAX_RUN_RETRIES] runs in a row that end that way are a failure.
+            val retry = cloudStop == null && (!diskFull && e is IOException && e !is HttpStatus && e !is NoLink && !DownloadRetry.wrongSize(e) && runAttemptCount < DownloadRetry.MAX_RUN_RETRIES)
+            // r57: waiting for the retry shows as queued; item 85: with its own line ("Connection lost · trying again").
+            if (retry) { OnlineDownloads.stopped(id); OnlineDownloads.stage(id, STAGE_RETRY); return Result.retry() }
             OnlineDownloads.failed(id, msg)
             done(id, notifId, label, tr(R.string.download_failed_tap_to_retry_in, "Download failed: %1\$s · tap to retry in Downloads", msg))
             return Result.failure()
@@ -220,6 +231,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         OnlineDownloads.failed(id, msg)
         done(id, notifId, label, tr(R.string.download_failed_tap_to_retry_in, "Download failed: %1\$s · tap to retry in Downloads", msg))
         return Result.failure()
+    }
+
+    /** r72 item 42: a saved web page is deleted and the download fails (no retries: the same link gives the same page). */
+    private fun refuseWebPage(part: File) {
+        if (!WebPageCheck.isWebPage(part)) return
+        part.delete()
+        OnlineDownloads.removeSideFiles(part)
+        throw NoLink(tr(R.string.download_got_web_page, "The server sent a web page, not the video — pick another server, then tap retry"))
     }
 
     /** r54: what a YTG Cloud stop says (it was "Network error — …" and retried 3 times); null for any other error. */
@@ -313,7 +332,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (free in 0 until need + DiskFull.MARGIN) throw DiskFull(need, free)
         }
         fun direct(url: String, headers: Map<String, String>, f: File, check: (Long) -> Unit = space, p: (Long, Long) -> Unit) =
-            Segmented(client, ForceGrab.connections(lowEnd), check).let { s -> suspend { s.download(url, headers, f, p) } }
+            Segmented(client, ForceGrab.connections(lowEnd), check).let { s -> suspend { s.download(url, headers, f, p).also { SizeCheck.verify(f) } } } // item 85 D13
         return when {
             item.isDash -> DashGrab(client, item.headers).download(item.url, part, item.heightWanted(), lowEnd, progress).also { if (it.webm) onContainer("webm") }.bytes
             item.audioUrl != null -> {
@@ -368,7 +387,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 dev.asfakul.yumeiro.stream.TorrentSettings.init(applicationContext)
                 val server = dev.asfakul.yumeiro.stream.TorrentSettings.server.value
                 if (server.isBlank()) throw NoLink(tr(R.string.this_is_a_torrent_add_your, "This is a torrent. Add your TorrServer address in Settings › Video quality & playback › Torrent streaming to download it"))
-                direct(dev.asfakul.yumeiro.stream.LinkHosts.torrServerUrl(server, item.url, item.title, m3u = false), emptyMap(), part, p = progress)()
+                direct(dev.asfakul.yumeiro.stream.LinkHosts.torrServerUrl(server, item.url, item.title, m3u = false, index = dev.asfakul.yumeiro.stream.torrent.TorrentPlan.torrServerIndex(item.url) ?: 1), emptyMap(), part, p = progress)()
             }
             else -> direct(item.url, item.headers, part, p = progress)()
         }
@@ -420,23 +439,6 @@ internal class HttpStatus(val code: Int) : IOException("HTTP $code")
 /** r39 item 34: answers that mean the link itself went stale. */
 internal val REFRESH_CODES = setOf(401, 403, 404, 410)
 internal class NoLink(message: String) : IOException(message)
-
-/** Parallel-download gate: at most [DownloadSettings.parallel] running, one per extension key. */
-internal object DownloadGate {
-    private val running = HashMap<String, String?>()
-
-    suspend fun acquire(id: String, key: String?) {
-        while (true) {
-            synchronized(this) {
-                val busyKey = key != null && running.values.any { it == key }
-                if (running.size < DownloadSettings.parallel.value && !busyKey) { running[id] = key; return }
-            }
-            kotlinx.coroutines.delay(700)
-        }
-    }
-
-    fun release(id: String) = synchronized(this) { running.remove(id); Unit }
-}
 
 /** Daily auto-delete pass for finished downloads. */
 class DownloadCleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -508,4 +510,11 @@ internal class ProgressGate(private val intervalMs: Long) {
         val prev = last.get()
         return now - prev >= intervalMs && last.compareAndSet(prev, now)
     }
+}
+
+/** r85 D13: sizes for the mismatch message; exact bytes when both round to the same text ("48 MB of 48 MB"). */
+internal fun mismatchSizes(got: Long, expected: Long): Pair<String, String> {
+    val a = dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.sizeText(got)
+    val b = dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.sizeText(expected)
+    return if (a != b) a to b else "%,d B".format(got) to "%,d B".format(expected)
 }

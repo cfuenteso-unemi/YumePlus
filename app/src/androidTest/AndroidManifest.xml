@@ -7,5 +7,18 @@
             android:name="dev.asfakul.yumeiro.StubPlayerActivity"
             android:exported="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- r72 item 46: an installed "video player" for the Play Live TV in check. r73: it only matches this test's own
+             server (http://localhost/r72live/...), so other tests and real links never see an extra player. -->
+        <activity
+            android:name="dev.asfakul.yumeiro.StubLiveActivity"
+            android:exported="true"
+            android:label="Stub Live Player"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" android:host="localhost" android:pathPrefix="/r72live/" android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

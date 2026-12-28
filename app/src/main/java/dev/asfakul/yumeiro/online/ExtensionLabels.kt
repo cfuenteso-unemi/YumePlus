@@ -40,6 +40,35 @@ object ExtensionLabels {
         val count = ext?.let { e -> runCatching { ExtensionManager.state.value.info(e.key).providers.size }.getOrNull() }
         val eco = runCatching { SourceHub.ecosystemOf(api).label }.getOrNull()
         val lang = runCatching { api.lang }.getOrNull()?.takeIf { it.isNotBlank() } ?: ext?.language
-        return build(api.name, lang, count, eco, ext?.repoName)
+        return build(api.name, lang, count, eco, repoOf(api))
     }
+
+    /**
+     * 22-Dec item 79 (owner: the repository's name next to the provider's): the repository's declared name, or,
+     * when it has none (blank or just its link), where it lives ("GitHub · owner/repo", else the host). Pure.
+     */
+    fun repoLabel(name: String?, url: String?): String? {
+        val n = name?.trim().orEmpty()
+        val u = url?.trim().orEmpty()
+        val meaningful = n.isNotEmpty() && !n.equals(u, true) && !n.contains("://") && !n.startsWith("www.", true)
+        return if (meaningful) n.take(MAX_REPO) else dev.asfakul.yumeiro.ui.screens.online.repoOrigin(u.ifEmpty { n })?.take(MAX_REPO)
+    }
+
+    private const val MAX_REPO = 64
+
+    /** Item 79: the repository [api] was installed from, for any ecosystem (CloudStream, Vega, SkyStream…); null = none. */
+    fun repoOf(api: MainAPI): String? = runCatching {
+        ExtensionManager.extensionOf(api)?.let { return@runCatching repoLabel(it.repoName, it.repoUrl) }
+        val plugin = api.sourcePlugin.orEmpty()
+        if (!plugin.startsWith(BRIDGE)) return@runCatching null
+        val key = plugin.removePrefix(BRIDGE).substringAfter(':')
+        val st = dev.asfakul.yumeiro.sources.ecosystem.EcosystemRegistry.state.value
+        val p = st.installed.firstOrNull { it.key == key } ?: return@runCatching null
+        repoLabel(st.repos.firstOrNull { it.url == p.repoUrl }?.name, p.repoUrl)
+    }.getOrNull()
+
+    /** Item 79: [repoOf] for a provider known only by its shown name (player source groups, Source Status). */
+    fun repoOfName(name: String): String? = runCatching { ExtensionManager.allProviders().firstOrNull { it.name == name } }.getOrNull()?.let(::repoOf)
+
+    private const val BRIDGE = "yumeiro-bridge:"
 }

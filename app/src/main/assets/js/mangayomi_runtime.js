@@ -24,6 +24,22 @@ var console = { log: function () { sendMessage("log", JSON.stringify(Array.from(
                 warn: function () { sendMessage("log", JSON.stringify(Array.from(arguments).map(String))); },
                 error: function () { sendMessage("log", JSON.stringify(Array.from(arguments).map(String))); } };
 async function __call(fn) { return JSON.stringify(await fn()); }
+// r75 bundle parity: Mangayomi gives every source Kotlin-style string helpers (its js_common). Same results:
+// no match -> whole string, except substringBetween -> "". Written for Yumeiro; only added when missing.
+(function () {
+    function def(name, fn) {
+        if (!String.prototype[name]) Object.defineProperty(String.prototype, name, { value: fn, writable: true, configurable: true });
+    }
+    def("substringAfter", function (p) { var i = this.indexOf(p); return i < 0 ? String(this) : this.slice(i + String(p).length); });
+    def("substringAfterLast", function (p) { return this.split(p).pop(); });
+    def("substringBefore", function (p) { var i = this.indexOf(p); return i < 0 ? String(this) : this.slice(0, i); });
+    def("substringBeforeLast", function (p) { var i = this.lastIndexOf(p); return i < 0 ? String(this) : this.slice(0, i); });
+    def("substringBetween", function (l, r) {
+        var i = this.indexOf(l); if (i < 0) return "";
+        var s = i + String(l).length, j = this.indexOf(r, s);
+        return j < 0 ? "" : this.slice(s, j);
+    });
+})();
 // ---- from mangayomi lib/eval/javascript/http.dart
 
 class Client {

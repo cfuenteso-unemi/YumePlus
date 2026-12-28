@@ -32,7 +32,7 @@ import org.json.JSONObject
 object TitleTrack {
     /** Trackers that make sense for this kind of title: films and series trackers only for video. */
     fun services(manga: Boolean): List<Service> =
-        if (manga) listOf(Service.ANILIST, Service.MAL, Service.KITSU)
+        if (manga) listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.MANGABAKA)
         else listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.SIMKL, Service.TRAKT, Service.REFRACT)
 
     fun signedIn(s: Service): Boolean = when (s) {
@@ -42,6 +42,7 @@ object TitleTrack {
         Service.SIMKL -> Simkl.signedIn
         Service.TRAKT -> Trakt.signedIn
         Service.REFRACT -> Refract.signedIn
+        Service.MANGABAKA -> MangaBaka.signedIn
     }
 
     /** The statuses a tracker can hold. Trakt has no list statuses: only the watchlist and the history. */
@@ -152,6 +153,8 @@ object TitleTrack {
 
     /** Titles on [service] for [query] (blocking; call off the main thread). [novel] narrows AniList to novels. */
     fun search(client: OkHttpClient, service: Service, query: String, manga: Boolean, novel: Boolean = false): List<Link> {
+        // MangaBaka reads `id:123` and links itself, so it gets the query before it is cleaned.
+        if (service == Service.MANGABAKA) return if (manga) MangaBakaApi.search(client, query, novel) else emptyList()
         val q = dev.asfakul.yumeiro.tracking.v2.TrackMatch.clean(query).take(100)
         if (q.isBlank()) return emptyList()
         val h = TrackerLists.hosts
@@ -186,6 +189,7 @@ object TitleTrack {
             }
             Service.MAL -> emptyList() // MyAnimeList's own sheet searches
             Service.REFRACT -> if (manga) emptyList() else RefractWrite.search(client, q)
+            Service.MANGABAKA -> emptyList() // answered above
         }
     }
 
@@ -318,6 +322,7 @@ object TitleTrack {
             }
             Service.MAL -> Unit // MyAnimeList's own sheet saves
             Service.REFRACT -> RefractWrite.save(client, link.id, status, progress, before)
+            Service.MANGABAKA -> MangaBakaApi.save(context, client, link.id, MangaBakaApi.Change(status, progress))
         }
         TrackerLists.forget()
     }

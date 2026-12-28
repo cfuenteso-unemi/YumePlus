@@ -63,7 +63,9 @@ object Tr {
     fun plural(id: Int, count: Int, enOne: String, enOther: String, args: Array<out Any?>): String {
         val r = res
         val all = if (args.isEmpty()) arrayOf<Any?>(count) else args
-        if (r != null) try { return r.getQuantityString(id, count, *all) } catch (_: Exception) { }
+        if (r != null) try { return r.getQuantityString(id, count, *all) } catch (_: Exception) {
+            // A translation whose format does not fit the arguments: the English text below is shown instead.
+        }
         return String.format(Locale.ROOT, if (count == 1) enOne else enOther, *all)
     }
 }

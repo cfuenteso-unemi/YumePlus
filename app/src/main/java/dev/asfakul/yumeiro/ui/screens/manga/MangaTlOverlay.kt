@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
@@ -35,6 +36,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,8 +87,12 @@ internal fun tlTextStyle(s: MangaTlStyle.Style): TextStyle {
 internal fun TlBubbleText(text: String, s: MangaTlStyle.Style, modifier: Modifier) {
     val (min, max) = MangaTlStyle.sizeRange(s)
     val fill = Color(s.fill.toInt()).copy(alpha = s.fillAlpha / 100f)
-    Box(modifier.background(fill, yuRound(6)).semantics { tlStyle = s.describe() }, contentAlignment = Alignment.Center) {
-        BasicText(text, Modifier.padding(2.dp).fillMaxWidth(), style = tlTextStyle(s),
+    // 22-Dec item 37: Arabic (and any right-to-left translation) is laid out right to left; text that still does not
+    // fit at the smallest size ends in "…" and is clipped to the box, so nothing is ever drawn outside the bubble.
+    val rtl = remember(text) { dev.asfakul.yumeiro.sources.manga.MangaTlBubble.isRtl(text) }
+    val style = tlTextStyle(s).let { if (rtl) it.copy(textDirection = TextDirection.Rtl) else it }
+    Box(modifier.clipToBounds().background(fill, yuRound(6)).semantics { tlStyle = s.describe() }, contentAlignment = Alignment.Center) {
+        BasicText(text, Modifier.padding(2.dp).fillMaxWidth(), style = style, overflow = TextOverflow.Ellipsis,
             autoSize = TextAutoSize.StepBased(minFontSize = min.sp, maxFontSize = max.coerceAtLeast(min + 1).sp, stepSize = 0.5.sp))
     }
 }
@@ -106,7 +113,7 @@ internal fun TlOverlay(page: TlPageBoxes, fillWidth: Boolean, style: MangaTlStyl
         var hidden by remember(bubbles) { mutableStateOf(emptySet<Int>()) }
         bubbles.forEachIndexed { i, b ->
             if (i in hidden) return@forEachIndexed
-            val box = MangaTlPlan.layout(b, w); val l = box[0]; val t = box[1]; val r = box[2]; val bt = box[3]
+            val box = dev.asfakul.yumeiro.sources.manga.MangaTlBubble.place(b, w); val l = box[0]; val t = box[1]; val r = box[2]; val bt = box[3]
             TlBubbleText(b.text, style,
                 Modifier.offset { IntOffset((dx + l * k).toInt(), (dy + t * k).toInt()) }
                     .size(with(density) { ((r - l) * k).toDp() }, with(density) { ((bt - t) * k).toDp() })

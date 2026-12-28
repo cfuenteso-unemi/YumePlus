@@ -8,6 +8,7 @@ package dev.asfakul.yumeiro.ui.screens.settings
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.ui.res.stringResource
 import dev.asfakul.yumeiro.R
+import dev.asfakul.yumeiro.player.VideoAgent
 import dev.asfakul.yumeiro.ui.theme.pageBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -71,7 +73,7 @@ import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
 @Composable
-private fun <T> ChoiceRow(title: String, tag: String, options: List<T>, selected: T, label: (T) -> String, detail: (T) -> String? = { null }, onPick: (T) -> Unit) {
+internal fun <T> ChoiceRow(title: String, tag: String, options: List<T>, selected: T, label: (T) -> String, detail: (T) -> String? = { null }, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     SettingsActionRow(title, label(selected) + (detail(selected)?.let { " · $it" } ?: ""), tag) { open = true }
     if (open) TsukiDialog(
@@ -97,6 +99,63 @@ private fun <T> ChoiceRow(title: String, tag: String, options: List<T>, selected
     )
 }
 
+/** 22-Dec item 20: the agent online videos are played with; Custom shows a field for it. */
+@Composable
+private fun VideoAgentRow() {
+    val context = LocalContext.current
+    remember(context) { VideoAgent.init(context); true }
+    val mode by VideoAgent.mode.collectAsState()
+    val saved by VideoAgent.custom.collectAsState()
+    ChoiceRow(tr(R.string.video_agent, "Video user agent"), "qa_video_agent", VideoAgent.Mode.entries, mode, { it.label }, { it.detail }) { VideoAgent.set(context, it) }
+    if (mode == VideoAgent.Mode.CUSTOM) {
+        var text by remember { mutableStateOf(saved) }
+        OutlinedTextField(text, { text = it.take(VideoAgent.MAX); VideoAgent.set(context, VideoAgent.Mode.CUSTOM, text) }, singleLine = true,
+            label = { Text(stringResource(R.string.ws_agent_link)) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("qa_video_agent_custom"))
+    }
+}
+
+/** #109 item 4: preferred audio languages in priority order (tap to add or remove, arrow to move up). */
+@Composable
+private fun AudioLanguagesRow() {
+    val context = LocalContext.current
+    val langs by VideoPrefs.audioLangs.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val name = { c: String -> dev.asfakul.yumeiro.online.AudioLanguages.displayName(c) }
+    SettingsActionRow(tr(R.string.preferred_audio_languages, "Preferred audio languages"),
+        if (langs.isEmpty()) tr(R.string.preferred_audio_none, "Not set · the video's own default track") else langs.joinToString(" › ") { name(it) },
+        "qa_audio_langs") { open = true }
+    if (open) TsukiDialog(
+        onDismissRequest = { open = false },
+        title = { Text(tr(R.string.preferred_audio_languages, "Preferred audio languages")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(tr(R.string.preferred_audio_hint, "The first language a video has is picked when it starts. A video with none of them plays its own default track."),
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+                langs.forEachIndexed { i, c ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("qa_audio_lang_on_$c"), verticalAlignment = Alignment.CenterVertically) {
+                        Text((i + 1).toString() + ". " + name(c), color = TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (i > 0) IconButton(onClick = { VideoPrefs.setAudioLangs(context, dev.asfakul.yumeiro.player.AudioPriority.up(langs, i)) }, modifier = Modifier.testTag("qa_audio_lang_up_$c")) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = tr(R.string.move_up, "Move up"), tint = TextSecondary)
+                        }
+                        IconButton(onClick = { VideoPrefs.setAudioLangs(context, langs - c) }, modifier = Modifier.testTag("qa_audio_lang_remove_$c")) {
+                            Icon(Icons.Default.Remove, contentDescription = tr(R.string.remove_from_list, "Remove"), tint = TextSecondary)
+                        }
+                    }
+                }
+                dev.asfakul.yumeiro.player.AudioPriority.OFFERED.filter { it !in langs }.forEach { c ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(yuRound(10)).clickable { VideoPrefs.setAudioLangs(context, langs + c) }.testTag("qa_audio_lang_add_$c"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = SpotifyGreen)
+                        Spacer(Modifier.width(8.dp))
+                        Text(name(c), color = TextPrimary, fontSize = 15.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }, modifier = Modifier.testTag("qa_audio_langs_done")) { Text(stringResource(R.string.close)) } },
+    )
+}
+
 @Composable
 fun QualityAndAudioCard() {
     val context = LocalContext.current
@@ -105,6 +164,7 @@ fun QualityAndAudioCard() {
     val audio by VideoPrefs.audio.collectAsState()
     val speed by VideoPrefs.speed.collectAsState()
     val decoder by VideoPrefs.decoder.collectAsState()
+    val engine by VideoPrefs.engine.collectAsState()
     val renderer by VideoPrefs.renderer.collectAsState()
     val anime4k by VideoPrefs.anime4k.collectAsState()
     val tier by VideoPrefs.gpuTier.collectAsState()
@@ -121,9 +181,18 @@ fun QualityAndAudioCard() {
         SettingsDivider()
         ChoiceRow(tr(R.string.default_audio, "Default audio"), "qa_audio", VideoPrefs.AudioDefault.entries, audio, { it.label }, { it.detail }) { VideoPrefs.setAudio(context, it) }
         SettingsDivider()
+        AudioLanguagesRow()
+        SettingsDivider()
         ChoiceRow(tr(R.string.default_speed, "Default speed"), "qa_speed", VideoPrefs.SPEEDS, speed, { if (it == 1f) tr(R.string.normal_1x, "Normal (1x)") else "${it}x" }) { VideoPrefs.setSpeed(context, it) }
         SettingsDivider()
+        // r76 Q3b: anime keeps its own default speed (Shorts have theirs in Settings › Shorts; live is always 1x).
+        val animeSpeed by VideoPrefs.animeSpeed.collectAsState()
+        ChoiceRow(tr(R.string.default_speed_anime, "Default speed for anime"), "qa_speed_anime", listOf(0f) + VideoPrefs.SPEEDS, animeSpeed,
+            { if (it == 0f) tr(R.string.same_as_default_speed, "Same as above") else if (it == 1f) tr(R.string.normal_1x, "Normal (1x)") else "${it}x" }) { VideoPrefs.setAnimeSpeed(context, it) }
+        SettingsDivider()
         SettingsToggleRow(tr(R.string.resume_playback, "Resume playback"), tr(R.string.continue_where_you_left_off_off, "Continue where you left off. Off: every video starts from the beginning"), resume, { VideoPrefs.setResume(context, it) }, "qa_resume")
+        SettingsDivider()
+        VideoAgentRow()
         SettingsDivider()
         // B17: search the other installed extensions for the same title and play the first working source.
         remember(context) { dev.asfakul.yumeiro.online.OtherSources.init(context); true }
@@ -151,10 +220,13 @@ fun QualityAndAudioCard() {
     }
     GroupLabel(tr(R.string.picture, "Picture"))
     SettingsCard {
+        ChoiceRow(tr(R.string.player_engine, "Player engine"), "qa_engine", VideoPrefs.Engine.entries, engine, { it.label }, { it.detail }) { VideoPrefs.setEngine(context, it) }
+        SettingsDivider()
         ChoiceRow(tr(R.string.video_decoder, "Video decoder"), "qa_decoder", VideoPrefs.Decoder.entries, decoder, { it.label }, { it.detail }) { VideoPrefs.setDecoder(context, it) }
         SettingsDivider()
         ChoiceRow(tr(R.string.video_renderer, "Video renderer"), "qa_renderer", VideoPrefs.Renderer.entries, renderer, { it.label }, { it.detail }) { VideoPrefs.setRenderer(context, it) }
         SettingsDivider()
+        // 22-Dec item 31: "Trailers on title pages" moved to Settings → Title pages & ratings.
         SettingsToggleRow(tr(R.string.anime4k_enhancement, "Anime4K enhancement"), tr(R.string.sharpens_and_darkens_line_art_on, "Sharpens and darkens line art on the GPU. Best on clean 1080p anime sources. Applies to the next video"), anime4k, { VideoPrefs.setAnime4k(context, it) }, "qa_anime4k")
         if (anime4k) {
             SettingsDivider()
@@ -184,6 +256,25 @@ fun QualityAndAudioCard() {
                 { a -> when { a == null -> tr(R.string.android_asks_which_app_to_use, "Android asks which app to use"); a.app != null && dev.asfakul.yumeiro.player.ExternalPlayers.passesHeaders(a.app) -> tr(R.string.gets_the_links_headers_and_subtitles, "Gets the link's headers and subtitles"); else -> tr(R.string.gets_subtitles_links_that_need_a, "Gets subtitles; links that need a login or referer may not play") } }) {
                 VideoPrefs.setExternalApp(context, it?.pkg.orEmpty())
             }
+            SettingsDivider()
+            // r72 item 46: Live TV channels can open in another player than the videos.
+            val live by VideoPrefs.livePlayer.collectAsState()
+            val lp = dev.asfakul.yumeiro.player.LivePlayer
+            val liveOptions = listOf(lp.SAME, lp.YUMEIRO, lp.ASK) + apps.filterNotNull().map { lp.app(it.pkg) }
+            val livePicked = liveOptions.firstOrNull { it == live } ?: lp.SAME
+            ChoiceRow(tr(R.string.r72_play_live_tv_in, "Play Live TV in"), "qa_live_player", liveOptions, livePicked,
+                { o -> when (o) {
+                    lp.SAME -> tr(R.string.r72_live_same, "Same as videos")
+                    lp.YUMEIRO -> tr(R.string.r72_live_yumeiro, "Yumeiro player")
+                    lp.ASK -> tr(R.string.ask_every_time, "Ask every time")
+                    else -> apps.firstOrNull { it?.pkg == lp.pkgOf(o) }?.label ?: lp.pkgOf(o).orEmpty()
+                } },
+                { o -> when (o) {
+                    lp.SAME -> tr(R.string.r72_live_same_desc, "Follows Default player")
+                    lp.YUMEIRO -> tr(R.string.r72_live_yumeiro_desc, "Channels play inside Yumeiro")
+                    lp.ASK -> tr(R.string.choose_yumeiro_or_another_app_for, "Choose Yumeiro or another app for each video")
+                    else -> tr(R.string.r72_live_app_desc, "Channels open in this app")
+                } }) { VideoPrefs.setLivePlayer(context, it) }
             SettingsDivider()
         }
     }
@@ -261,10 +352,26 @@ fun PlayerControlsCard() {
         Text(tr(R.string.seek_step_hint, "How far double tap, the rewind and forward buttons and the left and right keys of a TV remote jump"), color = TextTertiary, fontSize = 12.5.sp)
         SecondsChoice(seekStep, VideoPrefs.SEEK_STEP_CHOICES, VideoPrefs.SEEK_STEP_MIN, VideoPrefs.SEEK_STEP_MAX, "qa_seek_step",
             label = { tr(R.string.seconds_n, "%1\$d s", it) }) { VideoPrefs.setSeekStep(context, it) }
+        // r73 item 51 (StreamLah #36): the size of every player button, label and gap together; this device only.
+        val scale by VideoPrefs.controlScale.collectAsState()
+        Text(tr(R.string.control_size, "Size of the controls"), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        Text(tr(R.string.control_size_hint, "Bigger buttons for a tablet or a TV seen from the sofa. Saved on this device only"), color = TextTertiary, fontSize = 12.5.sp)
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("qa_control_scale")) {
+            dev.asfakul.yumeiro.player.ControlScale.CHOICES.forEach { pct ->
+                FilterChip(
+                    selected = scale == pct,
+                    onClick = { VideoPrefs.setControlScale(context, pct) },
+                    label = { Text("$pct %", fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SpotifyGreen.copy(alpha = 0.22f)),
+                    modifier = Modifier.testTag("qa_control_scale_$pct"),
+                )
+            }
+        }
         SettingsToggleRow(tr(R.string.fullscreen_button, "Fullscreen button"), VideoPrefs.Extra.FULLSCREEN.hint, VideoPrefs.Extra.FULLSCREEN !in off, { VideoPrefs.setExtra(context, VideoPrefs.Extra.FULLSCREEN, it) }, "qa_extra_fullscreen")
         TextButton(onClick = {
-            VideoPrefs.setControls(context, VideoPrefs.Control.entries.toList(), emptySet())
+            VideoPrefs.setControls(context, VideoPrefs.Control.entries.toList(), VideoPrefs.DEFAULT_HIDDEN)
             VideoPrefs.setBarCount(context, VideoPrefs.BAR_DEFAULT)
+            VideoPrefs.setControlScale(context, dev.asfakul.yumeiro.player.ControlScale.DEFAULT)
             VideoPrefs.Extra.entries.forEach { VideoPrefs.setExtra(context, it, true) }
         }, modifier = Modifier.testTag("qa_controls_reset")) { Text(stringResource(R.string.reset_to_default), color = SpotifyGreen) }
     }

@@ -40,7 +40,7 @@ class SubtitleStyleSettingsTest {
     @Test fun corruptValuesAreClamped() {
         val s = SubtitleStyleSettings.sanitize(SubtitleStyle(size = 99f, lift = Float.NaN))
         assertEquals(2f, s.size, 0f); assertEquals(0f, s.lift, 0f)
-        assertEquals(0.75f, SubtitleStyleSettings.sanitize(SubtitleStyle(size = 0f)).size, 0f)
+        assertEquals(SubtitleStyle.MIN_SIZE, SubtitleStyleSettings.sanitize(SubtitleStyle(size = 0f)).size, 0f)
     }
 
     @Test fun captionStyleMapsEdges() {

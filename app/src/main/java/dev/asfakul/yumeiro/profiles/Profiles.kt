@@ -62,11 +62,12 @@ object Profiles {
         val photo: Long = 0L,
         /** r37 item 8: shown on "Who's watching?" and the quick switch (off = kept, just not offered). */
         val enabled: Boolean = true,
+        /** R70 item 6: the built-in face on the moon ([ProfileFaces]); -1 = picked from the id. */
+        val face: Int = -1,
     ) {
         val hasPin: Boolean get() = pinHash != null
         val hasRecovery: Boolean get() = recoveryHash != null && recoveryQuestions.size == RECOVERY_QUESTIONS
         val locked: Boolean get() = pinHash != null || biometric
-        val initial: String get() = name.trim().firstOrNull()?.uppercase() ?: "?"
     }
 
     enum class PinCheck { OK, WRONG, LOCKED_OUT, NO_PIN }
@@ -137,14 +138,12 @@ object Profiles {
     }
 
     /**
-     * r62 item 7: a new profile is a complete clone of the main profile's sources (extensions, add-ons, plugins,
-     * repositories) and settings, then it is on its own; its history, library and other data start empty.
-     * The clone runs outside this object's lock ([ProfileScope] reads [all] under its own lock).
+     * 22-Dec item 21: a new profile is a fresh instance, like Yumeiro after a first install: no extensions, add-ons,
+     * plugins or repositories ([ProfileScope]), default settings and empty data ([ProfilePrefFiles.markNew]).
      */
     fun add(context: Context, name: String, tone: AccentTone): Profile {
         val profile = addLocked(context, name, tone)
         runCatching { ProfilePrefFiles.markNew(context, profile.id) }
-        runCatching { ProfileScope.cloneNew(context, profile.id) }
         return profile
     }
 
@@ -174,6 +173,14 @@ object Profiles {
     fun setTone(context: Context, id: String, tone: AccentTone): Boolean {
         if (find(context, id) == null) return false
         replace(context, id) { it.copy(tone = tone) }
+        return true
+    }
+
+    /** R70 item 6: [id]'s built-in face ([ProfileFaces.COUNT] faces; anything else = picked from the id). */
+    @Synchronized
+    fun setFace(context: Context, id: String, face: Int): Boolean {
+        if (find(context, id) == null) return false
+        replace(context, id) { it.copy(face = ProfileFaces.stored(face)) }
         return true
     }
 
@@ -437,11 +444,19 @@ object Profiles {
 
     /** Preference files that are kept per profile (removed with the profile). */
     val SCOPED_PREFS = listOf(
+        // 22-Dec item 80: the extension languages each profile picked.
+        "ext_languages",
+        // 22-Dec item 68 C: provider logo on/off and the user's own logos.
+        "provider_logos",
+        // 22-Dec item 83 E: the seasonal theme switches.
+        "seasonal",
         // r36 R3 (#52 / #47): Telegram's starred chats, Continue watching, cache tracking and sealed key, and the
         // Yumix default sources were kept per profile but stayed on the phone after the profile was deleted.
-        "telegram_shelf", "telegram_cache", "telegram_account", "telegram_accounts", "yumix_defaults",
+        "title_page", "telegram_shelf", "telegram_cache", "telegram_account", "telegram_accounts", "yumix_defaults",
         // r48 items 28 and 25: release reminders and the kept YouTube Music playlists are the profile's own.
         "release_reminders", "ym_downloaded_playlists",
+        // r67: the Telegram bots a profile found or saved (TgBotSearch) go with it.
+        "telegram_bots",
         // r48 #91: the local library's titles.
         "local_library",
         // r36 N2 (#74): the bottom bar too.
@@ -453,6 +468,10 @@ object Profiles {
         // r36 N1 (#74): the My List sort.
         "library_order",
         "yt_history", "online_settings", "private_vault", "pinned_extensions", "pinned_playlists", "upcoming",
+        // 22-Dec item 38: the profile's own extension order in "Show videos from".
+        "extension_order",
+        // Item 84: the profile's own Shorts providers (list, Shorts-only, on/off, pick).
+        "shorts_providers", "shorts_rest", "shorts_settings",
         // B19 (GH-47): searches, saved and visited websites, site sign-in marks, Play Link / Live TV recents and
         // episode marks are the profile's own too (they were shared by every profile).
         "online", "search_recent", "yu_sites", "yu_sites_recent", "site_logins", "mt_streams", "live_tv", "episode_seen",
@@ -481,7 +500,7 @@ object Profiles {
     }
 
     private fun json(p: Profile) = JSONObject().put("id", p.id).put("name", p.name).put("tone", p.tone.name)
-        .put("bio", p.biometric).apply { if (p.photo > 0L) put("ph", p.photo) }.apply { if (!p.enabled) put("off", true) }.apply { if (p.pinHash != null) { put("hash", p.pinHash); put("salt", p.salt) } }
+        .put("bio", p.biometric).apply { if (p.photo > 0L) put("ph", p.photo) }.apply { if (!p.enabled) put("off", true) }.apply { if (p.face >= 0) put("fc", p.face) }.apply { if (p.pinHash != null) { put("hash", p.pinHash); put("salt", p.salt) } }
         .apply { if (p.recoveryHash != null) { put("rq", JSONArray(p.recoveryQuestions)); put("rh", p.recoveryHash); put("rs", p.recoverySalt) } }
 
     private fun from(o: JSONObject): Profile? {
@@ -493,6 +512,7 @@ object Profiles {
             recoveryHash = o.optString("rh").ifBlank { null }, recoverySalt = o.optString("rs").ifBlank { null },
             photo = o.optLong("ph", 0L).coerceAtLeast(0L),
             enabled = !o.optBoolean("off", false),
+            face = ProfileFaces.stored(o.optInt("fc", -1)),
         )
     }
 

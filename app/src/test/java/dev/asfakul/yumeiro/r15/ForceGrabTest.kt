@@ -50,8 +50,9 @@ class ForceGrabTest {
     }
 
     @Test fun connectionsAreFewerOnLowEndPhones() {
-        assertEquals(2, ForceGrab.connections(lowEnd = true))
-        assertEquals(4, ForceGrab.connections(lowEnd = false))
+        // r76 item 85: Auto is 8 connections, 4 on low-end phones (DownloadSettings.connectionsFor).
+        assertEquals(4, ForceGrab.connections(lowEnd = true))
+        assertEquals(8, ForceGrab.connections(lowEnd = false))
     }
 
     @Test fun headersEscalate() {

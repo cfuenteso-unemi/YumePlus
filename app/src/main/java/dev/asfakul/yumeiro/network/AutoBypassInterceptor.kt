@@ -38,7 +38,10 @@ object AutoBypassInterceptor : Interceptor {
                 !chain.call().isCanceled()
             if (!eligible || !SmartDns.markBlocked(host)) throw e
             android.util.Log.i("AutoBypass", "${e.javaClass.simpleName} on a system-resolved host: retrying over encrypted DNS")
-            try { chain.proceed(request) } catch (retry: IOException) { retry.addSuppressed(e); throw retry }
+            try { chain.proceed(request) } catch (retry: IOException) {
+                if (retry !== e) { retry.addSuppressed(e) }
+                throw retry
+            }
         }
     }
 

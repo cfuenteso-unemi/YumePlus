@@ -115,7 +115,10 @@ class GroupR34NavLagDeviceTest {
                 .penaltyListener(java.util.concurrent.Executors.newSingleThreadExecutor()) { v ->
                     val st = v.stackTrace
                     val mine = st.firstOrNull { e -> e.className.startsWith("dev.asfakul.yumeiro") && TEST_HELPERS.none { e.className.startsWith("dev.asfakul.yumeiro.$it") } && !e.className.contains("MTApplication") }
-                    if (mine != null) disk += "${v.javaClass.simpleName} at ${mine.className.substringAfterLast('.')}.${mine.methodName}:${mine.lineNumber}"
+                    // r75: ProfilePrefs only routes a getSharedPreferences call; name the code that asked for the file.
+                    val caller = st.firstOrNull { e -> e.className.startsWith("dev.asfakul.yumeiro") && !e.className.contains("MTApplication") && !e.className.contains("ProfilePrefs") && TEST_HELPERS.none { e.className.startsWith("dev.asfakul.yumeiro.$it") } }
+                    if (mine != null) disk += "${v.javaClass.simpleName} at ${mine.className.substringAfterLast('.')}.${mine.methodName}:${mine.lineNumber}" +
+                        (if (caller != null && caller !== mine) " for ${caller.className.substringAfterLast('.')}.${caller.methodName}:${caller.lineNumber}" else "")
                 }.build())
         }
         val moves = ArrayList<Move>()

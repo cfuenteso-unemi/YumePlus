@@ -150,7 +150,7 @@ object StreamMediaFactory {
     @Volatile var lastEffects: List<androidx.media3.common.Effect> = emptyList()
         private set
 
-    fun usedEffects(player: ExoPlayer): Boolean = player in withEffects
+    fun usedEffects(player: androidx.media3.common.Player): Boolean = player in withEffects
 
     /** A4K-3: how many times an effect list was set (each one rebuilds or re-registers the graph). */
     val effectSets = java.util.concurrent.atomic.AtomicInteger()
@@ -194,7 +194,8 @@ object StreamMediaFactory {
         // player was created still gets its Referer / Cookie / token headers.
         val http = RequestAwareHttpFactory(appContext, defaultUa) { StreamRepository.requestFor(uriNow()) }
         // HLS playlists pass through the ad-break filter (the mid-stream "black screen" ads).
-        val upstream = DefaultDataSource.Factory(appContext, http)
+        // r77: local files are read 64 KB at a time.
+        val upstream = LocalReadAheadDataSource.Factory(DefaultDataSource.Factory(appContext, http))
         val adFilter = AdFilterDataSource.Factory {
             VideoCacheDataSource(appContext, upstream) { StreamRepository.requestFor(uriNow()) }
         }
@@ -265,13 +266,19 @@ object StreamMediaFactory {
      * tracks, merges them with the video so the picture plays with sound.
      */
     fun setMedia(
-        player: ExoPlayer,
+        target: androidx.media3.common.Player,
         uri: String,
         subtitles: List<MediaItem.SubtitleConfiguration> = emptyList(),
         title: String? = null,
         startPositionMs: Long = C.TIME_UNSET,
     ) {
         val item = buildMediaItem(uri, subtitles, title)
+        // r65: the second engine (libmpv) takes the plain item; it reads the separate audio tracks and the headers
+        // from the same StreamRequest itself (MpvOptions.loadOptions).
+        val player = target as? ExoPlayer ?: run {
+            if (startPositionMs == C.TIME_UNSET) target.setMediaItem(item) else target.setMediaItem(item, startPositionMs)
+            return
+        }
         player.setSeekParameters(seekParametersFor(uri))
         val audio = StreamRepository.requestFor(uri)?.audioTracks.orEmpty()
         // Separate audio files must stay in step with the video: no per-playlist ad cutting.

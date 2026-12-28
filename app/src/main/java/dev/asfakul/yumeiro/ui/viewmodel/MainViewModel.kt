@@ -367,6 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun playVideo(video: VideoItem) = playVideo(video, emptyList())
 
     fun playVideo(videoIn: VideoItem, queue: List<VideoItem>) {
+        dev.asfakul.yumeiro.player.PlaybackSession.opening() // r76: keep a closed player through its grace
         // BUG-1 (D1): YouTube videos and links arrive without a position (IncomingMedia); start them
         // where they were left. Online titles bring their own position from OnlineHistory.
         val start = dev.asfakul.yumeiro.data.ResumeRules.startPosition(videoIn.id, videoIn.playbackPositionMs, repository::savedVideoPosition)
@@ -422,7 +423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearWatchHistory() { viewModelScope.launch { repository.clearWatchHistory() } }
-    fun clearListeningHistory() { viewModelScope.launch { repository.clearListeningHistory() } }
+    fun clearListeningHistory() { dev.asfakul.yumeiro.intel.MusicTaste.clear(getApplication()); viewModelScope.launch { repository.clearListeningHistory() } }
     /** r36 B5: drops [ids] from "Played recently" (null = all of it) and returns the list before, for Undo. */
     fun removeRecentlyPlayed(ids: Set<String>?): List<String> {
         val before = repository.recentlyPlayedIds()
@@ -506,6 +507,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playQueueIndex(index: Int) {
         playerManager.playQueueIndex(index)
+    }
+
+    /** 22-Dec item 60-A. */
+    fun moveInQueue(from: Int, to: Int) {
+        playerManager.moveInQueue(from, to)
     }
 
     fun openNowPlaying() {

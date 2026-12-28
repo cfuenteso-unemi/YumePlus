@@ -46,6 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -156,6 +157,7 @@ fun TelegramHome(onBack: () -> Unit) {
     // -1 until the first sign-in check: signed in → Home; signed out with saved channels → Channels; else Home.
     var tab by rememberSaveable { mutableStateOf(-1) }
     var openChatId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var botsOpen by rememberSaveable { mutableStateOf(false) }
     val shown = remember(sites, query) { SavedSites.filter(SavedSites.ordered(sites), query) }
 
     val accountEnabled = remember { TgAccounts.enabled(context) }
@@ -246,6 +248,10 @@ fun TelegramHome(onBack: () -> Unit) {
         TelegramChatVideos(s, library, chatOpen, onBack = { openChatId = null })
         TgDetailsHostSheet(s, library)
         return
+    }
+
+    if (botsOpen && ready) {
+        if (s != null && library != null) { TelegramBotSearch(s, library, onBack = { botsOpen = false }); return }
     }
 
     if (ready && s != null && library != null) TgDetailsHostSheet(s, library)
@@ -345,6 +351,9 @@ fun TelegramHome(onBack: () -> Unit) {
         ) {
             if (current != 0) dev.asfakul.yumeiro.ui.components.SearchIconButton(searchOpen, { searchOpen = !searchOpen; if (!searchOpen) query = "" }, "tg_home_search_toggle",
                 if (current == 1) tr(R.string.find_a_chat, "Find a chat") else tr(R.string.search_your_channels, "Search your channels"))
+            if (ready) IconButton(onClick = { botsOpen = true }, modifier = Modifier.testTag("tg_bots_open")) {
+                Icon(Icons.Default.SmartToy, tr(R.string.tg_bot_search, "Search with bots"), tint = p.textPrimary)
+            }
             IconButton(onClick = { adding = true }, modifier = Modifier.testTag("tg_add_open")) { Icon(Icons.Default.Add, stringResource(R.string.add_channel), tint = p.textPrimary) }
             IconButton(
                 onClick = { onUser() },
@@ -389,8 +398,11 @@ fun TelegramHome(onBack: () -> Unit) {
                                 featured = featured, chatRows = chatRows, onOpenChat = { openChatId = it }, chatCards = chatCards.orEmpty(),
                             )
                         }
-                        signedIn == true && auth.let { it is TgAuthState.Starting || it is TgAuthState.Ready } -> item("connecting") {
-                            dev.asfakul.yumeiro.ui.components.YuLoader(Modifier.fillMaxWidth().padding(48.dp).testTag("tg_connecting"), size = 48.dp, label = "Connecting to Telegram")
+                        // 22-Dec item 33: a skeleton of this page (not a spinner, not the sign-in card) while the
+                        // sign-in check runs and TDLib connects; it shows only after the shared skeleton delay.
+                        (accountEnabled && signedIn == null) ||
+                            (signedIn == true && auth.let { it is TgAuthState.Starting || it is TgAuthState.Ready }) -> item("connecting") {
+                            TelegramHomeSkeleton(Modifier.testTag("tg_connecting"))
                         }
                         else -> {
                             item("hero") { TelegramSignInHero(enabled = accountEnabled, unavailable = accountUnavailable, tv = tv, onQr = { signIn(true) }, onPhone = { signIn(false) }) }
@@ -414,8 +426,8 @@ fun TelegramHome(onBack: () -> Unit) {
                             photo = { library.smallFile(it) }, counts = { library.counts(it) },
                             onOpen = { openChatId = it.id }, onStar = { TgShelf.Favorites.toggle(context, it.id) }, onRetry = { chatsTick++ },
                         )
-                        signedIn == true && auth.let { it is TgAuthState.Starting || it is TgAuthState.Ready } ->
-                            dev.asfakul.yumeiro.ui.components.YuLoader(Modifier.fillMaxWidth().padding(48.dp).testTag("tg_connecting"), size = 48.dp, label = "Connecting to Telegram")
+                        (accountEnabled && signedIn == null) || (signedIn == true && auth.let { it is TgAuthState.Starting || it is TgAuthState.Ready }) ->
+                            dev.asfakul.yumeiro.ui.components.SkeletonList(rows = 7, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("tg_connecting"))
                         else -> Column(Modifier.padding(16.dp)) {
                             TelegramSignInHero(enabled = accountEnabled, unavailable = accountUnavailable, tv = tv, onQr = { signIn(true) }, onPhone = { signIn(false) })
                         }

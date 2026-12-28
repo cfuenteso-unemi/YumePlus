@@ -106,6 +106,8 @@ object HomeServers {
                     Kind.DLNA -> Server(kind = kind, name = name, url = base, extra = DlnaTree.controlUrl(context, base))
                 }
                 val saved = probed.copy(name = name.ifBlank { probed.name.ifBlank { kind.label } })
+                // r72 item 47: the library, Collections, Playlists and Live TV rows show on the first Home load.
+                if (kind == Kind.JELLYFIN || kind == Kind.EMBY) runCatching { JellyfinProvider(saved, saved.name).primeLayout() }
                 synchronized(lock) {
                     _servers.value = _servers.value.filterNot { it.id == saved.id } + saved
                     save(context)
@@ -118,6 +120,7 @@ object HomeServers {
     fun remove(context: Context, id: String) = synchronized(lock) {
         if (!started) start(context)
         _servers.value = _servers.value.filterNot { it.id == id }
+        runCatching { JellyfinLayout.forget(context, id) }
         save(context)
         publish()
     }

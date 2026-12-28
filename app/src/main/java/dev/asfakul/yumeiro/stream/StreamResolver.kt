@@ -83,11 +83,14 @@ object StreamResolver {
         TorrentSettings.init(context.applicationContext)
         // B-31 (ADR-053): the built-in engine plays torrents itself; TorrServer (if set) is the fallback.
         val torrent = LinkHosts.classify(request.url) as? LinkHosts.Torrent
+        // 22-Dec item 4: the profile's own Debrid account plays a cached magnet as a direct file first.
+        var debridNote: String? = null
+        if (torrent != null) debrid(context) { torrent(request, torrent.link, it) { n -> debridNote = n } }?.let { return@withContext it }
         if (torrent != null && dev.asfakul.yumeiro.stream.torrent.TorrentStreams.enabled(context)) {
             val opened = try {
                 dev.asfakul.yumeiro.stream.torrent.TorrentStreams.open(context, torrent.link, request.title, NetworkClient.get(context))
             } catch (e: java.io.IOException) {
-                if (TorrentSettings.server.value.isBlank()) return@withContext Resolution.Failed(tr(R.string.torrent_cant_play, "Torrent can't play"), e.message ?: tr(R.string.the_torrent_didnt_start, "The torrent didn't start."))
+                if (TorrentSettings.server.value.isBlank()) return@withContext Resolution.Failed(tr(R.string.torrent_cant_play, "Torrent can't play"), listOfNotNull(debridNote, e.message ?: tr(R.string.the_torrent_didnt_start, "The torrent didn't start.")).joinToString("\n"))
                 null
             }
             if (opened != null) return@withContext Resolution.Playable(
@@ -104,6 +107,8 @@ object StreamResolver {
         var r = resolveBlocking(request, defaultUserAgent(context), StreamInterceptors.clientFor(request.url, NetworkClient.get(context)), thorough)
         // ADCHAIN-3 (item 28): a shortener link the resolver could not open: try the plain-HTTP chain walk first.
         if (r is Resolution.NeedsBrowser || r is Resolution.Failed) AdChainBridge.after(context, request, r, thorough)?.let { r = it }
+        // 22-Dec item 4: a file-host page (rapidgator, 1fichier …) unlocked by the profile's Debrid account.
+        if (r is Resolution.NeedsBrowser || r is Resolution.Failed) debrid(context) { hoster(request, it) }?.let { r = it }
         // B16: a public post whose video Telegram keeps off its web preview ("Media is too big", most movie and trailer
         // channels) was a dead end when opened as a link (Network stream, shared link, history): "only in its own
         // app". The channel page already played these with the signed-in account; links now do the same.
@@ -118,6 +123,13 @@ object StreamResolver {
             if (req != null) return@withContext Resolution.Playable(req, Sniff(MediaKind.VIDEO, "YouTube", "extractor"))
         }
         r
+    }
+
+    /** 22-Dec item 4: runs [call] only when this profile has a Debrid account (else null, no network). */
+    private suspend fun debrid(context: Context, call: suspend dev.asfakul.yumeiro.stream.debrid.DebridStreams.(OkHttpClient) -> Resolution?): Resolution? {
+        dev.asfakul.yumeiro.online.OnlineSettings.init(context.applicationContext)
+        val d = dev.asfakul.yumeiro.stream.debrid.DebridStreams
+        return if (d.connected()) d.call(NetworkClient.get(context)) else null
     }
 
     /** TOR-3: the built-in torrent engine exists here but is off until the user reads its notice. Pure. */
@@ -276,7 +288,7 @@ object StreamResolver {
                     route.link, "a torrent app",
                     tr(R.string.yumeiro_streams_torrents_through_torrserver_add, "Yumeiro streams torrents through TorrServer. Add your TorrServer address in Settings › Video quality & playback › Torrent streaming, or open this link in a torrent app."),
                 )
-                return resolveBlocking(request.copy(url = LinkHosts.torrServerUrl(server, route.link, request.title), format = StreamFormat.AUTO), userAgent, client, thorough = true)
+                return resolveBlocking(request.copy(url = LinkHosts.torrServerUrl(server, route.link, request.title, index = dev.asfakul.yumeiro.stream.torrent.TorrentPlan.torrServerIndex(route.link) ?: 1), format = StreamFormat.AUTO), userAgent, client, thorough = true)
                     .let { r -> if (r is Resolution.Failed) Resolution.Failed(tr(R.string.torrserver_didnt_answer, "TorrServer didn't answer"), "Check that TorrServer is running at $server. ${r.message}") else r }
             }
             is LinkHosts.TelegramPost -> return resolveTelegram(request, route, client)

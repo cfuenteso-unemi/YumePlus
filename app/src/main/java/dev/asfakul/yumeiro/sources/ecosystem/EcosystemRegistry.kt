@@ -49,6 +49,11 @@ interface RuntimeAdapter {
     val flag: FeatureFlags.Flag
     /** Files of [PluginEntry.files] that must download for an install to count. */
     fun required(p: PluginEntry): Set<String>
+    /**
+     * r72 item 44: the entry as it should be installed, read further when the repository lists less than the install
+     * needs (a Seanime marketplace entry that has only its manifest link). [read] fetches text with the manifest cap.
+     */
+    fun resolve(entry: PluginEntry, read: (String) -> String): PluginEntry = entry
     /** Runs once after download (for example to read home rows); the result is saved with the plugin. */
     suspend fun prepare(context: Context, plugin: EcosystemRegistry.Installed, dir: File): JsonObject = JsonObject(emptyMap())
     /** The catalog source, or null for a stream-only ecosystem (Nuvio, ADR-057) that publishes none. */
@@ -78,10 +83,10 @@ object EcosystemRegistry {
     const val MAX_TOTAL_BYTES = 50L * 1024 * 1024
 
     /** Ecosystems that can run in this version (Vega ADR-047, Nuvio ADR-057, SkyStream ADR-058 behind scripts_skystream). */
-    val adapters: Map<SourceHub.Ecosystem, RuntimeAdapter> = listOf<RuntimeAdapter>(VegaAdapter, NuvioAdapter, SkyStreamAdapter, ZangetsuAdapter, HikariAdapter, SoraAdapter).associateBy { it.ecosystem }
+    val adapters: Map<SourceHub.Ecosystem, RuntimeAdapter> = listOf<RuntimeAdapter>(VegaAdapter, NuvioAdapter, SkyStreamAdapter, ZangetsuAdapter, HikariAdapter, SoraAdapter, MiruTimeAdapter, SeanimeAdapter).associateBy { it.ecosystem }
 
     /** Script ecosystems the registry knows the format of. */
-    val known = setOf(SourceHub.Ecosystem.VEGA, SourceHub.Ecosystem.NUVIO, SourceHub.Ecosystem.SKYSTREAM, SourceHub.Ecosystem.ZANGETSU, SourceHub.Ecosystem.HIKARI, SourceHub.Ecosystem.SORA)
+    val known = setOf(SourceHub.Ecosystem.VEGA, SourceHub.Ecosystem.NUVIO, SourceHub.Ecosystem.SKYSTREAM, SourceHub.Ecosystem.ZANGETSU, SourceHub.Ecosystem.HIKARI, SourceHub.Ecosystem.SORA, SourceHub.Ecosystem.MIRUTIME, SourceHub.Ecosystem.SEANIME)
 
     data class Repo(val url: String, val ecosystem: SourceHub.Ecosystem, val name: String, val addedAt: Long) {
         val key: String get() = sha256(url).take(12)
@@ -111,6 +116,9 @@ object EcosystemRegistry {
     /** Last publish error per ecosystem, for Source status and the Script repos tab. */
     private val _problems = MutableStateFlow<Map<String, String>>(emptyMap())
     val problems: StateFlow<Map<String, String>> = _problems.asStateFlow()
+    /** 22-Dec item 78: how many video sources each installed plugin (by key) built at the last [publish]. */
+    private val _built = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val built: StateFlow<Map<String, Int>> = _built.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val publishMutex = Mutex()
@@ -194,7 +202,7 @@ object EcosystemRegistry {
     }
 
     @androidx.annotation.VisibleForTesting
-    internal fun resetForTests() = synchronized(lock) { started = false; loaded = false; _state.value = State(); otherState = State(); _problems.value = emptyMap() }
+    internal fun resetForTests() = synchronized(lock) { started = false; loaded = false; _state.value = State(); otherState = State(); _problems.value = emptyMap(); _built.value = emptyMap() }
 
     /** OWN-5 test hook: a loaded state without disk or network (start() then does nothing). */
     @androidx.annotation.VisibleForTesting
@@ -206,7 +214,28 @@ object EcosystemRegistry {
     suspend fun inspect(context: Context, url: String): ParsedRepo = withContext(Dispatchers.IO) {
         val parsed = RepoFormats.parse(fetchText(context, url, MAX_MANIFEST_BYTES), url) ?: error("This repository file is not valid")
         if (parsed.ecosystem == SourceHub.Ecosystem.SKYSTREAM && parsed.children.isNotEmpty() &&
-            FeatureFlags.on(context, SkyStreamAdapter.flag)) expandSky(parsed) { fetchText(context, it, MAX_MANIFEST_BYTES) } else parsed
+            FeatureFlags.on(context, SkyStreamAdapter.flag)) expandSky(parsed) { fetchText(context, it, MAX_MANIFEST_BYTES) }
+        else if (parsed.ecosystem == SourceHub.Ecosystem.MIRUTIME && parsed.children.isNotEmpty()) expandMiru(parsed, url) { fetchText(context, it, MAX_MANIFEST_BYTES) }
+        else parsed
+    }
+
+    /**
+     * #109 item 6: a MiruTime root index lists one index per language and the shared libraries; each plugin keeps
+     * the library list so it can load them. Same caps as SkyStream; a language that fails is skipped.
+     */
+    internal fun expandMiru(repo: ParsedRepo, url: String, read: (String) -> String): ParsedRepo {
+        val libs = runCatching { MiniYaml.parse(read(url))?.let { MiruIndexParser.libraries(it, url) } }.getOrNull()
+        val plugins = LinkedHashMap<String, PluginEntry>()
+        repo.plugins.forEach { plugins.putIfAbsent(it.id, it) }
+        repo.children.distinct().take(SkyStreamRepoParser.MAX_CHILDREN).forEach { u ->
+            val child = runCatching { RepoFormats.parse(read(u), u) }.onFailure { Log.w(TAG, "miru index $u: ${it.message}") }.getOrNull()
+            child?.takeIf { it.ecosystem == SourceHub.Ecosystem.MIRUTIME }?.plugins?.forEach { p ->
+                val meta = if (libs.isNullOrEmpty()) p.meta else kotlinx.serialization.json.JsonObject(p.meta.orEmpty() + (MiruIndexParser.LIBS to libs))
+                val id = if (plugins.containsKey(p.id)) RepoFormats.safeId(p.id + "_" + p.lang.orEmpty()) else p.id
+                plugins.putIfAbsent(id, p.copy(id = id, meta = meta))
+            }
+        }
+        return repo.copy(plugins = plugins.values.take(SkyStreamRepoParser.MAX_PLUGINS))
     }
 
     /**
@@ -256,6 +285,7 @@ object EcosystemRegistry {
 
     fun removeRepo(context: Context, url: String) {
         val kept = SCOPE.release(context, SCOPE.SCRIPT_REPOS, url)
+        if (!kept && url.startsWith(LOCAL_SCHEME)) runCatching { localFile(context, url).delete() }
         change(context) { s ->
             if (kept) s.repos.firstOrNull { it.url == url }?.let { r -> otherState = otherState.copy(repos = otherState.repos.filterNot { it.url == url } + r) }
             s.copy(repos = s.repos.filterNot { it.url == url })
@@ -285,17 +315,19 @@ object EcosystemRegistry {
      */
     suspend fun install(context: Context, repo: Repo, entry: PluginEntry): Result<Installed> = withContext(Dispatchers.IO) {
         runCatching {
-            val done = finishInstall(context, entry, stageInstall(context, repo, entry))
+            val st = stageInstall(context, repo, entry)
+            val done = finishInstall(context, st.entry, st)
             publish(context)
             done
         }
     }
 
-    private class Staged(val adapter: RuntimeAdapter, val base: Installed, val dir: File, val hashes: Map<String, String>)
+    private class Staged(val adapter: RuntimeAdapter, val base: Installed, val dir: File, val hashes: Map<String, String>, val entry: PluginEntry)
 
     /** Downloads the plugin's files into a staging folder (caps, hashes) and swaps it in for the installed folder. */
-    private fun stageInstall(context: Context, repo: Repo, entry: PluginEntry): Staged {
+    private fun stageInstall(context: Context, repo: Repo, listed: PluginEntry): Staged {
         val adapter = adapters[repo.ecosystem] ?: error("Yumeiro can't run ${repo.ecosystem.label} plugins in this version")
+        val entry = adapter.resolve(listed) { fetchText(context, it, MAX_MANIFEST_BYTES) }
         val base = Installed(repo.url, repo.ecosystem, RepoFormats.safeId(entry.id), entry.name, entry.version, entry.lang, emptyMap())
         val dir = dirOf(context, base)
         val staging = File(dir.parentFile, dir.name + ".new").apply { deleteRecursively(); mkdirs() }
@@ -307,7 +339,7 @@ object EcosystemRegistry {
             }
             dir.deleteRecursively()
             require(staging.renameTo(dir)) { "Couldn't save the plugin" }
-            return Staged(adapter, base, dir, hashes)
+            return Staged(adapter, base, dir, hashes, entry)
         } finally { staging.deleteRecursively() }
     }
 
@@ -359,6 +391,8 @@ object EcosystemRegistry {
         if (!kept) {
             dirOf(context, p).deleteRecursively()
             context.getSharedPreferences("script_kv_${p.storeName}", Context.MODE_PRIVATE).edit().clear().apply()
+            // r72 item 44: a Seanime extension's own settings go with it.
+            if (p.ecosystem == SourceHub.Ecosystem.SEANIME) context.getSharedPreferences(SeanimeAdapter.prefsName(p), Context.MODE_PRIVATE).edit().clear().apply()
         }
         change(context) { s ->
             if (kept) otherState = otherState.copy(installed = otherState.installed.filterNot { it.key == key } + p)
@@ -372,7 +406,14 @@ object EcosystemRegistry {
     /** R28 item 43: installed plugins whose repository lists a newer version. */
     suspend fun updates(context: Context): List<Pair<Installed, Pair<Repo, PluginEntry>>> = withContext(Dispatchers.IO) {
         ensureLoaded(context)
-        updatesFrom(_state.value.installed, available(context))
+        val mine = _state.value.installed
+        // r72 item 44: an entry listed without a version (Seanime marketplaces that give only the manifest link) is
+        // read through its adapter, for installed plugins only.
+        val offered = available(context).map { (r, e) ->
+            if (e.version.isNotBlank() || mine.none { it.repoUrl == r.url && it.id == RepoFormats.safeId(e.id) }) r to e
+            else r to (runCatching { adapters[r.ecosystem]?.resolve(e) { fetchText(context, it, MAX_MANIFEST_BYTES) } }.getOrNull() ?: e)
+        }
+        updatesFrom(mine, offered)
     }
 
     /** Pure: installed plugin → the newer offer from its own repository. Unit-tested. */
@@ -433,18 +474,10 @@ object EcosystemRegistry {
     fun publish(context: Context) {
         val c = context.applicationContext
         val problems = HashMap<String, String>()
+        val built = HashMap<String, Int>()
         for (eco in known) {
             val adapter = adapters[eco]
-            val apis = if (adapter == null || !FeatureFlags.on(c, adapter.flag)) emptyList() else {
-                val taken = HashSet<String>()
-                _state.value.installed.filter { it.ecosystem == eco && (adultOn() || !isAdult(it)) }.flatMap { p ->
-                    runCatching {
-                        check(intact(c, p)) { "code changed on disk" }
-                        if (eco == SourceHub.Ecosystem.NUVIO) NuvioAdapter.problemOf(p)?.let { problems[p.key] = it }
-                        adapter.buildAll(c, p, dirOf(c, p)) { wanted -> SourceHub.uniqueName(wanted, p.lang, taken).also(taken::add) }
-                    }.onFailure { problems[p.key] = it.message ?: it.javaClass.simpleName; Log.w(TAG, "${p.key}: ${it.message}") }.getOrDefault(emptyList())
-                }
-            }
+            val apis = if (adapter == null || !FeatureFlags.on(c, adapter.flag)) emptyList() else buildVideo(c, eco, adapter, problems, built)
             runCatching { SourceHub.publishVideo(bridgeKey(eco), eco, apis) }.onFailure { problems[eco.name] = it.message.orEmpty() }
             // R28 item 39: ecosystems whose plugins can also be manga or novel sources (Sora) publish those to the reader and Novels.
             (adapter as? ReaderAdapter)?.let { r ->
@@ -453,6 +486,22 @@ object EcosystemRegistry {
             }
         }
         _problems.value = problems
+        _built.value = built
+    }
+
+    /** [publish]: every installed plugin of [eco] built into its sources; failures and counts go to [problems] / [built]. */
+    private fun buildVideo(
+        c: Context, eco: SourceHub.Ecosystem, adapter: RuntimeAdapter, problems: MutableMap<String, String>, built: MutableMap<String, Int>,
+    ): List<MainAPI> {
+        val taken = HashSet<String>()
+        return _state.value.installed.filter { it.ecosystem == eco && (adultOn() || !isAdult(it)) }.flatMap { p ->
+            runCatching {
+                check(intact(c, p)) { "code changed on disk" }
+                if (eco == SourceHub.Ecosystem.NUVIO) NuvioAdapter.problemOf(p)?.let { problems[p.key] = it }
+                adapter.buildAll(c, p, dirOf(c, p)) { wanted -> SourceHub.uniqueName(wanted, p.lang, taken).also(taken::add) }
+                    .also { built[p.key] = it.size }
+            }.onFailure { problems[p.key] = it.message ?: it.javaClass.simpleName; Log.w(TAG, "${p.key}: ${it.message}") }.getOrDefault(emptyList())
+        }
     }
 
     /** The profile's 18+ switch (18+ sources are neither offered nor published while it is off). */
@@ -466,7 +515,31 @@ object EcosystemRegistry {
 
     // region io
 
+    // region local plugin files (#109 item 6: a MiruTime .lua picked from storage)
+
+    /** Plugin files picked from storage are kept here and read through a [LOCAL_SCHEME] link, like a one-file repository. */
+    const val LOCAL_SCHEME = "yumeiro-local:///"
+
+    private fun localDir(context: Context) = File(context.filesDir, "ecosystem_local").apply { mkdirs() }
+
+    /** Keeps [bytes] as `<name>.lua` and returns its local link (same name = replaced, so a newer file updates it). */
+    fun saveLocal(context: Context, displayName: String, bytes: ByteArray): String {
+        require(bytes.size <= MAX_FILE_BYTES) { "The file is too big" }
+        val name = RepoFormats.safeId(displayName.substringBeforeLast('.').ifBlank { "plugin" }) + ".lua"
+        File(localDir(context), name).writeBytes(bytes)
+        return LOCAL_SCHEME + name
+    }
+
+    private fun localFile(context: Context, url: String): File {
+        val name = url.removePrefix(LOCAL_SCHEME)
+        require(name.isNotEmpty() && '/' !in name && '\\' !in name && !name.startsWith(".")) { "Not a saved plugin file" }
+        return File(localDir(context), name).also { require(it.isFile) { "The saved plugin file is gone; pick it again" } }
+    }
+
+    // endregion
+
     private fun fetchBytes(context: Context, url: String, cap: Long): ByteArray {
+        if (url.startsWith(LOCAL_SCHEME)) return localFile(context, url).also { require(it.length() <= cap) { "The file is too big" } }.readBytes()
         require(url.startsWith("https://") || url.startsWith("http://")) { "Only web links can be used" }
         return NetworkClient.get(context).newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")

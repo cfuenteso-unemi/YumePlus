@@ -69,11 +69,14 @@ object RepoFormats {
     internal val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /** Order matters only where shapes overlap: SkyStream before CloudStream (both use `pluginLists`). */
-    val parsers: List<ManifestParser> = listOf(SkyStreamRepoParser, CloudStreamRepoParser, NuvioManifestParser, VegaManifestParser, ZangetsuManifestParser, HikariRepoParser, SoraModuleParser)
+    val parsers: List<ManifestParser> = listOf(SeanimeParser, SkyStreamRepoParser, CloudStreamRepoParser, NuvioManifestParser, VegaManifestParser, ZangetsuManifestParser, HikariRepoParser, SoraModuleParser, MiruIndexParser)
 
     /** The parser for [text], or null when no format matches (not JSON, or another kind of file). */
     fun parse(text: String, sourceUrl: String): ParsedRepo? {
-        val root = runCatching { json.parseToJsonElement(text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')) }.getOrNull() ?: return null
+        val clean = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        // #109 item 6: MiruTime repositories are YAML (index.yaml), or a single plugin .lua.
+        val root = runCatching { json.parseToJsonElement(clean) }.getOrNull()
+            ?: return MiruIndexParser.single(clean, sourceUrl) ?: MiniYaml.parse(clean)?.takeIf { MiruIndexParser.accepts(it) }?.let { MiruIndexParser.parse(it, sourceUrl) }
         val p = parsers.firstOrNull { runCatching { it.accepts(root) }.getOrDefault(false) } ?: return null
         return p.parse(root, sourceUrl)
     }
@@ -84,7 +87,7 @@ object RepoFormats {
     /** [ref] resolved against [base] (absolute links pass through; `./x` and `/x` are handled). */
     fun resolve(base: String, ref: String): String {
         val r = ref.trim()
-        if (r.startsWith("http://") || r.startsWith("https://")) return r
+        if (r.startsWith("http://") || r.startsWith("https://") || r.startsWith(EcosystemRegistry.LOCAL_SCHEME)) return r
         if (r.startsWith("//")) return base.substringBefore("//") + r
         if (r.startsWith("/")) {
             val scheme = base.substringBefore("://")

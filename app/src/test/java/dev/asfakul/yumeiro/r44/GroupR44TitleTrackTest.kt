@@ -21,7 +21,7 @@ import org.junit.Test
 class GroupR44TitleTrackTest {
     @Test fun everyTrackerForVideoAndTheReadingOnesForManga() {
         assertEquals(listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.SIMKL, Service.TRAKT, Service.REFRACT), TitleTrack.services(manga = false))
-        assertEquals(listOf(Service.ANILIST, Service.MAL, Service.KITSU), TitleTrack.services(manga = true))
+        assertEquals(listOf(Service.ANILIST, Service.MAL, Service.KITSU, Service.MANGABAKA), TitleTrack.services(manga = true)) // r75 Q1: MangaBaka is reading-only
         assertTrue(TitleTrack.forwardOnly(Service.SIMKL) && TitleTrack.forwardOnly(Service.TRAKT))
         assertFalse(TitleTrack.forwardOnly(Service.ANILIST) || TitleTrack.forwardOnly(Service.KITSU))
         assertFalse("Trakt has no paused/dropped", Status.PAUSED in TitleTrack.statuses(Service.TRAKT))

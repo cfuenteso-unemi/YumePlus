@@ -39,6 +39,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
@@ -129,6 +131,8 @@ fun LibraryScreen(
     onOpenLocalTitles: (() -> Unit)? = null,
     onOpenLocalTitle: ((String) -> Unit)? = null, // Q7 (issue #97): a title from the My titles row
     onOpenTracking: () -> Unit = {},
+    onOpenTrackedTitle: ((dev.asfakul.yumeiro.tracking.TrackerLists.Entry) -> Unit)? = null,
+    onConnectTracker: () -> Unit = {},
     onOpenStats: (() -> Unit)? = null,
     onOpenOnlineTitle: (dev.asfakul.yumeiro.online.OnlineItem) -> Unit = {},
     onOpenManga: (dev.asfakul.yumeiro.sources.manga.MangaItem) -> Unit = {},
@@ -391,6 +395,11 @@ fun LibraryScreen(
         BackHandler { selectedPlaylistId = null }
 
         val playlistTracks = remember(selectedPlaylist.trackIds, trackMap) { selectedPlaylist.trackIds.mapNotNull { trackMap[it] } }
+        // 22-Dec item 60-D: "Hide in this playlist" keeps a song listed (dimmed) but out of this playlist's play queue.
+        val hideCtx = androidx.compose.ui.platform.LocalContext.current
+        val feedback by dev.asfakul.yumeiro.intel.Interest.state.collectAsState()
+        val plKey = "pl#" + selectedPlaylist.id
+        val playable = remember(playlistTracks, feedback) { playlistTracks.filterNot { feedback.hiddenInPlaylist(plKey, it.id) } }
 
         LazyColumn(state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("library_main"), 
             modifier = modifier
@@ -471,7 +480,7 @@ fun LibraryScreen(
                     ) {
                         Button(
                             onClick = {
-                                playlistTracks.firstOrNull()?.let { onTrackClick(it, playlistTracks) }
+                                playable.firstOrNull()?.let { onTrackClick(it, playable) }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen),
                             shape = yuRound(20),
@@ -484,8 +493,8 @@ fun LibraryScreen(
 
                         Button(
                             onClick = {
-                                if (playlistTracks.isNotEmpty()) {
-                                    val shuffled = playlistTracks.shuffled()
+                                if (playable.isNotEmpty()) {
+                                    val shuffled = playable.shuffled()
                                     onTrackClick(shuffled.first(), shuffled)
                                 }
                             },
@@ -522,7 +531,7 @@ fun LibraryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onTrackClick(track, playlistTracks) }
+                                .clickable { onTrackClick(track, if (track in playable) playable else listOf(track) + playable) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -551,6 +560,23 @@ fun LibraryScreen(
                                 )
                             }
 
+                            val hidden = feedback.hiddenInPlaylist(plKey, track.id)
+                            IconButton(
+                                onClick = {
+                                    val before = dev.asfakul.yumeiro.intel.Interest.setPlaylistHidden(hideCtx, plKey, track.id, !hidden)
+                                    if (!hidden) dev.asfakul.yumeiro.ui.components.AppMessages.undo(hideCtx, tr(R.string.fb_hidden_in_playlist, "Hidden in this playlist"), tr(R.string.hx_undo, "Undo")) {
+                                        dev.asfakul.yumeiro.intel.Interest.restore(hideCtx, before)
+                                    }
+                                },
+                                modifier = Modifier.size(30.dp).testTag("playlist_hide_$index"),
+                            ) {
+                                Icon(
+                                    imageVector = if (hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (hidden) tr(R.string.fb_show_in_playlist, "Show in this playlist") else tr(R.string.fb_hide_in_playlist, "Hide in this playlist"),
+                                    tint = if (hidden) TextTertiary else TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             // Move Up
                             if (index > 0) {
                                 IconButton(
@@ -637,6 +663,8 @@ fun LibraryScreen(
                         val extras = LibrarySearch.words(videoQuery.value).isEmpty() && catData.tabFor(catSelected) == null
                         // r50 item 48 (owner: "Library must show all liked items"): favourite titles and liked videos.
                         // It belongs to the All tab: a picked category (Dropped, Planning…) shows only that category.
+                        // 22-Dec item 13: the tracking lists first, right on the Library (no trip through Tools).
+                        if (extras && onOpenTrackedTitle != null) trackingSection(onOpenTrackedTitle, onOpenTracking, onConnectTracker)
                         if (extras) likedVideoSection(likedVideos, onPlayVideo, onOpenTitle = { onOpenOnlineTitle(it) })
                         // Q7 (issue #97): the person's own titles sit in the Library itself (All tab), not only in Tools.
                         if (extras && onOpenLocalTitle != null && onOpenLocalTitles != null) myTitlesSection(onOpenLocalTitle, onOpenLocalTitles)

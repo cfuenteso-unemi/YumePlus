@@ -148,6 +148,11 @@ internal class ScriptHost(
         "crypto_hmac" -> ScriptCrypto.hmac(a.s(0), a.s(1), a.s(2))
         "crypto_cipher" -> ScriptCrypto.cipher(a.s(0) == "enc", a.s(1), a.s(2), a.s(3), a.s(4), a.s(5), a.s(6))
         "crypto_evpkdf" -> ScriptCrypto.evpKdf(a.s(0), a.s(1), a.s(2).toIntOrNull() ?: 32, a.s(3).toIntOrNull() ?: 16)
+        // r75 bundle parity: the WebCrypto `crypto` global (getRandomValues, randomUUID, subtle.*), same hex rule.
+        "crypto_aes" -> WebCrypto.aes(a.s(0) == "enc", WebCrypto.AesKey(a.s(1), a.s(2), a.s(3), a.s(5), a.s(6).toIntOrNull() ?: 128), a.s(4))
+        "crypto_pbkdf2" -> WebCrypto.pbkdf2(a.s(0), a.s(1), a.s(2), a.s(3).toIntOrNull() ?: 0, a.s(4).toIntOrNull() ?: 0)
+        "crypto_hkdf" -> WebCrypto.hkdf(a.s(0), a.s(1), a.s(2), a.s(3), a.s(4).toIntOrNull() ?: 0)
+        "crypto_random" -> WebCrypto.random(a.s(0).toIntOrNull() ?: -1)
         // F-05-S (ADR-058): SkyStream's getAndUnpack and loadExtractor.
         "sky_unpack" -> dev.asfakul.yumeiro.sources.js.JsUnpacker.unpack(a.s(0))
         "sky_extract" -> extract(a.s(0), a.s(1))

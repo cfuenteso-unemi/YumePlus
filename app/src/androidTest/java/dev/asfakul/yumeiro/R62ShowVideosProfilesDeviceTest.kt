@@ -35,6 +35,8 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
+ * 22-Dec item 21 replaces the r62 expectation below: see [everyNewProfileStartsFreshAndListsOnlyItsOwn].
+ *
  * r62 item 7 (owner bug, reported before and not fixed: "on profiles 2,3,5,6,7 the Show videos from section lists
  * only 5 extensions even when 400+ are installed").
  *
@@ -74,6 +76,14 @@ class R62ShowVideosProfilesDeviceTest {
         )
     }
     private val fakeNames = fakes.map { it.name }.toSet()
+    // 22-Dec item 21: two extensions profile 2 installs itself ("Provider A").
+    private val extras = (1..2).map { i ->
+        InstalledExtension(
+            internalName = "R65ProvA$i", name = "R65 Provider A $i", version = 1, repoUrl = "https://r65a.invalid/repo.json",
+            repoName = "Provider A", fileName = "R65ProvA$i.cs3", sourceUrl = "https://r65a.invalid/R65ProvA$i.cs3", sha256 = "0", enabled = true,
+        )
+    }
+    private val extraNames = extras.map { it.name }.toSet()
 
     @Before fun putFourHundredExtensionsIntoTheStore() {
         // r63: the files below are written under a running app. On the 2 GB phone its own start (extension store and
@@ -109,13 +119,16 @@ class R62ShowVideosProfilesDeviceTest {
         added.forEach { runCatching { Profiles.remove(ctx, it) } }
         stateBefore?.let { stateFile.writeText(it) } ?: stateFile.delete()
         scopeBefore?.let { scopeFile.writeText(it) } ?: scopeFile.delete()
-        fakes.forEach { File(File(extDir, "plugins"), it.fileName).let { f -> f.setWritable(true); f.delete() } }
+        (fakes + extras).forEach { File(File(extDir, "plugins"), it.fileName).let { f -> f.setWritable(true); f.delete() } }
+        runCatching { ctx.getSharedPreferences("mt_player", Context.MODE_PRIVATE).edit().remove(PROBE).commit() }
         ExtensionManager.resetForTests(); ProfileScope.resetMemoryForTests()
     }
 
     /** What a profile switch does (the app restarts): the stores load again for the open profile. */
     private fun switchTo(id: String) {
         Profiles.select(ctx, id)
+        // 22-Dec item 21: a fresh profile has the Yumeiro extension off like a new install; on, so Yumix shows its filter.
+        if (id != Profiles.DEFAULT) dev.asfakul.yumeiro.sources.hub.YumeiroHub.setEnabled(ctx, true)
         ExtensionManager.resetForTests(); ProfileScope.resetMemoryForTests()
         runBlocking { ExtensionManager.ensureLoaded(ctx) }
         rule.runOnUiThread { ProfileSession.chosen.value = true }
@@ -153,8 +166,8 @@ class R62ShowVideosProfilesDeviceTest {
         return seen
     }
 
-    /** The real sheet of profile [label]: every fake extension is a row. */
-    private fun sheetRows(label: String): Int {
+    /** The real sheet of profile [label]: how many of [names] are rows. */
+    private fun sheetRows(label: String, names: Set<String> = fakeNames): Int {
         FirstRun.toTabs(rule)
         FirstRun.tapVisible(rule, "nav_tab_yumix"); rule.waitForIdle()
         runCatching { FirstRun.tapVisible(rule, "quick_card_hues", 3_000) }; rule.waitForIdle()
@@ -163,38 +176,72 @@ class R62ShowVideosProfilesDeviceTest {
         FirstRun.tapVisible(rule, "online_filter")
         wait("the Show videos from sheet ($label)") { has("online_filter_sheet") }
         openAllProviders()
-        val seen = rowsSeen(fakeNames)
+        val seen = rowsSeen(names)
         FirstRun.shot("r62show_sheet_$label")
         runCatching { androidx.test.espresso.Espresso.pressBack() }; settle(400)
         return seen.size
     }
 
-    @Test fun everyProfileListsEveryInstalledExtension() {
+    /** As ExtensionManager.install does in the open profile: the entry goes into the shared store and is claimed. */
+    private fun installHere(list: List<InstalledExtension>) {
+        val o = JSONObject(stateFile.readText())
+        val arr = o.optJSONArray("installed") ?: JSONArray()
+        val plugins = File(extDir, "plugins").apply { mkdirs() }
+        list.forEach { e -> arr.put(e.toJson()); File(plugins, e.fileName).writeText("not a plugin") }
+        stateFile.writeText(o.put("installed", arr).toString())
+        list.forEach { ProfileScope.claim(ctx, ProfileScope.EXTENSIONS, it.key) }
+    }
+
+    private fun installedOf(names: Set<String>) = ExtensionManager.state.value.installed.count { it.name in names }
+
+    /**
+     * 22-Dec item 21 (owner: "every new profile must be a fresh instance, exactly like Yumeiro after a first install"):
+     * the main profile has 400 extensions; profiles 2 to 7 start with none of them and with default settings; profile 2
+     * installs two from Provider A and lists exactly those two; the other profiles and the main one never see them.
+     * Old code (r62 clone): every new profile listed all 400 and started with the main profile's settings.
+     */
+    @Test fun everyNewProfileStartsFreshAndListsOnlyItsOwn() {
         switchTo(Profiles.DEFAULT)
-        val installedMain = ExtensionManager.state.value.installed.count { it.name in fakeNames }
+        val player = { ctx.getSharedPreferences("mt_player", Context.MODE_PRIVATE) }
+        player().edit().putString(PROBE, "main").commit()
         val mainRows = sheetRows("main")
-        log("R62_SHOW main ${if (mainRows >= COUNT) "PASS" else "FAIL"} installed=$installedMain rows=$mainRows/$COUNT")
-        assertTrue("the main profile lists all $COUNT: rows=$mainRows installed=$installedMain", mainRows >= COUNT)
+        log("R65_FRESH main ${if (mainRows >= COUNT) "PASS" else "FAIL"} rows=$mainRows/$COUNT")
+        assertTrue("the main profile lists all $COUNT: rows=$mainRows", mainRows >= COUNT)
         val tone = Profiles.all(ctx).first().tone
-        // Profiles 2 to 7 (six more; the phone allows 8).
         val room = Profiles.MAX_PROFILES - Profiles.all(ctx).size
-        val ids = (2..7).take(room.coerceAtLeast(0)).map { n -> Profiles.add(ctx, "R62 Profile $n", tone).id.also { added += it } }
+        val ids = (2..7).take(room.coerceAtLeast(0)).map { n -> Profiles.add(ctx, "R65 Profile $n", tone).id.also { added += it } }
         assertTrue("room for six more profiles (${Profiles.all(ctx).size} exist)", ids.size == 6)
         val fails = ArrayList<String>()
         ids.forEachIndexed { i, id ->
             switchTo(id)
-            val installed = ExtensionManager.state.value.installed.count { it.name in fakeNames }
+            val installed = installedOf(fakeNames)
             val rows = sheetRows("p${i + 2}")
-            val ok = installed == COUNT && rows >= COUNT
-            log("R62_SHOW p${i + 2} (id $id) ${if (ok) "PASS" else "FAIL"} installed=$installed rows=$rows/$COUNT")
-            if (!ok) fails += "profile ${i + 2}: installed=$installed rows=$rows"
+            val setting = player().getString(PROBE, null)
+            val ok = installed == 0 && rows == 0 && setting == null
+            log("R65_FRESH p${i + 2} (id $id) ${if (ok) "PASS" else "FAIL"} installed=$installed rows=$rows setting=$setting")
+            if (!ok) fails += "profile ${i + 2}: installed=$installed rows=$rows setting=$setting"
         }
-        log("R62_SHOW_RESULT ${if (fails.isEmpty()) "PASS" else "FAIL"} $fails")
-        assertTrue("every profile shows all $COUNT installed extensions like the main profile: $fails", fails.isEmpty())
+        // Profile 2 installs two extensions from Provider A.
+        switchTo(ids[0])
+        installHere(extras)
+        switchTo(ids[0])
+        val p2 = installedOf(extraNames) to sheetRows("p2_after", extraNames)
+        val p2Fakes = installedOf(fakeNames)
+        log("R65_FRESH p2 installs two: installed=${p2.first} rows=${p2.second} others=$p2Fakes")
+        if (p2.first != 2 || p2.second != 2 || p2Fakes != 0) fails += "profile 2 after installing two: $p2 others=$p2Fakes"
+        switchTo(ids[1])
+        if (installedOf(extraNames) != 0) fails += "profile 3 sees profile 2's extensions"
+        switchTo(Profiles.DEFAULT)
+        val back = installedOf(fakeNames) to installedOf(extraNames)
+        if (back != COUNT to 0) fails += "main profile after: $back"
+        if (player().getString(PROBE, null) != "main") fails += "main profile's setting changed"
+        log("R65_FRESH_RESULT ${if (fails.isEmpty()) "PASS" else "FAIL"} $fails")
+        assertTrue("every new profile is a fresh instance: $fails", fails.isEmpty())
     }
 
     private companion object {
         const val COUNT = 400
         const val REPO = "https://r62.invalid/repo.json"
+        const val PROBE = "r65_21_probe"
     }
 }

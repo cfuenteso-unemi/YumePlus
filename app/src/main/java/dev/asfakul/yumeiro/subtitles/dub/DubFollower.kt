@@ -16,6 +16,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
+import dev.asfakul.yumeiro.R
+import dev.asfakul.yumeiro.l10n.tr
 import kotlinx.coroutines.delay
 
 /**
@@ -23,7 +25,7 @@ import kotlinx.coroutines.delay
  * delay, and whether it plays. Read on the main thread (the player's own), twice a second while the dub is on.
  */
 @Composable
-fun DubFollower(player: ExoPlayer, subs: List<MediaItem.SubtitleConfiguration>) {
+fun DubFollower(player: androidx.media3.common.Player, subs: List<MediaItem.SubtitleConfiguration>) {
     val context = LocalContext.current
     val on by SubtitleDub.on.collectAsState()
     val files by rememberUpdatedState(subs)
@@ -31,6 +33,14 @@ fun DubFollower(player: ExoPlayer, subs: List<MediaItem.SubtitleConfiguration>) 
     DisposableEffect(player) { onDispose { SubtitleDub.stop() } }
     LaunchedEffect(on, player) {
         do {
+            // The dub's voice is mixed in Media3's audio sink; on the mpv engine it can't be heard, so say so plainly
+            // instead of the passthrough message (22-Dec #1).
+            if (on && player !is androidx.media3.exoplayer.ExoPlayer) {
+                SubtitleDub.stop()
+                SubtitleDub.fail(context.applicationContext,
+                    tr(R.string.dub_needs_media3, "AI dub plays on the Media3 engine. Pick it in Settings › Quality and audio › Player engine"))
+                break
+            }
             SubtitleDub.playing = player.isPlaying
             SubtitleDub.setOffset(dev.asfakul.yumeiro.stream.SubtitleTiming.offsetUs / 1000)
             SubtitleDub.follow(context, if (on) DubFollow.sourceOf(player.currentTracks, files) else null)

@@ -640,6 +640,11 @@ fun PageStreamFinderDialog(
     var progress by progressState
     var pageTitle by titleState
     var currentUrl by urlState
+    // r76 DRP: "Browsing — <site>" on Discord while Yumeiro's browser shows a page (site name only); cleared on close or minimize.
+    if (browser) {
+        androidx.compose.runtime.LaunchedEffect(currentUrl) { dev.asfakul.yumeiro.discord.DiscordPresence.browsing(currentUrl) }
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { dev.asfakul.yumeiro.discord.DiscordPresence.clear("web") } }
+    }
     var drmNote by drmState
     var showHint by remember { mutableStateOf(true) }
     var panel by panelState

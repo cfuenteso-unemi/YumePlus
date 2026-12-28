@@ -268,7 +268,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.videoCategorySection
         ShelfCard(
             b.name, note, spec.card, if (dl > 0) "lib_shelf_title_dl" else "lib_shelf_title", width = w,
             onLongClick = { onSetCategories(b) }, onClick = { onOpenTitle(b) },
-        ) { TitlePoster(b.api, b.url, b.posterUrl, b.posterHeaders, local = dl > 0) }
+        ) { dev.asfakul.yumeiro.ui.components.ScoredCover(b.score) { TitlePoster(b.api, b.url, b.posterUrl, b.posterHeaders, local = dl > 0) } }
     }
 }
 

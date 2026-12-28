@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.sp
 import dev.asfakul.yumeiro.R
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.network.NetworkClient
+import dev.asfakul.yumeiro.tracking.MangaBakaApi
+import dev.asfakul.yumeiro.tracking.MangaBakaRules
 import dev.asfakul.yumeiro.tracking.TitleTrack
 import dev.asfakul.yumeiro.tracking.TrackerLists
 import dev.asfakul.yumeiro.tracking.TrackerLists.Service
@@ -98,9 +100,10 @@ internal fun trackerTone(s: Service): Color = when (s) {
     Service.SIMKL -> Color(0xFF3D9BE9)
     Service.TRAKT -> Color(0xFFED1C24)
     Service.REFRACT -> Color(0xFF8B6CF6)
+    Service.MANGABAKA -> Color(0xFFE9A23B)
 }
 
-private fun mark(s: Service) = when (s) { Service.ANILIST -> "AL"; Service.MAL -> "MAL"; Service.KITSU -> "K"; Service.SIMKL -> "S"; Service.TRAKT -> "T"; Service.REFRACT -> "R" }
+private fun mark(s: Service) = when (s) { Service.ANILIST -> "AL"; Service.MAL -> "MAL"; Service.KITSU -> "K"; Service.SIMKL -> "S"; Service.TRAKT -> "T"; Service.REFRACT -> "R"; Service.MANGABAKA -> "MB" }
 
 /** Saves outlive the sheet: closing it mid-save must not cancel the write (the r44 ExtensionJobs lesson). */
 private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -151,7 +154,7 @@ fun TrackersSheet(key: String, title: String, manga: Boolean, novel: Boolean, ye
 private fun RowHead(s: Service, state: String, stateTag: String, error: Boolean = false, trailing: @Composable () -> Unit = {}) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(34.dp).clip(yuRound(10)).background(trackerTone(s)), contentAlignment = Alignment.Center) {
-            Text(mark(s), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            dev.asfakul.yumeiro.ui.components.BrandMark(s.name, mark(s), Color.White, size = 20.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -300,12 +303,13 @@ private fun TrackerEditor(s: Service, key: String, link: TitleTrack.Link, entry:
     var progress by remember(link.id, entry) { mutableIntStateOf(before) }
     var saving by remember { mutableStateOf(false) }
     val forward = TitleTrack.forwardOnly(s)
-    val changed = status != null && (status != entry?.status || progress != before)
+    var extra by remember(link.id, entry) { mutableStateOf<MangaBakaRules.Extra?>(null) }
+    val changed = status != null && (status != entry?.status || progress != before || extra != null)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TitleTrack.statuses(s).forEach { x ->
             FilterPill(statusText(x, manga), status == x, {
                 status = x
-                if (x == Status.COMPLETED && total != null) progress = total
+                if (x == Status.COMPLETED && total != null && s != Service.MANGABAKA) progress = total // r75 Q1: MangaBaka totals are not dependable
             }, testTag = "track_status_${tag}_${x.name.lowercase()}")
         }
     }
@@ -315,8 +319,9 @@ private fun TrackerEditor(s: Service, key: String, link: TitleTrack.Link, entry:
             modifier = Modifier.testTag("track_minus_$tag")) { Icon(Icons.Default.Remove, "−", tint = TextPrimary) }
         Text(if (total != null) "$progress / $total" else progress.toString(), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
             modifier = Modifier.testTag("track_progress_$tag"))
-        IconButton(onClick = { progress = (progress + 1).coerceAtMost(total ?: 9999) }, modifier = Modifier.testTag("track_plus_$tag")) { Icon(Icons.Default.Add, "+", tint = TextPrimary) }
+        IconButton(onClick = { progress = (progress + 1).coerceAtMost(total?.takeIf { s != Service.MANGABAKA } ?: 9999) }, modifier = Modifier.testTag("track_plus_$tag")) { Icon(Icons.Default.Add, "+", tint = TextPrimary) }
     }
+    if (s == Service.MANGABAKA) MangaBakaExtras(link.id, entry) { extra = it }
     if (forward) Text(tr(R.string.tt_forward_only, "%1\$s keeps a watch history, so progress here only moves forward", s.label), color = TextTertiary, fontSize = 11.sp)
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onUnlink, modifier = Modifier.testTag("track_unlink_$tag")) { Text(tr(R.string.mal_unlink, "Remove link"), color = MaterialTheme.colorScheme.error) }
@@ -326,7 +331,9 @@ private fun TrackerEditor(s: Service, key: String, link: TitleTrack.Link, entry:
             saving = true
             val app = context.applicationContext
             saveScope.launch {
-                val r = runCatching { TitleTrack.save(app, NetworkClient.get(app), s, link, manga, st, progress, before) }
+                val r = runCatching { val c = NetworkClient.get(app) // r75 Q1: MangaBaka's extras go in the same single write.
+                    extra?.takeIf { s == Service.MANGABAKA }?.let { x -> MangaBakaApi.save(app, c, link.id, MangaBakaApi.Change(st, progress, x)).also { TrackerLists.forget() } } ?: TitleTrack.save(app, c, s, link, manga, st, progress, before)
+                }
                 withContext(Dispatchers.Main) {
                     saving = false
                     r.onSuccess {

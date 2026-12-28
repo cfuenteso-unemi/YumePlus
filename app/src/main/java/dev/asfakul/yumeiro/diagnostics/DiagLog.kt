@@ -106,8 +106,11 @@ object DiagLog {
         io.execute { runCatching { f.appendText(encode(e) + "\n") }; if (pendingWrites.decrementAndGet() == 0 && f.length() > 512 * 1024) compact(f) }
     }
 
-    fun error(where: String, error: Throwable, cat: Cat = Cat.ERROR) =
+    fun error(where: String, error: Throwable, cat: Cat = Cat.ERROR) {
         log(cat, where, error.javaClass.simpleName + (error.message?.let { ": $it" } ?: ""), key = where + "|" + error.javaClass.name)
+        // 22-Dec item 72 B: the error counts against its own feature's health only.
+        FeatureContainment.noteError(where, error)
+    }
 
     /** Newest last. */
     fun events(): List<Event> = synchronized(ring) { ring.toList() }
@@ -158,6 +161,19 @@ object DiagLog {
 
     /** Pure: counts per category, for the Settings summary. */
     fun counts(list: List<Event>): Map<Cat, Int> = list.groupingBy { it.cat }.eachCount()
+
+    /** 22-Dec item 75: the log by time window — last hour, day, week, or everything kept. */
+    enum class Window(val ms: Long?) { HOUR(3_600_000L), DAY(86_400_000L), WEEK(604_800_000L), ALL(null) }
+
+    /** 22-Dec item 75: category, time window and free-text search together (case-insensitive, place or message). */
+    fun filter(list: List<Event>, cat: Cat?, window: Window, query: String, now: Long = System.currentTimeMillis()): List<Event> {
+        val since = window.ms?.let { now - it }
+        val q = query.trim()
+        return list.filter { e ->
+            (cat == null || e.cat == cat) && (since == null || e.at >= since) &&
+                (q.isEmpty() || e.where.contains(q, ignoreCase = true) || e.msg.contains(q, ignoreCase = true))
+        }
+    }
 
     /** Pure: scrubbed (CrashLog rules), on one line, at most [max] characters. */
     internal fun clean(s: String, max: Int): String = CrashLog.scrub(s.replace('\n', ' ').replace('\r', ' ').trim()).take(max)

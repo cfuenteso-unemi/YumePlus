@@ -21,9 +21,9 @@ object SpacePrefs {
 
     /** §5 defaults, in this order. */
     val DEFAULTS: List<Shortcut> = listOf(
-        Shortcut.YUMIX, Shortcut.YTMUSIC, Shortcut.YOUTUBE, Shortcut.LIVE,
+        Shortcut.YUMIX, Shortcut.SHORTS, Shortcut.YTMUSIC, Shortcut.YOUTUBE, Shortcut.LIVE,
         Shortcut.ASSISTANT, Shortcut.TELEGRAM, Shortcut.CLOUD, Shortcut.REDDIT, Shortcut.WEBSITES, Shortcut.MANGA,
-        Shortcut.NOVELS, Shortcut.EXTENSIONS, Shortcut.SETTINGS, Shortcut.DEVICE_VIDEOS, Shortcut.AUDIO,
+        Shortcut.NOVELS, Shortcut.EXTENSIONS, Shortcut.SETTINGS, Shortcut.DEVICE_VIDEOS, Shortcut.OFFLINE, Shortcut.AUDIO, Shortcut.AUDIO_STORIES,
     )
 
     private val _tools = MutableStateFlow<List<Shortcut>?>(null)
@@ -66,7 +66,7 @@ object SpacePrefs {
      * r53: tools that joined the defaults after people had arranged their Space. Each goes in once, next to its
      * neighbour from [DEFAULTS]; a later removal sticks because it is remembered as seen.
      */
-    private val ADDED_LATER: List<Shortcut> = listOf(Shortcut.CLOUD)
+    private val ADDED_LATER: List<Shortcut> = listOf(Shortcut.CLOUD, Shortcut.AUDIO_STORIES, Shortcut.OFFLINE, Shortcut.SHORTS)
     private const val SEEN = "seen_new"
 
     /** [list] with each not-yet-seen later tool put after the default tool before it. Pure. */

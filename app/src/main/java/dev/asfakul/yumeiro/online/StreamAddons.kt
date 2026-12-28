@@ -45,6 +45,8 @@ interface StreamAddon {
     fun enabled(context: Context): Boolean
     /** Link / Subtitle / Skipped events; a final Done is optional (the merge emits its own). */
     fun streams(context: Context, request: StreamRequest): Flow<LinkEvent>
+    /** r72 item 44: false for add-ons that search by title (Seanime torrents), so titles without TMDB / IMDb ids get them too. */
+    val needsIds: Boolean get() = true
 }
 
 object StreamAddons {
@@ -55,6 +57,8 @@ object StreamAddons {
         dev.asfakul.yumeiro.sources.ecosystem.NuvioStreams,
         // F-05-STREMIO: stream-only Stremio add-ons.
         dev.asfakul.yumeiro.sources.stremio.StremioStreams,
+        // r72 item 44: Seanime torrent extensions (torrents for the opened title, played through TorrServer).
+        dev.asfakul.yumeiro.sources.ecosystem.SeanimeTorrents,
     )
         @androidx.annotation.VisibleForTesting internal set
 
@@ -62,9 +66,9 @@ object StreamAddons {
      * What to ask add-ons for this title and episode, or null when there is nothing they could
      * look up (no TMDB or IMDb id, or a live channel).
      */
-    fun requestFor(detail: OnlineDetail, episode: OnlineEpisode?): StreamRequest? {
+    fun requestFor(detail: OnlineDetail, episode: OnlineEpisode?, titleOnly: Boolean = false): StreamRequest? {
         if (detail.kind == OnlineKind.LIVE) return null
-        if (detail.tmdbId == null && detail.imdbId.isNullOrBlank()) return null
+        if (detail.tmdbId == null && detail.imdbId.isNullOrBlank() && !(titleOnly && detail.name.isNotBlank())) return null
         val series = episode != null && (episode.episode != null || episode.season != null)
         return StreamRequest(
             tmdbId = detail.tmdbId,
@@ -130,9 +134,12 @@ object StreamAddons {
      */
     fun withAddons(context: Context, detail: OnlineDetail, episode: OnlineEpisode?, main: Flow<LinkEvent>): Flow<LinkEvent> {
         if (!dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.STREAM_ADDONS)) return main
-        val request = requestFor(detail, episode) ?: return main
-        val addons = active(context)
+        val withIds = requestFor(detail, episode)
+        // r72 item 44: a title without ids still gets the add-ons that search by title.
+        val request = withIds ?: requestFor(detail, episode, titleOnly = true) ?: return main
+        val addons = active(context).filter { withIds != null || !it.needsIds }
         if (addons.isEmpty()) return main
+        if (withIds == null) return merge(main, addons.map { it.streams(context, request) })
         if (!dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.ID_BRIDGE)) {
             return merge(main, addons.map { it.streams(context, request) })
         }

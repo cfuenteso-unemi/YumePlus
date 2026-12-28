@@ -179,9 +179,8 @@ function fetchText(url, init) {
 // Defined once and handed out under every name LNReader exposes them by:
 // the older '@libs/novelStatus' + '@libs/defaultCover', and the newer
 // '@/types/constants' that re-exports both. Newer plugins (Novel Fire,
-// Novel Phoenix) import the latter, and an unknown module name throws at
-// LOAD time — before a single request — which surfaces as the misleading
-// "source isn't responding".
+// Novel Phoenix) import the latter; without it they fail at LOAD time, before
+// a single request, which surfaced as the misleading "source isn't responding".
 var __NOVEL_STATUS = {
   Unknown: 'Unknown', Ongoing: 'Ongoing', Completed: 'Completed',
   Licensed: 'Licensed', PublishingFinished: 'Publishing Finished',
@@ -202,6 +201,97 @@ function __memStore() {
     clearAll: function () { data = {}; },
     getAllKeys: function () { return Object.keys(data); },
   };
+}
+
+// LNReader's filter kinds (the `type` of each entry in a plugin's `filters`).
+var __FILTER_TYPES = {
+  TextInput: 'Text', Picker: 'Picker', CheckboxGroup: 'Checkbox', Switch: 'Switch',
+  ExcludableCheckboxGroup: 'XCheckbox', MultiText: 'MultiText',
+};
+
+// r75 bundle parity: '@libs/pluginError', the typed errors LNReader 3 gives plugins. The texts are the codes
+// plugins compare against, so they are LNReader's own. 37 of 389 v3 plugins require it at load time.
+var __PLUGIN_ERROR = {
+  Captcha: 'Captcha error, please open in webview',
+  Cloudflare: 'Cloudflare is blocking requests. Try again later.',
+  RateLimited: 'Too many requests (429). Please try again later.',
+  NotFound: 'Content not found (404), it may have been removed from this source.',
+  NovelNotFound: 'Novel not found (404), it may have been removed from this source.',
+  ChapterNotFound: 'Chapter not found (404), it may have been removed from this source.',
+  AuthRequired: 'Authentication required. Please log in via WebView.',
+  EmptyContent: 'No readable content was found.',
+  InvalidResponse: 'Invalid response from source.',
+  NetworkError: 'Could not reach site, please try to open in webview.',
+};
+var __pluginErrors = (function () {
+  var codes = Object.keys(__PLUGIN_ERROR).map(function (k) { return __PLUGIN_ERROR[k]; });
+  var byStatus = { 401: __PLUGIN_ERROR.AuthRequired, 403: __PLUGIN_ERROR.Cloudflare, 404: __PLUGIN_ERROR.NotFound,
+    429: __PLUGIN_ERROR.RateLimited, 503: __PLUGIN_ERROR.Cloudflare };
+  var challengeTitles = ['bot verification', 'you are being redirected...', 'un instant...', 'one moment...',
+    'just a moment...', 'redirecting...', 'attention required! | cloudflare'];
+  // "www.example.co.uk" -> "example.co": the host without "www." and its last label.
+  function siteOf(url) {
+    var m = String(url || '').match(/^https?:\/\/([^/?#]+)/i);
+    var labels = (m ? m[1] : '').toLowerCase().replace(/^www\./, '').split('.');
+    if (labels.length > 1) labels.pop();
+    return labels.join('.');
+  }
+  function create(code, o) {
+    o = o || {};
+    var e = new Error(o.message || code);
+    e.name = 'PluginError';
+    e.code = code;
+    if (o.status !== undefined) e.status = o.status;
+    if (o.url) e.url = o.url;
+    return e;
+  }
+  function httpError(status, message, url) {
+    var code = byStatus[status] || __PLUGIN_ERROR.NetworkError;
+    var text = message || (code === __PLUGIN_ERROR.NetworkError && status
+      ? 'Could not reach site (' + status + '), please try to open in webview.' : code);
+    return create(code, { status: status, message: text, url: url });
+  }
+  function isChallengeHtml(html, requestUrl, responseUrl) {
+    if (requestUrl && responseUrl) {
+      var a = siteOf(requestUrl), b = siteOf(responseUrl);
+      if (a && b && a !== b) return true;
+    }
+    var t = String(html || '').match(/<title[^>]*>([^<]*)<\/title>/i);
+    var title = t ? t[1].trim().toLowerCase() : '';
+    return !!title && (challengeTitles.indexOf(title) !== -1 || /\bcloudflare\b/i.test(title));
+  }
+  return {
+    PluginError: __PLUGIN_ERROR,
+    createPluginError: create,
+    httpError: httpError,
+    checkResponse: function (res, o) {
+      if (res.ok || (o && o.search && res.status === 404)) return res;
+      if (res.status === 404 && o && o.notFoundCode) {
+        throw create(o.notFoundCode, { status: res.status, message: o.message, url: res.url || undefined });
+      }
+      throw httpError(res.status, o && o.message, res.url || undefined);
+    },
+    isChallengeHtml: isChallengeHtml,
+    assertNoChallenge: function (html, requestUrl, responseUrl, message) {
+      if (isChallengeHtml(html, requestUrl, responseUrl)) {
+        throw create(__PLUGIN_ERROR.Captcha, { status: 403, message: message, url: responseUrl || requestUrl });
+      }
+    },
+    isPluginError: function (e) { return e instanceof Error && typeof e.code === 'string' && codes.indexOf(e.code) !== -1; },
+  };
+})();
+
+// UTF-8 <-> bytes without TextEncoder (not every engine has it), for '@libs/utils'.
+function __utf8ToBytes(s) {
+  var bin = unescape(encodeURIComponent(String(s)));
+  var out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function __bytesToUtf8(b) {
+  var bin = '';
+  for (var i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+  return decodeURIComponent(escape(bin));
 }
 
 function __require(name) {
@@ -228,8 +318,16 @@ function __require(name) {
     case '@libs/storage': return {
       storage: __memStore(), localStorage: __memStore(), sessionStorage: __memStore(),
     };
-    case '@libs/filterInputs': return { FilterTypes: {} };
-    default: throw new Error('unknown module: ' + name);
+    case '@libs/filterInputs': return { FilterTypes: __FILTER_TYPES };
+    case '@libs/pluginError': return __pluginErrors;
+    case '@libs/utils': return { utf8ToBytes: __utf8ToBytes, bytesToUtf8: __bytesToUtf8 };
+    case 'urlencode': return {
+      encode: function (s) { return encodeURIComponent(String(s)); },
+      decode: function (s) { return decodeURIComponent(String(s)); },
+    };
+    // r75 bundle parity: LNReader answers undefined for a module it doesn't have, and plugins rely on it
+    // (`require('@libs/pluginError') || bundledCopy`). Throwing here broke plugins that work in LNReader.
+    default: return undefined;
   }
 }
 

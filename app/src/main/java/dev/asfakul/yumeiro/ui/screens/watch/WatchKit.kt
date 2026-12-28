@@ -142,6 +142,8 @@ data class WatchServer(
     val low: Boolean = false,
     /** r44 N6: the extension this source came from (null = the title's own extension, [WatchServerRow.origin]). */
     val extension: String? = null,
+    /** 22-Dec item 34: every fact the source gives (badges + the "i" Source details sheet). */
+    val details: dev.asfakul.yumeiro.online.SourceDetails.Details? = null,
     val onClick: () -> Unit,
 )
 
@@ -592,6 +594,8 @@ private fun ExtensionSourceGroup(group: String, e: WatchExtensionSources, brush:
             Column(Modifier.weight(1f)) {
                 Text(e.name, color = if (playing) p.accent else ink.copy(alpha = 0.88f), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("watch_ext_name"))
                 val n = e.servers.size
+                // 22-Dec item 79: the repository the extension came from, on the same line (one line, cut short).
+                val repo = androidx.compose.runtime.remember(e.name) { dev.asfakul.yumeiro.online.ExtensionLabels.repoOfName(e.name) }
                 Text(
                     when {
                         n > 0 -> sourceCount(n)
@@ -654,14 +658,38 @@ private fun ServerTile(s: WatchServer, brush: Brush) {
         Icon(if (s.selected) Icons.Default.PlayArrow else Icons.Default.PlayCircleOutline, null,
             tint = if (s.selected) p.onAccent else ink.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.selected) p.onAccent else ink.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            s.detail?.takeIf { it.isNotBlank() }?.let { d ->
-                Text(d, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
-                    color = when { s.selected -> p.onAccent.copy(alpha = 0.85f); s.low -> dev.asfakul.yumeiro.ui.theme.WarnTone; else -> ink.copy(alpha = 0.55f) },
-                    modifier = Modifier.testTag("${s.tag}_detail"))
-            }
+        ServerTileText(s, Modifier.weight(1f))
+        ServerTileInfo(s)
+    }
+}
+
+@Composable
+private fun ServerTileText(s: WatchServer, modifier: Modifier) {
+    val p = LocalMtPalette.current
+    val ink = dev.asfakul.yumeiro.ui.theme.PageInk
+    Column(modifier) {
+        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.selected) p.onAccent else ink.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        val ds = s.details
+        if (ds != null) {
+            val q by dev.asfakul.yumeiro.online.StreamPrefs.streamBadges.collectAsState()
+            dev.asfakul.yumeiro.ui.screens.online.SourceBadgeRow(ds, if (s.selected) p.onAccent else ink.copy(alpha = 0.75f), if (s.selected) p.onAccent else p.accent, showQuality = q)
         }
+        (if (ds != null) dev.asfakul.yumeiro.online.SourceDetails.extraLine(ds) else s.detail)?.takeIf { it.isNotBlank() }?.let { d ->
+            Text(d, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
+                color = when { s.selected -> p.onAccent.copy(alpha = 0.85f); s.low -> dev.asfakul.yumeiro.ui.theme.WarnTone; else -> ink.copy(alpha = 0.55f) },
+                modifier = Modifier.testTag("${s.tag}_detail"))
+        }
+    }
+}
+
+@Composable
+private fun ServerTileInfo(s: WatchServer) {
+    val p = LocalMtPalette.current
+    val ink = dev.asfakul.yumeiro.ui.theme.PageInk
+    s.details?.let { ds ->
+        var info by remember { mutableStateOf(false) }
+        dev.asfakul.yumeiro.ui.screens.online.SourceInfoButton(if (s.selected) p.onAccent else ink.copy(alpha = 0.6f)) { info = true }
+        if (info) dev.asfakul.yumeiro.ui.screens.online.SourceDetailsSheet(ds, onDismiss = { info = false }, onPlay = if (s.selected) null else s.onClick)
     }
 }
 

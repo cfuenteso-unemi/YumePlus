@@ -36,7 +36,30 @@ class SafeRequests(from: Requests, client: OkHttpClient) : Requests(
                 ?: coroutineContext[ProviderBase]?.mainUrl
             UrlFix.normalize(url, base)
         }
-        return super.custom(method, fixed, headers, referer?.let { UrlFix.normalize(it) }, params, cookies, data, files,
-            json, requestBody, allowRedirects, cacheTime, cacheUnit, timeout, interceptor, verify, responseParser)
+        val send: suspend () -> NiceResponse = {
+            super.custom(method, fixed, headers, referer?.let { UrlFix.normalize(it) }, params, cookies, data, files,
+                json, requestBody, allowRedirects, cacheTime, cacheUnit, timeout, interceptor, verify, responseParser)
+        }
+        return if (ServerRetry.isReadMethod(method)) readWithRetry(fixed, send) else send()
     }
+
+    /** 22-Dec item 24: a read that met a busy server or a dropped connection is asked once more ([ServerRetry]). */
+    private suspend fun readWithRetry(url: String, send: suspend () -> NiceResponse): NiceResponse {
+        val host = ServerRetry.hostOf(url)
+        for (attempt in 1 until ServerRetry.TRIES) {
+            val r = try { send() } catch (e: java.io.IOException) {
+                if (!ServerRetry.isTransient(e)) throw e
+                android.util.Log.i(TAG, "$host: ${e.javaClass.simpleName}, asking again")
+                kotlinx.coroutines.delay(ServerRetry.waitMs(attempt, null)); continue
+            }
+            if (!ServerRetry.isTransient(r.code)) { ServerRetry.noteUp(host); return r }
+            android.util.Log.i(TAG, "$host: HTTP ${r.code}, asking again")
+            val after = r.headers["Retry-After"]
+            runCatching { r.okhttpResponse.close() }
+            kotlinx.coroutines.delay(ServerRetry.waitMs(attempt, after))
+        }
+        return send().also { if (ServerRetry.isTransient(it.code)) ServerRetry.noteDown(host, it.code) else ServerRetry.noteUp(host) }
+    }
+
+    private companion object { const val TAG = "ServerRetry" }
 }

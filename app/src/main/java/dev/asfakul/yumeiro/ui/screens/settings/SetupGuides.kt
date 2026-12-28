@@ -241,6 +241,23 @@ object SetupGuides {
         ),
     )
 
+    /** r75 Q1: MangaBaka for manga and novels. Checked 2026-12-25 against mangabaka.org/developers (sign in with OAuth, authenticate with a token). */
+    val mangabaka = SetupGuide(
+        id = "mangabaka",
+        title = tr(R.string.mb_guide_title, "Link MangaBaka"),
+        intro = tr(R.string.mb_guide_intro, "MangaBaka is a free tracker for manga and light novels. Once linked, chapters you finish here move your MangaBaka entries forward."),
+        steps = listOf(
+            SetupGuide.Step(tr(R.string.mb_step1, "Create a free MangaBaka account, or sign in to yours.")),
+            SetupGuide.Step(tr(R.string.mb_step2, "Tap Sign in on the MangaBaka card. Use Sign in with the browser, or open Developer settings on MangaBaka, press New token under Personal access tokens and paste the token (it starts with mb-)."),
+                link = dev.asfakul.yumeiro.tracking.MangaBaka.TOKEN_PAGE, linkLabel = tr(R.string.mb_how, "How to create a token")),
+            SetupGuide.Step(tr(R.string.mb_step3, "On a manga or novel page tap Track, then Find on the MangaBaka row to link the series. Type id:123 to link a series by its MangaBaka number.")),
+        ),
+        tips = listOf(
+            tr(R.string.mb_tip1, "Reading never adds a series to your library and never marks one completed, paused or dropped. Score, volumes and dates change only when you edit them in the tracking sheet."),
+            tr(R.string.mb_tip2, "The sign-in is stored encrypted on this device, per profile. Signing out also ends the browser sign-in at MangaBaka."),
+        ),
+    )
+
     /** r53 item 10: Refract with a personal key. Checked 2026-12-16 against getrefract.app/developers (authentication, quickstart). */
     val refract = SetupGuide(
         id = "refract",
@@ -292,6 +309,22 @@ object SetupGuides {
         tips = listOf(
             tr(R.string.using_your_own_simkl_app_is, "Using your own Simkl app is optional: create one at simkl.com/settings/developer (redirect URI urn:ietf:wg:oauth:2.0:oob), then tap Change key and paste its Client ID."),
             tr(R.string.simkl_sign_ins_last_7_days, "Simkl sign-ins last 7 days and Yumeiro renews them on its own."),
+        ),
+    )
+
+    // r76 DRP: Discord Rich Presence (Kizzy-style, the person's own session).
+    val discord = SetupGuide(
+        id = "discord",
+        title = tr(R.string.discord_rich_presence, "Discord Rich Presence"),
+        intro = tr(R.string.discord_guide_intro, "Shows on your Discord profile what you're watching, reading or listening to in Yumeiro."),
+        steps = listOf(
+            SetupGuide.Step(tr(R.string.discord_guide_step1, "Tap Sign in and read the notice. It uses your own Discord session, which Discord's Terms don't allow.")),
+            SetupGuide.Step(tr(R.string.discord_guide_step2, "Sign in on Discord's own page. Yumeiro never sees your password; the session is encrypted on this phone and never backed up.")),
+            SetupGuide.Step(tr(R.string.discord_guide_step3, "Play something. Your status changes within a second or two and clears when you pause or stop.")),
+        ),
+        tips = listOf(
+            tr(R.string.discord_guide_tip1, "Each profile signs in on its own."),
+            tr(R.string.discord_guide_tip2, "Signing out forgets the session. Incognito mode pauses sharing."),
         ),
     )
 
@@ -379,5 +412,5 @@ object SetupGuides {
 
     const val TRAKT_REDIRECT = dev.asfakul.yumeiro.tracking.Trakt.REDIRECT_LOCAL
 
-    val all: List<SetupGuide> = listOf(aniyomi, mihon, stremio, javascript, servers, cloudstream, anilist, myAnimeList, kitsu, trakt, refract, subdl, youtube, youtubeCookie, unifiedPush, aiKeys)
+    val all: List<SetupGuide> = listOf(aniyomi, mihon, stremio, javascript, servers, cloudstream, anilist, myAnimeList, kitsu, trakt, refract, mangabaka, subdl, youtube, youtubeCookie, unifiedPush, aiKeys)
 }

@@ -153,6 +153,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="yumeiro" android:host="anilist-login" />
                 <data android:scheme="yumeiro" android:host="mal-login" />
+                <data android:scheme="yumeiro" android:host="mangabaka-login" />
             </intent-filter>
 
             <!-- "Open with Yumeiro": local videos -->
@@ -388,6 +389,14 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Item 70: the screen after a crash the user saw (Try again / Close). Same helper process as the restart, where
+             Application.onCreate does no set-up, so what broke the app can't break this screen. -->
+        <activity
+            android:name=".diagnostics.CrashRecoveryActivity"
+            android:process=":restart"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Yumeiro.Launch.Black" />
         <!-- F-11 (ADR-044): ML Kit would start itself at every app launch through this provider. Removed;
              MlKitTlEngine initialises ML Kit when the reader first translates a page. -->
         <provider

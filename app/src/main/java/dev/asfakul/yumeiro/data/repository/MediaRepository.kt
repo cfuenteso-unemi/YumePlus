@@ -905,7 +905,10 @@ class OfflineMediaRepository(
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            // A damaged preferences file: the positions read so far are kept, the rest start from 0.
+            dev.asfakul.yumeiro.diagnostics.DiagLog.error("positions: read", e, dev.asfakul.yumeiro.diagnostics.DiagLog.Cat.STORAGE)
+        }
         return map
     }
 
@@ -920,7 +923,10 @@ class OfflineMediaRepository(
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            // As above, for the watched dates.
+            dev.asfakul.yumeiro.diagnostics.DiagLog.error("watched dates: read", e, dev.asfakul.yumeiro.diagnostics.DiagLog.Cat.STORAGE)
+        }
         return map
     }
 

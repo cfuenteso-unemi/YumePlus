@@ -40,8 +40,8 @@ class ProfilePrefsTest {
         ctx.getSharedPreferences("mt_network", Context.MODE_PRIVATE).edit().putString("dns", "main").commit()
         val kid = Profiles.add(ctx, "Kid", AccentTone.SAKURA)
         Profiles.select(ctx, kid.id)
-        assertEquals("starts as a copy of the main profile's", 1.5f, player().getFloat("speed", 1f))
-        assertTrue(player().getBoolean("auto_skip", false))
+        assertEquals("22-Dec item 21: a new profile starts at the defaults", 1f, player().getFloat("speed", 1f))
+        assertFalse(player().getBoolean("auto_skip", false))
         player().edit().putFloat("speed", 2f).commit()
         assertEquals("device-wide settings stay shared", "main", ctx.getSharedPreferences("mt_network", Context.MODE_PRIVATE).getString("dns", null))
         assertEquals("backup and reset see the real file", 1.5f, ProfilePrefs.raw(ctx, "mt_player").getFloat("speed", 1f))
@@ -53,6 +53,15 @@ class ProfilePrefsTest {
         Profiles.select(ctx, Profiles.DEFAULT)
         assertTrue(Profiles.remove(ctx, kid.id))
         assertFalse("its settings go with it", file("mt_player@p${kid.id}").isFile)
+    }
+
+    /** A profile made before 22-Dec item 21 (no fresh mark) keeps the old one-time copy, so nothing changes for it. */
+    @Test fun anOlderProfileStillGetsItsOneCopy() {
+        player().edit().putFloat("speed", 1.5f).commit()
+        val old = Profiles.add(ctx, "Old", AccentTone.SAKURA)
+        ProfilePrefs.raw(ctx, ProfilePrefs.SEEDED).edit().remove(ProfilePrefs.FRESH + "@p${old.id}").commit()
+        Profiles.select(ctx, old.id)
+        assertEquals(1.5f, player().getFloat("speed", 1f))
     }
 
     @Test fun routeOnlyTouchesSettingsFiles() {

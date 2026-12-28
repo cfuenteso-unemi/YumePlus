@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -213,6 +215,12 @@ private tailrec fun android.content.Context.hostActivity(): android.app.Activity
  * r42: the frosted glass. The copy of the page ([backdrop], window [host] on screen) is drawn blurred where the body
  * sits now ([bodyOnScreen]: it follows the slide and a drag), then the smoke and the thin glass over it. Until the
  * copy is in (a frame or two) the dense fill shows, never a see-through sheet over a sharp page.
+ *
+ * r75 (owner: sheets lag on 4 GB phones with a weak GPU): the copy is blurred once, at its own small size
+ * ([dev.asfakul.yumeiro.ui.theme.ModalGlass.SNAPSHOT_SCALE]), and only moved while the sheet slides. Before, the layer
+ * was recorded again on every frame of the slide (a new offset each frame), so the GPU blurred the whole sheet area
+ * at full size on every frame; a recorded layer that does not change keeps its blurred pixels. The look is the same:
+ * the blur radius is scaled with the copy.
  */
 private fun Modifier.frostBackdrop(
     backdrop: androidx.compose.runtime.State<androidx.compose.ui.graphics.ImageBitmap?>,
@@ -220,25 +228,24 @@ private fun Modifier.frostBackdrop(
     host: androidx.compose.runtime.State<androidx.compose.ui.unit.IntRect>,
     radius: androidx.compose.ui.unit.Dp, wash: Color, fill: Color, dense: Color,
 ): Modifier = drawWithCache {
+    val img = backdrop.value
+    val h = host.value
+    if (img == null || h.width <= 0 || h.height <= 0) return@drawWithCache onDrawBehind { drawRect(dense) }
+    val sx = h.width.toFloat() / img.width
+    val sy = h.height.toFloat() / img.height
+    val px = (radius.toPx() / sx).coerceAtLeast(1f)
     val layer = obtainGraphicsLayer()
-    val px = radius.toPx().coerceAtLeast(1f)
     layer.renderEffect = androidx.compose.ui.graphics.BlurEffect(px, px, androidx.compose.ui.graphics.TileMode.Clamp)
+    layer.record(size = androidx.compose.ui.unit.IntSize(img.width, img.height)) {
+        drawImage(img, filterQuality = androidx.compose.ui.graphics.FilterQuality.Low)
+    }
     onDrawBehind {
-        val img = backdrop.value
-        val h = host.value
-        if (img == null || h.width <= 0) { drawRect(dense); return@onDrawBehind }
         val at = bodyOnScreen.value
-        layer.record {
-            drawImage(
-                img,
-                srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                srcSize = androidx.compose.ui.unit.IntSize(img.width, img.height),
-                dstOffset = androidx.compose.ui.unit.IntOffset((h.left - at.x).roundToInt(), (h.top - at.y).roundToInt()),
-                dstSize = androidx.compose.ui.unit.IntSize(h.width, h.height),
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
-            )
+        clipRect {
+            translate((h.left - at.x).roundToInt().toFloat(), (h.top - at.y).roundToInt().toFloat()) {
+                scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero) { drawLayer(layer) }
+            }
         }
-        drawLayer(layer)
         drawRect(wash)
         drawRect(fill)
     }

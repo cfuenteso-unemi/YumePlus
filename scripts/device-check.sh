@@ -368,6 +368,72 @@ for C in $(echo "$FILTER" | tr ',' ' '); do
     timeout 900 adb shell am instrument -w -r -e class "$C#b_everySwitchKeptItsValue" -e phase b $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C-b.txt" 2>&1; RC=$?
     # A failure in phase a (a switch that did not move) must fail the run too.
     if grep -q 'FAILURES' "inst-$C-a.txt"; then cat "inst-$C-a.txt" "inst-$C-b.txt" > "inst-$C.txt"; sed -i 's/^OK (/PHASE_OK (/' "inst-$C.txt"; else cp "inst-$C-b.txt" "inst-$C.txt"; fi
+  elif [ "$C" = "dev.asfakul.yumeiro.R77ReliabilityDeviceTest" ]; then
+    # 22-Dec item 77 A: the reliability suite. Phase a gets past first run; the loops below run with the app outside any
+    # test (a cold start kills the instrumented process, so it cannot happen inside one); b checks 5 profiles x 20
+    # switches; c turns the counts into a verdict. Times and memory are evidence lines (R77 ...), not thresholds,
+    # because emulator timings on shared runners are not a phone's.
+    P=dev.asfakul.yumeiro.debug; A=$P/dev.asfakul.yumeiro.MainActivity
+    timeout 300 adb shell am instrument -w -r -e class "$C#a_prepare" $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C-a.txt" 2>&1
+    adb logcat -b crash -c 2>/dev/null || true
+    ANR0=$(grep -c "ANR in $P" logcat.txt 2>/dev/null | tr -d ' ')
+    r77_start() { adb shell am start -W -n $A 2>/dev/null | tr -d '\r' | sed -n 's/^TotalTime: //p' | head -1; }
+    COLD=""; COLD_OK=0
+    for i in $(seq 1 20); do
+      adb shell am force-stop $P; sleep 2
+      t=$(r77_start); [ -n "$t" ] && { COLD_OK=$((COLD_OK + 1)); COLD="$COLD $t"; }; sleep 3
+    done
+    PSS0=$(adb shell dumpsys meminfo $P 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL /{print $2; exit}')
+    WARM=""; WARM_OK=0; WARM_RETRY=0; WARM_UNTIMED=0
+    for i in $(seq 1 20); do
+      adb shell input keyevent KEYCODE_HOME; sleep 1
+      # One retry: am start -W on a shared emulator sometimes prints no TotalTime for a hot resume (run 51742688316:
+      # 19 of 20, no crash, no ANR). Retries are listed as evidence; a second miss is checked below.
+      t=$(r77_start); [ -z "$t" ] && { WARM_RETRY=$((WARM_RETRY + 1)); adb shell input keyevent KEYCODE_HOME; sleep 2; t=$(r77_start); }
+      # r76 TV run 51945497857: a second miss with no crash or ANR; am printed no time again. What counts is
+      # whether the screen came: Yumeiro is the resumed activity → reached (no time, listed as evidence).
+      if [ -z "$t" ]; then sleep 2
+        adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' | grep -E 'topResumedActivity|mResumedActivity' | grep -q "$P/" \
+          && { WARM_OK=$((WARM_OK + 1)); WARM_UNTIMED=$((WARM_UNTIMED + 1)); }
+      fi
+      [ -n "$t" ] && { WARM_OK=$((WARM_OK + 1)); WARM="$WARM $t"; }; sleep 1
+    done
+    if ! adb shell pm has-feature android.software.leanback 2>/dev/null | grep -q true; then
+      adb shell settings put system accelerometer_rotation 0
+      for i in $(seq 1 10); do adb shell settings put system user_rotation $((i % 2)); sleep 2; done
+      adb shell settings put system user_rotation 0
+    fi
+    for i in $(seq 1 10); do adb shell cmd uimode night $([ $((i % 2)) = 1 ] && echo yes || echo no) > /dev/null 2>&1; sleep 2; done
+    adb shell cmd uimode night no > /dev/null 2>&1
+    if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]; then
+      for i in $(seq 1 10); do adb shell cmd locale set-app-locales $P --locales $([ $((i % 2)) = 1 ] && echo bn || echo en-US) > /dev/null 2>&1; sleep 3; done
+      adb shell cmd locale set-app-locales $P --locales "" > /dev/null 2>&1 || true
+    fi
+    adb shell monkey -p $P --throttle 150 -s 77 --pct-syskeys 0 --pct-appswitch 0 100 > r77-monkey.txt 2>&1 || true
+    r77_start > /dev/null
+    for i in 1 2 3; do
+      adb shell cmd connectivity airplane-mode enable > /dev/null 2>&1; sleep 6
+      adb shell cmd connectivity airplane-mode disable > /dev/null 2>&1; sleep 8
+    done
+    adb shell am send-trim-memory $P RUNNING_CRITICAL > /dev/null 2>&1 || true; sleep 3
+    adb shell input keyevent KEYCODE_HOME; sleep 1
+    adb shell am send-trim-memory $P COMPLETE > /dev/null 2>&1 || true; sleep 3
+    r77_start > /dev/null; sleep 5
+    ALIVE=0; [ -n "$(adb shell pidof $P | tr -d '\r')" ] && ALIVE=1
+    PSS1=$(adb shell dumpsys meminfo $P 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL /{print $2; exit}')
+    CRASH=$(adb logcat -d -b crash 2>/dev/null | grep -c "Process: $P" | tr -d ' ')
+    grep -q "// CRASH: $P" r77-monkey.txt && CRASH=$((CRASH + 1))
+    ANR1=$(adb logcat -d 2>/dev/null | grep -c "ANR in $P" | tr -d ' '); ANR=$((ANR1 > ANR0 ? ANR1 - ANR0 : 0))
+    grep -q "// NOT RESPONDING: $P" r77-monkey.txt && ANR=$((ANR + 1))
+    med() { echo $1 | tr ' ' '\n' | grep -v '^$' | sort -n | awk '{a[NR]=$1} END{if(NR) print a[int((NR+1)/2)]; else print "na"}'; }
+    R77="crashes=$CRASH anr=$ANR cold_ok=$COLD_OK warm_ok=$WARM_OK alive=$ALIVE cold_median=$(med "$COLD") warm_median=$(med "$WARM") pss_start=${PSS0:-na} pss_end=${PSS1:-na}"
+    echo "R77 cold_ms:$COLD"; echo "R77 warm_ms:$WARM (retries: $WARM_RETRY, reached without a time: $WARM_UNTIMED)"; echo "R77 $R77"; tail -3 r77-monkey.txt | sed 's/^/R77 monkey: /'
+    adb shell am force-stop $P
+    timeout 300 adb shell am instrument -w -r -e class "$C#b_profiles" $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C-b.txt" 2>&1
+    # The result has spaces: quoted again for the device shell (adb joins the words; unquoted, am read "anr=0" as
+    # its next option and printed its help, run 51747822773).
+    timeout 120 adb shell am instrument -w -r -e class "$C#c_verdict" -e r77 "'$R77'" $P.test/androidx.test.runner.AndroidJUnitRunner > "inst-$C-c.txt" 2>&1; RC=$?
+    if grep -q '^OK (' "inst-$C-a.txt" && grep -q '^OK (' "inst-$C-b.txt"; then cp "inst-$C-c.txt" "inst-$C.txt"; else cat "inst-$C-a.txt" "inst-$C-b.txt" "inst-$C-c.txt" > "inst-$C.txt"; sed -i 's/^OK (/PHASE_OK (/' "inst-$C.txt"; fi
   elif [ "$C" = "dev.asfakul.yumeiro.PermissionFlowDeviceTest" ]; then
     # G10: phase a gets past first run; the script then takes the notification permission away
     # and clears "asked before" (revoking kills the app, so it cannot happen inside a test);

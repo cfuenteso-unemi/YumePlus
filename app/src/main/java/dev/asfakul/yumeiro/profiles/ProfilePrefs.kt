@@ -15,8 +15,8 @@ import android.content.SharedPreferences
  * Every preference lookup goes through [MTApplication.getSharedPreferences] (the Activity hands its lookups to the
  * application, G12 X2-3), which calls [route]. For a name in [SETTINGS] and a profile other than the main one the
  * file becomes `<name>@p<id>` (the same naming as [Profiles.prefsName]); the main profile keeps the original files,
- * so nothing moves on update. The first time a profile opens one of these files it starts as a copy of the main
- * profile's values (a new profile looks like the app it was made in, then changes on its own). A profile switch
+ * so nothing moves on update. A profile made before 22-Dec item 21 got a copy of the main profile's values the first
+ * time it opened one of these files; a profile made or reset since then starts at the defaults ([FRESH]). A profile switch
  * restarts the app, so nothing read for one profile stays in memory for another.
  *
  * Backup, restore and reset work on the real file names ([raw]); they must not be redirected.
@@ -26,6 +26,7 @@ object ProfilePrefs {
      *  mode, updates, downloads folder) stay shared. r62: extension settings are the profile's own too. */
     val SETTINGS: Set<String> = setOf(
         "mt_appearance",          // theme, accent, UI scale, background
+        "discord_presence", // r76 DRP: on/off, what is shared, ToS notice seen
         "mt_language",            // app language
         "mt_player",              // player settings (skip, gestures, speed, autoplay)
         "mt_player_video_prefs",  // local video favourites and hidden folders
@@ -57,6 +58,8 @@ object ProfilePrefs {
         "rebuild_preference",
         // Download quality, auto-delete, parallel downloads, downloader (r62, library and cloud lanes).
         "download_settings",
+        // 22-Dec item 30: Streaming (source pick, switch on failure, recap skipping, quality badges).
+        "yu_streaming",
     )
 
     /**
@@ -105,6 +108,9 @@ object ProfilePrefs {
     /** Which profile-scoped settings files were already seeded from the main profile. "_" = never backed up. */
     internal const val SEEDED = "_profile_prefs_seeded"
 
+    /** 22-Dec item 21: "fresh@p<id>" in [SEEDED]: profile <id> was made fresh, so no file of it copies the main one's. */
+    internal const val FRESH = "fresh"
+
     private val bypass = ThreadLocal<Boolean>()
 
     /** The file name to open for [name] in the current profile. */
@@ -129,13 +135,14 @@ object ProfilePrefs {
         // they never reach here. A routed name copies the main profile's values once (see [markNew] for data).
         val mine = base(target, mode)
         val seeded = base(SEEDED, Context.MODE_PRIVATE)
-        if (!seeded.getBoolean(target, false)) synchronized(this) {
+        val fresh = seeded.getBoolean(FRESH + target!!.substring(target.lastIndexOf("@p")), false)
+        if (!fresh && !seeded.getBoolean(target, false)) synchronized(this) {
             if (!seeded.getBoolean(target, false)) {
                 val main = base(name, mode).all
                 val e = mine.edit()
                 main.forEach { (k, v) -> if (!mine.contains(k)) put(e, k, v) }
                 e.commit()
-                seeded.edit().putBoolean(target!!, true).commit()
+                seeded.edit().putBoolean(target, true).commit()
             }
         }
         return mine

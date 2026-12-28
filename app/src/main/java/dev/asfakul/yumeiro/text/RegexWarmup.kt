@@ -53,6 +53,32 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.ui.image.SourceCoverFetcher",
         "dev.asfakul.yumeiro.ui.screens.online.ExploreSavedFeedScreenKt",
         "dev.asfakul.yumeiro.ui.screens.online.ExploreScreenKt",
+        "dev.asfakul.yumeiro.intel.Interest", // 22-Dec item 58 topic words
+        "dev.asfakul.yumeiro.discord.TokenRules", // r76 Discord sign-in token shape
+        "dev.asfakul.yumeiro.shorts.RestShortsProviders", // r76 item 84 provider slug
+        "dev.asfakul.yumeiro.online.OnlineErrors", // 22-Dec item 76 A looksTechnical
+        "dev.asfakul.yumeiro.audiostory.AudiobookBanglaParse", // 22-Dec item 19 story cards
+        "dev.asfakul.yumeiro.audiostory.FeedParse", // 22-Dec item 19 feeds
+        "dev.asfakul.yumeiro.audiostory.Html", // 22-Dec item 19 text clean-up
+        "dev.asfakul.yumeiro.audiostory.AudioStoryRepository", // 22-Dec item 19 search
+        "dev.asfakul.yumeiro.audiostory.AudioStoryCatalog", // 22-Dec item 19 adult filter
+        "dev.asfakul.yumeiro.online.SourceDetails", // 22-Dec item 34 source facts
+        "dev.asfakul.yumeiro.online.OpenFlow", // r71 title match
+        "dev.asfakul.yumeiro.subtitles.auto.AutoCues", // r65 #109-5 cue sentence ends
+        "dev.asfakul.yumeiro.online.telegram.td.TgBotSearch", // r67 bot search patterns
+        "dev.asfakul.yumeiro.online.meta.TrackerRatings", // r69 tracker rating patterns
+        "dev.asfakul.yumeiro.player.mpv.MpvSupportKt", // r65 player patterns
+        "dev.asfakul.yumeiro.player.VideoAgentKt", // r65 player patterns
+        "dev.asfakul.yumeiro.player.SubtitleFontsKt", // r65 player patterns
+        "dev.asfakul.yumeiro.player.PauseInfoKt", // r65 player patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruTimeAdapter", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruHostKt", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruHost", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruIndexKt", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruTextKt", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruHtmlKt", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruMapKt", // r65 #109-6 MiruTime patterns
+        "dev.asfakul.yumeiro.sources.ecosystem.MiruCrypto", // r65 #109-6 MiruTime patterns
         "dev.asfakul.yumeiro.online.OnlineSettings", // r63 item 7 per-profile tracker sign-in names
         "dev.asfakul.yumeiro.profiles.ProfilePrefs", // r62 item 7 extension settings file names
         "dev.asfakul.yumeiro.tracking.RefractParse", // r61 Refract poster IMDb ids
@@ -67,6 +93,8 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.cloud.CloudRestore", // r56 item 27 part names in captions read back
         "dev.asfakul.yumeiro.online.download.CloudSave", // r53 item 27 season / episode for cloud names
         "dev.asfakul.yumeiro.tracking.RefractApi", // r53 item 10 IMDb ids
+        "dev.asfakul.yumeiro.tracking.MangaBakaRules", // r75 Q1 id: queries and mangabaka.org links
+        "dev.asfakul.yumeiro.network.TmdbKey", // r75 personal TMDB key shape
         "dev.asfakul.yumeiro.library.LocalLibrary\$NaturalOrder",
         "dev.asfakul.yumeiro.library.LocalDetails", // r48 #91 AniList episode names, plain text
         "dev.asfakul.yumeiro.ui.screens.library.LocalTitlesUiKt", // r48 #91 poster file names
@@ -95,7 +123,6 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.intel.ai.Assistant", // B21 question parsing
         "dev.asfakul.yumeiro.subtitles.translate.SubtitleTranslate", // r28 subtitle translation
         "dev.asfakul.yumeiro.online.ServerMemory", // r28 item 26 server names
-        "dev.asfakul.yumeiro.online.reddit.RedditFeed", // r33 item 33: posts from the Reddit feed
         "dev.asfakul.yumeiro.online.reddit.RedditWeb", // r28 item 23 / r31 §12 subreddit names
         "dev.asfakul.yumeiro.intel.ai.AiPersonal", // r28 item 31 instructions
         "dev.asfakul.yumeiro.intel.ai.AiKeys", // r28 item 15 key shapes
@@ -180,6 +207,11 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.online.web.AdFilter",
         "dev.asfakul.yumeiro.stream.TeraBoxApi", // B-29 jsToken pattern
         "dev.asfakul.yumeiro.stream.DiskWalaApi", // B-30 share id pattern
+        "dev.asfakul.yumeiro.online.meta.TrailerLanguage", // r70 item 43 trailer title words
+        "dev.asfakul.yumeiro.sources.ecosystem.SeanimeParser", // Seanime plugin manifests
+        "dev.asfakul.yumeiro.sources.ecosystem.SeanimeAdapter", // Seanime imports, chapter numbers
+        "dev.asfakul.yumeiro.sync.TvSync", // TV sync codes
+        "dev.asfakul.yumeiro.diagnostics.YuError", // item 70: typed errors (auth messages), used by the crash handler
         "dev.asfakul.yumeiro.online.ExtensionPopups", // ADR-014 classifier words (first touch is a window check on main)
         "dev.asfakul.yumeiro.online.ExtensionCheckWindows", // ADR-059 check-window words (first touch is a window check on main)
         "dev.asfakul.yumeiro.scrobble.ScrobbleRulesKt",
@@ -192,6 +224,7 @@ object RegexWarmup {
         "dev.asfakul.yumeiro.sources.drama.YumeiroDrama",
         "dev.asfakul.yumeiro.sources.classics.YumeiroClassicsProvider", // OWN-9 adult words, ids, query cleaning
         "dev.asfakul.yumeiro.sources.anime.YumeiroAnimeProvider", // ANIME-1 series / adult / title filters
+        "dev.asfakul.yumeiro.sources.wwe.WweRules", // 22-Dec item 39 shelves / ids
         "dev.asfakul.yumeiro.sources.anime.AnimeRx", // ANIME-1 id / series / adult / title patterns
         "dev.asfakul.yumeiro.sources.manga.MangaTlPlan", // F-11 bubble filter (first touch is the reader)
         "dev.asfakul.yumeiro.online.telegram.TelegramPublicKt", // F-02 public post / channel name

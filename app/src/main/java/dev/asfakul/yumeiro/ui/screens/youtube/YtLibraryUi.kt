@@ -141,7 +141,7 @@ internal fun YtSubsPane(onOpenChannel: (url: String, name: String) -> Unit, onPl
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(Modifier.size(56.dp).clip(CircleShape).background(GlassFill), contentAlignment = Alignment.Center) {
-                            Text(s.name.take(1).uppercase(), color = TextPrimary, fontWeight = FontWeight.Bold)
+                            dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.UserCircle, TextPrimary, 56.dp, fraction = 0.6f)
                             if (s.avatar != null) PosterImage(s.avatar, emptyMap(), Modifier.fillMaxSize())
                         }
                         Text(s.name, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))

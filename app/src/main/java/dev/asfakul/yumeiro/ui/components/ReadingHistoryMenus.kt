@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.HistoryToggleOff
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.Text
@@ -65,13 +66,20 @@ object ReadingHistory {
 
 /** The long-press sheet of one title in a reading history. */
 @Composable
-fun RemoveFromHistorySheet(title: String?, onRemove: () -> Unit, onDismiss: () -> Unit) {
+fun RemoveFromHistorySheet(title: String?, onRemove: () -> Unit, onDismiss: () -> Unit, onDontPlayAgain: (() -> Unit)? = null) {
     YuMenu(expanded = title != null, onDismissRequest = onDismiss, title = title) {
         YuMenuItem(
             text = { Text(tr(R.string.rh_remove, "Remove from history")) },
             leadingIcon = { Icon(Icons.Default.HistoryToggleOff, null) },
             onClick = { onRemove(); onDismiss() },
             modifier = Modifier.testTag("history_remove"),
+        )
+        // 22-Dec item 62-C: a song in Music history can also be marked Don't play again (same as the queue, 60-B).
+        if (onDontPlayAgain != null) YuMenuItem(
+            text = { Text(tr(R.string.fb_dont_play_again, "Don't play again")) },
+            leadingIcon = { Icon(Icons.Default.Block, null) },
+            onClick = { onDontPlayAgain(); onDismiss() },
+            modifier = Modifier.testTag("history_dont_play"),
         )
     }
 }

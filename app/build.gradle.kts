@@ -1,4 +1,7 @@
 import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
   alias(libs.plugins.android.application)
@@ -143,6 +146,11 @@ android {
   namespace = "dev.asfakul.yumeiro"
   compileSdk { version = release(37) }
 
+  // r75 (owner, 25 Dec): a language may ship partly translated; Android shows the English (values/) string for
+  // anything it lacks, as apps translated on Weblate do. GroupSLocalizationTest guards what does ship (coverage
+  // floor, placeholders, plural forms, no unknown keys) instead of MissingTranslation.
+  lint { disable += "MissingTranslation" }
+
   defaultConfig {
     applicationId = "dev.asfakul.yumeiro"
     // Round 13: phones need Android 9 (API 28); Yumeiro TV keeps Android 7.0 (API 24) for TV boxes
@@ -178,6 +186,9 @@ android {
     val malClient = (providers.gradleProperty("malClientId").orNull ?: System.getenv("MAL_CLIENT_ID") ?: "").let(::buildConfigSafe)
     buildConfigField("String", "ANILIST_CLIENT_ID", "\"$anilistClient\"")
     buildConfigField("String", "MAL_CLIENT_ID", "\"$malClient\"")
+    // r75 Q1: MangaBaka public OAuth client (PKCE, no secret). Empty = only a personal access token works.
+    val mangabakaClient = (providers.gradleProperty("mangabakaClientId").orNull ?: System.getenv("MANGABAKA_CLIENT_ID") ?: "").let(::buildConfigSafe)
+    buildConfigField("String", "MANGABAKA_CLIENT_ID", "\"$mangabakaClient\"")
     // Trakt (movies / shows tracking): free API app from trakt.tv/oauth/applications. Optional.
     val traktClient = (providers.gradleProperty("traktClientId").orNull ?: System.getenv("TRAKT_CLIENT_ID") ?: "").let(::buildConfigSafe)
     // ADR-013: no Trakt client secret in the APK. Trakt: "The Client Secret is deprecated for user
@@ -351,6 +362,10 @@ android {
       // emulators, some TV boxes) get the same decoders as ARM phones. Size is not a concern.
       // Compressed in the APK.
       useLegacyPackaging = true
+      // r77: with ABI splits on, ndk.abiFilters is off, so the universal APK took every ABI a library ships. JNA
+      // 5.18.1 (vosk, #109 item 5) also ships armeabi, mips and mips64, which Android dropped and Yumeiro does not
+      // support; the release's ABI check refused the APK. Keep the universal APK to the same four ABIs as the splits.
+      excludes += setOf("**/armeabi/*.so", "**/mips/*.so", "**/mips64/*.so")
     }
   }
 
@@ -361,7 +376,55 @@ android {
   }
 }
 
+// r64: NextLib's AAR without its FFmpeg libraries (libmpv brings the same FFmpeg ABI line).
+// Built from the upstream artifact at build time: no binaries in git.
+val nextlibFfmpegLibs = setOf("libavcodec.so", "libavutil.so", "libswresample.so", "libswscale.so")
+val nextlibNoFfmpeg = layout.buildDirectory.file("nextlib-noffmpeg/nextlib-media3ext-noffmpeg.aar")
+val stripNextlibFfmpeg = tasks.register("stripNextlibFfmpeg") {
+  val upstream = configurations.detachedConfiguration(
+    libs.nextlib.media3ext.get().let { d -> dependencies.create("${d.module.group}:${d.module.name}:${d.versionConstraint.requiredVersion}@aar") },
+  ).apply { isTransitive = false }.let { project.files(it) } // a plain file collection: configuration-cache safe
+  val drop = nextlibFfmpegLibs
+  val out = nextlibNoFfmpeg
+  inputs.files(upstream)
+  outputs.file(out)
+  doLast {
+    val target = out.get().asFile
+    target.parentFile.mkdirs()
+    var dropped = 0
+    ZipFile(upstream.singleFile).use { zin ->
+      ZipOutputStream(target.outputStream()).use { zout ->
+        for (entry in zin.entries()) {
+          if (entry.name.startsWith("jni/") && entry.name.substringAfterLast('/') in drop) { dropped++; continue }
+          zout.putNextEntry(ZipEntry(entry.name))
+          if (!entry.isDirectory) zin.getInputStream(entry).use { it.copyTo(zout) }
+          zout.closeEntry()
+        }
+      }
+    }
+    // 4 libraries x 4 ABIs; anything else means the upstream layout changed: stop instead of shipping two FFmpegs.
+    check(dropped == 16) { "NextLib layout changed: dropped $dropped FFmpeg libraries, expected 16" }
+  }
+}
+
+// r70 (TV api24 run 51363597926): libmpv's FreeType must not pick up Android 7's private HarfBuzz at run time
+// (SIGSEGV on the first subtitle). Same-length rename of its one lookup string in the merged libmpv.so of every
+// ABI; see build-logic LibmpvHarfbuzzFix. Fails the build when libmpv's layout changes (review on every upgrade).
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
+  doLast {
+    // Every ABI that is packaged (patchTree checks each file); test-only APKs have no libmpv.
+    outputs.files.files.filter { it.isDirectory }.forEach { dev.asfakul.gradlefix.LibmpvHarfbuzzFix.patchTree(it) }
+  }
+}
+
 dependencies {
+  // 22-Dec item 74: pure core modules (no Android, no feature code).
+  implementation(project(":core-common"))
+  implementation(project(":core-error"))
+  implementation(project(":core-circuit-breaker"))
+  implementation(project(":core-diagnostics"))
+  implementation(project(":core-metrics"))
+  implementation(project(":core-network"))
   coreLibraryDesugaring(libs.desugar.jdk.libs)
   // Security floor for vulnerable transitive libraries (OSV scan, 2026-11-07).
   constraints {
@@ -416,10 +479,21 @@ dependencies {
   // ADR-022: Media3 MP4 writer and file reader for the video+audio join on Android 7–8.1 (TV).
   implementation(libs.media3.muxer)
   implementation(libs.media3.inspector)
+  // #109 item 5: auto subtitles. Transformer reads any playable video's audio; Vosk recognises speech on the device.
+  implementation(libs.media3.transformer)
+  implementation(libs.vosk.android)
   // OkHttp data source: one HTTP stack for probing, playlists and playback, with DNS fallback / DoH.
   implementation(libs.media3.datasource.okhttp)
   // FFmpeg audio fallback: AC-3 / E-AC-3 / DTS / TrueHD / Opus / Vorbis tracks the phone can't decode played silent.
-  implementation(libs.nextlib.media3ext)
+  // r64 (dual engine): one FFmpeg for both engines. NextLib's media3ext glue + libass stay; its own
+  // libavcodec / libavutil / libswresample / libswscale are dropped (see stripNextlibFfmpeg below) so
+  // the copies from libmpv load for both. Same ABI line (LIBAVCODEC_63, LIBAVUTIL_61,
+  // LIBSWRESAMPLE_7, LIBSWSCALE_10); every symbol libmedia3ext.so needs is exported on all 4 ABIs.
+  implementation(files(nextlibNoFfmpeg).builtBy(stripNextlibFfmpeg))
+  // Media3 · exoplayer is already above; NextLib's own POM adds nothing else that is missing.
+  // r64: the 2nd playback engine (libmpv + FFmpeg 8 + libass + libplacebo). Wrapper MIT, natives GPL
+  // (fine with Yumeiro's GPL-3.0). Used when Media3 can't play a file (player/mpv/MpvPlayer).
+  implementation(libs.mpv.android.lib)
   implementation(libs.okhttp)
   implementation(libs.okhttp.dnsoverhttps)
   implementation(libs.okhttp.brotli)
@@ -462,6 +536,15 @@ dependencies {
   implementation(libs.kotlinx.serialization.protobuf)
   // Mangayomi-style JavaScript sources
   implementation(libs.quickjs.kt)
+  // r75 bundle parity: the image decoder Mihon gives manga extensions (ca.mpreg.imagedecoder, MIT).
+  implementation(libs.imagedecoder)
+  // r75 bundle parity: libarchive as Mihon gives it to extensions (me.zhanghai.android.libarchive, Apache-2.0).
+  implementation(libs.libarchive)
+  // r75 bundle parity: Cronet for CloudStream plugins, as CloudStream ships it, plus a provider without Play services.
+  implementation(libs.play.services.cronet)
+  implementation(libs.cronet.fallback)
+  // #109 item 6: MiruTime Lua plugins (MIT, sandboxed in MiruLua).
+  implementation(libs.luaj.jse)
   // SMB shares (home servers)
   implementation(libs.smbj)
 

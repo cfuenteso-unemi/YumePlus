@@ -125,7 +125,7 @@ fun AiSettingsScreen(onBack: () -> Unit, onPersonal: () -> Unit = {}) {
     fun run(label: String, block: suspend () -> String) {
         busy = label; message = null
         scope.launch {
-            message = try { true to block() } catch (e: AiError) { false to e.message.orEmpty() } catch (e: Exception) { false to tr(R.string.something_went_wrong_2, "Something went wrong (%1\$s).", e.javaClass.simpleName) }
+            message = try { true to block() } catch (e: AiError) { false to e.message.orEmpty() } catch (e: Exception) { false to dev.asfakul.yumeiro.online.OnlineErrors.friendly(e, tr(R.string.something_went_wrong_try_again_plain, "Something went wrong. Try again.")) }
             busy = null
         }
     }

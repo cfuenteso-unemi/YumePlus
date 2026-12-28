@@ -162,19 +162,11 @@ object SmartDns : Dns {
     internal fun looksSinkholed(host: String, addresses: List<InetAddress>): Boolean =
         addresses.isNotEmpty() && !isLocalName(host) && addresses.all { isBogon(it) }
 
-    internal fun isBogon(a: InetAddress): Boolean {
-        val b = a.address
-        if (b.size == 16) return a.isAnyLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress || (b[0].toInt() and 0xFE) == 0xFC
-        if (b.size != 4) return false
-        val o0 = b[0].toInt() and 0xFF; val o1 = b[1].toInt() and 0xFF
-        return o0 == 0 || o0 == 127 || o0 == 10 ||
-            (o0 == 192 && o1 == 168) || (o0 == 172 && o1 in 16..31) ||
-            (o0 == 100 && o1 in 64..127) || (o0 == 169 && o1 == 254)
-    }
+    // 22-Dec item 74: the rule lives in :core-network (AddressRules); same answers.
+    internal fun isBogon(a: InetAddress): Boolean = dev.asfakul.yumeiro.netrules.AddressRules.isBogon(a)
 
     /** LAN names (media servers, routers) legitimately resolve to private addresses. */
-    internal fun isLocalName(host: String): Boolean =
-        '.' !in host || host == "localhost" || listOf(".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".localhost").any { host.endsWith(it) }
+    internal fun isLocalName(host: String): Boolean = dev.asfakul.yumeiro.netrules.AddressRules.isLocalName(host)
 
     // endregion
 

@@ -50,7 +50,7 @@ class GroupR33GlassTest {
     @Test fun c_cardsAreGlassNotSolid() {
         val solidCard = Regex("""\.clip\(yuRound\(\d+\)\)\.background\(p\.surfaceContainer(High)?\)\s*\n?\s*\.(padding|clickable|testTag|combinedClickable)""")
         for (path in listOf("ui/screens/sites/WebSitesScreen.kt", "ui/screens/sites/TelegramLibraryUi.kt", "ui/screens/sites/TelegramChannelScreen.kt",
-            "ui/screens/sites/RedditHome.kt", "ui/screens/sites/RedditScreen.kt", "ui/screens/intel/ForYou.kt")) {
+            "ui/screens/sites/RedditScreen.kt", "ui/screens/intel/ForYou.kt")) {
             val s = File(main, path).readText()
             assertFalse("$path still has a solid card", solidCard.containsMatchIn(s))
             assertTrue("$path uses the glass", s.contains(".glass(yuRound("))

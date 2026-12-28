@@ -29,7 +29,7 @@ class CloudStreamApp {
         /** Called once by the host app with the application context. */
         fun init(app: Context) {
             context = app.applicationContext
-            runCatching { com.lagradost.api.setContext(WeakReference<Any>(app.applicationContext)) }
+            runCatching { com.lagradost.api.setContext(app.applicationContext) }
         }
 
         tailrec fun Context.getActivity(): Activity? = when (this) {

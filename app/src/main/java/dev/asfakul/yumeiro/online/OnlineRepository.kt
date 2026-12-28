@@ -561,6 +561,11 @@ object OnlineRepository {
                 val failKey = "${api.name}|${searchQueryKey(api, q)}"
                 if (failMemory && !retry) searchFails[failKey]?.takeIf { System.currentTimeMillis() - it.at < SEARCH_FAIL_MS }
                     ?.let { send(SearchUpdate(api.name, emptyList(), it.value)); return@launch }
+                // 22-Dec item 71: the engine's own sweeps (other sources, Black Source) skip an extension whose breaker is
+                // open (3 failures in a row, 30 s, then one probe). A search the person starts always asks.
+                if (lane == PriorityGate.BACKGROUND && !retry && !dev.asfakul.yumeiro.diagnostics.Breakers.sources.allow(api.name)) {
+                    send(SearchUpdate(api.name, emptyList(), PAUSED)); return@launch
+                }
                 val update = parallel.withPermit {
                 onSearching?.invoke(api.name)
                     val started = System.currentTimeMillis()
@@ -570,11 +575,16 @@ object OnlineRepository {
                         withContext(ProviderBase(runCatching { api.mainUrl }.getOrDefault(""))) { ExtensionCall.bounded(limit) { searchOne(api, q) } }
                     }.fold(
                         { if (speed) ExtensionSpeed.record(searchKey(api.name), System.currentTimeMillis() - started, ok = true)
+                          dev.asfakul.yumeiro.diagnostics.Breakers.sources.success(api.name)
+                          SourceStatusLog.record(api.name, ok = true, ms = System.currentTimeMillis() - started) // 22-Dec item 67
                           searchFails.remove(failKey)
                           SearchUpdate(api.name, it) },
                         { if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it
                           if (speed) ExtensionSpeed.record(searchKey(api.name), System.currentTimeMillis() - started, ok = false)
-                          val msg = OnlineErrors.friendly(it)
+                          dev.asfakul.yumeiro.diagnostics.Breakers.sources.failure(api.name)
+                          // 22-Dec item 24: a site whose server stayed down after the retry says so.
+                          val msg = ServerRetry.downMessage(runCatching { api.mainUrl }.getOrNull()) ?: OnlineErrors.friendly(it)
+                          SourceStatusLog.record(api.name, ok = false, ms = System.currentTimeMillis() - started, error = msg) // 22-Dec item 67
                           if (failMemory) { if (searchFails.size > 256) searchFails.clear(); searchFails[failKey] = Timed(System.currentTimeMillis(), msg) }
                           SearchUpdate(api.name, emptyList(), msg) },
                     )
@@ -583,6 +593,9 @@ object OnlineRepository {
             }
         }
     }.flowOn(Dispatchers.IO + PriorityGate.Lane(lane)) // FE-2c: the user is waiting for a search (B23: the engine's own searches go BACKGROUND).
+
+    /** 22-Dec item 71: the quiet reason a sweep skipped an extension (never shown as an error). */
+    const val PAUSED = "Paused after repeated failures"
 
     private val searchCache = ConcurrentHashMap<String, Timed<List<OnlineItem>>>()
     private val searchPageCache = ConcurrentHashMap<String, Timed<List<OnlineItem>>>()
@@ -738,6 +751,16 @@ object OnlineRepository {
 
     internal fun loadsRunning(): Int = loadsInFlight.size
 
+    /**
+     * 22-Dec item 24: when [api]'s server stayed down (502 / 503 / 504 after [ServerRetry]'s retry), the failure says
+     * that, not the parser's or the extension's words; any other failure is passed on as it was.
+     */
+    internal fun serverDown(api: MainAPI, e: Throwable): Throwable {
+        val cancelled = e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException
+        val msg = if (cancelled) null else ServerRetry.downMessage(runCatching { api.mainUrl }.getOrNull())
+        return if (msg != null) ServerDownException(msg, e) else e
+    }
+
     private suspend fun loadOnce(api: MainAPI, url: String, force: Boolean): OnlineDetail = withContext(Dispatchers.IO) {
         val key = "${api.name}|$url"
         detailCache[key]?.takeIf { !force && System.currentTimeMillis() - it.at < CACHE_MS }?.let { return@withContext it.value }
@@ -756,7 +779,7 @@ object OnlineRepository {
                 detailCache[key] = Timed(System.currentTimeMillis() - CACHE_MS + 30_000L, kept)
                 return@withContext kept
             }
-            throw e
+            throw serverDown(api, e)
         }
         val detail = map(api, resp)
         if (isHollow(detail)) {

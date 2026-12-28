@@ -16,6 +16,10 @@ haze = "1.7.3"
 media3 = "1.11.1"
 # FFmpeg audio decoders for Media3 (GPL-3.0). Version = <media3>-<nextlib>; keep in step with media3.
 nextlib = "1.11.1-0.18.0"
+# r64: libmpv for Android (2nd playback engine). Wrapper MIT; natives GPL. Its FFmpeg also serves NextLib.
+mpvAndroidLib = "0.2.2"
+# #109 item 5: on-device speech recognition for auto subtitles (Apache-2.0, alphacep/vosk-api; JNA is Apache-2.0/LGPL).
+vosk = "0.3.75"
 profileInstaller = "1.4.1"
 # Android UI toolkit used by CloudStream extensions for their own settings dialogs
 appcompat = "1.8.0"
@@ -38,8 +42,9 @@ okhttp = "5.5.1"
 conscrypt = "2.5.3"
 wireguardTunnel = "1.0.20260102"
 
-# CloudStream extension API (hosts .cs3 extensions). Pinned to a stable release.
-cloudstreamLibrary = "4.8.0"
+# CloudStream extension API (hosts .cs3 extensions). Pinned to a stable release. Keep it on CloudStream's newest
+# stable: extension repos build against its master/pre-release, so an older library fails only in Yumeiro (r75).
+cloudstreamLibrary = "4.9.1"
 nicehttp = "0.4.18"
 # YouTube / YouTube Music / SoundCloud without login (same extractor NewPipe, ArchiveTune and AuraMusic use).
 newpipeExtractor = "v0.26.5"
@@ -134,6 +139,10 @@ media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref
 # ADR-022: MP4 join on Android 7–8.1 TV (B-frames, fMP4 DASH tracks); MediaMux uses them below API 28 only.
 media3-muxer = { group = "androidx.media3", name = "media3-muxer", version.ref = "media3" }
 media3-inspector = { group = "androidx.media3", name = "media3-inspector", version.ref = "media3" }
+# #109 item 5: the audio of any playable video (file, progressive, HLS, DASH) as 16 kHz mono PCM for auto subtitles.
+media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
+vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }
+mpv-android-lib = { group = "io.github.abdallahmehiz", name = "mpv-android-lib", version.ref = "mpvAndroidLib" }
 nextlib-media3ext = { group = "io.github.anilbeesetti", name = "nextlib-media3ext", version.ref = "nextlib" }
 media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }
 
@@ -183,7 +192,20 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-serialization-json-okio = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json-okio", version = "1.11.0" }
 kotlinx-serialization-protobuf = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-protobuf", version = "1.11.0" }
 # JavaScript sources (Mangayomi format): QuickJS with async/await and Kotlin suspend bindings
-quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt-android", version = "1.0.18" }
+luaj-jse = { module = "org.luaj:luaj-jse", version = "3.0.1" }
+quickjs-kt = { group = "io.github.dokar3", name = "quickjs-kt-android", version = "1.1.4" }
+# r75 bundle parity: Mihon's image decoder for manga extensions (MIT, Maven Central; JPEG XL, AVIF, HEIF, etc. in native code)
+imagedecoder = { group = "ca.mpreg", name = "imagedecoder", version = "19" }
+# r75 bundle parity: libarchive for extensions (Keiyoushi Jellyfin reads archives with it; Apache-2.0). 1.1.6 has every
+# call they make; 1.1.7 needs compileSdk 37.2.
+libarchive = { group = "me.zhanghai.android.libarchive", name = "library", version = "1.1.6" }
+# r75 bundle parity: Cronet (org.chromium.net) for CloudStream plugins (AnimeStream fetches with it). CloudStream gets it
+# from Play services through media3-datasource-cronet; the fallback (Chromium, BSD-3-Clause; with Android 14+ HttpEngine)
+# makes CronetEngine.Builder work on devices without Play services too. Fallback = the cronet-api Play services uses.
+# 143+, not 141: in 141 cronet-api/-shared/-common/-fallback all declare namespace "org.chromium.net", which AGP 9
+# rejects (android.uniquePackageNames). 143 gives each its own; it also lifts Play services' cronet-api 141 to 143.
+play-services-cronet = { group = "com.google.android.gms", name = "play-services-cronet", version = "18.1.1" }
+cronet-fallback = { group = "org.chromium.net", name = "cronet-fallback", version = "143.7445.0" }
 # Home servers: SMB / Windows shares
 smbj = { group = "com.hierynomus", name = "smbj", version = "0.15.0" }
 
@@ -193,4 +215,5 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-test = { id = "com.android.test", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

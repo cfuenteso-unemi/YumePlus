@@ -13,10 +13,11 @@ import org.junit.Test
 /** r52 Q17: the "Connections per download" setting and when a slow segment gets a second request. */
 class R52Q17ConnectionsTest {
     @Test fun autoKeepsTheOldCountsAndAChoiceWins() {
-        assertEquals(4, DownloadSettings.connectionsFor(lowEnd = false, chosen = 0))
-        assertEquals(2, DownloadSettings.connectionsFor(lowEnd = true, chosen = 0))
-        assertEquals(8, DownloadSettings.connectionsFor(lowEnd = true, chosen = 8))
-        assertEquals(listOf(0, 2, 4, 6, 8), DownloadSettings.CONNECTION_CHOICES)
+        // Item 85: Auto is 8 (4 on low-end), choices up to 32.
+        assertEquals(8, DownloadSettings.connectionsFor(lowEnd = false, chosen = 0))
+        assertEquals(4, DownloadSettings.connectionsFor(lowEnd = true, chosen = 0))
+        assertEquals(16, DownloadSettings.connectionsFor(lowEnd = true, chosen = 16))
+        assertEquals(listOf(0, 4, 8, 16, 32), DownloadSettings.CONNECTION_CHOICES)
     }
 
     @Test fun aSegmentFourTimesSlowerThanAverageGetsASecondRequest() {

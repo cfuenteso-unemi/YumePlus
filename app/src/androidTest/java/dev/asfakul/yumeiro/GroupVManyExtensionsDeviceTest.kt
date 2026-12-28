@@ -94,6 +94,19 @@ class GroupVManyExtensionsDeviceTest {
         return Owner.SYSTEM to (st.firstOrNull()?.let { it.className.substringAfterLast('.') + "." + it.methodName } ?: "?")
     }
     private fun resetOwners() { worst.clear(); worstWhere.clear() }
+
+    /** r75 item 73 (logged only): the longest unbroken run of app-code samples in a stall, in ms (100 ms each). */
+    private fun appRun(samples: List<Array<StackTraceElement>>): Long {
+        var best = 0; var run = 0
+        for (st in samples) { run = if (sampleOwner(st).first == Owner.APP) run + 1 else 0; best = maxOf(best, run) }
+        return best * 100L
+    }
+
+    /** r75 item 73: CPU per thread since the previous stall line (or the phase start), see [ThreadCpu]. */
+    @Volatile private var cpuMark = ThreadCpu.now()
+    private fun stallCpu(): String { val now = ThreadCpu.now(); return now.since(cpuMark, 6).also { cpuMark = now } }
+    @Volatile private var phaseCpu = ThreadCpu.now()
+    private val topShots = AtomicInteger()
     private fun owners(): String = Owner.values().joinToString(" ") { o -> "${o.name.lowercase()}LagMs=${worst[o] ?: 0}" + (worstWhere[o]?.let { "($it)" } ?: "") }
 
     @Before fun setUp() {
@@ -103,7 +116,14 @@ class GroupVManyExtensionsDeviceTest {
         runCatching { rule.waitUntil(20_000) { has("home_screen_root") } }
         watch.onStall = { lag, samples ->
             val (o, where) = ownerOf(samples)
-            if (lag > FREEZE_MS) log("GV stall ${lag}ms owner=$o at=$where samples=" + samples.joinToString(" | ") { st -> sampleOwner(st).let { "${it.first}:${it.second}" } })
+            if (lag > FREEZE_MS) log("GV stall ${lag}ms owner=$o at=$where appRunMs=${appRun(samples)} ${stallCpu()} samples=" + samples.joinToString(" | ") { st -> sampleOwner(st).let { "${it.first}:${it.second}" } })
+            if (lag > FREEZE_MS && topShots.getAndIncrement() < 4) {
+                // Second top iteration (the first has no CPU baseline) sorted by %CPU, plus the kernel's pressure-stall
+                // shares: is the whole guest short of CPU or memory (zram/kswapd on the 2 GB image)?
+                val top = runCatching { FirstRun.shell("top -b -n 2 -d 1 -m 10 -s 3 -o PID,NI,%CPU,NAME").lines().filter { it.isNotBlank() }.takeLast(10) }.getOrDefault(emptyList())
+                val psi = runCatching { FirstRun.shell("cat /proc/pressure/cpu /proc/pressure/memory").lines().filter { it.startsWith("some") || it.startsWith("full") }.map { it.substringBefore(" avg60") } }.getOrDefault(emptyList())
+                log("GV top psi=$psi " + top.joinToString(" ; ") { it.trim().replace(RX_SPACES, " ") })
+            }
             if (lag > (worst[o] ?: 0L)) { worst[o] = lag; worstWhere[o] = where }
         }
         watch.start()
@@ -140,6 +160,7 @@ class GroupVManyExtensionsDeviceTest {
     /** Runs [block] off the main thread while the UI keeps drawing; returns its time and the worst main delay. */
     private fun measured(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): Pair<Long, Long> {
         watch.reset(); resetOwners()
+        phaseCpu = ThreadCpu.now(); cpuMark = phaseCpu
         val t0 = SystemClock.uptimeMillis()
         val job = Thread { runBlocking(Dispatchers.IO) { block() } }.apply { start() }
         while (job.isAlive) UiLiveness.pump(rule, 250)
@@ -154,7 +175,7 @@ class GroupVManyExtensionsDeviceTest {
                 it.primary && !it.isNsfw && !it.isDown && it.apiVersion <= OnlineRuntime.API_VERSION
             }
         }
-        log("GV market candidates=${market.size} installed=${ExtensionManager.state.value.installed.size} ${mem()}")
+        log("GV market candidates=${market.size} installed=${ExtensionManager.state.value.installed.size} ${mem()} cores=${Runtime.getRuntime().availableProcessors()} lowEnd=${DeviceClass.lowEnd}")
         val queue = market.iterator()
         for (want in SIZES) {
             // 1. Install up to [want] with Home on screen.
@@ -169,7 +190,7 @@ class GroupVManyExtensionsDeviceTest {
             }
             val n = ExtensionManager.state.value.installed.count { e -> e.enabled }
             val providers = ExtensionManager.providers().size
-            log("GV install n=$n want=$want ms=$installMs failed=$failed providers=$providers appLagMs=$installLag ${owners()} ${gfxJank()} ${mem()}")
+            log("GV install n=$n want=$want ms=$installMs failed=$failed providers=$providers appLagMs=$installLag ${owners()} ${gfxJank()} ${mem()} ${ThreadCpu.now().since(phaseCpu)}")
             budget("install n=$n", installLag <= FREEZE_MS, "app code held the main thread $installLag ms (${worstWhere[Owner.APP]})")
 
             // 2. Relaunch-style load of every extension with Home on screen.
@@ -193,7 +214,7 @@ class GroupVManyExtensionsDeviceTest {
             UiLiveness.pump(rule, 500)
             val homeRestarts = dev.asfakul.yumeiro.ui.screens.home.HomeMemory.feed.gen - homeGen0
             log("GV load n=$n ms=$loadMs firstProviderMs=$firstMs emissions=${emissions.get()} homeRestarts=$homeRestarts providers=${ExtensionManager.providers().size} " +
-                "appLagMs=$loadLag ${owners()} ${gfxJank()} ${mem()} ${threadGroups()}")
+                "appLagMs=$loadLag ${owners()} ${gfxJank()} ${mem()} ${threadGroups()} ${ThreadCpu.now().since(phaseCpu)}")
             // Each state change makes Home, Yumix, Search and Most played work everything out again.
             if (n >= 30) budget("load n=$n", emissions.get() <= n / 2, "${emissions.get()} extension state changes in one load")
             // Home's rows: extensions that finish loading must not restart the rows of the others.
@@ -250,7 +271,14 @@ class GroupVManyExtensionsDeviceTest {
             withTimeoutOrNull(30_000) { OnlineRepository.search(QUERY + "p$n", apis).take(apis.size).collect { } }
         }
         val (d2, r2) = counters()
-        val idleDrop = d1 - d0; val idleRend = r1 - r0; val busyDrop = d2 - d1; val busyRend = r2 - r1
+        val idleDrop = d1 - d0; val idleRend = r1 - r0
+        // r74 (TV api34 run 51765342794): the emulator's own H.264 decoder service (goldfish c2, a system process)
+        // crashed; the player made a new decoder and kept playing, but the new decoder's counters start at 0, so
+        // r2 - r1 came out -91. After such a reset only the new decoder's counts are the busy part.
+        val decoderReset = r2 < r1 || d2 < d1
+        if (decoderReset) log("GV play n=$n: decoder counters reset during the busy part (decoder re-created)")
+        val busyDrop = if (decoderReset) d2 else d2 - d1
+        val busyRend = if (decoderReset) r2 else r2 - r1
         val state = PlaybackDiagnostics.state.value.state
         log("GV play n=$n idle rendered=$idleRend dropped=$idleDrop maxLagMs=$idleLag | busy ms=$busyMs rendered=$busyRend dropped=$busyDrop " +
             "appLagMs=$busyLag ${owners()} state=$state ${gfxJank()} ${mem()} ${threadGroups()}")
@@ -274,6 +302,7 @@ class GroupVManyExtensionsDeviceTest {
         val RX_JANKY = Regex("Janky frames: (\\d+) \\(([\\d.]+%)\\)")
         val RX_P90 = Regex("90th percentile: (\\d+)ms")
         val RX_DIGITS = Regex("\\d+")
+        val RX_SPACES = Regex("\\s+")
         /** Not an extension: the app, its CloudStream library, Android and the libraries the app ships. */
         val PLATFORM = listOf(
             "dev.asfakul.", "com.lagradost.", "android.", "androidx.", "com.android.", "java.", "javax.", "kotlin.",

@@ -134,7 +134,31 @@ object ExtensionGuard {
         if (className.isBlank()) return false
         if (TRUSTED_PREFIXES.any { className.startsWith(it) }) return false
         if (className.startsWith("com.lagradost.")) return false // the bundled CloudStream library
-        // Anything else was loaded from an extension's dex (e.g. "com.example.HiAnimeProvider").
-        return true
+        ExtensionPopups.testExtensionPrefix?.let { if (className.startsWith(it)) return true }
+        // r70 item 8: a release build shortens our own and our libraries' class names (R8: "bb", "a.b.c"),
+        // so a name alone can't tell. A class our own class loader can resolve is part of the APK; an
+        // extension's classes live only in its own dex loader (a child of ours, never found from here).
+        // Before this, every obfuscated frame counted as "extension code": freezes blamed extensions
+        // ("extension code: bb.run") and app crashes on background threads were swallowed.
+        return !inApk(className)
     }
+
+    private val apkClass = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** True when [className] resolves from the app's own class loader (cached; never initialises the class). */
+    internal fun inApk(className: String): Boolean = apkClass.getOrPut(className) {
+        isSystemWebView(className) ||
+            runCatching { Class.forName(className, false, ExtensionGuard::class.java.classLoader) }.isSuccess ||
+            runCatching { Class.forName(className, false, webViewLoader()) }.isSuccess
+    }
+
+    /**
+     * The system WebView's own (shortened) classes, e.g. "WV.te.onWindowVisibilityChanged" and its JNI
+     * bridge "J.N" (v2.7.2 report: a 2446 ms WebView freeze was blamed on an extension).
+     */
+    internal fun isSystemWebView(className: String): Boolean =
+        className.startsWith("WV.") || className == "J.N" || className.startsWith("J.N$")
+
+    private fun webViewLoader(): ClassLoader? =
+        if (android.os.Build.VERSION.SDK_INT >= 28) runCatching { android.webkit.WebView.getWebViewClassLoader() }.getOrNull() else null
 }

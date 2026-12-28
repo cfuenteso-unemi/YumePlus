@@ -54,8 +54,11 @@ object Reminders {
     const val FOLLOWS_FOR_DONE = 3
     /** A card never shows in the first minutes of a session (it is not a launch screen). */
     const val SESSION_WARMUP_MS = 8L * 60 * 1000
-    /** The follow card counts down this long, then closes by itself. */
-    const val FOLLOW_COUNTDOWN_S = 15
+    /**
+     * 22-Dec item 36 (owner decision 2026-12-23: "push it"): the follow card is strict. It has no "Later", Back, swipe or
+     * tap outside; it closes [FOLLOW_COUNTDOWN_S] seconds after the user opened one of the community links.
+     */
+    const val FOLLOW_COUNTDOWN_S = 10
 
     data class State(
         val installedAt: Long,
@@ -73,7 +76,8 @@ object Reminders {
         val d = s.dismissed[kind] ?: 0
         if (d >= DISMISSES_FOR_QUIET) return QUIET_MS
         val base = when (kind) {
-            Kind.FOLLOW -> if (s.followClicks >= FOLLOWS_FOR_DONE) return null else FOLLOW_MS
+            // 22-Dec item 36: after a follow it comes back only after [AFTER_ACTION_MS]; after [FOLLOWS_FOR_DONE], never.
+            Kind.FOLLOW -> if (s.followClicks >= FOLLOWS_FOR_DONE) return null else if (s.followClicks > 0) AFTER_ACTION_MS else FOLLOW_MS
             Kind.STAR -> if (s.starClicks > 0) return null else STAR_MS
             Kind.SUPPORT -> if (s.supportOpened > 0) AFTER_ACTION_MS else SUPPORT_MS
         }
@@ -179,6 +183,12 @@ object Reminders {
         val p = prefs(c)
         p.edit().putInt("follow_clicks", p.getInt("follow_clicks", 0) + 1)
             .putInt("follow_${social.name}", p.getInt("follow_${social.name}", 0) + 1).apply()
+    }
+
+    /** A community link (Discord, Facebook, Instagram…) opened from the follow card. */
+    fun recordFollowLink(c: Context, id: String) {
+        val p = prefs(c)
+        p.edit().putInt("follow_clicks", p.getInt("follow_clicks", 0) + 1).putInt("follow_link_$id", p.getInt("follow_link_$id", 0) + 1).apply()
     }
 
     fun followCount(c: Context, social: Social): Int = prefs(c).getInt("follow_${social.name}", 0)

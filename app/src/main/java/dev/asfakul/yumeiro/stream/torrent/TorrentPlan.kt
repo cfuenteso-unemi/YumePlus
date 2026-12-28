@@ -56,9 +56,18 @@ object TorrentPlan {
         }
     }
 
-    /** BEP 53 `so=` (select only): the first file index asked for, if any. */
+    /**
+     * BEP 53 `so=` (select only): the first file index asked for, if any. r75: else a magnet's `index=`, the 1-based
+     * TorrServer file id Aniyomi extensions append (TorrentFile.toMagnetURI), as a 0-based engine index.
+     */
     fun selectOnly(link: String): Int? =
         param(link, "so").firstOrNull()?.split(',')?.firstOrNull()?.substringBefore('-')?.trim()?.toIntOrNull()
+            ?: torrServerIndex(link)?.minus(1)
+
+    /** r75: a magnet's `index=` (TorrServer's 1-based file id, as Aniyomi extensions write it); null if none. */
+    fun torrServerIndex(link: String): Int? =
+        if (!link.trim().startsWith("magnet:?", true)) null
+        else param(link, "index").firstOrNull()?.trim()?.toIntOrNull()?.takeIf { it >= 1 }
 
     /** [magnet] plus [TRACKERS] it doesn't list yet. */
     fun withTrackers(magnet: String, extra: List<String> = TRACKERS): String {

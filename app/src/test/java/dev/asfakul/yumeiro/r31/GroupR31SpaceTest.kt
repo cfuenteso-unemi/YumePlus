@@ -44,23 +44,30 @@ class GroupR31SpaceTest {
 
     @Test fun a_defaultsAreTheFifteenInSpecOrder() {
         val ids = SpacePrefs.current(ctx).map { it.id }
-        assertEquals(listOf("yumix", "ytmusic", "youtube", "live", "assistant", "telegram", "cloud", "reddit",
-            "websites", "manga", "novels", "extensions", "settings", "device_videos", "audio"), ids)
-        assertEquals(15, ids.size) // item 37 (r39): the Downloads tool is gone; r53: YTG Cloud joins
+        assertEquals(listOf("yumix", "shorts", "ytmusic", "youtube", "live", "assistant", "telegram", "cloud", "reddit",
+            "websites", "manga", "novels", "extensions", "settings", "device_videos", "offline", "audio", "audio_stories"), ids)
+        // item 37 (r39): no Downloads tab; r53: YTG Cloud; 22-Dec item 19: Audio stories; item 23: the Offline gallery tool
+        // r76 Q3b: Shorts, after Yumix.
+        assertEquals(18, ids.size)
     }
 
     @Test fun a2_ytgCloudJoinsAnArrangedSpaceOnceAndARemovalSticks() {
         // Someone who arranged Space before r53 gets YTG Cloud once, next to Telegram.
         ctx.getSharedPreferences("yumeiro_space", 0).edit().putString("tools", "youtube,telegram,audio").commit()
         SpacePrefs.forgetCache()
-        assertEquals(listOf(Shortcut.YOUTUBE, Shortcut.TELEGRAM, Shortcut.CLOUD, Shortcut.AUDIO), SpacePrefs.current(ctx))
+        // 22-Dec item 19: Audio stories joins the same way, next to Audio.
+        // Item 23: the Offline gallery goes after Device videos; without it, last.
+        assertEquals(listOf(Shortcut.YOUTUBE, Shortcut.TELEGRAM, Shortcut.CLOUD, Shortcut.AUDIO, Shortcut.AUDIO_STORIES, Shortcut.OFFLINE, Shortcut.SHORTS), SpacePrefs.current(ctx))
         SpacePrefs.remove(ctx, Shortcut.CLOUD)
         SpacePrefs.forgetCache()
         assertFalse(Shortcut.CLOUD in SpacePrefs.current(ctx))
         assertTrue(Shortcut.CLOUD in SpacePrefs.addable(ctx))
         // No Telegram tool: it goes last.
-        assertEquals(listOf(Shortcut.AUDIO, Shortcut.CLOUD), SpacePrefs.withNewTools(listOf(Shortcut.AUDIO), emptySet()))
-        assertEquals(listOf(Shortcut.AUDIO), SpacePrefs.withNewTools(listOf(Shortcut.AUDIO), setOf("cloud")))
+        assertEquals(listOf(Shortcut.AUDIO, Shortcut.AUDIO_STORIES, Shortcut.CLOUD, Shortcut.OFFLINE, Shortcut.SHORTS), SpacePrefs.withNewTools(listOf(Shortcut.AUDIO), emptySet()))
+        assertEquals(listOf(Shortcut.DEVICE_VIDEOS, Shortcut.OFFLINE, Shortcut.SHORTS), SpacePrefs.withNewTools(listOf(Shortcut.DEVICE_VIDEOS), setOf("cloud", "audio_stories")))
+        assertEquals(listOf(Shortcut.AUDIO), SpacePrefs.withNewTools(listOf(Shortcut.AUDIO), setOf("cloud", "audio_stories", "offline", "shorts")))
+        // r76 Q3b: Shorts joins once after Yumix.
+        assertEquals(listOf(Shortcut.YUMIX, Shortcut.SHORTS, Shortcut.AUDIO), SpacePrefs.withNewTools(listOf(Shortcut.YUMIX, Shortcut.AUDIO), setOf("cloud", "audio_stories", "offline")))
     }
 
     @Test fun b_parseDropsUnknownAndRepeats() {
@@ -82,7 +89,7 @@ class GroupR31SpaceTest {
         SpacePrefs.forgetCache() // a fresh process reads the same order back
         assertEquals(before, SpacePrefs.current(ctx))
         assertEquals(Shortcut.YUMIX, before.first())
-        assertEquals(before.indexOf(Shortcut.DEVICE_VIDEOS) + 1, before.indexOf(Shortcut.REDDIT))
+        assertEquals(before.indexOf(Shortcut.AUDIO_STORIES) + 1, before.indexOf(Shortcut.REDDIT))
         assertEquals(before.size, before.distinct().size)
         SpacePrefs.reset(ctx); assertEquals(SpacePrefs.DEFAULTS, SpacePrefs.current(ctx))
     }
@@ -95,7 +102,7 @@ class GroupR31SpaceTest {
         rule.onNodeWithTag("space_title", true).assertExists()
         val tiles = SpacePrefs.DEFAULTS.map { rule.onNodeWithTag("space_tile_" + it.id, true).getUnclippedBoundsInRoot() }
         val add = rule.onNodeWithTag("space_add_tool", true).getUnclippedBoundsInRoot()
-        val all = tiles + add // 16 cells (r53: YTG Cloud): rows of 5, 5, 5, 1
+        val all = tiles + add // 18 cells (17 tools + Add): rows of 5, 5, 5, 3
         val rows = all.chunked(SPACE_COLUMNS)
         assertEquals(4, rows.size)
         rows.forEach { row -> row.forEach { assertTrue("row not level", abs(it.top.value - row[0].top.value) < 1f) } }
@@ -120,6 +127,6 @@ class GroupR31SpaceTest {
         assertFalse(Shortcut.TELEGRAM in SpacePrefs.current(ctx))
         rule.onNodeWithTag("space_add_telegram", true).performScrollTo().performClick(); rule.waitForIdle()
         assertEquals(Shortcut.TELEGRAM, SpacePrefs.current(ctx).last())
-        assertEquals(15, SpacePrefs.current(ctx).size)
+        assertEquals(SpacePrefs.DEFAULTS.size, SpacePrefs.current(ctx).size) // all 18 back
     }
 }

@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -130,6 +131,34 @@ class R53Item2DeviceTest {
         assertTrue("Yumix taken off the bar (accepted=$ok), its link still shows", !ok || !after)
         assertTrue("Yumix taken off the bar while on screen, the Yumix page stays (before=$pageBefore)", !ok || !pageBefore || !pageAfter)
         org.junit.Assume.assumeTrue("Yumix page was not on screen first", pageBefore)
+    }
+
+    /** r65 22-Dec #16: a Yumix card switched off also takes its shelf off Home (Genres, Streaming service, If you like, Discover). */
+    @Test fun e_cardSwitchedOffTakesItsShelfOffHome() {
+        toYumix()
+        val list = "online_home_list"
+        fun reach(key: String): Boolean = runCatching {
+            rule.onNodeWithTag(list, useUnmergedTree = true).performScrollToKey(key); rule.waitForIdle(); true
+        }.getOrDefault(false)
+        val end = android.os.SystemClock.uptimeMillis() + 25_000
+        while (android.os.SystemClock.uptimeMillis() < end && !reach("discover_bar")) Thread.sleep(500)
+        val keys = listOf("discover_DISCOVER_genres_all" to "discover_genres", "discover_DISCOVER_services_all" to "discover_services", "discover_DISCOVER_if_you_like" to "discover_if_you_like")
+        val before = keys.map { (k, t) -> reach(k) && has(t) }
+        log("R65_ITEM16 before=$before · ${FirstRun.onScreen(rule)}")
+        FirstRun.shot("r65_item16_before")
+        org.junit.Assume.assumeTrue("the Discover block never showed here", before.any { it })
+        rule.runOnUiThread { listOf(YumixDeck.Card.GENRES, YumixDeck.Card.SERVICES, YumixDeck.Card.IF_YOU_LIKE).forEach { YumixDeckPrefs.setOn(ctx, it, false) } }
+        settle()
+        val after = keys.map { (k, t) -> reach(k) || has(t) }
+        val barStays = reach("discover_bar")
+        rule.runOnUiThread { YumixDeckPrefs.setOn(ctx, YumixDeck.Card.DISCOVER, false) }
+        settle()
+        val barGone = !reach("discover_bar") && !has("discover_bar")
+        log("R65_ITEM16 after=$after barStays=$barStays barGone=$barGone")
+        FirstRun.shot("r65_item16_after")
+        assertTrue("Genres / Streaming service / If you like switched off, a shelf still shows: $after", after.none { it })
+        assertTrue("the other Discover shelves stay while only those cards are off", barStays)
+        assertTrue("Discover card switched off, the Discover block still shows", barGone)
     }
 
     @Test fun d_swipePastTheLastTabDoesNotOpenYumix() {

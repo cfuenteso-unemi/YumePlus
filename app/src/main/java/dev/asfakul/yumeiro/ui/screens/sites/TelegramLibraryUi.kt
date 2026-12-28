@@ -94,6 +94,7 @@ import dev.asfakul.yumeiro.stream.StreamRequest
 import dev.asfakul.yumeiro.ui.components.AppMessages
 import dev.asfakul.yumeiro.ui.components.TsukiDialog
 import dev.asfakul.yumeiro.ui.theme.LocalMtPalette
+import dev.asfakul.yumeiro.ui.components.shimmer
 import dev.asfakul.yumeiro.ui.theme.yuRound
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -587,3 +588,24 @@ internal fun TelegramStorageCard(modifier: Modifier = Modifier) {
 /** collectAsState without a lifecycle owner (works in previews and Robolectric too). */
 @Composable
 private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateValue() = this.collectAsState()
+
+/**
+ * 22-Dec item 33: the Telegram home's own shape while it connects: the spotlight, the chat cards and two video rows.
+ * Fades in only after [dev.asfakul.yumeiro.ui.components.Skeletons.APPEAR_DELAY_MS], so a fast start shows no loader.
+ */
+@Composable
+internal fun TelegramHomeSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).shimmer(yuRound(20)))
+        dev.asfakul.yumeiro.ui.components.SkeletonBlock(180.dp, 14.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) { Box(Modifier.width(150.dp).height(86.dp).shimmer(yuRound(16))) }
+        }
+        repeat(2) {
+            dev.asfakul.yumeiro.ui.components.SkeletonBlock(140.dp, 14.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(2) { dev.asfakul.yumeiro.ui.components.CoverSkeleton(Modifier.width(200.dp), aspect = 16f / 9f) }
+            }
+        }
+    }
+}

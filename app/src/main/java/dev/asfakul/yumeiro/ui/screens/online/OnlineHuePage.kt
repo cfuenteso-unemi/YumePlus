@@ -165,7 +165,11 @@ internal fun HuePage(
         rows.orEmpty().filter { it.items.isNotEmpty() && have.add(it.title + "|" + it.pageData) }
             .forEach { feeds += HueRowFeed(it, it.items, 1, it.hasNext && it.pageData != null) }
     }
-    var only by remember(name) { mutableStateOf<Int?>(null) }
+    // #109 item 3: the chosen section survives opening a title and coming back (it used to fall back to
+    // "Everything"). Saved by its title, not its position, so a reload that orders the sections differently still
+    // lands on the same one.
+    var onlyTitle by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf<String?>(null) }
+    val only by remember(feeds) { derivedStateOf { onlyTitle?.let { t -> feeds.indexOfFirst { it.row.title == t }.takeIf { it >= 0 } } } }
     // EXT-SEC-1: the extension opens on its own home: one shelf per section with "See all", like its site. The
     // endless mixed feed stays one tap away ("Everything"); a section tab still shows that section endlessly.
     var home by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf(true) }
@@ -361,6 +365,11 @@ internal fun HuePage(
                     dev.asfakul.yumeiro.online.EmptyHome.Kind.NOTHING_PARSED ->
                         otherCopy?.let { c -> dev.asfakul.yumeiro.online.OtherCopy.label(c) to { onTryCopy(c) } } ?: (tr(R.string.search, "Search") to onSearch)
                     else -> null
+                } ?: api?.let { a -> dev.asfakul.yumeiro.online.web.OpenSite.urlOf(runCatching { a.mainUrl }.getOrNull()) }?.let { site ->
+                    // r73 item 50 (StreamLah #34): every source with a site offers it, not only a diagnosed browser check.
+                    tr(R.string.open_site_in_app, "Open site in the app") to {
+                        dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(site) { ok -> if (ok) { dev.asfakul.yumeiro.online.OnlineRepository.clearCaches(); onRetry() } }
+                    }
                 }
                 HueNotice("$name didn't load: $error", tr(R.string.retry, "Retry"), onRetry, second?.first, second?.second)
             }
@@ -368,9 +377,9 @@ internal fun HuePage(
             else -> {
                 if (feeds.size > 1) item("tabs") {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("hue_tabs")) {
-                        item("home") { OnlineChip("Home", only == null && home, { only = null; home = true }, Modifier.testTag("hue_tab_home")) }
-                        item("all") { OnlineChip("Everything", only == null && !home, { only = null; home = false }, Modifier.testTag("hue_tab_all")) }
-                        items(feeds.size, key = { "tab_$it" }) { i -> OnlineChip(feeds[i].row.title, only == i, { if (only == i) { only = null; home = true } else { only = i; home = false } }, Modifier.testTag("hue_tab_$i")) }
+                        item("home") { OnlineChip("Home", only == null && home, { onlyTitle = null; home = true }, Modifier.testTag("hue_tab_home")) }
+                        item("all") { OnlineChip("Everything", only == null && !home, { onlyTitle = null; home = false }, Modifier.testTag("hue_tab_all")) }
+                        items(feeds.size, key = { "tab_$it" }) { i -> OnlineChip(feeds[i].row.title, only == i, { if (only == i) { onlyTitle = null; home = true } else { onlyTitle = feeds[i].row.title; home = false } }, Modifier.testTag("hue_tab_$i")) }
                     }
                 }
                 if (shelves) {

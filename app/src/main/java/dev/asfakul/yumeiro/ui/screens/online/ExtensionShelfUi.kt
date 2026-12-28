@@ -104,7 +104,11 @@ object ProviderHelps {
         ProviderHelp("scripts", "Sora, Vega, Nuvio, SkyStream, Zangetsu, Hikari",
             tr(R.string.script_repos_help_all, "Script sources (Vega, Nuvio, SkyStream, Zangetsu, Hikari and Sora) run in a sandboxed JavaScript engine: no access to your files, your apps or your home network, and each call is time-limited. Video sources join Home, search and Yumix; Sora manga modules open in the Manga reader and Sora novel modules in Novels."),
             listOf(Provider.SORA, Provider.VEGA, Provider.NUVIO, Provider.SKYSTREAM, Provider.ZANGETSU, Provider.HIKARI)),
-        ProviderHelp("novels", "LNReader, Legado", tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json) or Legado book sources (JSON). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; Yumeiro only runs them."),
+        ProviderHelp("mirutime", "MiruTime", tr(R.string.mirutime_help, "MiruTime plugins are Lua files listed in an index.yaml (or shared as one .lua link). They run in a sandboxed Lua engine: no access to your files, your apps or your home network, and each call is time-limited. Novel plugins open in Novels, manga plugins in the Manga reader and video plugins in Home, search and the player. Plugin filters and plugin settings are not offered yet."),
+            listOf(Provider.MIRUTIME)),
+        ProviderHelp("seanime", "Seanime", tr(R.string.seanime_help, "Seanime extensions come from a marketplace list (a raw JSON link) or one extension's manifest link. Streaming extensions join Home, search and Show Videos From, manga extensions open in the Manga reader, torrent extensions add torrents to a title's sources (played through TorrServer) and custom sources add their own catalogue. They run in a sandboxed JavaScript engine: no access to your files, your apps or your home network, and each call is time-limited. Seanime plugins change Seanime's own desktop screens, so Yumeiro lists them but does not install them."),
+            listOf(Provider.SEANIME)),
+        ProviderHelp("novels", "LNReader, Legado", tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json), Legado book sources (JSON) or a Tsundoku novel extension repository (NovelSourcery). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; Yumeiro only runs them."),
             listOf(Provider.LNREADER, Provider.LEGADO)),
         ProviderHelp("websites", tr(R.string.ws_title, "Website sources"), tr(R.string.ws_help_any, "Add a movie, show, manga or novel website by its address. Yumeiro reads its pages (titles, search, episodes or chapters) and opens them in its own player and readers. Sites behind a browser check, a sign-in, scripts Yumeiro can't run or copy protection (DRM) may not work."), listOf(Provider.WEBSITE)),
     )
@@ -130,7 +134,10 @@ internal fun ProviderTag(provider: Provider, modifier: Modifier = Modifier) {
     }
 }
 
-/** The extension's own icon, or the provider's monogram badge when it has none. */
+/**
+ * The extension's own icon, else its ecosystem's real logo ([ExtensionShelf.Provider.logo]), else a glyph on the
+ * provider's tint (globe for a website, book for a novel source, puzzle otherwise). Never a monogram (R70 item 6).
+ */
 @Composable
 internal fun ShelfIcon(row: ExtensionShelf.Row, size: androidx.compose.ui.unit.Dp = 44.dp) {
     val context = LocalContext.current
@@ -150,8 +157,20 @@ internal fun ShelfIcon(row: ExtensionShelf.Row, size: androidx.compose.ui.unit.D
     }
     if (!row.iconUrl.isNullOrBlank()) { ExtensionIcon(row.iconUrl, size); return }
     val tint = Color(row.provider.tint)
+    val glyph = when {
+        row.provider == ExtensionShelf.Provider.WEBSITE -> dev.asfakul.yumeiro.ui.icons.HugeIcons.Globe02
+        row.media == ExtensionShelf.Media.NOVEL -> dev.asfakul.yumeiro.ui.icons.HugeIcons.BookOpen01
+        else -> dev.asfakul.yumeiro.ui.icons.HugeIcons.Puzzle
+    }
     Box(Modifier.size(size).clip(yuRound(12)).background(tint.copy(alpha = 0.18f)).testTag("ext_badge_${row.provider.name.lowercase()}"), contentAlignment = Alignment.Center) {
-        Text(row.provider.mono, color = tint, fontSize = (size.value * 0.32f).sp, fontWeight = FontWeight.Bold)
+        var loaded by remember(row.provider) { mutableStateOf(false) }
+        if (!loaded) dev.asfakul.yumeiro.ui.components.LogoGlyph(glyph, tint, size)
+        row.provider.logo?.let { logo ->
+            coil.compose.AsyncImage(
+                model = logo, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(yuRound(12)), onSuccess = { loaded = true }, onError = { loaded = false },
+            )
+        }
     }
 }
 

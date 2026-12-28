@@ -142,6 +142,17 @@ object MangaTranslate {
         }
     }
 
+    /**
+     * #109 item 1: [texts] through the engine picked in the translation settings [s] (on the phone, Google Translate,
+     * or the person's AI) into [Settings.dst]; an online engine sends the texts to it.
+     */
+    suspend fun texts(c: Context, texts: List<String>, from: String, s: Settings): List<String> = when {
+        from == s.dst || texts.isEmpty() -> texts
+        s.engine == MangaTlEngineKind.MLKIT -> texts(c, texts, from, s.dst, s.wifiOnly)
+        s.engine == MangaTlEngineKind.GOOGLE -> withContext(Dispatchers.IO) { MangaTlOnline.googleTexts(texts, from, s.dst) }
+        else -> withContext(Dispatchers.IO) { MangaTlOnline.translate(c, s.engine, texts, from, s.dst) }
+    }
+
     /** TL-2: language packs on this phone (codes; English is built in), and removing one. Blocking. */
     suspend fun packs(c: Context): List<String> = withContext(Dispatchers.IO) { runCatching { engine(c).packs() }.getOrDefault(emptyList()) }
     suspend fun deletePack(c: Context, code: String): Boolean = withContext(Dispatchers.IO) {
@@ -186,7 +197,7 @@ object MangaTranslate {
         val texts = kept.map { it.text }
         val tl = if (s.engine == MangaTlEngineKind.MLKIT) e.translate(texts, from, s.dst)
             else MangaTlOnline.translate(c, s.engine, texts, MangaTlPlan.onlineFrom(s.from, from), s.dst)
-        val bubbles = kept.zip(tl).mapNotNull { (b, t) -> t.trim().takeIf { it.isNotEmpty() }?.let { MangaTlPlan.Bubble(b.l, b.t, b.r, b.b, b.text, it) } }
+        val bubbles = kept.zip(tl).mapNotNull { (b, t) -> t.trim().takeIf { it.isNotEmpty() }?.let { MangaTlPlan.Bubble(b.l, b.t, b.r, b.b, b.text, it, b.area) } }
         return bubbles.ifEmpty { throw TranslateFailed() }
     }
 
@@ -210,7 +221,23 @@ object MangaTranslate {
         // r62 item 10 (3): blocks of one bubble (vertical columns, split lines) become one box before the
         // noise filter, so a bubble of short columns is not dropped piece by piece.
         val grouped = MangaTlOrder.group(MangaTlPlan.mergeSeams(spliced, seams, script), script)
-        return grouped.filter { MangaTlPlan.keep(it, width, totalH, script, s.quality.minAreaDiv) }.also { ocrMem.put(ocrKey, it) }
+        val kept = grouped.filter { MangaTlPlan.keep(it, width, totalH, script, s.quality.minAreaDiv) }
+        // 22-Dec item 37: each block's speech bubble, so its translation is drawn inside it.
+        val luma = stripLuma(strips)
+        return kept.map { k -> k.copy(area = luma?.let { MangaTlBubble.area(MangaTlBubble.Area(k.l, k.t, k.r, k.b), width, totalH, it) }) }.also { ocrMem.put(ocrKey, it) }
+    }
+
+    /** The luma of a page pixel across [strips] stacked top to bottom; null when the pixels cannot be read. */
+    private fun stripLuma(strips: List<Bitmap>): ((Int, Int) -> Int)? {
+        val unreadable = { b: Bitmap -> b.isRecycled || (android.os.Build.VERSION.SDK_INT >= 26 && b.config == Bitmap.Config.HARDWARE) }
+        if (strips.isEmpty() || strips.any(unreadable)) return null
+        val tops = strips.runningFold(0) { y, b -> y + b.height }
+        return { x, y ->
+            val i = (tops.indexOfLast { it <= y }).coerceIn(0, strips.size - 1)
+            val bmp = strips[i]
+            val px = bmp.getPixel(x.coerceIn(0, bmp.width - 1), (y - tops[i]).coerceIn(0, bmp.height - 1))
+            (android.graphics.Color.red(px) * 299 + android.graphics.Color.green(px) * 587 + android.graphics.Color.blue(px) * 114) / 1000
+        }
     }
 
     /**
@@ -392,7 +419,7 @@ class MlKitTlEngine(private val app: Context) : MangaTlEngine {
 /** Pure, unit-tested parts of F-11. */
 object MangaTlPlan {
     /** Bump when OCR or joining changes, so old cached pages are redone. */
-    const val ENGINE = "mlkit-3" // TL-2: language codes, joined seams; r62: bubbles grouped, reading order, engines
+    const val ENGINE = "mlkit-4" // TL-2: language codes, joined seams; r62: bubbles grouped, reading order, engines; item 37: bubble areas
     const val OCR_MAX_EDGE = 2048
 
     enum class Src(val code: String, val label: String) {
@@ -500,8 +527,10 @@ object MangaTlPlan {
     fun defaultTarget(deviceLang: String): String = deviceLang.takeIf { it in TARGETS } ?: "en"
 
     /** [lines]: lines (or vertical columns) OCR found in the block, for the letter size ([MangaTlOrder.letter]). */
-    data class Box(val l: Int, val t: Int, val r: Int, val b: Int, val text: String, val lines: Int = 1)
-    data class Bubble(val l: Int, val t: Int, val r: Int, val b: Int, val source: String, val text: String)
+    data class Box(val l: Int, val t: Int, val r: Int, val b: Int, val text: String, val lines: Int = 1, val area: MangaTlBubble.Area? = null)
+
+    /** [area]: the speech bubble around the text (22-Dec item 37), null when none was found or for old pages. */
+    data class Bubble(val l: Int, val t: Int, val r: Int, val b: Int, val source: String, val text: String, val area: MangaTlBubble.Area? = null)
 
     /** One block's lines → one sentence. CJK lines join without spaces; Latin joins with spaces, mending "end-\nings". */
     fun join(lines: List<String>, src: Src): String {
@@ -569,14 +598,19 @@ object MangaTlPlan {
     }
 
     fun encode(list: List<Bubble>): String = JSONArray().apply {
-        list.forEach { put(JSONObject().put("l", it.l).put("t", it.t).put("r", it.r).put("b", it.b).put("s", it.source).put("x", it.text)) }
+        list.forEach { bub ->
+            put(JSONObject().put("l", bub.l).put("t", bub.t).put("r", bub.r).put("b", bub.b).put("s", bub.source).put("x", bub.text).also { o ->
+                bub.area?.let { o.put("a", JSONArray(listOf(it.l, it.t, it.r, it.b))) }
+            })
+        }
     }.toString()
 
     fun decode(raw: String): List<Bubble> {
         val a = JSONArray(raw)
         return (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
-            Bubble(o.getInt("l"), o.getInt("t"), o.getInt("r"), o.getInt("b"), o.optString("s"), o.getString("x"))
+            val a = o.optJSONArray("a")?.takeIf { it.length() == 4 }?.let { MangaTlBubble.Area(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) }
+            Bubble(o.getInt("l"), o.getInt("t"), o.getInt("r"), o.getInt("b"), o.optString("s"), o.getString("x"), a)
         }
     }
 }

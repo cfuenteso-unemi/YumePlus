@@ -130,10 +130,16 @@ object VerificationCenter {
 
     /** True while [host]'s firewall is known to refuse this network (no check window helps). */
     fun isBlocked(host: String, now: Long = System.currentTimeMillis()): Boolean =
-        site(host)?.let { VerificationPolicy.holding(it, now) && it.state == State.BLOCKED } == true
+        dev.asfakul.yumeiro.online.SiteRules.ruleOf(host) == dev.asfakul.yumeiro.online.SiteRules.Rule.BLOCK ||
+            site(host)?.let { VerificationPolicy.holding(it, now) && it.state == State.BLOCKED } == true
 
     /** May a check page for [host] be put in front of the user now (not blocked, not paused)? */
-    fun mayAsk(host: String, now: Long = System.currentTimeMillis()): Boolean = VerificationPolicy.mayAsk(site(host), now)
+    fun mayAsk(host: String, now: Long = System.currentTimeMillis()): Boolean = when (dev.asfakul.yumeiro.online.SiteRules.ruleOf(host)) {
+        // 22-Dec item 65 A: the user's block / allow list wins over the automatic pause.
+        dev.asfakul.yumeiro.online.SiteRules.Rule.BLOCK -> false
+        dev.asfakul.yumeiro.online.SiteRules.Rule.ALLOW -> true
+        dev.asfakul.yumeiro.online.SiteRules.Rule.NONE -> VerificationPolicy.mayAsk(site(host), now)
+    }
 
     /**
      * r55 item 29: may an extension's own check window for [host] stay open? Only a pause the user chose and a firewall

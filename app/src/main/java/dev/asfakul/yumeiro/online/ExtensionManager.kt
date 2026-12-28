@@ -280,7 +280,11 @@ object ExtensionManager {
             all.filter { !it.enabled }.forEach { runtime[it.key] = LoadInfo() }
             // SPD-1 (ADR-038): the feed used to wait here for every extension. Each one is published as soon
             // as it is loaded (pinned first), and the next files are opened while the current one loads.
-            val pins = runCatching { PinnedExtensions.init(context); PinnedExtensions.pins.value }.getOrDefault(emptyList())
+            // 22-Dec item 38: then the person's own extension order, so the first ones they ordered are ready first.
+            val pins = runCatching {
+                PinnedExtensions.init(context); ExtensionOrder.init(context); dev.asfakul.yumeiro.shorts.ShortsProviders.init(context)
+                (PinnedExtensions.pins.value + ExtensionOrder.order.value).distinct()
+            }.getOrDefault(emptyList())
             val order = if (dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.E4_SPEED_ORDER)) {
                 runCatching { ExtensionSpeed.init(context) }
                 StartupSpeed.loadOrder(all.filter { it.enabled }, { it.name }, pins, ExtensionSpeed::stat, System.currentTimeMillis())
@@ -292,7 +296,7 @@ object ExtensionManager {
                 open = { ext ->
                     val file = File(pluginDir(context), ext.fileName)
                     if (!file.isFile || synchronized(plugins) { plugins.containsKey(ext.key) }) null
-                    else { runCatching { file.setReadOnly() }; loaderFactory(file, context.classLoader) }
+                    else { runCatching { file.setReadOnly() }; ExtensionThreads.atBackground { loaderFactory(file, context.classLoader) } }
                 },
                 load = { ext, loader -> loadInternal(context, ext, loader) },
                 publish = { ext, info ->
@@ -330,7 +334,16 @@ object ExtensionManager {
      * (several times per frame on Home, Yumix and Search); rebuilding it on every call was the cost behind the
      * 2.0.0 touch freeze (FREEZE-1).
      */
-    fun providers(): List<MainAPI> = providerMemo.get(providerStamp()) { buildProviders() }
+    fun providers(): List<MainAPI> = videoMemo.get(providerStamp()) {
+        // Item 84: Shorts-only providers never show in regular video lists (Home, Yumix, Search, pickers…).
+        dev.asfakul.yumeiro.shorts.ShortsProviders.videosOnly(allProviders(), dev.asfakul.yumeiro.shorts.ShortsProviders.state.value) { it.name }
+    }
+
+    /**
+     * Item 84: every loaded provider, Shorts-only ones included. For the Shorts engine, the Extensions screen and
+     * name lookups (a Shorts title still opens with its provider); regular video lists use [providers].
+     */
+    fun allProviders(): List<MainAPI> = providerMemo.get(providerStamp()) { buildProviders() }
 
     /**
      * COUNT-1: the sources that feed Yumix (one extension package can add several, and built-in sources count
@@ -339,9 +352,11 @@ object ExtensionManager {
      */
     fun feedProviders(adultOn: Boolean, adultPrivate: Boolean): List<MainAPI> =
         if (!_state.value.usable) emptyList()
-        else providers().filterNot { (!adultOn || adultPrivate) && AdultContent.isAdultApi(it.name) }
+        // 22-Dec item 38: in the person's own order ("Show videos from" › Reorder), which is the source priority.
+        else ExtensionOrder.sorted(providers().filterNot { (!adultOn || adultPrivate) && AdultContent.isAdultApi(it.name) }) { it.name }
 
     private val providerMemo = StampMemo<List<MainAPI>>()
+    private val videoMemo = StampMemo<List<MainAPI>>()
 
     private fun buildProviders(): List<MainAPI> {
         val enabled = _state.value.installed.filter { it.enabled }.map { it.key }.toSet()
@@ -385,9 +400,9 @@ object ExtensionManager {
     /** Called by [dev.asfakul.yumeiro.sources.SourceHub] when bridged sources change, so screens reload. */
     fun bumpGeneration() = _state.update { it.copy(generation = it.generation + 1) }
 
-    fun provider(name: String): MainAPI? = providers().firstOrNull { it.name == name }
+    fun provider(name: String): MainAPI? = allProviders().firstOrNull { it.name == name }
         // OWN-13: titles saved under "Yumeiro Drama" / "Yumeiro Classics" open with the one "Yumeiro" source.
-        ?: dev.asfakul.yumeiro.sources.hub.YumeiroHub.aliasOf(name)?.let { alias -> providers().firstOrNull { it.name == alias } }
+        ?: dev.asfakul.yumeiro.sources.hub.YumeiroHub.aliasOf(name)?.let { alias -> allProviders().firstOrNull { it.name == alias } }
 
     /**
      * FREEZE-1: changes whenever [providers] can change: engine state, bridged sources, loaded CloudStream
@@ -687,6 +702,21 @@ object ExtensionManager {
         }
     }
 
+    /**
+     * 22-Dec item 76 B: "Extension unavailable" -> Reload. Unloads what is left of [key] and loads it again from its
+     * file, as a fresh start does; nothing else is touched. Returns true when it loaded without an error.
+     */
+    suspend fun reload(context: Context, key: String): Boolean = withContext(Dispatchers.IO) {
+        ensureLoaded(context)
+        mutex.withLock {
+            val ext = _state.value.installed.firstOrNull { it.key == key && it.enabled } ?: return@withLock false
+            runCatching { unloadInternal(key) }
+            val info = loadInternal(context, ext)
+            _state.update { s -> s.copy(runtime = s.runtime + (key to info), generation = s.generation + 1) }
+            info.error == null
+        }
+    }
+
     suspend fun setAutoUpdate(context: Context, key: String, auto: Boolean) = withContext(Dispatchers.IO) {
         ensureLoaded(context)
         mutex.withLock {
@@ -836,7 +866,14 @@ object ExtensionManager {
     @androidx.annotation.VisibleForTesting
     internal var loaderFactory: (File, ClassLoader) -> ClassLoader = { f, parent -> PathClassLoader(f.absolutePath, parent) }
 
-    private fun loadInternal(context: Context, ext: InstalledExtension, opened: ClassLoader? = null): LoadInfo {
+    /**
+     * r75 item 73: opening and starting a plugin (class verification, its own load()) is CPU work on the caller's IO
+     * thread; at background priority it no longer takes CPU from the UI thread while extensions load.
+     */
+    private fun loadInternal(context: Context, ext: InstalledExtension, opened: ClassLoader? = null): LoadInfo =
+        ExtensionThreads.atBackground { loadAtCurrentPriority(context, ext, opened) }
+
+    private fun loadAtCurrentPriority(context: Context, ext: InstalledExtension, opened: ClassLoader?): LoadInfo {
         val file = File(pluginDir(context), ext.fileName)
         if (!file.exists()) return LoadInfo(error = tr(R.string.file_missing_reinstall_it, "File missing — reinstall it"))
         synchronized(plugins) { plugins[ext.key] }?.let { p ->
@@ -876,6 +913,7 @@ object ExtensionManager {
             val mine = APIHolder.allProviders.toList().filter { it.sourcePlugin == file.absolutePath }
             mine.forEach { api -> runCatching { api.init() } }
             Log.i(TAG, "Loaded ${ext.internalName}: ${mine.map { it.name }}")
+            dev.asfakul.yumeiro.shorts.ShortsProviders.onExtensionLoaded(context, ext.key, mine.map { it.name })
             LoadInfo(mine.map { it.name }, loaded = true)
         } catch (t: NeedsScreen) {
             removeRegistrations(file.absolutePath)

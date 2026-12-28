@@ -24,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.asfakul.yumeiro.data.model.VideoItem
 import dev.asfakul.yumeiro.player.PlaybackDiagnostics
 import dev.asfakul.yumeiro.player.PlaybackSession
+import dev.asfakul.yumeiro.player.PlaybackTimings
 import dev.asfakul.yumeiro.ui.viewmodel.MainViewModel
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -37,8 +38,12 @@ import java.io.File
  * file: 720p H.264 + AAC, a key frame only every 10 s (what anime encodes and many HLS renditions use), normal MP4 with
  * a seek index (so no SeekRepair). Every jump goes through the player's own controls.
  *
- * For each jump the time from the jump to the player being READY again (picture at the new place) and how long the
- * player sat in BUFFERING (= the spinner) are measured. r58: a saved file jumps to the nearest key frame (VLC / MX
+ * For each jump the time from the seek call to the first frame rendered at the new place (the player's own record,
+ * PlaybackTimings, the item 28a measure since r62) and how long the player sat in BUFFERING (= the spinner) are
+ * measured; the player must also be READY at the new place. r77: the r58 measure started before the gesture, so it
+ * also counted the test's tap, its wait for the controls and Compose's wait-for-idle (seconds on a loaded
+ * software-GPU emulator: c-bar-37 4179 ms while the player's own seek -> first frame was 202 ms, api36 run
+ * 52012606721); that total is still logged as total=<n>. r58: a saved file jumps to the nearest key frame (VLC / MX
  * Player default), so each jump must land on one (20 s, 30 s, 10 s here) and be READY within [EMULATOR_MS]. The
  * emulators decode in software (SwiftShader / goldfish codecs: 270–1500 ms per decoder flush in r58 runs), so the
  * 400 ms "instant" bar is checked on real hardware (MANUAL_TESTS M58-28a); the time is logged here. Markers: R57SEEK <case> ms=<n> buffering=<n> pos=<n> and R57SEEK_RESULT <case> PASS|FAIL.
@@ -72,6 +77,7 @@ class R57OfflineSeekDeviceTest {
 
     /** Runs [jump], then waits until the player left the old place and is READY; returns (ms, buffering ms, position). */
     private fun measure(case: String, from: Long, jump: () -> Unit): Triple<Long, Long, Long> {
+        val seeksBefore = PlaybackTimings.finishedSeeks.size
         val t0 = SystemClock.uptimeMillis()
         jump()
         var buffering = 0L
@@ -88,8 +94,18 @@ class R57OfflineSeekDeviceTest {
             if (s == Player.STATE_READY && kotlin.math.abs(pos - from) > 2_500) { readyAt = now; break }
             Thread.sleep(10)
         }
-        val ms = if (readyAt < 0) -1L else readyAt - t0
-        log("R57SEEK $case ms=$ms buffering=$buffering pos=$pos from=$from")
+        val total = if (readyAt < 0) -1L else readyAt - t0
+        // The seek's own record lands when its first frame is rendered; no record (no frame) = -1 = FAIL.
+        var seek: PlaybackTimings.Seek? = null
+        if (readyAt >= 0) {
+            val until = SystemClock.uptimeMillis() + 3_000
+            while (seek == null && SystemClock.uptimeMillis() < until) {
+                seek = PlaybackTimings.finishedSeeks.drop(seeksBefore).lastOrNull()
+                if (seek == null) Thread.sleep(20)
+            }
+        }
+        val ms = seek?.ms ?: -1L
+        log("R57SEEK $case ms=$ms buffering=$buffering pos=$pos from=$from total=$total seek=${seek?.fromMs}->${seek?.toMs}")
         return Triple(ms, buffering, pos)
     }
 

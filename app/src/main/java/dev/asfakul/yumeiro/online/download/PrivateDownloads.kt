@@ -62,7 +62,7 @@ object PrivateDownloads {
             else -> false
         }
         if (!moved) return false
-        item.publicUri?.let { u -> runCatching { context.contentResolver.delete(Uri.parse(u), null, null) } }
+        item.publicUri?.let { u -> DownloadFolders.delete(context, Uri.parse(u)) }
         OnlineDownloads.replace(id) { target.copy(publicUri = null) }
         return true
     }

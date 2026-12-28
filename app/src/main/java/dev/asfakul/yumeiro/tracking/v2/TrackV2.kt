@@ -104,6 +104,7 @@ object TrackV2 {
         if ((anime || reading) && AniList.signedIn) add("anilist")
         if ((anime || reading) && MyAnimeList.signedIn) add("mal")
         if (anime && Kitsu.signedIn) add("kitsu")
+        if (reading && dev.asfakul.yumeiro.tracking.MangaBaka.signedIn) add("mangabaka") // r75 Q1: manga and novels only
         if (!reading) addAll(videoTrackers())
     }
 
@@ -181,14 +182,19 @@ object TrackV2 {
             if (due.isEmpty()) return@withLock
             val client = NetworkClient.get(app)
             var q = _queue.value
+            // 22-Dec item 71 A/B: one breaker per tracker. A tracker that keeps failing is skipped fast for its cooldown
+            // (its items stay queued, no try is used up) while the other trackers go on; "Sync now" always asks.
+            val breaker = dev.asfakul.yumeiro.diagnostics.Breakers.of(dev.asfakul.yumeiro.diagnostics.CircuitBreaker.Kind.TRACKER)
             for (item in due) {
-                val done = HashSet<String>(); var error: String? = null
+                val done = HashSet<String>(); var error: String? = null; var asked = 0
                 for (t in item.pending) {
+                    if (!force && !breaker.allow(t)) continue
+                    asked++
                     val r = runCatching { send(app, client, item, t) }
-                    r.onSuccess { note -> done += t; line(item, t, true, note) }
-                    r.onFailure { e -> error = "$t: ${e.message?.take(120) ?: e.javaClass.simpleName}"; line(item, t, false, error!!) }
+                    r.onSuccess { note -> done += t; breaker.success(t); line(item, t, true, note) }
+                    r.onFailure { e -> error = "$t: ${e.message?.take(120) ?: e.javaClass.simpleName}"; breaker.failure(t); line(item, t, false, error!!) }
                 }
-                q = TrackQueue.afterRound(q, item.key, done, error, System.currentTimeMillis())
+                if (asked > 0) q = TrackQueue.afterRound(q, item.key, done, error, System.currentTimeMillis())
             }
             save(app, q)
         }
@@ -242,6 +248,14 @@ object TrackV2 {
             "refract" -> {
                 val ep = if (item.kind == TrackKind.MOVIE) null else item.unit
                 dev.asfakul.yumeiro.tracking.Refract.record(client, dev.asfakul.yumeiro.tracking.Refract.Play(item.title, item.year, item.season, ep, item.tmdbId, item.imdbId))
+            }
+            "mangabaka" -> {
+                // r75 Q1: the series linked in the tracking sheet first, then MangaBaka's AniList bridge.
+                val mk = malKey(item)
+                dev.asfakul.yumeiro.tracking.TitleTrack.ensureLoaded(app)
+                val id = mk?.let { dev.asfakul.yumeiro.tracking.TitleTrack.links.value[it]?.get(dev.asfakul.yumeiro.tracking.TrackerLists.Service.MANGABAKA)?.id }
+                    ?: al?.let { dev.asfakul.yumeiro.tracking.MangaBakaApi.fromAniList(client, it) } ?: return noMatch()
+                dev.asfakul.yumeiro.tracking.MangaBakaApi.progress(app, client, id, item.unit)
             }
             "simkl" -> {
                 val ep = if (item.kind == TrackKind.MOVIE) null else item.unit

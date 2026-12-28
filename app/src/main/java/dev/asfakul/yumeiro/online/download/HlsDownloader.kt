@@ -234,11 +234,13 @@ class HlsDownloader(
      * Thread.sleep (0.5 + 1 + 2 + 4 s) that held the worker after the job was cancelled.
      */
     private suspend fun fetchBytesRetry(url: String, start: Long = -1, length: Long = -1): ByteArray {
+        // Item 85: was 4 tries in ~7.5 s, so a short outage failed the whole stream. Now the shared back-off (1 … 30 s,
+        // up to DownloadRetry.MAX_IDLE_TRIES); 4xx other than 408 / 429 still stops at once (the link went stale).
         var last: IOException? = null
-        for (attempt in 0 until 4) {
+        for (attempt in 1..DownloadRetry.MAX_IDLE_TRIES) {
             coroutineContext.ensureActive()
-            try { return fetchBytes(url, start, length) } catch (e: HttpStatus) { if (e.code in 400..499 && e.code != 429) throw e; last = e } catch (e: IOException) { last = e }
-            delay(500L shl attempt)
+            try { return fetchBytes(url, start, length) } catch (e: HttpStatus) { last = e.takeIf { DownloadRetry.transient(it.code) } ?: throw e } catch (e: IOException) { last = e }
+            delay(DownloadRetry.backoffMs(attempt))
         }
         throw last ?: IOException("Segment failed")
     }
@@ -248,7 +250,7 @@ class HlsDownloader(
         internal const val STATE_FILTERED = ".aidx"
 
         /** r52 Q17: most segments held in memory at once. */
-        const val MAX_PARALLEL = 8
+        const val MAX_PARALLEL = 16 // item 85: segments at once, at most (32 connections still means 16 for HLS)
 
         fun resolve(base: String, ref: String): String =
             base.toHttpUrlOrNull()?.resolve(ref.trim())?.toString() ?: ref.trim()

@@ -170,7 +170,7 @@ internal fun ChannelSectionHeader(name: String, titles: Int, onOpen: () -> Unit)
     }
 }
 
-/** Circular channel avatar: extension initial over its own gradient, with a glowing ring when selected. */
+/** Circular channel avatar: the extension's logo (else a puzzle glyph) over its own gradient, with a glowing ring when selected. */
 @Composable
 internal fun ChannelAvatar(name: String, selected: Boolean, size: androidx.compose.ui.unit.Dp = 58.dp, mix: Boolean = false) {
     val signature = rememberSignatureBrush()
@@ -183,11 +183,8 @@ internal fun ChannelAvatar(name: String, selected: Boolean, size: androidx.compo
         ) {
             if (mix) Icon(dev.asfakul.yumeiro.ui.components.YumixLogo.Icon, stringResource(R.string.yumix_mix), tint = Color.White, modifier = Modifier.size(size * 0.46f))
             else {
-                // Fallback (and what shows while the logo loads): the Hue's initials.
-                Text(
-                    name.trim().take(2).uppercase().ifBlank { "?" }, color = Color.White, fontFamily = dev.asfakul.yumeiro.ui.theme.Manrope,
-                    fontWeight = FontWeight.Bold, fontSize = (size.value * 0.30f).sp, maxLines = 1,
-                )
+                // Fallback (and what shows while the logo loads): a real glyph, never the Hue's initials (R70 item 6).
+                dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Puzzle, Color.White, size, fraction = 0.44f)
                 HueLogo(name, Modifier.fillMaxSize())
             }
         }
@@ -266,8 +263,11 @@ internal fun FeedCard(item: OnlineItem, horizontal: Boolean, onClick: () -> Unit
             }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
             Row(Modifier.align(Alignment.BottomEnd).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item.score?.takeIf { it > 0 }?.let { s -> Badge("★ %.1f".format(java.util.Locale.US, s)) }
-                item.quality?.takeIf { it.isNotBlank() && it != "Unknown" }?.let { Badge(it) }
+                // 22-Dec items 29 / 30: Settings → "Scores on posters" and "Quality on posters".
+                val scores by dev.asfakul.yumeiro.online.meta.TitlePagePrefs.state.collectAsState()
+                val qualities by dev.asfakul.yumeiro.online.StreamPrefs.posterBadges.collectAsState()
+                if (scores.posterScores) item.score?.takeIf { it > 0 }?.let { s -> Badge("★ %.1f".format(java.util.Locale.US, s)) }
+                if (qualities) item.quality?.takeIf { it.isNotBlank() && it != "Unknown" }?.let { Badge(it) }
             }
             PosterMark(mark, Modifier.align(Alignment.TopEnd))
             Box(
@@ -338,22 +338,10 @@ internal fun FeedLabel(title: String, subtitle: String? = null) {
     }
 }
 
-/**
- * Logo candidates for a Hue, best first: the extension's own icon from its repository, then the
- * site's favicon (from the provider's main URL). Empty → initials only.
- */
-internal fun hueLogoCandidates(iconUrl: String?, mainUrl: String?): List<String> {
-    val out = ArrayList<String>(3)
-    iconUrl?.trim()?.takeIf { it.startsWith("http") }?.let { out += it.replace("%size%", "128") }
-    val host = mainUrl?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() }?.takeIf { it.isNotBlank() }
-    if (host != null) {
-        out += "https://www.google.com/s2/favicons?domain=$host&sz=128"
-        out += "https://$host/favicon.ico"
-    }
-    return out.distinct()
-}
+/** Logo candidates for a Hue, best first (see [dev.asfakul.yumeiro.ui.components.LogoUrls.candidates]). Empty → glyph only. */
+internal fun hueLogoCandidates(iconUrl: String?, mainUrl: String?): List<String> = dev.asfakul.yumeiro.ui.components.LogoUrls.candidates(iconUrl, mainUrl)
 
-/** The extension icon / site favicon over the initials. Tries each candidate, then gives up quietly. */
+/** The extension icon / site favicon over the glyph. Tries each candidate, then gives up quietly. */
 @Composable
 internal fun HueLogo(name: String, modifier: Modifier = Modifier) {
     val engine by dev.asfakul.yumeiro.online.ExtensionManager.state.collectAsState()

@@ -145,12 +145,7 @@ fun UpcomingScreen(onBack: () -> Unit, onSearch: (String) -> Unit) {
     // H-9a (owner item 9): Movies have a country too (Wikidata); "Streaming" is a series-only schedule.
     val movieCountry = kind == Upcoming.Kind.MOVIES && country != TvmazeSchedule.STREAMING
     val placeOn = byCountry && (kind == Upcoming.Kind.SERIES || movieCountry)
-    val source: String? = when {
-        !byCountry -> null
-        web -> TvmazeSchedule.webKey(country)
-        placeOn -> full.origin ?: country
-        else -> null
-    }
+    val source: String? = dev.asfakul.yumeiro.online.upcoming.UpcomingHub.sourceFor(byCountry, web, placeOn, full.origin, country)
     val hubOn = remember { dev.asfakul.yumeiro.sources.hub.HubDiscover.available() }
     val hubQuery = if (byCountry && hubOn && !web && UpcomingQuery.wantsQuery(full)) UpcomingQuery.hubQuery(full) else null
     val loadKey = "${kind.name}|$source|${hubQuery?.let(UpcomingQuery::hubKey)}"
@@ -198,8 +193,7 @@ fun UpcomingScreen(onBack: () -> Unit, onSearch: (String) -> Unit) {
             if (r != null && r.isNotEmpty()) { list = r; from = dev.asfakul.yumeiro.online.upcoming.UpcomingHub.From.HUB; loading = false; return@LaunchedEffect }
             if (cachedQ != null && cachedQ.isNotEmpty()) { failed = r == null; loading = false; return@LaunchedEffect }
         }
-        val plan = if (web) listOf(dev.asfakul.yumeiro.online.upcoming.UpcomingHub.From.TVMAZE)
-            else dev.asfakul.yumeiro.online.upcoming.UpcomingHub.plan(kind, source, hubOn)
+        val plan = dev.asfakul.yumeiro.online.upcoming.UpcomingHub.planFor(kind, web, source, hubOn)
         // Cached first (the first source in the plan that has a cache), then fresh when stale.
         val cached = withContext(Dispatchers.IO) { plan.firstNotNullOfOrNull { f -> upcomingCached(context, f, kind, source, today)?.takeIf { it.isNotEmpty() || f == plan.last() }?.let { f to it } } }
         if (cached != null) { list = cached.second; from = cached.first }

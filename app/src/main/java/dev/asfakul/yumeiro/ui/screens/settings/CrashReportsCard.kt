@@ -141,9 +141,13 @@ private fun DiagLogDialog(onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val all = remember { dev.asfakul.yumeiro.diagnostics.DiagLog.events().asReversed() }
-    val counts = remember(all) { dev.asfakul.yumeiro.diagnostics.DiagLog.counts(all) }
+    // 22-Dec item 75: time window and search narrow the log; the category counts follow the window and search.
+    var window by remember { mutableStateOf(dev.asfakul.yumeiro.diagnostics.DiagLog.Window.ALL) }
+    var query by remember { mutableStateOf("") }
+    val scoped = remember(all, window, query) { dev.asfakul.yumeiro.diagnostics.DiagLog.filter(all, null, window, query) }
+    val counts = remember(scoped) { dev.asfakul.yumeiro.diagnostics.DiagLog.counts(scoped) }
     var cat by remember { mutableStateOf<dev.asfakul.yumeiro.diagnostics.DiagLog.Cat?>(null) }
-    val shown = remember(all, cat) { if (cat == null) all else all.filter { it.cat == cat } }
+    val shown = remember(scoped, cat) { if (cat == null) scoped else scoped.filter { it.cat == cat } }
     val text = remember(shown) { dev.asfakul.yumeiro.diagnostics.DiagLog.format(shown.take(400)) }
     // Q10 (r52): what Save and Share send: a report with the app, device and filter on top, not bare lines.
     fun report(): String = dev.asfakul.yumeiro.diagnostics.DiagLog.report(diagMeta(context), shown.take(400), cat)
@@ -155,8 +159,9 @@ private fun DiagLogDialog(onClose: () -> Unit) {
         title = { Text(tr(R.string.diag_log, "Diagnostics log")) },
         text = {
             Column(Modifier.fillMaxWidth()) {
+                DiagWindowAndSearch(window, { window = it }, query, { query = it.take(80) })
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp).testTag("diag_filters")) {
-                    dev.asfakul.yumeiro.ui.screens.online.OnlineChip(tr(R.string.diag_all, "All (%1\$d)", all.size), cat == null, { cat = null }, Modifier.padding(end = 6.dp).testTag("diag_cat_all"))
+                    dev.asfakul.yumeiro.ui.screens.online.OnlineChip(tr(R.string.diag_all, "All (%1\$d)", scoped.size), cat == null, { cat = null }, Modifier.padding(end = 6.dp).testTag("diag_cat_all"))
                     dev.asfakul.yumeiro.diagnostics.DiagLog.Cat.entries.filter { (counts[it] ?: 0) > 0 }.forEach { c ->
                         dev.asfakul.yumeiro.ui.screens.online.OnlineChip("${c.label} (${counts[c]})", cat == c, { cat = c }, Modifier.padding(end = 6.dp).testTag("diag_cat_${c.name}"))
                     }
@@ -187,6 +192,27 @@ private fun DiagLogDialog(onClose: () -> Unit) {
             }, modifier = Modifier.testTag("diag_share")) { Text(stringResource(R.string.share)) }
         },
         dismissButton = { TextButton(onClick = onClose, modifier = Modifier.testTag("diag_close")) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+/** 22-Dec item 75: the log's time window chips and its search box. */
+@Composable
+private fun DiagWindowAndSearch(window: dev.asfakul.yumeiro.diagnostics.DiagLog.Window, onWindow: (dev.asfakul.yumeiro.diagnostics.DiagLog.Window) -> Unit, query: String, onQuery: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp).testTag("diag_windows")) {
+        dev.asfakul.yumeiro.diagnostics.DiagLog.Window.entries.forEach { w ->
+            val label = when (w) {
+                dev.asfakul.yumeiro.diagnostics.DiagLog.Window.HOUR -> tr(R.string.diag_last_hour, "Last hour")
+                dev.asfakul.yumeiro.diagnostics.DiagLog.Window.DAY -> tr(R.string.diag_last_day, "Last 24 hours")
+                dev.asfakul.yumeiro.diagnostics.DiagLog.Window.WEEK -> tr(R.string.diag_last_week, "Last 7 days")
+                dev.asfakul.yumeiro.diagnostics.DiagLog.Window.ALL -> tr(R.string.diag_all_time, "Everything kept")
+            }
+            dev.asfakul.yumeiro.ui.screens.online.OnlineChip(label, window == w, { onWindow(w) }, Modifier.padding(end = 6.dp).testTag("diag_window_${w.name}"))
+        }
+    }
+    androidx.compose.material3.OutlinedTextField(
+        value = query, onValueChange = onQuery, singleLine = true,
+        placeholder = { Text(tr(R.string.diag_search, "Search the log")) },
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("diag_search"),
     )
 }
 

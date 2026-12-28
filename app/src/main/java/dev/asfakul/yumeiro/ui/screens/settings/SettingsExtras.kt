@@ -49,6 +49,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -166,6 +167,16 @@ fun AppearanceSettingsCard() {
         SettingsDivider()
         BackdropSettingsSection()
         SettingsDivider()
+        // r73 item 53 (StreamLah #41): the opening animation, or straight to Home.
+        val opening by dev.asfakul.yumeiro.ui.screens.splash.StartupAnimation.on.collectAsState()
+        SettingsToggleRow(
+            title = tr(R.string.opening_animation, "Opening animation"),
+            subtitle = tr(R.string.opening_animation_desc, "Play Yumeiro's logo animation when the app starts. Off opens straight on Home"),
+            checked = opening,
+            onCheckedChange = { dev.asfakul.yumeiro.ui.screens.splash.StartupAnimation.set(context, it) },
+            testTag = "toggle_opening_animation",
+        )
+        SettingsDivider()
         SettingsToggleRow(
             title = tr(R.string.pure_black_amoled, "Pure black (AMOLED)"),
             subtitle = tr(R.string.use_true_black_backgrounds_in_dark, "Use true black backgrounds in dark themes"),
@@ -194,6 +205,18 @@ fun AppearanceSettingsCard() {
             },
             testTag = "toggle_poster_colours",
             showNew = dev.asfakul.yumeiro.ui.components.FeatureNovelties.hasUnseen(listOf(dev.asfakul.yumeiro.ui.components.FeatureNovelty.POSTER_THEME)),
+        )
+        SettingsDivider()
+        // r72 item 43 A: title pages keep a source's full name as the site writes it (RawTitles).
+        val profileId by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
+        LaunchedEffect(profileId) { dev.asfakul.yumeiro.online.meta.TitlePagePrefs.init(context) }
+        val titlePrefs by dev.asfakul.yumeiro.online.meta.TitlePagePrefs.state.collectAsState()
+        SettingsToggleRow(
+            title = tr(R.string.r72_raw_titles, "Show raw title names as given"),
+            subtitle = tr(R.string.r72_raw_titles_desc, "Title pages keep the source's full name, with its season, part and audio notes, instead of the short TMDB name. Posters always show the source's name"),
+            checked = titlePrefs.rawTitles,
+            onCheckedChange = { v -> dev.asfakul.yumeiro.online.meta.TitlePagePrefs.update(context) { it.copy(rawTitles = v) } },
+            testTag = "toggle_raw_titles",
         )
         SettingsDivider()
         SettingsToggleRow(
@@ -314,6 +337,20 @@ private fun SmoothnessSection() {
         }
         androidx.compose.material3.TextButton(onClick = { m.resetJank() }, modifier = Modifier.testTag("fluid_jank_reset")) { Text(tr(R.string.reset, "Reset"), color = SpotifyGreen) }
     }
+    if (dev.asfakul.yumeiro.BuildConfig.DEBUG) PerfModeRow()
+}
+
+/** 22-Dec item 73 J: debug builds only, so the text is not translated (developers read it). */
+@Composable
+private fun PerfModeRow() {
+    val perf by dev.asfakul.yumeiro.ui.motion.PerfMode.on.collectAsState()
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Perf mode (debug build)", color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+            Text("FPS, slow frames and memory in a corner of every screen", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        androidx.compose.material3.Switch(checked = perf, onCheckedChange = { dev.asfakul.yumeiro.ui.motion.PerfMode.set(it) }, modifier = Modifier.testTag("perf_mode_switch"))
+    }
 }
 
 /** TH-1: accent colour over the theme. Round moon swatches (48 dp targets); r33 item 36: a check, no kana. */
@@ -388,11 +425,17 @@ fun VideoPlayerSettingsCard() {
         SettingsToggleRow(tr(R.string.picture_in_picture_2, "Picture-in-picture"), tr(R.string.show_the_pip_button_and_shrink, "Show the PiP button and shrink the video into a floating window when you leave the app. Off: PiP is disabled"), pip,
             { PlayerSettings.setAutoPip(context, it) }, "toggle_auto_pip")
         SettingsDivider()
+        // r73 item 55 (StreamLah #47): swipe up / down between episodes (vertical mode), or brightness / volume only.
+        if (!dev.asfakul.yumeiro.Edition.isTv) {
+            val swipeEps by PlayerSettings.swipeEpisodes.collectAsState()
+            SettingsToggleRow(tr(R.string.swipe_between_episodes, "Swipe between episodes"),
+                tr(R.string.swipe_between_episodes_desc, "In the full-screen vertical player, swipe up in the middle for the next episode and down for the previous one. Off: up and down swipes only change brightness and volume"),
+                swipeEps, { PlayerSettings.setSwipeEpisodes(context, it) }, "toggle_swipe_episodes")
+            SettingsDivider()
+        }
         // Issue #91 (comments): start videos in full screen, and hide the device's own videos.
         if (!dev.asfakul.yumeiro.Edition.isTv) {
-            val fs by PlayerSettings.startFullscreen.collectAsState()
-            SettingsToggleRow(tr(R.string.start_videos_full_screen, "Start videos in full screen"), tr(R.string.start_videos_full_screen_desc, "Every video, online or on the phone, opens in full screen landscape. Upright videos stay upright"), fs,
-                { PlayerSettings.setStartFullscreen(context, it) }, "toggle_start_fullscreen")
+            StartOrientationChoice()
             SettingsDivider()
         }
         val deviceOn by PlayerSettings.showDeviceVideos.collectAsState()
@@ -418,6 +461,36 @@ fun VideoPlayerSettingsCard() {
         dev.asfakul.yumeiro.ui.screens.video.DrcCustomSliders()
         SettingsDivider()
         BackActionChoice()
+    }
+}
+
+/** r72 item 49: how the player opens on a phone (the old "Start videos in full screen" switch is Landscape). */
+@Composable
+private fun StartOrientationChoice() {
+    val context = LocalContext.current
+    val now by PlayerSettings.startOrientation.collectAsState()
+    Text(tr(R.string.r72_player_opens_in, "Player opens in"), color = TextPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+    Text(tr(R.string.r72_player_opens_in_desc, "Every video, online or on the phone. Turning the phone still switches when auto-rotate is on"), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+    PlayerSettings.StartOrientation.entries.forEach { o ->
+        val (label, detail) = when (o) {
+            PlayerSettings.StartOrientation.PORTRAIT -> tr(R.string.r72_orient_portrait, "Portrait") to tr(R.string.r72_orient_portrait_desc, "The normal layout, with the details below the video")
+            PlayerSettings.StartOrientation.LANDSCAPE -> tr(R.string.r72_orient_landscape, "Landscape, full screen") to tr(R.string.start_videos_full_screen_desc, "Every video, online or on the phone, opens in full screen landscape. Upright videos stay upright")
+            PlayerSettings.StartOrientation.VIDEO -> tr(R.string.r72_orient_video, "Match the video") to tr(R.string.r72_orient_video_desc, "Wide videos open in full screen landscape, upright ones in portrait")
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(yuRound(10))
+                .clickable { PlayerSettings.setStartOrientation(context, o) }
+                .padding(vertical = 2.dp)
+                .testTag("start_orientation_${o.name.lowercase()}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = now == o, onClick = { PlayerSettings.setStartOrientation(context, o) },
+                colors = RadioButtonDefaults.colors(selectedColor = SpotifyGreen))
+            Column(Modifier.weight(1f)) {
+                Text(label, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                Text(detail, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

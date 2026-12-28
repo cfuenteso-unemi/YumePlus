@@ -106,6 +106,9 @@ object ToolLooks {
         "tracking" -> ToolLook(SHU, "追")
         "network_stream" -> ToolLook(SORA, "流")
         "cloud" -> ToolLook(SEIJI, "雲")
+        "audio_stories" -> ToolLook(KOBAI, "語")
+        "shorts" -> ToolLook(SHU, "短")
+        "offline" -> ToolLook(SEIJI, "保")
         else -> NEUTRAL
     }
 

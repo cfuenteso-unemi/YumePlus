@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -156,6 +157,13 @@ private fun EditProfileDialog(activity: Activity?, p: Profiles.Profile, isCurren
                     }
                     if (p.photo > 0L) TextButton(onClick = { photoScope.launch { dev.asfakul.yumeiro.profiles.ProfilePhotos.remove(context, p.id); AppMessages.success(context, tr(R.string.picture_removed, "Picture removed")) } },
                         enabled = !photoBusy, modifier = Modifier.testTag("profile_photo_remove")) { Text(stringResource(R.string.remove_picture), color = TextSecondary) }
+                }
+                // R70 item 6: pick the moon's face (choosing one drops a picked photo, so the tap always shows).
+                FaceRow(p) { face ->
+                    photoScope.launch {
+                        if (p.photo > 0L) dev.asfakul.yumeiro.profiles.ProfilePhotos.remove(context, p.id)
+                        Profiles.setFace(context, p.id, face)
+                    }
                 }
                 ToneRow(p.tone) { Profiles.setTone(context, p.id, it) }
                 Spacer(Modifier.height(8.dp))
@@ -348,5 +356,32 @@ fun WhosWatchingSettings(activity: Activity?) {
     }
     unlockFor?.let { (p, action) ->
         if (activity != null) UnlockProfileDialog(activity, p, title = tr(R.string.edit_2, "Edit %1\$s", p.name), onDismiss = { unlockFor = null }, onUnlocked = { unlockFor = null; action() })
+    }
+}
+
+/** R70 item 6: the built-in faces on this profile's moon colour; the current one is ringed. */
+@Composable
+private fun FaceRow(p: Profiles.Profile, onPick: (Int) -> Unit) {
+    val current = if (p.photo > 0L) -1 else dev.asfakul.yumeiro.profiles.ProfileFaces.indexFor(p)
+    val tone = p.tone.swatch
+    androidx.compose.foundation.lazy.LazyRow(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("profile_faces"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(dev.asfakul.yumeiro.profiles.ProfileFaces.COUNT) { i ->
+            val picked = i == current
+            Box(
+                Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(tone)
+                    .border(if (picked) 3.dp else 0.dp, if (picked) TextPrimary else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.CircleShape)
+                    .clickable(onClickLabel = tr(R.string.r70_pick_face, "Use this face")) { onPick(i) }
+                    .testTag("profile_face_pick_$i"),
+            ) {
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(dev.asfakul.yumeiro.profiles.ProfileFaces.drawable(i)), contentDescription = null,
+                    modifier = Modifier.fillMaxSize().padding(top = 4.dp),
+                )
+            }
+        }
     }
 }

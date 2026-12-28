@@ -256,7 +256,12 @@ object FirstRun {
      */
     fun dismissPrompts(rule: AndroidComposeTestRule<*, *>) {
         dismissSystemAnrDialog()
-        for (t in listOf("guide_close", "reminder_follow_later")) if (has(rule, t)) {
+        // 22-Dec item 36: the follow card is strict (only a community link closes it), so tests keep it from coming.
+        runCatching {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+                .getSharedPreferences("reminders", android.content.Context.MODE_PRIVATE).edit().putInt("follow_clicks", 99).apply()
+        }
+        for (t in listOf("guide_close")) if (has(rule, t)) {
             Log.i("MTDeviceTest", "closing the app prompt '$t'")
             runCatching { rule.onAllNodesWithTag(t, true)[0].performClick(); rule.waitForIdle() }
             SystemClock.sleep(400)

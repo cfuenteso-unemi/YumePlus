@@ -83,7 +83,10 @@ object SiteLinks {
     /** Another site's page, or a page of this site whose words say it plays or downloads. */
     private fun usable(url: String, site: String, label: String, frame: Boolean): Boolean {
         val lower = url.lowercase()
-        val clean = lower.startsWith("http") && NOT_PLAYERS.none { lower.contains(it) } && (extOf(url) !in PICTURE || isMedia(url))
+        // 22-Dec #2: an ad frame or a video-ad link (ad network, VAST / pre-roll path) is never a player, so an
+        // ad-heavy page's sponsor frame is not followed and its clip is never handed to the player.
+        val clean = lower.startsWith("http") && NOT_PLAYERS.none { lower.contains(it) } && (extOf(url) !in PICTURE || isMedia(url)) &&
+            !dev.asfakul.yumeiro.online.web.AdShield.blockRequest(url)
         return clean && !RX_LINKS_TRAILER.containsMatchIn(label) &&
             (isMedia(url) || says(label, lower, frame, SiteText.host(url)?.let(SiteText::bare) != site))
     }

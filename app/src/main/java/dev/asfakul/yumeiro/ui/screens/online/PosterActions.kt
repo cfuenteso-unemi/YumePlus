@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -81,16 +82,23 @@ internal fun posterMarkKey(item: OnlineItem) = "${item.api}|${item.url}"
 
 /** F-09: the saved-state chip at the bottom right of a poster (heart wins the space when both). */
 @Composable
-internal fun PosterMark(mark: OnlineBookmarks.Mark?, modifier: Modifier = Modifier) {
-    if (mark == null || (!mark.favorite && !mark.watchLater)) return
-    val label = listOfNotNull(if (mark.favorite) tr(R.string.favorite, "Favorite") else null, if (mark.watchLater) tr(R.string.watch_later, "Watch later") else null).joinToString(", ")
+internal fun PosterMark(mark: OnlineBookmarks.Mark?, modifier: Modifier = Modifier, interested: Boolean = false) {
+    val fav = mark?.favorite == true
+    val later = mark?.watchLater == true
+    if (!fav && !later && !interested) return
+    val label = listOfNotNull(
+        if (fav) tr(R.string.favorite, "Favorite") else null, if (later) tr(R.string.watch_later, "Watch later") else null,
+        if (interested) tr(R.string.fb_interested, "Interested") else null,
+    ).joinToString(", ")
     Row(
         modifier.padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)).padding(3.dp)
             .testTag("poster_mark").semantics { contentDescription = label },
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (mark.watchLater) Icon(Icons.Default.Bookmark, null, tint = SpotifyGreen, modifier = Modifier.size(14.dp))
-        if (mark.favorite) Icon(Icons.Default.Favorite, null, tint = dev.asfakul.yumeiro.ui.theme.FavoriteOnImage, modifier = Modifier.size(14.dp))
+        // Item 58-A: a subtle thumb when marked Interested (Watch later / Favorite still show).
+        if (interested && !fav && !later) Icon(Icons.Default.ThumbUp, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(12.dp).testTag("poster_interested"))
+        if (later) Icon(Icons.Default.Bookmark, null, tint = SpotifyGreen, modifier = Modifier.size(14.dp))
+        if (fav) Icon(Icons.Default.Favorite, null, tint = dev.asfakul.yumeiro.ui.theme.FavoriteOnImage, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -135,6 +143,7 @@ internal fun PosterActionsSheet(item: OnlineItem, onDismiss: () -> Unit) {
                 if (mark?.favorite == true) tr(R.string.remove_from_favorites, "Remove from Favorites") else tr(R.string.favorite, "Favorite"),
                 FavoritePink, "poster_actions_favorite", null,
             ) { act(true) }
+            InterestRows(item.interestTarget(), onDismiss)
         }
     }
     if (LocalTvMode.current) {
@@ -170,7 +179,7 @@ internal fun PosterActionsSheet(item: OnlineItem, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ActionRow(icon: ImageVector, label: String, tint: Color, tag: String, focus: FocusRequester?, onClick: () -> Unit) {
+internal fun ActionRow(icon: ImageVector, label: String, tint: Color, tag: String, focus: FocusRequester?, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Row(

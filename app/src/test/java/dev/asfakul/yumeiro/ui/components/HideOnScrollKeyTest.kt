@@ -5,6 +5,7 @@
  */
 package dev.asfakul.yumeiro.ui.components
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,5 +22,40 @@ class HideOnScrollKeyTest {
         assertTrue("a new category shows the bar", s.keyChanged("Drama", true))
         assertFalse(s.keyChanged("Drama", true))
         assertTrue("switching the bar on again shows it", s.keyChanged("Drama", false))
+    }
+
+    /**
+     * r77 (TV run 52050696238): coming back, the chips are empty for the first frames, so the bar measures 0 px.
+     * Clamping to that height showed the bar again when the chips returned (feed pushed 96 px down).
+     */
+    @Test fun anEmptyLayoutOnTheWayBackKeepsTheBarHidden() {
+        val s = HideOnScrollState()
+        s.resized(96)
+        s.consume(-200f)
+        assertTrue("scrolled down: hidden", s.hidden)
+        s.resized(0) // chips produced again: empty for a frame
+        s.resized(96) // chips are back
+        assertTrue("still hidden after the empty frame", s.hidden)
+        assertEquals(-96f, s.offsetPx, 0.01f)
+    }
+
+    @Test fun aHalfHiddenBarKeepsItsFractionAcrossAHeightChange() {
+        val s = HideOnScrollState()
+        s.resized(100)
+        s.consume(-50f)
+        s.resized(0)
+        s.resized(200)
+        assertEquals(-100f, s.offsetPx, 0.01f)
+    }
+
+    @Test fun showWhileEmptyIsKeptWhenTheChipsReturn() {
+        val s = HideOnScrollState()
+        s.resized(96)
+        s.consume(-96f)
+        s.resized(0)
+        s.show() // a new category while the chips are empty
+        s.resized(96)
+        assertFalse("shown, as asked", s.hidden)
+        assertEquals(0f, s.offsetPx, 0.01f)
     }
 }

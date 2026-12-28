@@ -83,6 +83,7 @@ object YumeiroHub {
         dev.asfakul.yumeiro.sources.anime.YumeiroAnime.setEnabled(context, on)
         context.getSharedPreferences(CATALOG_PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", on).apply()
         startCatalog(context)
+        dev.asfakul.yumeiro.sources.wwe.YumeiroWwe.start(context) // 22-Dec item 39: follows the one switch
     }
 
     private const val CATALOG_PREFS = "yumeiro_catalog"

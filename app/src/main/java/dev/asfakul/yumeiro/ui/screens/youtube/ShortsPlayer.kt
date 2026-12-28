@@ -202,7 +202,7 @@ private fun ShortsPlayer(items: List<YtItem>, startIndex: Int, onClose: () -> Un
         dev.asfakul.yumeiro.player.PictureLook.setTitle(null)
         val fx = dev.asfakul.yumeiro.player.PictureChain.effects(anime4k = false, hdr = false, withAnime4k = false)
         if (fx.isNotEmpty() || dev.asfakul.yumeiro.stream.StreamMediaFactory.usedEffects(l.player))
-            runCatching { dev.asfakul.yumeiro.stream.StreamMediaFactory.setEffects(l.player, fx) }
+            l.exo?.let { e -> runCatching { dev.asfakul.yumeiro.stream.StreamMediaFactory.setEffects(e, fx) } }
         l.player.repeatMode = Player.REPEAT_MODE_ONE
         l.player.setPlaybackSpeed(1f)
         l.player.prepare()
@@ -211,6 +211,9 @@ private fun ShortsPlayer(items: List<YtItem>, startIndex: Int, onClose: () -> Un
         dev.asfakul.yumeiro.youtube.YtHistory.record(context, item)
     }
     val currentNow = androidx.compose.runtime.rememberUpdatedState(current)
+    // r76 DRP: "Watching — <clip>" on Discord while Shorts play; cleared when Shorts close.
+    LaunchedEffect(current?.id, playing) { current?.let { dev.asfakul.yumeiro.discord.DiscordPresence.shorts(it.title, playing) } }
+    DisposableEffect(Unit) { onDispose { dev.asfakul.yumeiro.discord.DiscordPresence.clear("shorts") } }
     DisposableEffect(lease) {
         val l = lease ?: return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {

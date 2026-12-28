@@ -114,6 +114,8 @@ object OnlineDownloads {
         val skipQuery: String? = null,
         /** r53 item 27: saved to YTG Cloud instead of the phone ([dev.asfakul.yumeiro.cloud.CloudTarget.encode]). */
         val cloud: String? = null,
+        /** r73 item 52: the title's type (Anime, TV series, Movie…), which picks its folder ([DownloadFolders.categoryOf]). */
+        val category: String? = null,
     ) {
         val fraction: Float get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f
         val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
@@ -255,7 +257,7 @@ object OnlineDownloads {
         val folder = if (s.episode != null) DownloadNaming.seriesFolder(s.detail.name, s.api, s.version) else ""
         offMain { OfflineMeta.save(context, s.detail) }   // #62
         return enqueue(context, s.title, s.api, s.detail.url, s.episode?.label, s.detail.posterUrl, s.detail.posterHeaders, link, folder, s.version, keep,
-            skipQuery = OfflineSkips.queryOf(s.detail, s.episode, s.index)?.json())
+            skipQuery = OfflineSkips.queryOf(s.detail, s.episode, s.index)?.json(), category = s.detail.type)
     }
 
     /**
@@ -280,6 +282,7 @@ object OnlineDownloads {
         folder: String = "", version: String? = null, keep: Boolean? = null,
         pick: DownloadTracks.Pick? = null, subs: List<Pair<String, String>> = emptyList(),
         skipQuery: String? = null,
+        category: String? = null,
     ): String? {
         ensureLoaded(context)
         // Q1 (r52): DRM links play but are never saved (same rule as Live TV's licensed channels).
@@ -295,7 +298,7 @@ object OnlineDownloads {
             folder = folder, version = version, keep = keep ?: DownloadSettings.keepByDefault.value, quality = link.qualityLabel.ifBlank { null },
             isDash = link.isDash, audioUrl = link.audioTracks.firstOrNull()?.first, moreAudio = link.audioTracks.drop(1).map { it.first },
             maxHeight = pick?.maxHeight ?: -1, audioPref = pick?.audio, subsPref = pick?.subtitles ?: DownloadTracks.SUBS_ALL, subs = subs, profile = owner,
-            skipQuery = skipQuery)
+            skipQuery = skipQuery, category = category)
         update { list -> listOf(item) + list.filterNot { it.id == id } }
         start(context, id)
         return null
@@ -358,6 +361,7 @@ object OnlineDownloads {
                 baseName = DownloadNaming.episodeBase(ep.season, ep.episode, ep.name, index),
                 maxHeight = maxHeight, subsPref = subsPref, profile = owner,
                 skipQuery = OfflineSkips.queryOf(detail, ep, index)?.json(),
+                category = detail.type,
             )
         }
         if (added.isEmpty()) return 0
@@ -462,6 +466,8 @@ object OnlineDownloads {
             // Round 10: waits for a connection (and resumes from the .part file) instead of burning
             // its retries while offline; failures still retry with backoff.
             .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+            // Item 85: a lost connection tries again after 10 s, 20 s, 40 s … (WorkManager's default starts at 30 s).
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
             .addTag(DownloadWorker.TAG)
             .build()
         val app = context.applicationContext
@@ -506,7 +512,7 @@ object OnlineDownloads {
         // thread when Delete was tapped; a folder of 24 episodes did it 24 times.
         if (item != null) offMain {
             if (item.fileName.isNotBlank()) runCatching { removeFiles(fileOf(context, item)) }
-            item.publicUri?.let { u -> runCatching { context.contentResolver.delete(android.net.Uri.parse(u), null, null) } }
+            item.publicUri?.let { u -> DownloadFolders.delete(context, android.net.Uri.parse(u)) }
             // #62: the title's saved details go with its last download.
             if (OfflineMeta.orphaned(_all.value, item.api, item.titleUrl)) OfflineMeta.forget(context, item.api, item.titleUrl)
         }
@@ -639,7 +645,7 @@ object OnlineDownloads {
         .put("keep", i.keep).put("finishedAt", i.finishedAt).put("quality", i.quality).put("publicUri", i.publicUri)
         .put("base", i.baseName).put("dash", i.isDash).put("audio", i.audioUrl)
         .put("hidden", i.hidden).put("profile", i.profile).put("maxH", i.maxHeight)
-        .put("aPref", i.audioPref).put("sPref", i.subsPref).put("tm", i.toMusic).put("skq", i.skipQuery).put("cloud", i.cloud)
+        .put("aPref", i.audioPref).put("sPref", i.subsPref).put("tm", i.toMusic).put("skq", i.skipQuery).put("cloud", i.cloud).put("cat", i.category)
         .put("aus", JSONArray().apply { i.moreAudio.forEach { put(it) } })
         .put("subs", JSONArray().apply { i.subs.forEach { (l, u) -> put(JSONArray().put(l).put(u)) } })
 
@@ -662,7 +668,7 @@ object OnlineDownloads {
             hidden = o.optBoolean("hidden"), profile = o.optString("profile").ifBlank { "0" },
             maxHeight = o.optInt("maxH", -1),
             audioPref = str("aPref"), subsPref = o.optString("sPref", DownloadTracks.SUBS_ALL), toMusic = o.optBoolean("tm"),
-            skipQuery = str("skq"), cloud = str("cloud"), moreAudio = o.optJSONArray("aus")?.let { a -> (0 until a.length()).mapNotNull { k -> a.optString(k).ifBlank { null } } }.orEmpty(),
+            skipQuery = str("skq"), cloud = str("cloud"), category = str("cat"), moreAudio = o.optJSONArray("aus")?.let { a -> (0 until a.length()).mapNotNull { k -> a.optString(k).ifBlank { null } } }.orEmpty(),
             subs = o.optJSONArray("subs")?.let { a -> (0 until a.length()).mapNotNull { k -> a.optJSONArray(k)?.let { p -> p.optString(0) to p.optString(1) }?.takeIf { it.second.isNotBlank() } } }.orEmpty(),
         )
     }
@@ -678,7 +684,7 @@ object OnlineDownloads {
         val gone = _all.value.filter { it.profile == profile }
         gone.forEach { item ->
             if (item.fileName.isNotBlank()) runCatching { removeFiles(fileOf(context, item)) }
-            item.publicUri?.let { u -> runCatching { context.contentResolver.delete(android.net.Uri.parse(u), null, null) } }
+            item.publicUri?.let { u -> DownloadFolders.delete(context, android.net.Uri.parse(u)) }
             runCatching { WorkManager.getInstance(context.applicationContext).cancelUniqueWork("dl_${item.id}") }
             DownloadNotices.close(context, item.id)
         }

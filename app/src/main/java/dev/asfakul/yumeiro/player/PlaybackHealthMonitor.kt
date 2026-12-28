@@ -39,7 +39,8 @@ data class PlaybackHealth(
  */
 @OptIn(UnstableApi::class)
 class PlaybackHealthMonitor(
-    private val player: ExoPlayer,
+    /** r65: either engine; the load and bandwidth reports come only from Media3 (ExoPlayer). */
+    private val player: androidx.media3.common.Player,
     private val onLowBandwidth: (LowBandwidthAction) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
 ) : AnalyticsListener {
@@ -50,8 +51,8 @@ class PlaybackHealthMonitor(
     private val rebuffers = RebufferWindow()
     private var wasReady = false
 
-    fun attach() = player.addAnalyticsListener(this)
-    fun detach() = player.removeAnalyticsListener(this)
+    fun attach() { (player as? ExoPlayer)?.addAnalyticsListener(this) }
+    fun detach() { (player as? ExoPlayer)?.removeAnalyticsListener(this) }
     /** R15: through the [PlaybackSession] lease, so a handover to the next video removes it first. */
     fun attach(lease: PlaybackSession.Lease) = lease.addAnalyticsListener(this)
     fun detach(lease: PlaybackSession.Lease) = lease.removeAnalyticsListener(this)
@@ -59,7 +60,7 @@ class PlaybackHealthMonitor(
     /** Fresh snapshot including the live values read from the player. */
     fun snapshot(): PlaybackHealth {
         val offset = if (player.isCurrentMediaItemLive) player.currentLiveOffset.takeIf { it != C.TIME_UNSET } else null
-        val vf = player.videoFormat
+        val vf = (player as? ExoPlayer)?.videoFormat
         return health.copy(
             bufferedMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0),
             liveOffsetMs = offset,

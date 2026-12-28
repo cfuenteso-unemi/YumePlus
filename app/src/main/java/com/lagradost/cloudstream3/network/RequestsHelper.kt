@@ -19,8 +19,13 @@ fun Requests.initClient(context: Context, ignoreSSL: Boolean = false) {
 
 fun buildDefaultClient(context: Context): OkHttpClient = buildDefaultClient(context, false)
 
+/**
+ * r75 network parity: CloudStream skips certificate checks only when the extension asks (`ignoreSSL = true`, for
+ * mirrors with expired or self-signed certificates). This flag used to be dropped, so those mirrors failed here only.
+ * The relaxed client goes to the [Requests] object the extension set up; the app's own clients stay strict.
+ */
 fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClient =
-    OnlineRuntime.extensionClient(context)
+    if (ignoreSSL) OnlineRuntime.extensionClientIgnoringSsl(context) else OnlineRuntime.extensionClient(context)
 
 private val DEFAULT_HEADERS = mapOf("user-agent" to USER_AGENT)
 

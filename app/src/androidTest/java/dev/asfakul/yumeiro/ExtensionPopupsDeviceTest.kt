@@ -261,7 +261,11 @@ class ExtensionPopupsDeviceTest {
             rule.onAllNodesWithTag(tag, true)[0].performClick()
             rule.waitUntil(15_000) { rule.onAllNodesWithTag("extensions_screen", true).fetchSemanticsNodes().isNotEmpty() }
             rule.waitUntil(60_000) { rule.onAllNodesWithTag("extensions_list", true).fetchSemanticsNodes().isNotEmpty() }
-            rule.onAllNodesWithTag("extensions_list", true)[0].performScrollToNode(hasTestTag("extensions_popups"))
+            // 22-Dec item 65: the pop-up setting lives in Extensions → Extension settings → Popup manager.
+            rule.onAllNodesWithTag("extensions_list", true)[0].performScrollToNode(hasTestTag("extensions_settings_entry"))
+            rule.onAllNodesWithTag("extensions_settings_entry", true)[0].performClick()
+            rule.waitUntil(15_000) { rule.onAllNodesWithTag("ext_settings_list", true).fetchSemanticsNodes().isNotEmpty() }
+            rule.onAllNodesWithTag("ext_settings_list", true)[0].performScrollToNode(hasTestTag("extensions_popups"))
             rule.waitForIdle()
             assertTrue("held row missing", rule.onAllNodesWithTag("extensions_popup_held", true).fetchSemanticsNodes().isNotEmpty())
             // The list replaces the quiet card; before the fix the card covered Dismiss and a tap

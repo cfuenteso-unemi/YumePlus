@@ -74,6 +74,9 @@ class PlaybackService : MediaSessionService() {
             dev.asfakul.yumeiro.youtube.YouTube.warm(ctx, id)
         }
 
+        private fun songOf(item: androidx.media3.common.MediaItem?): String? =
+            dev.asfakul.yumeiro.youtube.YouTubeAudioDataSource.videoIdOf(item?.localConfiguration?.uri)
+
         fun getOrCreatePlayer(context: android.content.Context): ExoPlayer {
             val existing = sharedPlayer
             if (existing != null) return existing
@@ -120,11 +123,18 @@ class PlaybackService : MediaSessionService() {
                 val app = context.applicationContext
                 warmContext = app
                 player.addListener(object : androidx.media3.common.Player.Listener {
+                    private var lastSong: String? = null
+
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         dev.asfakul.yumeiro.player.ListeningTime.playerIsPlaying(app, isPlaying)
+                        // 22-Dec item 17: a paused song keeps loading into the cache later (skipped if it plays again).
+                        if (!isPlaying) dev.asfakul.yumeiro.youtube.music.SongCacheFill.later(app, songOf(player.currentMediaItem))
                     }
 
                     override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                        // 22-Dec item 17: the song just left is finished into the cache in the background.
+                        lastSong?.takeIf { it != songOf(mediaItem) }?.let { dev.asfakul.yumeiro.youtube.music.SongCacheFill.later(app, it, 0) }
+                        lastSong = songOf(mediaItem)
                         player.setWakeMode(wakeModeFor(mediaItem?.localConfiguration?.uri?.toString()))
                         // r44 music: the next YouTube Music song is worked out while this one plays, so Next and the
                         // automatic move to it start at once. Delayed so it never competes with this song's start.
@@ -179,6 +189,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
+        // 22-Dec item 17: the app closed mid-song: the song still ends up whole in the cache.
+        dev.asfakul.yumeiro.youtube.music.SongCacheFill.later(applicationContext, songOf(player?.currentMediaItem), 0)
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             // Nothing is playing: stop the paused player and the service when the app is swiped away.
             runCatching { player?.stop() }

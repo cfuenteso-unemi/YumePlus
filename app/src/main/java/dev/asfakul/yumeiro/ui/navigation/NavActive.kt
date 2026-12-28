@@ -70,6 +70,9 @@ object NavActive {
             NavPrefs.Shortcut.NOVEL_LIBRARY -> r == Screen.NovelLibrary.route
             NavPrefs.Shortcut.INBOX -> false // a sheet over the page, not a route
             NavPrefs.Shortcut.CLOUD -> r == Screen.Cloud.route
+            NavPrefs.Shortcut.OFFLINE -> r == Screen.Downloads.route
+            NavPrefs.Shortcut.AUDIO_STORIES -> r == Screen.AudioStories.route
+            NavPrefs.Shortcut.SHORTS -> r == Screen.Shorts.route
         }
     }
 

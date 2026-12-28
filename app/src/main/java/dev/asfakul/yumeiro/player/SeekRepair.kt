@@ -115,6 +115,9 @@ object SeekRepair {
             if (free in 0 until size + MARGIN) throw IOException("Not enough free space to make this video skippable")
             val tmp = File(target.parentFile, target.name + ".part")
             try {
+                // r72 item 42: a joined TS whose program changes partway (silent intro, other encoder) is made one
+                // program first, so the rewrite keeps its sound. Only Yumeiro's own files are changed.
+                if (inPlace) dev.asfakul.yumeiro.online.download.TsRuns.unifyInPlace(src!!)
                 if (src != null) MediaMux.remux(src.name, { it.setDataSource(src.absolutePath) }, null, tmp, onProgress = onProgress)
                 else MediaMux.remux(uri.substringAfterLast('/'), { it.setDataSource(Uri.parse(uri), 0) }, DefaultDataSource.Factory(app), tmp, onProgress = onProgress)
             } catch (t: Throwable) { tmp.delete(); throw t }

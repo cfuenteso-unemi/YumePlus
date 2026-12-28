@@ -69,9 +69,19 @@ object YumeiroCatalog {
         private val miss = ConcurrentHashMap<String, Int>()
         fun hit(name: String) { ok.merge(name, 1, Int::plus) }
         fun miss(name: String) { miss.merge(name, 1, Int::plus) }
-        fun order(apis: List<MainAPI>): List<MainAPI> = apis.withIndex()
-            .sortedWith(compareByDescending<IndexedValue<MainAPI>> { (ok[it.value.name] ?: 0) - (miss[it.value.name] ?: 0) / 3 }.thenBy { it.index })
-            .map { it.value }
+        /**
+         * Learned ranking (hits up, misses down). 22-Dec item 38: a custom order the person set in "Show videos from"
+         * comes first — the extensions they ordered are asked in that order, the rest after them by learned rank.
+         */
+        fun order(apis: List<MainAPI>, custom: List<String> = dev.asfakul.yumeiro.online.ExtensionOrder.order.value): List<MainAPI> {
+            val at = custom.withIndex().associate { it.value to it.index }
+            return apis.withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<MainAPI>> { at[it.value.name] ?: Int.MAX_VALUE }
+                        .thenByDescending { (ok[it.value.name] ?: 0) - (miss[it.value.name] ?: 0) / 3 }.thenBy { it.index },
+                )
+                .map { it.value }
+        }
         internal fun clear() { ok.clear(); miss.clear() }
     }
 

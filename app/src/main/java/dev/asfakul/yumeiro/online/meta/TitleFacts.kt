@@ -151,7 +151,11 @@ object TitleFacts {
             val tmdb = d.tmdbId ?: ref?.id?.toInt() ?: remote.tmdbId
             val tv = ref?.let { it.kind == "tv" } ?: (d.kind != OnlineKind.MOVIE)
             val hub = if (tmdb != null) runCatching { hubStudios(tmdb, tv) }.getOrNull().orEmpty() else emptyList()
-            own.or(remote).let { it.copy(studios = mergeStudios(hub + anime.await(), it.studios)) }
+            val merged = own.or(remote).let { it.copy(studios = mergeStudios(hub + anime.await(), it.studios)) }
+            // 22-Dec item 5: TMDB, AniList, MyAnimeList, Trakt and the person's Refract rating next to IMDb / Simkl.
+            val have = merged.ratings.map { it.source }.toSet() + (if (ref != null) setOf("TMDB") else emptySet())
+            val more = runCatching { TrackerRatings.load(TrackerRatings.ids(d, imdb, tmdb, tv), have) }.getOrNull().orEmpty()
+            merged.copy(ratings = (merged.ratings + more).distinctBy { it.source })
         }
     }
 
@@ -172,14 +176,18 @@ object TitleFacts {
     }
 
     /** TMDB production companies and networks (with logos) from the hub's title answer, cached 7 days. */
-    internal suspend fun hubStudios(tmdb: Int, tv: Boolean): List<Studio> {
+    internal suspend fun hubStudios(tmdb: Int, tv: Boolean): List<Studio> = hubTitle(tmdb, tv)?.let(::parseHubStudios).orEmpty()
+
+    /**
+     * The hub's `/title` answer (companies, TMDB score), cached 7 days; one request serves the companies and
+     * 22-Dec item 5's TMDB rating chip ([TrackerRatings]).
+     */
+    internal suspend fun hubTitle(tmdb: Int, tv: Boolean): String? {
         val key = "tm${if (tv) "t" else "m"}$tmdb"
-        val text = dev.asfakul.yumeiro.cache.DataCache.read(STUDIO_NS, key, CACHE_MS)
+        return dev.asfakul.yumeiro.cache.DataCache.read(STUDIO_NS, key, CACHE_MS)
             ?: hubGet("/title?type=${if (tv) "tv" else "movie"}&id=$tmdb")?.also { body ->
-                if (parseHubStudios(body).isNotEmpty()) dev.asfakul.yumeiro.cache.DataCache.write(STUDIO_NS, key, body)
+                if (root(body)?.let { "companies" in it || "rating" in it } == true) dev.asfakul.yumeiro.cache.DataCache.write(STUDIO_NS, key, body)
             }
-            ?: return emptyList()
-        return parseHubStudios(text)
     }
 
     /** `{"companies":[{"name":"A24","logo":"https://…","net":true}]}` → studios (pure). */

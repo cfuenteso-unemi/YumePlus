@@ -177,7 +177,7 @@ fun AssistantScreen(initialCategory: MediaCategory?, onBack: () -> Unit, onOpenS
             } catch (e: CancellationException) { throw e } catch (e: AiError) {
                 AssistantChats.Turn(false, e.message.orEmpty(), at = System.currentTimeMillis(), error = true)
             } catch (e: Exception) {
-                AssistantChats.Turn(false, tr(R.string.something_went_wrong_try_again_2, "Something went wrong (%1\$s). Try again.", e.javaClass.simpleName), at = System.currentTimeMillis(), error = true)
+                AssistantChats.Turn(false, dev.asfakul.yumeiro.online.OnlineErrors.friendly(e, tr(R.string.something_went_wrong_try_again_plain, "Something went wrong. Try again.")), at = System.currentTimeMillis(), error = true)
             } finally { step = null; job = null }
             turns = asked + turn
             AssistantChats.put(context, AssistantChats.Chat(id, asked.first { it.user }.text.take(60), cat, turns, System.currentTimeMillis()))

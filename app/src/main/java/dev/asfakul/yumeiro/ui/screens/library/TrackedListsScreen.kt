@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -51,7 +52,6 @@ import dev.asfakul.yumeiro.tracking.TrackerLists
 import dev.asfakul.yumeiro.tracking.TrackerLists.Status
 import dev.asfakul.yumeiro.ui.components.StateMessage
 import dev.asfakul.yumeiro.ui.components.SubPageHeader
-import dev.asfakul.yumeiro.ui.components.YuLoader
 import dev.asfakul.yumeiro.ui.components.YumeIconButton
 import dev.asfakul.yumeiro.ui.screens.settings.SelectChip
 import dev.asfakul.yumeiro.ui.theme.LocalMtPalette
@@ -145,7 +145,7 @@ fun TrackedListsScreen(onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenTit
             failed -> StateMessage(Icons.Default.ErrorOutline, tr(R.string.tl_error, "Couldn't load this list"),
                 scope?.let { tr(R.string.rf_scope_missing, "Your Refract key can't do this. Make a new key in Refract with %1\$s, then add it in Settings › Tracking.", it) } ?: service.label,
                 primary = tr(R.string.retry, "Retry") to { reload++ }, testTag = "tracked_error", suggestions = false)
-            list == null -> Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { YuLoader() }
+            list == null -> dev.asfakul.yumeiro.ui.components.CoverGridSkeleton(Modifier.padding(16.dp))
             else -> {
                 val shown = remember(list, status, refractView) { if (refractView == RefractLists.View.LIBRARY) TrackerLists.filter(list, status) else list }
                 if (shown.isEmpty()) StateMessage(Icons.Default.Inbox, tr(R.string.tl_empty, "Nothing in this list yet"), null, testTag = "tracked_empty")
@@ -188,14 +188,16 @@ private fun statusLabel(s: Status, reading: Boolean): String = when (s) {
 }
 
 @Composable
-private fun TrackedCard(e: TrackerLists.Entry, onClick: () -> Unit) {
+private fun TrackedCard(e: TrackerLists.Entry, modifier: Modifier = Modifier, tag: String = "tracked_item", onClick: () -> Unit) {
     val p = LocalMtPalette.current
-    Column(Modifier.clip(yuRound(14)).clickable(onClickLabel = e.title, onClick = onClick).testTag("tracked_item")) {
+    Column(modifier.clip(yuRound(14)).clickable(onClickLabel = e.title, onClick = onClick).testTag(tag)) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.68f).clip(yuRound(14)).background(p.surfaceContainerHigh)) {
             if (e.poster != null) coil.compose.AsyncImage(model = e.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Text(e.title.take(1).uppercase(), color = TextSecondary, fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+            else dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Image01, TextSecondary, 120.dp, Modifier.align(Alignment.Center), fraction = 0.32f)
             if (e.status == Status.REPEATING) Text(tr(R.string.tl_repeating, "Again"), color = p.onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(yuRound(8)).background(p.accent).padding(horizontal = 6.dp, vertical = 2.dp))
+            // 22-Dec item 5: the tracker's community score on the poster, like every other poster in the app.
+            dev.asfakul.yumeiro.ui.components.ScoreBadge(e.score, Modifier.align(Alignment.TopEnd))
             val total = e.total
             if (e.progress > 0 || total != null) {
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
@@ -209,5 +211,78 @@ private fun TrackedCard(e: TrackerLists.Entry, onClick: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(e.title, color = TextPrimary, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp))
+    }
+}
+
+/**
+ * 22-Dec item 13: the tracking lists on the Library itself (Video tab, first row), no trip through Tools. The signed-in
+ * services as chips (when more than one), the lists (Watching, Planning…) as chips, the list's posters in a row; See all
+ * opens the full Tracking page. Owner 2026-12-23: with no tracker signed in, the row says so and opens the Trackers
+ * page to connect one.
+ */
+internal fun androidx.compose.foundation.lazy.LazyListScope.trackingSection(
+    onOpen: (TrackerLists.Entry) -> Unit,
+    onSeeAll: () -> Unit,
+    onConnect: () -> Unit,
+) {
+    item(key = "lib_tracking") {
+        val context = LocalContext.current
+        val services = remember { TrackerLists.signedIn() }
+        if (services.isEmpty()) { NoTrackerRow(onConnect); return@item }
+        var serviceIx by rememberSaveable { mutableIntStateOf(0) }
+        var status by rememberSaveable { mutableStateOf(Status.CURRENT) }
+        val service = services.getOrNull(serviceIx) ?: services.first()
+        var entries by remember(service) { mutableStateOf(TrackerLists.cached(service, false)) }
+        var failed by remember(service) { mutableStateOf(false) }
+        LaunchedEffect(service) {
+            if (entries != null) return@LaunchedEffect
+            withContext(Dispatchers.IO) { runCatching { TrackerLists.load(context, NetworkClient.get(context), service, false) } }
+                .onSuccess { entries = it }.onFailure { failed = true }
+        }
+        val list = entries
+        val counts = remember(list) { list?.let(TrackerLists::counts).orEmpty() }
+        val shown = remember(list, status) { list?.let { TrackerLists.filter(it, status) }.orEmpty() }
+        Column(Modifier.fillMaxWidth().testTag("lib_tracking")) {
+            LibrarySectionHeader(
+                tr(R.string.tracking, "Tracking"), service.label,
+                action = tr(R.string.see_all, "See all"), onAction = onSeeAll, testTag = "lib_tracking_all",
+            )
+            val chipRow = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)
+            if (services.size > 1) Row(chipRow, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                services.forEachIndexed { i, s -> SelectChip(s.label, s == service, "lib_tracking_service_${s.name.lowercase()}") { serviceIx = i } }
+            }
+            Row(chipRow, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(Status.CURRENT, Status.PLANNING, Status.COMPLETED, Status.PAUSED, Status.DROPPED).forEach { s ->
+                    val n = counts[s]
+                    SelectChip(statusLabel(s, false) + (n?.let { "  $it" } ?: ""), s == status, "lib_tracking_status_${s.name.lowercase()}") { status = s }
+                }
+            }
+            when {
+                failed -> Text(tr(R.string.tl_error, "Couldn't load this list"), color = TextSecondary, fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 8.dp).testTag("lib_tracking_error"))
+                list == null -> dev.asfakul.yumeiro.ui.components.CoverRowSkeleton(count = 4, modifier = Modifier.testTag("lib_tracking_loading"))
+                shown.isEmpty() -> Text(tr(R.string.tl_empty, "Nothing in this list yet"), color = TextSecondary, fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 8.dp).testTag("lib_tracking_empty"))
+                else -> androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 4.dp)) {
+                    items(shown.size, key = { shown[it].service.name + shown[it].id }) { i ->
+                        val e = shown[i]
+                        TrackedCard(e, Modifier.width(112.dp), tag = "lib_tracking_item") { onOpen(e) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 22-Dec item 13 (owner 2026-12-23): the Library's Tracking row with no tracker signed in: a note and the way to connect. */
+@Composable
+private fun NoTrackerRow(onConnect: () -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag("lib_tracking_none")) {
+        LibrarySectionHeader(
+            tr(R.string.tracking, "Tracking"), action = tr(R.string.lib_tracking_connect, "Connect"), onAction = onConnect,
+            testTag = "lib_tracking_connect",
+        )
+        Text(tr(R.string.lib_tracking_none, "No tracker connected. Connect one to see your lists here."), color = TextSecondary,
+            fontSize = 13.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = onConnect).padding(vertical = 8.dp).testTag("lib_tracking_none_text"))
     }
 }

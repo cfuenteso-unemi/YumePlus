@@ -153,7 +153,10 @@ object RecentSearches {
     private fun prefs(c: Context) = c.getSharedPreferences(dev.asfakul.yumeiro.profiles.Profiles.prefsName(c, PREFS), Context.MODE_PRIVATE)
     fun load(c: Context, scope: String): List<String> = SearchHistoryCodec.decode(prefs(c).getString(scope, ""))
     fun add(c: Context, scope: String, q: String) {
+        // 22-Dec item 62-D: Incognito (the private session) keeps no searches either.
+        if (dev.asfakul.yumeiro.security.Privacy.incognito.value) return
         val t = SearchHistoryCodec.clean(q).takeIf { it.length >= 2 } ?: return
+        if (scope == "ytmusic") dev.asfakul.yumeiro.intel.MusicTaste.searched(c, t)
         prefs(c).edit().putString(scope, SearchHistoryCodec.encode(SearchHistoryCodec.push(load(c, scope), t, 15))).apply()
     }
     fun clear(c: Context, scope: String) = prefs(c).edit().remove(scope).apply()

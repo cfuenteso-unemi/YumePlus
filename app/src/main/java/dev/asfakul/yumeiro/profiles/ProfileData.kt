@@ -42,6 +42,8 @@ object ProfileData {
         "last_queue.json", "episode_alerts.json",
         // r63 item 7: the tracker send queue and MAL title links.
         "tracking_v2.json", "mal_links.json",
+        // r70 moments (MomentBookmarks): the saved scene bookmarks, one list per profile.
+        "moments.json",
     ).distinct()
 
     /** Pure: [rel] (a path under `filesDir`) is one of the main profile's own files, or inside one of its folders. */
@@ -103,6 +105,7 @@ object ProfileData {
             }
         }
         step("secrets") { dev.asfakul.yumeiro.intel.ai.AiSettings.forgetProfile(app, id) }
+        step("shorts keys") { dev.asfakul.yumeiro.shorts.RestShortsProviders.forgetProfile(app, id) } // r76 item 84
         step("youtube") { dev.asfakul.yumeiro.youtube.YtAccount.forgetProfile(app, id) }
         step("trackers") { dev.asfakul.yumeiro.online.OnlineSettings.forgetProfileSecrets(app, id) } // r63 item 7
         step("web") { forgetWeb(app, id, id == current) }

@@ -77,6 +77,11 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // r75: the glass tier (an Activity context: the window manager is read for the phone's own blur support).
+        runCatching { dev.asfakul.yumeiro.ui.theme.LiquidGlass.init(this) }
+        // 22-Dec item 72 C: counts this start of the main screen (not background wake-ups); 3 in a row that never
+        // reach a stable screen turn Safe Mode on.
+        if (savedInstanceState == null) dev.asfakul.yumeiro.diagnostics.StartupGuard.begin(this)
         // r33b: a new start (no saved state) opens every page at the top, not where the last visit left it.
         if (savedInstanceState == null) dev.asfakul.yumeiro.ui.components.ScrollMemory.onFreshStart()
         // F19: Android's own per-app language page changed the language while this process ran: restart, so no
@@ -168,6 +173,8 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
                     else if (!gateSplash) dev.asfakul.yumeiro.ui.screens.profiles.ProfileGate(this@MainActivity) // PR-1
                     dev.asfakul.yumeiro.ui.screens.splash.GateSplash(show = gateSplash && !profileChosen, onFinished = { gateSplash = false })
                     dev.asfakul.yumeiro.ui.screens.extras.AppLockGate(this@MainActivity)
+                    // 22-Dec item 73 J: dev-build Perf mode (nothing composed while off).
+                    dev.asfakul.yumeiro.ui.motion.PerfOverlay()
                   }
                 }
             }
@@ -177,11 +184,14 @@ class MainActivity : com.lagradost.cloudstream3.MainActivity() {
     override fun onStart() {
         super.onStart()
         dev.asfakul.yumeiro.security.Privacy.onStart(this)
+        // 22-Dec item 72 C: a start that stays up a few seconds is stable (Safe Mode counts the ones that are not).
+        window.decorView.postDelayed({ dev.asfakul.yumeiro.diagnostics.StartupGuard.confirm(this) }, dev.asfakul.yumeiro.diagnostics.StartupGuard.STABLE_MS)
     }
 
     override fun onStop() {
         super.onStop()
         dev.asfakul.yumeiro.security.Privacy.onStop()
+        if (!isChangingConfigurations) dev.asfakul.yumeiro.diagnostics.StartupGuard.confirm(this)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -178,6 +178,7 @@ private val KitsuOrange = androidx.compose.ui.graphics.Color(0xFFFD755C)
 private val TraktRed = androidx.compose.ui.graphics.Color(0xFFED1C24)
 private val SimklBlue = androidx.compose.ui.graphics.Color(0xFF3D9BE9)
 private val RefractViolet = androidx.compose.ui.graphics.Color(0xFF8B6CF6)
+private val MangaBakaAmber = androidx.compose.ui.graphics.Color(0xFFE9A23B)
 private val LastFmRed = androidx.compose.ui.graphics.Color(0xFFD51007)
 private val SubDlGreen = androidx.compose.ui.graphics.Color(0xFF2FB673)
 
@@ -288,6 +289,7 @@ fun TrackingScreen(onBack: () -> Unit) {
     var editId by remember { mutableStateOf<String?>(null) }
     var subdlForm by remember { mutableStateOf(false) }
     var refractForm by remember { mutableStateOf(false) }
+    var mangabakaForm by remember { mutableStateOf(false) }
     // A key saved before B19 (Settings → Subtitles) has no account name yet: ask SubDL once.
     LaunchedEffect(Unit) {
         // R35b item 3: these read stored tokens (Keystore), so the check runs off the main thread.
@@ -308,7 +310,7 @@ fun TrackingScreen(onBack: () -> Unit) {
             if (!secretsReady) { withContext(Dispatchers.IO) { OnlineSettings.warmSecrets(context) }; secretsReady = true }
         }
         if (!secretsReady) {
-            Box(Modifier.fillMaxSize().testTag("tracking_loading"), contentAlignment = Alignment.Center) { dev.asfakul.yumeiro.ui.components.YuLoader() }
+            dev.asfakul.yumeiro.ui.components.SkeletonList(rows = 5, modifier = Modifier.padding(16.dp).testTag("tracking_loading"))
         } else androidx.compose.runtime.key(refresh) {
             Column(Modifier.verticalScroll(dev.asfakul.yumeiro.ui.components.ScrollMemory.scroll("tracking")).padding(horizontal = 16.dp).padding(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.every_tracker_is_free_kitsu_simkl),
@@ -346,6 +348,30 @@ fun TrackingScreen(onBack: () -> Unit) {
                 )
                 // r44 N11 (issue #83): Anime-Planet, export only (it has no API).
                 AnimePlanetCard()
+
+                // r75 Q1: MangaBaka, for manga and novels only (OAuth in the browser, or a personal access token).
+                GroupLabel(tr(R.string.mb_group, "Manga & novels"))
+                TrackerCard(
+                    name = "MangaBaka", guide = SetupGuides.mangabaka, tint = MangaBakaAmber, configured = true, tag = "mangabaka",
+                    user = dev.asfakul.yumeiro.tracking.MangaBaka.user() ?: if (dev.asfakul.yumeiro.tracking.MangaBaka.signedIn) "MangaBaka" else null,
+                    avatar = dev.asfakul.yumeiro.tracking.MangaBaka.avatar(),
+                    onSetUp = null, onSignIn = { mangabakaForm = true },
+                    onSignOut = {
+                        val app = context.applicationContext
+                        scope.launch {
+                            withContext(Dispatchers.IO) { dev.asfakul.yumeiro.tracking.MangaBaka.signOut(app, NetworkClient.get(app)) }
+                            dev.asfakul.yumeiro.tracking.TrackerLists.forget(); refresh++
+                        }
+                    },
+                    extra = {
+                        if (dev.asfakul.yumeiro.tracking.MangaBaka.signedIn) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                dev.asfakul.yumeiro.tracking.TrackerLists.forget(); dev.asfakul.yumeiro.tracking.v2.TrackV2.syncNow(context)
+                                AppMessages.success(context, tr(R.string.mb_syncing, "Sending waiting chapters to MangaBaka"))
+                            }, modifier = Modifier.testTag("tracker_mangabaka_sync")) { Text(tr(R.string.sync_now, "Sync now"), color = SpotifyGreen) }
+                        }
+                    },
+                )
 
                 GroupLabel(tr(R.string.movies_shows, "Movies & shows"))
                 TrackerCard(
@@ -427,6 +453,11 @@ fun TrackingScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                // r76 DRP: Discord Rich Presence (owner decision: Kizzy-style, off until turned on).
+                DiscordSection(onChanged = { refresh++ }) { user, onSignIn, onSignOut ->
+                    TrackerCard(name = "Discord", guide = SetupGuides.discord, tint = DiscordBlurple, user = user, configured = true, tag = "discord",
+                        onSetUp = null, onSignIn = onSignIn, onSignOut = onSignOut)
+                }
                 Text(stringResource(R.string.tokens_and_keys_are_encrypted_with),
                     color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
@@ -494,6 +525,11 @@ fun TrackingScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { kitsuForm = false }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+    if (mangabakaForm) MangaBakaSignInDialog(onDismiss = { mangabakaForm = false }, onBrowser = { url -> mangabakaForm = false; open(url) }) { name ->
+        mangabakaForm = false; refresh++
+        dev.asfakul.yumeiro.tracking.v2.TrackV2.syncNow(context)
+        AppMessages.success(context, tr(R.string.mb_linked, "MangaBaka linked as %1\$s. Chapters you read now go to MangaBaka", name))
     }
     if (refractForm) RefractKeyDialog(onDismiss = { refractForm = false }) { name ->
         refractForm = false; refresh++
@@ -591,7 +627,8 @@ private fun TrackerCard(
                     .border(1.dp, tint.copy(alpha = 0.45f), yuRound(13)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(name.take(1), color = tint, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                // 22-Dec item 14: the service's real mark (letters only for a service without one).
+                dev.asfakul.yumeiro.ui.components.BrandMark(tag, name.take(1), tint, size = 24.dp, fontSize = 18.sp)
                 // r39 item 32: the signed-in account's picture over the letter.
                 if (user != null && avatar != null) coil.compose.AsyncImage(model = avatar, contentDescription = user, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.matchParentSize().clip(yuRound(13)).testTag("tracker_${tag}_avatar"))

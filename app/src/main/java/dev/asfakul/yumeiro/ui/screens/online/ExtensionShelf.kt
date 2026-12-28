@@ -36,23 +36,33 @@ object ExtensionShelf {
         data object Novels : Opens
     }
 
-    /** [mono] is the badge shown when an extension has no icon of its own (no third-party logos are bundled). */
-    enum class Provider(val label: String, val mono: String, val tint: Long, val opens: Opens) {
-        CLOUDSTREAM("CloudStream", "CS", 0xFF4F8CFF, Opens.Here),
-        ANIYOMI("Aniyomi", "AY", 0xFF2DB3A0, Opens.HubTab(0)),
-        MIHON("Mihon", "MH", 0xFF5C6BC0, Opens.HubTab(1)),
-        STREMIO("Stremio", "ST", 0xFF7B5BD6, Opens.HubTab(2)),
-        MANGAYOMI("Mangayomi", "MY", 0xFFE0794A, Opens.HubTab(3)),
-        SORA("Sora", "SO", 0xFF3FA7D6, Opens.HubTab(5)),
-        VEGA("Vega", "VG", 0xFFD65B7B, Opens.HubTab(5)),
-        NUVIO("Nuvio", "NV", 0xFF4CAF7A, Opens.HubTab(5)),
-        SKYSTREAM("SkyStream", "SK", 0xFF5AA0E6, Opens.HubTab(5)),
-        ZANGETSU("Zangetsu", "ZG", 0xFF9A7BD0, Opens.HubTab(5)),
-        HIKARI("Hikari", "HK", 0xFFE6B54A, Opens.HubTab(5)),
-        LNREADER("LNReader", "LN", 0xFF6D8BD6, Opens.Novels),
-        LEGADO("Legado", "LG", 0xFFC9894A, Opens.Novels),
+    /**
+     * [logo]: the ecosystem's own logo, shown when one of its extensions has no icon (R70 item 6, owner: "use real
+     * icon … if there is no icon, download logo images"). Loaded from the project's own GitHub organisation avatar or
+     * repository at run time and cached, nothing third-party is bundled; null where the project no longer publishes
+     * one (Mangayomi and Sora repositories are gone, Legado's icon is an XML vector, Hikari only ships layers), and
+     * then a glyph is drawn, never a two-letter monogram.
+     */
+    enum class Provider(val label: String, val tint: Long, val opens: Opens, val logo: String? = null) {
+        CLOUDSTREAM("CloudStream", 0xFF4F8CFF, Opens.Here, "https://github.com/recloudstream.png?size=128"),
+        ANIYOMI("Aniyomi", 0xFF2DB3A0, Opens.HubTab(0), "https://github.com/aniyomiorg.png?size=128"),
+        MIHON("Mihon", 0xFF5C6BC0, Opens.HubTab(1), "https://github.com/mihonapp.png?size=128"),
+        STREMIO("Stremio", 0xFF7B5BD6, Opens.HubTab(2), "https://github.com/Stremio.png?size=128"),
+        MANGAYOMI("Mangayomi", 0xFFE0794A, Opens.HubTab(3), null),
+        SORA("Sora", 0xFF3FA7D6, Opens.HubTab(5), null),
+        // #109 item 6: MiruTime Lua plugins.
+        MIRUTIME("MiruTime", 0xFFD0697A, Opens.HubTab(5), "https://raw.githubusercontent.com/HnDK0/MiruTime/main/app/src/main/res/mipmap-xxhdpi/ic_launcher.png"),
+        // r72 item 44: Seanime content extensions (streaming, manga, torrents, custom sources).
+        SEANIME("Seanime", 0xFF6C5CE7, Opens.HubTab(5), "https://raw.githubusercontent.com/5rahim/seanime/main/seanime-web/public/icons/android-chrome-192x192.png"),
+        VEGA("Vega", 0xFFD65B7B, Opens.HubTab(5), "https://raw.githubusercontent.com/Zenda-Cross/vega-app/main/assets/vega-icon.png"),
+        NUVIO("Nuvio", 0xFF4CAF7A, Opens.HubTab(5), "https://raw.githubusercontent.com/tapframe/NuvioStreaming/cmp-rewrite/composeApp/src/androidMain/res/mipmap-xxhdpi/ic_launcher.webp"),
+        SKYSTREAM("SkyStream", 0xFF5AA0E6, Opens.HubTab(5), "https://raw.githubusercontent.com/akashdh11/skystream/master/Website/apple-touch-icon.png"),
+        ZANGETSU("Zangetsu", 0xFF9A7BD0, Opens.HubTab(5), "https://raw.githubusercontent.com/Spyou/zangetsu/main/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png"),
+        HIKARI("Hikari", 0xFFE6B54A, Opens.HubTab(5), null),
+        LNREADER("LNReader", 0xFF6D8BD6, Opens.Novels, "https://github.com/LNReader.png?size=128"),
+        LEGADO("Legado", 0xFFC9894A, Opens.Novels, null),
         // r55 item 33: websites added by their address (Sources → Websites manages them).
-        WEBSITE("Website", "WB", 0xFF4FB0A8, Opens.HubTab(6)),
+        WEBSITE("Website", 0xFF4FB0A8, Opens.HubTab(6), null),
     }
 
     data class Row(
@@ -70,6 +80,16 @@ object ExtensionShelf {
     )
 
     data class Repo(val url: String, val name: String, val provider: Provider, val media: Media?)
+
+    /**
+     * 22-Dec item 80: a Mihon / Aniyomi package names its language ("eu.kanade.tachiyomi.extension.en.mangadex",
+     * "…animeextension.all.consumet"); null when the package doesn't follow that pattern.
+     */
+    fun tachiLang(pkg: String): String? {
+        val parts = pkg.split('.')
+        val i = parts.indexOfFirst { it == "extension" || it == "animeextension" }
+        return parts.getOrNull(i + 1)?.takeIf { i >= 0 && i + 2 < parts.size && it.length in 2..5 }
+    }
 
     fun mediaLabel(m: Media): String = when (m) {
         Media.ANIME -> tr(R.string.ext_shelf_anime, "Anime")
@@ -91,6 +111,8 @@ object ExtensionShelf {
 
     fun providerOf(e: SourceHub.Ecosystem): Provider? = when (e) {
         SourceHub.Ecosystem.SORA -> Provider.SORA
+        SourceHub.Ecosystem.MIRUTIME -> Provider.MIRUTIME
+        SourceHub.Ecosystem.SEANIME -> Provider.SEANIME
         SourceHub.Ecosystem.VEGA -> Provider.VEGA
         SourceHub.Ecosystem.NUVIO -> Provider.NUVIO
         SourceHub.Ecosystem.SKYSTREAM -> Provider.SKYSTREAM
@@ -107,6 +129,7 @@ object ExtensionShelf {
     fun novelProvider(format: String): Provider = when (format) {
         NovelBackends.LEGADO -> Provider.LEGADO
         NovelBackends.SORA -> Provider.SORA
+        NovelBackends.MIRUTIME -> Provider.MIRUTIME
         NovelBackends.MANGAYOMI -> Provider.MANGAYOMI
         else -> Provider.LNREADER
     }
@@ -206,7 +229,8 @@ object ExtensionShelf {
         runCatching {
             TachiyomiExtensions.state.value.repos.forEach {
                 val anime = it.kind == TachiyomiExtensions.Kind.ANIME
-                out += Repo(it.url, it.name.ifBlank { host(it.url) }, if (anime) Provider.ANIYOMI else Provider.MIHON, if (anime) Media.ANIME else Media.MANGA)
+                val media = when (it.kind) { TachiyomiExtensions.Kind.ANIME -> Media.ANIME; TachiyomiExtensions.Kind.NOVEL -> Media.NOVEL; else -> Media.MANGA }
+                out += Repo(it.url, it.name.ifBlank { host(it.url) }, if (anime) Provider.ANIYOMI else Provider.MIHON, media)
             }
         }
         runCatching { JsSources.state.value.repos.forEach { out += Repo(it, host(it), Provider.MANGAYOMI, null) } }
@@ -217,8 +241,11 @@ object ExtensionShelf {
         return out.distinctBy { it.provider to it.url }.sortedWith(compareBy({ it.provider.ordinal }, { it.name.lowercase() }))
     }
 
-    /** Remove one repository with its provider's own manager. */
-    suspend fun removeRepo(c: Context, r: Repo) {
+    /**
+     * Remove one repository with its provider's own manager. Item 70: off the main thread (the Remove button calls it
+     * from the screen's scope, and the novel and Tsundoku managers write files and wait for them).
+     */
+    suspend fun removeRepo(c: Context, r: Repo) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         when (r.provider) {
             Provider.CLOUDSTREAM -> ExtensionManager.removeRepository(c, r.url)
             Provider.ANIYOMI, Provider.MIHON -> TachiyomiExtensions.removeRepo(c, r.url)

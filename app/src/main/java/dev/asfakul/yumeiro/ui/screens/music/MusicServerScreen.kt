@@ -177,8 +177,9 @@ private fun Albums(config: MusicServer.Config, onOpen: (MusicServer.Album) -> Un
             }
         }
         val list = albums
+        val err = error // r75: captured; the item can recompose after Retry has cleared the state (NPE)
         when {
-            error != null -> item { Text(error!!, color = TextSecondary, modifier = Modifier.padding(8.dp).testTag("music_server_error")) }
+            err != null -> item { Text(err, color = TextSecondary, modifier = Modifier.padding(8.dp).testTag("music_server_error")) }
             list == null -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SpotifyGreen) } }
             list.isEmpty() -> item { Text(tr(R.string.music_server_no_albums, "No albums found"), color = TextSecondary, modifier = Modifier.padding(8.dp)) }
             else -> items(list, key = { "a_" + it.id }) { a ->
@@ -206,9 +207,10 @@ private fun AlbumSongs(album: MusicServer.Album, onPlay: (AudioTrack, List<Audio
     LaunchedEffect(album.id) { songs = runCatching { MusicServer.album(context, album.id) }.onFailure { error = it.message }.getOrNull() ?: emptyList() }
     val list = songs
     val tracks = remember(list) { list.orEmpty().map { MusicServer.track(it) } }
+    val err = error // r75: captured; the item can recompose after Retry has cleared the state (NPE)
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("music_server_songs")) {
         when {
-            error != null -> item { Text(error!!, color = TextSecondary, modifier = Modifier.padding(8.dp).testTag("music_server_error")) }
+            err != null -> item { Text(err, color = TextSecondary, modifier = Modifier.padding(8.dp).testTag("music_server_error")) }
             list == null -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SpotifyGreen) } }
             else -> items(list.indices.toList(), key = { "s_" + list[it].id }) { i ->
                 val s = list[i]

@@ -26,7 +26,9 @@ class ChildFirstPathClassLoader(
         if (c == null && systemClassLoader != null) {
             try {
                 c = systemClassLoader.loadClass(name)
-            } catch (_: ClassNotFoundException) {}
+            } catch (_: ClassNotFoundException) {
+                // Normal: not a system class, so the extension's own loader below looks for it.
+            }
         }
 
         if (c == null) {

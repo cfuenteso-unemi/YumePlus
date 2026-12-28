@@ -39,7 +39,11 @@ import java.io.File
  *
  * Not walked (they open system prompts or need an account): 18+ (confirm dialog), App lock and
  * Hide in recents (device lock prompt), UnifiedPush (needs the ntfy app), Last.fm scrobbling (only
- * shown when signed in), navigation-bar tabs (change the bar the test uses).
+ * shown when signed in), Discord activity (signed out, it opens the Terms notice and sign-in
+ * page first, by design; R76DiscordDeviceTest walks that), navigation-bar tabs (change the bar the test uses), and Perf mode (debug
+ * builds only, item 73 J: by design it is never saved, so phase b has nothing to read back, and while
+ * on its FPS overlay redraws every frame, so Compose never goes idle; PR #111 runs 52026377854,
+ * 52026538982, 52030052292 timed out right after this click; R73PerfTest covers it).
  * `scripts/device-check.sh` runs both phases. Log tag YuSettingsWalk.
  */
 @RunWith(AndroidJUnit4::class)
@@ -55,7 +59,7 @@ class SettingsWalkDeviceTest {
     private fun has(tag: String) = runCatching { rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
     private fun pause(ms: Long) { val until = System.currentTimeMillis() + ms; runCatching { rule.waitUntil(ms + 2_000) { System.currentTimeMillis() > until } } }
 
-    private val skip = setOf("setting_adult", "privacy_lock", "privacy_hide_recents", "toggle_push_alerts", "lastfm_scrobble_toggle")
+    private val skip = setOf("setting_adult", "privacy_lock", "privacy_hide_recents", "toggle_push_alerts", "lastfm_scrobble_toggle", "perf_mode_switch", "discord_presence_toggle")
     private fun skipped(tag: String) = tag in skip || tag.startsWith("nav_settings_tab_")
 
     private class Page(val name: String, val open: List<String>, val backs: Int)
@@ -89,6 +93,12 @@ class SettingsWalkDeviceTest {
 
     private fun open(p: Page) {
         toSettingsHome()
+        // r77 (PR #111 runs 52034887908 x3 on main, 52035607471, 52035609791): Settings home keeps its scroll,
+        // so after Network (Providers group, low on the list) the list stood below Privacy (the last row of
+        // the first group). The search for the row then ran down to the end of the list and never found it
+        // ("no visible 'settings_cat_privacy'", the shot shows the list at About). Start each page from the
+        // top of Settings home, as the walk's page order assumes; the row is then found by scrolling down.
+        runCatching { rule.onAllNodesWithTag("settings_home", true)[0].performScrollToIndex(0); rule.waitForIdle() }
         p.open.forEach { FirstRun.tapVisible(rule, it); pause(1_200) }
     }
 
@@ -129,8 +139,13 @@ class SettingsWalkDeviceTest {
 
     /** Brings [tag] on screen (scrolls the lists item by item) and returns its state, or null. */
     private fun find(tag: String): Boolean? {
+        // r77 (api36 run 52049397489): a LazyColumn composes the next item ahead (prefetch) without placing it, and
+        // its switches are in the tree. Reading one of those said "found" while it was off screen: the click missed
+        // ("could not go back") and performScrollTo on the unplaced node never settled (waitForIdle hung 12 min).
+        // Only a placed switch counts; otherwise the list is stepped until it is.
         fun now(): Boolean? = runCatching {
-            rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().firstOrNull()
+            rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes()
+                .firstOrNull { n -> generateSequence(n) { it.parent }.all { it.layoutInfo.isPlaced } }
                 ?.config?.getOrElseNullable(SemanticsProperties.ToggleableState) { null }?.let { it == ToggleableState.On }
         }.getOrNull()
         now()?.let { return it }
@@ -235,7 +250,7 @@ class SettingsWalkDeviceTest {
                 val t = r[1]; if (t in restored) continue
                 val orig = r[2].toBoolean()
                 val now = find(t) ?: continue
-                if (now != orig) flip(t)?.let { if (it != orig) log("SW_RESTORE ${p.name} $t could not go back to $orig") }
+                if (now != orig) flip(t)?.let { if (it != orig) log("SW_RESTORE ${p.name} $t could not go back to $orig · ${FirstRun.onScreen(rule)}"); FirstRun.shot("settings_walk_b_restore_$t") }
             }
             close(p)
         }

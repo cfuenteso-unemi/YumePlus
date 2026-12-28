@@ -215,6 +215,8 @@ object MangaOffline {
                 refs.indices.map { pageFile(dir, it) }, provider.name, provider.lang,
             )
             _changes.value++
+            // r73 item 52: a copy in the picked download folder (Manga/<title>/<chapter>.cbz); never fails the save.
+            runCatching { dev.asfakul.yumeiro.online.download.ReadingCopies.manga(c, saved) }
             saved
         } catch (t: Throwable) {
             part.deleteRecursively()

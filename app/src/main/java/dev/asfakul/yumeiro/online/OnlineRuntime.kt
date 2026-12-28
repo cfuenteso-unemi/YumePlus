@@ -5,13 +5,13 @@
  */
 package dev.asfakul.yumeiro.online
 
+import com.lagradost.nicehttp.ignoreAllSSLErrors
 import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
 import android.content.Context
 import com.lagradost.api.setContext
 import dev.asfakul.yumeiro.network.NetworkClient
 import dev.asfakul.yumeiro.online.web.BrowserCheck
-import java.lang.ref.WeakReference
 
 /** One-time wiring of the bundled CloudStream library into the app. */
 object OnlineRuntime {
@@ -21,12 +21,27 @@ object OnlineRuntime {
     @Volatile private var initialized = false
     @Volatile private var extClient: okhttp3.OkHttpClient? = null
 
+    /** r65 CRASH-1: total time for one extension HTTP request (connect, redirects, body). */
+    const val EXT_CALL_TIMEOUT_S = 90L
+
     /** HTTP client for extension traffic: the app's client + browser-check handling. */
     fun extensionClient(context: Context): okhttp3.OkHttpClient = extClient ?: synchronized(this) {
         extClient ?: NetworkClient.get(context.applicationContext).newBuilder()
+            // r65 CRASH-1: a whole extension request ends after EXT_CALL_TIMEOUT_S. The read timeout alone let a
+            // site that trickles bytes hold a request (and its thread) for 542 s in a 2.7.2 crash trail. Playback
+            // and downloads use NetworkClient directly, never this client. NiceHttp's per-call timeout still wins.
+            .callTimeout(EXT_CALL_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor(BrowserCheck.Interceptor)
             .addNetworkInterceptor(BrowserCheck.HopInterceptor) // VERIFY-2: the pass and its agent on redirect hops too
             .build().also { extClient = it }
+    }
+
+    @Volatile private var extClientNoSsl: okhttp3.OkHttpClient? = null
+
+    /** Only for an extension that asks for it through CloudStream's `initClient(context, ignoreSSL = true)`. */
+    fun extensionClientIgnoringSsl(context: Context): okhttp3.OkHttpClient = extClientNoSsl ?: synchronized(this) {
+        extClientNoSsl ?: extensionClient(context).newBuilder().ignoreAllSSLErrors().build()
+            .also { extClientNoSsl = it }
     }
 
     fun init(context: Context) {
@@ -34,7 +49,8 @@ object OnlineRuntime {
         synchronized(this) {
             if (initialized) return
             val app = context.applicationContext
-            runCatching { setContext(WeakReference<Any>(app)) }
+            // CloudStream 4.9 takes the Context itself (4.8 took a WeakReference; passing one now stores null).
+            runCatching { setContext(app) }
             runCatching { com.lagradost.cloudstream3.CloudStreamApp.init(app) }
             // Same id keys as CloudStream, so extensions' addMalId/addAniListId/addImdbId land in
             // separate entries (AniSkip, AniList/MAL sync and subtitle search read them).
@@ -94,6 +110,7 @@ object OnlineErrors {
             // forkbycarl CF-UI: a Cloudflare block says so (the screen offers the WebView).
             chain.any { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException } ->
                 chain.first { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException }.message.orEmpty()
+            e is ServerDownException -> m
             dev.asfakul.yumeiro.youtube.YtAccount.accountCanHelp(e) -> dev.asfakul.yumeiro.youtube.YtAccount.blockedHint()
             // Any link, not only the root: Android's UnknownHostException carries a GaiException as its
             // cause, so a root-only check showed the raw "Unable to resolve host" text (device run 43702633505).
@@ -155,9 +172,21 @@ object OnlineErrors {
             // 9 Dec 2026 owner bug: a class of the app that failed to load showed only its minified name ("s72").
             // A Java class name or an initializer failure is never a message for people.
             isInternalLoadFailure(chain) -> fallback
+            // 22-Dec item 76 A: no exception names, class paths or stack lines, ever; the plain fallback instead.
+            looksTechnical(m) -> fallback
             m.isNotBlank() -> m.take(160)
             else -> fallback
         }
+    }
+
+    /** 22-Dec item 76 A: text written for developers (an exception type, a stack line, a Kotlin/Java message). */
+    private val EXCEPTION_NAME = Regex("""\b[A-Za-z]+(Exception|Error)\b""")
+    private val CODE_PATH = Regex("""\b(java|javax|kotlin|kotlinx|android|androidx|okhttp3|com\.lagradost|dev\.asfakul)\.[a-z]""")
+
+    internal fun looksTechnical(m: String): Boolean {
+        if (m.isBlank()) return false
+        return EXCEPTION_NAME.containsMatchIn(m) || CODE_PATH.containsMatchIn(m) || "\tat " in m || "\n\tat" in m || "lateinit property" in m || "must not be null" in m || "Expected BEGIN_" in m ||
+            "Unexpected JSON token" in m || ("Index " in m && " out of bounds" in m)
     }
 
     /** r52 Q11: a JSON parser that was given nothing to read (an empty HTTP body), whichever library the extension used. */

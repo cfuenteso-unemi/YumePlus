@@ -220,6 +220,7 @@ class DiscoveryWorker(context: Context, params: WorkerParameters) : CoroutineWor
         runCatching { PushWake.refillIfDue(ctx) }
         runCatching { CloudAlerts.sync(ctx) } // no-op unless follows changed or 3 days passed
         runCatching { FcmPush.syncFollows(ctx) } // F-AIR: same for Firebase phones (no Firebase calls)
+        runCatching { dev.asfakul.yumeiro.online.SourceStatusLog.notifyDown(ctx) } // 22-Dec item 67: notify-me sources down > 24 h
 
         if (NotifySettings.get(ctx, NotifySettings.Key.NUDGES)) {
             val st = ctx.getSharedPreferences(STATE, Context.MODE_PRIVATE)

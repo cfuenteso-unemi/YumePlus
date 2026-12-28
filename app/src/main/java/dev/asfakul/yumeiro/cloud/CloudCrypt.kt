@@ -8,8 +8,6 @@ package dev.asfakul.yumeiro.cloud
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 
 /**
  * r53 item 27 (7): TDENC2, YTG Cloud's optional per-file encryption. XChaCha20-Poly1305 (HChaCha20 subkey + the
@@ -44,8 +42,8 @@ object CloudCrypt {
     }
 
     fun key(passphrase: CharArray, h: Header): ByteArray {
-        val spec = PBEKeySpec(passphrase, h.salt, h.rounds, 256)
-        try { return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
+        // Not SecretKeyFactory("PBKDF2WithHmacSHA256"): Android 7 TVs don't have it. Same bytes (BackupCryptTest).
+        return dev.asfakul.yumeiro.backup.BackupCrypt.pbkdf2(passphrase, h.salt, h.rounds)
     }
 
     fun encryptedSize(plain: Long): Long = HEADER + plain + chunks(plain) * TAG

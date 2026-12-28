@@ -31,6 +31,7 @@ class TokenHostsHttpsOnlyTest {
             "myanimelist.net", "kitsu.app", "plex.tv", "app.plex.tv", "accounts.google.com", "api.onedrive.com",
             "ws.audioscrobbler.com", "api.opensubtitles.com", "api.subdl.com", "lrclib.net", "api.aniskip.com",
             "api.github.com", "raw.githubusercontent.com", "api.yumeiro.click", "yumeiro.click",
+            "mangabaka.org", "api.mangabaka.org",
         )
         val missing = hosts.filterNot(::covered)
         assertTrue("token hosts allowed over plain HTTP: $missing", missing.isEmpty())

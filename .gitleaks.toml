@@ -71,13 +71,13 @@ regexes = [
 
 # r52 Q1 (2026-12-13): the ClearKey test fixture (app/src/androidTest/assets/ck_clearkey) is encrypted with a key made up
 # for the test (Shaka Packager, raw key); its key id / key are written in base64url (as CloudStream extensions pass them)
-# and hex in the two Q1 tests. Not a credential: it only decrypts that synthetic test pattern. Only those lines, only there.
+# and hex in the two Q1 tests (r73: R71StreamingDeviceTest plays the same clip with the same key). Not a credential: it only decrypts that synthetic test pattern. Only those lines, only there.
 [[allowlists]]
 description = "Made-up ClearKey test key for the synthetic ck_clearkey fixture (r52 Q1 tests)"
 condition = "AND"
 regexTarget = "line"
 paths = [
-  '''^app/src/(test|androidTest)/java/dev/asfakul/yumeiro/(online/DrmLinksTest|DrmLinksDeviceTest)\.kt$''',
+  '''^app/src/(test|androidTest)/java/dev/asfakul/yumeiro/(online/DrmLinksTest|DrmLinksDeviceTest|R71StreamingDeviceTest)\.kt$''',
 ]
 regexes = [
   '''(dqbGXF6nYgRr10mi5jLMuw|p-YcNz4hkDPCEJH6YHvzuA|76a6c65c5ea762046bd749a2e632ccbb|a7e61c373e219033c21091fa607bf3b8)''',

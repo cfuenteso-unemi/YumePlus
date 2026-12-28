@@ -18,7 +18,7 @@ import java.io.File
  * Rules (pure, see [Table]):
  * - First use of a store: everything installed then belongs to every profile that exists then (nothing
  *   disappears on update); profiles made later start empty.
- * - A key with no record (for example from a restored backup) belongs to everyone.
+ * - A key with no record (for example from a restored backup) belongs to the profile that sees it first.
  * - Removing a profile removes what only it had (like the rest of its data): such entries are dropped at
  *   the next load and their files deleted then.
  *
@@ -27,11 +27,14 @@ import java.io.File
  * r62 item 7 (owner: "Show videos from lists only 5 extensions on profiles 2, 3, 5, 6, 7 with 400+ installed"):
  * since r41 a profile made later started with no extension of its own, and the r41 migration gave everything
  * installed before to the main profile only, so every other profile saw just the built-in sources (about 5 rows).
- * Each profile is now a complete clone when it is made: it starts with every extension, repository, add-on and
- * plugin the main profile has at that moment, then lives on its own (installing, removing or updating in one
- * profile never touches another's list). [CLONES] records "profile <- source" and every store applies it the
- * first time it is loaded after that ([Table.cloned]), so a store that was not loaded yet still gets it.
- * Profiles that already exist and own nothing in a store get the same clone once ([V3], the repair for the bug).
+ * r62 then made each new profile a clone of the main profile's sources (superseded by 22-Dec item 21 below).
+ *
+ * 22-Dec item 21 (owner: "every new profile must be a fresh instance, exactly like Yumeiro after a first install"):
+ * this replaces the r62 clone. A new or reset profile starts with no extension, repository, add-on or plugin; it
+ * sees only what it installs itself. A key with no record (installed by code that did not claim it) now belongs to
+ * the profile that sees it first (the one it was installed in) instead of every profile, which leaked one
+ * profile's extensions into the others. Clones recorded before this and not applied yet are dropped ([V4]);
+ * what a profile already has stays its own.
  *
  * r41 item 57: on again. From r37 to r40 it was off (r37 item 9), so everything installed then has no record and
  * showed in every profile. The first load after the update ([Table.owned], once per store) gives such keys to the
@@ -61,8 +64,6 @@ object ProfileScope {
         val init: Boolean = false,
         val owners: Map<String, Set<String>> = emptyMap(),
         val v2: Boolean = false,
-        /** r62: profiles whose clone ([CLONES]) was applied to this store. */
-        val cloned: Set<String> = emptySet(),
     ) {
         /**
          * r41 item 57, once per store: keys in [keys] with no record (installed while scoping was off) belong to
@@ -99,7 +100,7 @@ object ProfileScope {
 
         fun toJson(): JSONObject = JSONObject().put("init", init).put("v2", v2).put("owners", JSONObject().apply {
             owners.forEach { (k, v) -> put(k, JSONArray(v.sorted())) }
-        }).apply { if (cloned.isNotEmpty()) put("cl", JSONArray(cloned.sorted())) }
+        })
 
         companion object {
             fun fromJson(o: JSONObject?): Table {
@@ -107,8 +108,7 @@ object ProfileScope {
                 val owners = o.optJSONObject("owners")
                 val map = HashMap<String, Set<String>>()
                 owners?.keys()?.forEach { k -> owners.optJSONArray(k)?.let { a -> map[k] = (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet() } }
-                val cl = o.optJSONArray("cl")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet() }.orEmpty()
-                return Table(o.optBoolean("init"), map, o.optBoolean("v2"), cl)
+                return Table(o.optBoolean("init"), map, o.optBoolean("v2"))
             }
         }
     }
@@ -116,15 +116,9 @@ object ProfileScope {
     private val tables = HashMap<String, Table>()
     @Volatile private var loaded = false
 
-    /** r62: one clone to apply: [to] starts with what [from] has; [onlyIfEmpty] = the repair for older profiles. */
-    data class Clone(val from: String, val onlyIfEmpty: Boolean)
-
-    /** r62: profile id -> its clone. Kept in the same file under [CLONES] (keys starting with "_" are not stores). */
-    private val clones = HashMap<String, Clone>()
+    /** 22-Dec item 21: the r62 clones were dropped (a new profile starts empty). Keys starting with "_" are not stores. */
     private const val CLONES = "_clones"
-    /** r62: the one-time repair for profiles made before r62 was registered. */
-    private const val V3 = "_v3"
-    private var v3 = false
+    private const val V4 = "_v4"
 
     /**
      * r41 item 57: each profile has its own extensions, add-ons, plugins and repositories (r37 item 9 had turned
@@ -138,34 +132,17 @@ object ProfileScope {
     private fun load(context: Context) {
         if (loaded) return
         val o = runCatching { file(context).takeIf { it.isFile }?.readText()?.let(::JSONObject) }.getOrNull()
-        tables.clear(); clones.clear()
+        tables.clear()
         o?.keys()?.forEach { k -> if (!k.startsWith("_")) tables[k] = Table.fromJson(o.optJSONObject(k)) }
-        o?.optJSONObject(CLONES)?.let { c -> c.keys().forEach { id -> c.optJSONObject(id)?.let { j -> clones[id] = Clone(j.optString("from", Profiles.DEFAULT), j.optBoolean("ifEmpty")) } } }
-        v3 = o?.optBoolean(V3) == true
         loaded = true
-        // r62 item 7: profiles made before r62 that own nothing in a store get the main profile's sources once.
-        if (!v3) {
-            runCatching { Profiles.all(context) }.getOrDefault(emptyList()).forEach { p ->
-                if (p.id != Profiles.DEFAULT && p.id !in clones) clones[p.id] = Clone(Profiles.DEFAULT, onlyIfEmpty = true)
-            }
-            v3 = true
-            save(context)
-        }
-    }
-
-    /** r62: [store]'s table with every pending clone applied (a clone of a profile that is gone is skipped). */
-    private fun withClones(t: Table): Table {
-        if (clones.isEmpty()) return t
-        var out = t
-        clones.forEach { (to, c) -> if (to !in out.cloned) out = out.cloneTo(c.from, to, c.onlyIfEmpty) }
-        return out
+        // 22-Dec item 21: pending r62 clones are not applied any more; write once without them.
+        if (o != null && (o.has(CLONES) || !o.optBoolean(V4))) save(context)
     }
 
     @Synchronized
     private fun save(context: Context) {
         val o = JSONObject(); tables.forEach { (k, t) -> o.put(k, t.toJson()) }
-        if (clones.isNotEmpty()) o.put(CLONES, JSONObject().apply { clones.forEach { (id, c) -> put(id, JSONObject().put("from", c.from).put("ifEmpty", c.onlyIfEmpty)) } })
-        if (v3) o.put(V3, true)
+        o.put(V4, true)
         val f = file(context); val tmp = File(f.parentFile, "$FILE.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
@@ -174,9 +151,7 @@ object ProfileScope {
     @Synchronized
     private fun update(context: Context, store: String, change: (Table) -> Table): Table {
         load(context)
-        // r62: the clone runs after the change, so the r41 one-time owner migration ([Table.owned]) of a store seen
-        // for the first time lands first and the clone then copies what the main profile has.
-        val next = withClones(change(tables[store] ?: Table()))
+        val next = change(tables[store] ?: Table())
         if (next != tables[store]) { tables[store] = next; save(context) }
         return next
     }
@@ -193,6 +168,9 @@ object ProfileScope {
         val me = Profiles.currentId(context)
         // r41 item 57: a store first seen now is seeded for the main profile only (see [Table.owned]).
         var t = update(context, store) { it.owned(items.map(key), Profiles.DEFAULT) }
+        // 22-Dec item 21: a key with no record is the open profile's (where it was installed), not everyone's.
+        val unrecorded = items.map(key).filter { it !in t.owners }
+        if (unrecorded.isNotEmpty()) t = update(context, store) { tb -> unrecorded.fold(tb) { acc, k -> acc.claim(k, me) } }
         val gone = items.map(key).filter { t.orphan(it) }
         if (gone.isNotEmpty()) t = update(context, store) { tb -> gone.fold(tb) { acc, k -> acc.forget(k) } }
         return items.filter { key(it) !in gone }.partition { t.visible(key(it), me) }
@@ -225,64 +203,36 @@ object ProfileScope {
     @Synchronized
     fun dropProfile(context: Context, id: String) {
         load(context)
-        clones.remove(id)
-        tables.keys.toList().forEach { store -> tables[store] = tables.getValue(store).dropProfile(id).let { t -> t.copy(cloned = t.cloned - id) } }
+        tables.keys.toList().forEach { store -> tables[store] = tables.getValue(store).dropProfile(id) }
         save(context)
     }
 
     /**
-     * r62 item 7: a new profile [to] is a complete clone of [from]'s sources (the main profile by default). Applied to
-     * every store now and to stores loaded later ([withClones]).
-     */
-    @Synchronized
-    fun cloneNew(context: Context, to: String, from: String = Profiles.DEFAULT) {
-        if (to == from) return
-        load(context)
-        clones[to] = Clone(from, onlyIfEmpty = false)
-        tables.keys.toList().forEach { store -> tables[store] = withClones(tables.getValue(store)) }
-        save(context)
-    }
-
-    /**
-     * r62 item 7: [id] is reset. It loses every extension, repository, add-on and plugin of its own (a file nobody
-     * else has goes at the next load). Another profile starts again as a clone of the main profile, as when it was
-     * made; the main profile starts with nothing (like a new install).
+     * [id] is reset. 22-Dec item 21: it loses every extension, repository, add-on and plugin of its own (a file
+     * nobody else has goes at the next load) and starts empty, like a new install; other profiles keep theirs.
      */
     @Synchronized
     fun resetProfile(context: Context, id: String) {
         load(context)
-        // Pending clones of other profiles land first (they copy what the main profile has before it is reset).
-        tables.keys.toList().forEach { store -> tables[store] = withClones(tables.getValue(store)) }
-        if (id != Profiles.DEFAULT) clones[id] = Clone(Profiles.DEFAULT, onlyIfEmpty = false) else clones.remove(id)
-        tables.keys.toList().forEach { store -> tables[store] = withClones(tables.getValue(store).clearProfile(id)) }
+        tables.keys.toList().forEach { store -> tables[store] = tables.getValue(store).clearProfile(id) }
         save(context)
     }
 
-    /**
-     * r62 item 7: Reset centre "Remove all extensions and sources" with more than one profile: [id] owns nothing any
-     * more and is not cloned again; other profiles keep theirs.
-     */
+    /** Reset centre "Remove all extensions and sources" with more than one profile: [id] owns nothing any more. */
     @Synchronized
-    fun removeAllOf(context: Context, id: String) {
-        load(context)
-        tables.keys.toList().forEach { store -> tables[store] = withClones(tables.getValue(store)) }
-        clones.remove(id)
-        tables.keys.toList().forEach { store -> tables[store] = tables.getValue(store).let { t -> t.dropProfile(id).copy(cloned = t.cloned + id) } }
-        save(context)
-    }
+    fun removeAllOf(context: Context, id: String) = resetProfile(context, id)
 
     /** r62: the keys [profile] has in [store] (tests, the isolation audit). */
     @Synchronized
     fun keysOf(context: Context, store: String, profile: String): Set<String> {
         load(context)
-        val t = withClones(tables[store] ?: return emptySet())
-        return t.keysOf(profile)
+        return (tables[store] ?: return emptySet()).keysOf(profile)
     }
 
     /** r44 N3: the keys of every store that [profile] has (for a backup made from it). */
     fun ownedBy(context: Context, profile: String): Map<String, List<String>> {
         load(context)
-        return synchronized(this) { tables.mapValues { (_, t) -> withClones(t).owners.filterValues { profile in it }.keys.sorted() }.filterValues { it.isNotEmpty() } }
+        return synchronized(this) { tables.mapValues { (_, t) -> t.owners.filterValues { profile in it }.keys.sorted() }.filterValues { it.isNotEmpty() } }
     }
 
     /** r44 N3: a restored profile backup's extensions become the open profile's (only, when new here). */
@@ -292,26 +242,14 @@ object ProfileScope {
     }
 
     /** Forget the in-memory copy only (a process restart). */
-    internal fun resetMemoryForTests() { synchronized(this) { tables.clear(); clones.clear(); v3 = false; loaded = false } }
+    internal fun resetMemoryForTests() { synchronized(this) { tables.clear(); loaded = false } }
 
-    internal fun resetForTests(context: Context) { synchronized(this) { tables.clear(); clones.clear(); v3 = false; loaded = false }; file(context).delete() }
+    internal fun resetForTests(context: Context) { synchronized(this) { tables.clear(); loaded = false }; file(context).delete() }
 }
 
-// r62 item 7: the clone operations of a store's table (outside the class, which keeps its r41 shape).
+// Operations of a store's table kept outside the class (it keeps its r41 shape).
 /** r62: the keys [profile] has (a key with no record belongs to everyone, so it is not listed). */
 internal fun ProfileScope.Table.keysOf(profile: String): Set<String> = owners.filterValues { profile in it }.keys
 
-/**
- * r62 item 7: [to] gets every key [from] has (a complete clone of its sources). With [onlyIfEmpty] (the repair
- * for profiles made before r62) nothing changes when [to] already has something of its own here. Runs once
- * per profile and store.
- */
-internal fun ProfileScope.Table.cloneTo(from: String, to: String, onlyIfEmpty: Boolean = false): ProfileScope.Table {
-    if (to in cloned) return this
-    val skip = onlyIfEmpty && keysOf(to).isNotEmpty()
-    val next = if (skip) owners else owners.mapValues { (_, o) -> if (from in o) o + to else o }
-    return copy(owners = next, cloned = cloned + to)
-}
-
-/** r62: [profile] is reset: it has nothing here and its clone may run again. */
-internal fun ProfileScope.Table.clearProfile(profile: String): ProfileScope.Table = copy(owners = owners.mapValues { (_, o) -> o - profile }, cloned = cloned - profile)
+/** [profile] is reset: it has nothing here. */
+internal fun ProfileScope.Table.clearProfile(profile: String): ProfileScope.Table = copy(owners = owners.mapValues { (_, o) -> o - profile })

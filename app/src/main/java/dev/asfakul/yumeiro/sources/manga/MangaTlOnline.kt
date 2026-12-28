@@ -76,7 +76,37 @@ object MangaTlOnline {
 
     private suspend fun google(texts: List<String>, from: String, dst: String): List<String> = coroutineScope {
         val gate = Semaphore(GOOGLE_PARALLEL)
-        texts.map { t -> async { gate.withPermit { googleOne(t, from, dst) } } }.awaitAll()
+        texts.map { t -> async { if (t.isBlank()) "" else gate.withPermit { googleOne(t, from, dst) } } }.awaitAll()
+    }
+
+    /** #109 item 1: longest text sent to Google in one request (its web endpoint refuses much more). */
+    const val GOOGLE_BATCH_CHARS = 4_000
+
+    /**
+     * #109 item 1: Google Translate for many texts (novel paragraphs, subtitle lines): packed into few requests, one
+     * text per line, instead of one request each (hundreds of requests hit Google's limit). A pack whose answer has a
+     * different number of lines is done text by text. Network; IO.
+     */
+    suspend fun googleTexts(texts: List<String>, from: String, dst: String): List<String> = withContext(Dispatchers.IO) {
+        val out = ArrayList<String>(texts.size)
+        for (pack in googlePacks(texts)) {
+            val flat = pack.map { it.replace('\n', ' ').trim() }
+            val lines = googleOne(flat.joinToString("\n"), from, dst).split('\n').map { it.trim() }
+            out += if (lines.size == pack.size) lines else google(flat, from, dst)
+        }
+        out
+    }
+
+    /** Consecutive texts grouped so each group stays under [GOOGLE_BATCH_CHARS] (a longer text goes alone). */
+    internal fun googlePacks(texts: List<String>, max: Int = GOOGLE_BATCH_CHARS): List<List<String>> {
+        val packs = ArrayList<List<String>>()
+        var cur = ArrayList<String>(); var len = 0
+        for (t in texts) {
+            if (cur.isNotEmpty() && len + t.length + 1 > max) { packs += cur; cur = ArrayList(); len = 0 }
+            cur += t; len += t.length + 1
+        }
+        if (cur.isNotEmpty()) packs += cur
+        return packs
     }
 
     private fun googleOne(text: String, from: String, dst: String): String {

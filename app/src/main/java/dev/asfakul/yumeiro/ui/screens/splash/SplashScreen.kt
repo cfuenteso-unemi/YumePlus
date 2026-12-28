@@ -235,7 +235,8 @@ fun GateSplash(show: Boolean, onFinished: () -> Unit) {
 
 object SplashGate {
     @Volatile private var played = false
-    fun shouldShow(wanted: Boolean): Boolean = wanted && !played
+    /** r73 item 53: and only while Settings › Look & feel › Opening animation is on ([StartupAnimation]). */
+    fun shouldShow(wanted: Boolean): Boolean = wanted && !played && StartupAnimation.on.value
     fun markPlayed() { played = true }
     fun resetForTest() { played = false }
 }
@@ -467,6 +468,9 @@ fun SplashScreen(
                 .padding(bottom = 24.dp)
                 .graphicsLayer { alpha = words().byline },
         )
+        // 22-Dec item 83 B: in the winter season, a soft frost and light snow over the opening sky (none with
+        // animations off, Battery saver, on a TV or with Snowfall off). The mark, words and timing are unchanged.
+        if (!reduced) dev.asfakul.yumeiro.ui.seasonal.SeasonalSnow(paused = false)
     }
 }
 

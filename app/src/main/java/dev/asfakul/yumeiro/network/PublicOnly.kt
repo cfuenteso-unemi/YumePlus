@@ -28,7 +28,7 @@ object PublicOnly : Interceptor {
     @Volatile
     internal var allowLoopbackForTests = false
 
-    fun isPrivate(a: InetAddress): Boolean = a.isMulticastAddress || SmartDns.isBogon(a)
+    fun isPrivate(a: InetAddress): Boolean = dev.asfakul.yumeiro.netrules.AddressRules.isPrivate(a) // item 74: :core-network
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val address = chain.connection()?.route()?.socketAddress?.address

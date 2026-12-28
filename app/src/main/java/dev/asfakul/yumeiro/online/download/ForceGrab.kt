@@ -6,6 +6,7 @@
 package dev.asfakul.yumeiro.online.download
 
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.exoplayer.dash.DashSegmentIndex
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
@@ -17,6 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -69,6 +71,9 @@ object ForceGrab {
      * device tests; no URL or header is kept.
      */
     @Volatile var lastStats: String = ""
+
+    /** Item 85 (proof D11): requests reading bytes right now, across every segmented download. */
+    val liveConnections = java.util.concurrent.atomic.AtomicInteger()
 
     /**
      * DL-11 H3 control (device tests only, default off): let byte ranges use HTTP/2 again, so the
@@ -304,6 +309,17 @@ class Segmented(
     /** ADR-016 F: one TCP connection per segment (HTTP/1.1), see [ForceGrab.rangeClient]. */
     private val http: OkHttpClient = ForceGrab.rangeClient(client)
 
+    /** Item 85: the size the download started with; every part must agree (else the file changed on the host). */
+    @Volatile private var expected = -1L
+
+    /** Item 85: a part must start where it was asked to, and belong to a file of the size being saved. */
+    private fun checkPart(contentRange: String?, from: Long) {
+        val start = contentRange?.substringAfter("bytes ", "")?.substringBefore('-')?.trim()?.toLongOrNull()
+        if (start != null && start != from) throw IOException("Part starts at $start, asked for $from")
+        val size = ForceGrab.totalFromContentRange(contentRange)
+        if (size != null && expected > 0 && size != expected) throw SizeMismatch(size, expected)
+    }
+
     /**
      * Downloads [url] into [out] (resuming). Returns the bytes written. Uses one connection when
      * the host has no byte ranges or the file is small; escalates headers on 401/403.
@@ -334,12 +350,17 @@ class Segmented(
         val probe = answer.total
         if (probe == null || probe < segmentFrom || connections <= 1) return single(url, headers, out, progress)
         val total = probe
+        expected = total
         val ranges = ForceGrab.chunks(total, chunk)
         checkSpace(total - (if (out.exists() && out.length() == total) out.length() / 2 else 0L))
         val state = File(out.parentFile, out.name + ".chunks")
-        val done = if (out.exists() && out.length() == total) ForceGrab.readDone(state) else HashSet<Int>().also { state.delete() }
+        val done = if (out.exists() && out.length() == total) ForceGrab.readDone(state) else HashSet<Int>().also { state.delete(); File(out.parentFile, out.name + ".pieces").delete() }
         RandomAccessFile(out, "rw").use { it.setLength(total) }
-        val have = AtomicLong(done.sumOf { ranges.getOrNull(it)?.let { r -> r.last - r.first + 1 } ?: 0L })
+        // Item 85 C2: where each unfinished chunk had got to (".pieces", written every 2 s), so a stop, a killed app
+        // or a reboot loses at most the last seconds, not up to 4 MB per connection.
+        val marks = File(out.parentFile, out.name + ".pieces")
+        val resumeAt = if (out.exists() && out.length() == total) PieceMarks.read(marks, ranges, done) else emptyMap()
+        val have = AtomicLong(done.sumOf { ranges.getOrNull(it)?.let { r -> r.last - r.first + 1 } ?: 0L } + resumeAt.entries.sumOf { (i, at) -> at - ranges[i].first })
         progress(have.get(), total)
         val lock = Mutex()
         val todo = ranges.indices.filter { it !in done }.toMutableList()
@@ -350,18 +371,26 @@ class Segmented(
         // connection works to the end. A chunk counts as done (side file) once all its pieces are in.
         val running = ArrayList<Piece>()
         val pieces = HashMap<Int, Int>()
+        val firsts = HashMap<Int, Piece>() // chunk -> the piece that began at the chunk's (resume) start
         val resumedChunks = done.size
         val splits = java.util.concurrent.atomic.AtomicInteger()
         val restartsAll = java.util.concurrent.atomic.AtomicInteger()
         val retries = java.util.concurrent.atomic.AtomicInteger()
         val gate = PaceGate()
         requests.set(0); dropped.set(0); ownPauses.set(0); stallGraces.set(0); trips.clear(); active.clear()
-        coroutineScope {
+        try { coroutineScope {
+            val marker = launch {
+                while (true) {
+                    delay(PieceMarks.EVERY_MS)
+                    val now = lock.withLock { firsts.mapValues { (_, p) -> p.position() } }
+                    runCatching { PieceMarks.write(marks, now) }
+                }
+            }
             (0 until connections).map {
                 async {
                     while (true) {
                         val piece = lock.withLock {
-                            val next = todo.removeFirstOrNull()?.let { i -> Piece(i, ranges[i].first, ranges[i].last).also { pieces[i] = 1 } }
+                            val next = todo.removeFirstOrNull()?.let { i -> Piece(i, resumeAt[i] ?: ranges[i].first, ranges[i].last).also { pieces[i] = 1; firsts[i] = it } }
                                 ?: running.maxByOrNull { it.left() }?.split(MIN_SPLIT)?.also { pieces[it.chunk] = (pieces[it.chunk] ?: 0) + 1; splits.incrementAndGet() }
                             next?.also { running += it }
                         } ?: break
@@ -378,25 +407,34 @@ class Segmented(
                                 val (slow, entry) = fetchPiece(url, headers, piece, out, pace = restarts < MAX_RESTARTS, after = after, gate = gate, trip = lastTrip) { n -> progress(have.addAndGet(n), total) }
                                 if (slow > 0) { restarts++; restartsAll.incrementAndGet(); slowRate = slow; trip = entry; continue } // same piece, fresh request
                                 break
-                            } catch (e: Refused) { throw e } catch (e: IOException) {
+                            } catch (e: IOException) {
+                                if (DownloadRetry.stopsAtOnce(e)) throw e
                                 // The bytes already written stay; the retry starts where the piece stopped.
-                                // G8 (R17): only tries that brought nothing count. Every drop counted, so a
-                                // connection that drops each ~1 MB failed a 4 MB piece and the whole run.
+                                // G8 (R17): only tries that brought nothing count. Item 85: back-off 1 s … 30 s and
+                                // up to DownloadRetry.MAX_IDLE_TRIES in a row (was 4 within ~5 s: one Wi-Fi blip
+                                // failed the whole file).
                                 retries.incrementAndGet()
                                 if (piece.position() > at) { tries = 0; delay(200L); continue }
-                                if (++tries >= 4) throw e
-                                delay(800L * tries)
+                                if (++tries >= DownloadRetry.MAX_IDLE_TRIES) throw e
+                                delay(DownloadRetry.backoffMs(tries, (e as? Busy)?.retryAfterMs))
                             }
                         }
                         lock.withLock {
                             running -= piece
                             val left = (pieces[piece.chunk] ?: 1) - 1
                             pieces[piece.chunk] = left
-                            if (left == 0) { done += piece.chunk; state.appendText("${piece.chunk}\n") }
+                            if (left == 0) { done += piece.chunk; firsts.remove(piece.chunk); state.appendText("${piece.chunk}\n") }
                         }
                     }
                 }
             }.awaitAll()
+            marker.cancel()
+        } } catch (e: RangesLost) {
+            // Item 85 (proof D4): the host answered a part with the whole file. The pieces on disk can't be trusted
+            // to continue from, and a whole answer is never written into them: drop them, start over in one request.
+            Log.i("ForceGrab", "${e.message} mid-download: restart in one connection")
+            state.delete(); marks.delete(); out.delete(); File(out.parentFile, out.name + ".size").delete()
+            return single(url, headers, out, progress)
         }
         // G8-3: the record stays until the worker has renamed the finished file (removeSideFiles): a
         // split job whose other track failed runs again and must find this track complete, not refetch it.
@@ -489,11 +527,17 @@ class Segmented(
         headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
         http.newCall(b.build()).execute().use { resp ->
             if (resp.code == 401 || resp.code == 403) throw Refused(resp.code)
-            if (resp.code != 206) throw IOException("HTTP ${resp.code} for a byte range")
+            // Item 85: 200 = the host no longer serves ranges (restart in one connection, never write a whole answer
+            // into a piece); 408 / 429 / 5xx = busy, try again; any other answer = the link (worker: fresh link).
+            if (resp.code == 200) throw RangesLost()
+            if (DownloadRetry.transient(resp.code)) throw Busy(resp.code, DownloadRetry.retryAfterMs(resp.header("Retry-After")))
+            if (resp.code != 206) throw HttpStatus(resp.code)
+            checkPart(resp.header("Content-Range"), from)
             RandomAccessFile(out, "rw").use { raf ->
                 resp.body.byteStream().use { input ->
                     val buf = ByteArray(64 * 1024)
                     active[p] = meter
+                    ForceGrab.liveConnections.incrementAndGet()
                     try {
                         while (true) {
                             val want = p.end() - p.position() + 1
@@ -509,7 +553,7 @@ class Segmented(
                             if (!judged && meter.baselineRate > 0) { judged = true; trip?.append(if (gate.judge(meter.baselineRate, after)) "jH" else "jU") }
                             if (slowed && gate.open && p.left() >= RESTART_MIN_LEFT) return meter.lastWindowRate to tripEntry(p, meter)
                         }
-                    } finally { active.remove(p); ownPauses.addAndGet(meter.ownPauses); stallGraces.addAndGet(meter.stallGraces) }
+                    } finally { ForceGrab.liveConnections.decrementAndGet(); active.remove(p); ownPauses.addAndGet(meter.ownPauses); stallGraces.addAndGet(meter.stallGraces) }
                 }
             }
             if (!judged) trip?.append("j-")
@@ -776,5 +820,33 @@ class DashGrab(private val client: OkHttpClient, private val headers: Map<String
             if (!r.isSuccessful) throw HttpStatus(r.code)
             return r.body.string()
         }
+    }
+}
+
+/**
+ * Item 85 C2: the position reached inside each unfinished chunk, one `chunk:offset` per line. Only the piece that
+ * began at the chunk's start is recorded: everything from there to its position is on disk (a split-off tail is
+ * fetched again on resume). Pure; R85DownloaderTest.
+ */
+internal object PieceMarks {
+    const val EVERY_MS = 2_000L
+
+    fun write(f: File, at: Map<Int, Long>) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(at.entries.joinToString("") { (i, o) -> "$i:$o\n" })
+        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+    }
+
+    /** Offsets to resume from, kept only when inside their chunk and the chunk is not already done. */
+    fun read(f: File, ranges: List<LongRange>, done: Set<Int>): Map<Int, Long> {
+        if (!f.exists()) return emptyMap()
+        return runCatching {
+            f.readLines().mapNotNull { line ->
+                val i = line.substringBefore(':').trim().toIntOrNull() ?: return@mapNotNull null
+                val o = line.substringAfter(':', "").trim().toLongOrNull() ?: return@mapNotNull null
+                val r = ranges.getOrNull(i) ?: return@mapNotNull null
+                if (i in done || o <= r.first || o > r.last + 1) null else i to o
+            }.toMap()
+        }.getOrDefault(emptyMap())
     }
 }

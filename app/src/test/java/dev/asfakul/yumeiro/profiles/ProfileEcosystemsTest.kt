@@ -93,11 +93,11 @@ class ProfileEcosystemsTest {
         assertEquals(listOf(a, b), startStremio(2))
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        // r62 item 7: a profile made later is a complete clone of the main profile's add-ons, then its own.
-        assertEquals("a profile made later starts with the main profile's add-ons", listOf(a, b), startStremio(2))
+        // 22-Dec item 21: a profile made later is a fresh instance; it sees only what it adds.
+        assertEquals("a profile made later starts with no add-on", emptyList<String>(), startStremio(0))
         val c = server.url("/c/manifest.json").toString()
         runBlocking { StremioAddons.add(ctx, c).getOrThrow() }
-        assertEquals(listOf(a, b, c).sorted(), startStremio(3))
+        assertEquals(listOf(c), startStremio(1))
         restartAs(Profiles.DEFAULT)
         assertEquals("the parent does not get the guest's add-on", listOf(a, b), startStremio(2))
     }
@@ -117,8 +117,8 @@ class ProfileEcosystemsTest {
         assertEquals(listOf("1", "2"), jsIds())
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id); loadJs()
-        assertEquals("r62: a profile made later starts with the main profile's sources", listOf("1", "2"), jsIds())
-        assertEquals(listOf("https://r.example/index.json"), JsSources.state.value.repos)
+        assertEquals("22-Dec item 21: a profile made later starts with no source", emptyList<String>(), jsIds())
+        assertEquals(emptyList<String>(), JsSources.state.value.repos)
         restartAs(Profiles.DEFAULT); loadJs()
         assertEquals(listOf("1", "2"), jsIds())
         assertTrue("the code stays", File(jsDir, "2.js").isFile)
@@ -138,7 +138,7 @@ class ProfileEcosystemsTest {
         assertEquals(listOf("one", "two"), loadScripts())
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        assertEquals("r62: a profile made later starts with the main profile's plugins", listOf("one", "two"), loadScripts())
+        assertEquals("22-Dec item 21: a profile made later starts with no plugin", emptyList<String>(), loadScripts())
         restartAs(Profiles.DEFAULT)
         assertEquals(listOf("one", "two"), loadScripts())
     }
@@ -159,7 +159,7 @@ class ProfileEcosystemsTest {
         assertEquals(listOf("pkg.one", "pkg.two") to listOf("https://repo.example"), tachi())
         val guest = Profiles.add(ctx, "Guest", AccentTone.MATCHA)
         restartAs(guest.id)
-        assertEquals("r62: a profile made later starts with the main profile's extensions", listOf("pkg.one", "pkg.two") to listOf("https://repo.example"), tachi())
+        assertEquals("22-Dec item 21: a profile made later starts with no extension", emptyList<String>() to emptyList<String>(), tachi())
         restartAs(Profiles.DEFAULT)
         assertEquals(listOf("pkg.one", "pkg.two") to listOf("https://repo.example"), tachi())
         assertTrue("the file stays", File(anime, "pkg.two.ext").isFile)

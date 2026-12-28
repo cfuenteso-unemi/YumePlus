@@ -16,6 +16,7 @@ import dev.asfakul.yumeiro.R
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Psychology
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.StarRate
 import dev.asfakul.yumeiro.ui.components.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -216,7 +218,9 @@ internal fun Category.look(): CategoryLook = when (this) {
     Category.MANGA_READER -> CategoryLook(Icons.AutoMirrored.Filled.MenuBook, Mint)
     Category.PLAYER -> CategoryLook(Icons.Default.PlayCircle, BrandGold)
     Category.VIDEO_QUALITY -> CategoryLook(Icons.Default.Videocam, BrandCoral)
+    Category.TITLE_PAGES -> CategoryLook(Icons.Default.StarRate, BrandAmber)
     Category.SUBTITLES -> CategoryLook(Icons.Default.ClosedCaption, Sky)
+    Category.SHORTS -> CategoryLook(dev.asfakul.yumeiro.ui.icons.HugeIcons.Video01, Sky)
     Category.MUSIC -> CategoryLook(Icons.Default.GraphicEq, BrandAmber)
     Category.DOWNLOADS -> CategoryLook(Icons.Default.Download, Teal)
     Category.LIBRARY -> CategoryLook(Icons.Default.Folder, Mint)
@@ -232,6 +236,7 @@ internal fun Category.look(): CategoryLook = when (this) {
     Category.WEBSITES -> CategoryLook(Icons.Default.Public, Teal)
     Category.YOUTUBE -> CategoryLook(Icons.Default.AccountCircle, YtRed)
     Category.TOGETHER -> CategoryLook(Icons.Default.Groups, Rose)
+    Category.SYNC -> CategoryLook(Icons.Default.Sync, Teal)
     Category.NOTIFICATIONS -> CategoryLook(Icons.Default.Notifications, BrandGold)
     Category.BACKGROUND -> CategoryLook(Icons.Default.BatteryChargingFull, Mint)
     Category.FORK_UPDATES -> CategoryLook(Icons.Default.Notifications, Mint)
@@ -255,6 +260,7 @@ internal fun Category.kana(): String = when (this) {
     Category.FORK_LOGS -> "記"
     Category.NOTIFICATIONS -> "通知"; Category.BACKGROUND -> "電池"; Category.FORK_UPDATES -> "更新"; Category.FORK_BACKUP -> "控"; Category.NETWORK -> "接続"; Category.PRIVACY -> "鍵"
     Category.UPDATES -> "新"; Category.SETUP -> "始"; Category.GUIDE -> "案内"; Category.CRASHES -> "記録"; Category.ABOUT -> "夢色"
+    Category.TITLE_PAGES -> "設"; Category.SHORTS -> "設"
 }
 
 /** Live status shown as a chip on a category row (null = no chip). */
@@ -273,7 +279,7 @@ private fun rememberStatuses(): Map<Category, Status> {
     return remember(tick, dns, yt, lock, incognito) {
         val notif = PermissionCenter.notificationsAllowed(context)
         val battery = PermissionCenter.batteryUnrestricted(context)
-        val linked = listOf(AniList.signedIn, MyAnimeList.signedIn, Kitsu.signedIn, Trakt.signedIn, dev.asfakul.yumeiro.tracking.Refract.signedIn).count { it }
+        val linked = listOf(AniList.signedIn, MyAnimeList.signedIn, Kitsu.signedIn, Trakt.signedIn, dev.asfakul.yumeiro.tracking.Refract.signedIn, dev.asfakul.yumeiro.tracking.MangaBaka.signedIn).count { it }
         buildMap {
             put(Category.NOTIFICATIONS, if (notif) Status("On", true) else Status(tr(R.string.off, "Off"), false))
             put(Category.BACKGROUND, if (battery) Status("Unrestricted", true) else Status(tr(R.string.optimised, "Optimised"), false))
@@ -541,7 +547,13 @@ private fun CategoryPage(
         ) {
             item("hero") { CategoryHero(look.icon, look.tint.legibleOnTheme(), c.title, c.summary, c.kana()) }
             when (c) {
-                Category.APPEARANCE -> item("c") { AppearanceSettingsCard() }
+                Category.APPEARANCE -> {
+                    item("c") { AppearanceSettingsCard() }
+                    // 22-Dec item 68 D: provider logos on/off, clear their cache, a manual logo per provider.
+                    item("logos") { GroupLabel(tr(R.string.logo_group, "Provider logos")); ProviderLogosCard() }
+                    // 22-Dec item 83 E: the winter theme, snow and greeting.
+                    item("seasonal") { GroupLabel(tr(R.string.seasonal_group, "Seasonal")); SeasonalCard() }
+                }
                 Category.LANGUAGE -> item("c") { SettingsCard { LanguageRow() } }
                 Category.PRIVACY -> {
                     item("lock") { PrivacyLockSections() }
@@ -555,6 +567,7 @@ private fun CategoryPage(
                     }
                     item("adult") { GroupLabel(tr(R.string.t_18_content_this_profile, "18+ content (this profile)")); OnlineSettingsCard(OnlinePart.ADULT) }
                 }
+                Category.SYNC -> item("sync") { TvSyncSettings() }
                 Category.WHOS_WATCHING -> item("ww") { SettingsCard { dev.asfakul.yumeiro.ui.screens.profiles.WhosWatchingSettings(context as? android.app.Activity) } }
                 Category.NETWORK -> {
                     item("c") { NetworkSettingsCard() }
@@ -589,13 +602,16 @@ private fun CategoryPage(
                 }
                 Category.VIDEO_QUALITY -> {
                     item("q") { QualityAndAudioCard() }
-                    item("torrent") { GroupLabel(tr(R.string.torrent_streaming, "Torrent streaming")); TorrServerCard() }
+                    item("stream") { StreamingCard() }
+                    item("torrent") { GroupLabel(tr(R.string.torrent_streaming, "Torrent streaming")); TorrServerCard(); Spacer(Modifier.height(10.dp)); DebridSettingsCard() }
                 }
+                Category.TITLE_PAGES -> item("tp") { TitlePageSettings() }
                 Category.SUBTITLES -> {
                     item("cc") { GroupLabel(tr(R.string.captions, "Captions")); SubtitleDisplayCard() }
                     item("search") { GroupLabel(tr(R.string.subtitle_search, "Subtitle search")); OnlineSettingsCard(OnlinePart.SUBTITLES) }
                     item("skip") { GroupLabel(tr(R.string.intros_and_outros, "Intros and outros")); OnlineSettingsCard(OnlinePart.SKIP) }
                 }
+                Category.SHORTS -> item("shorts") { SettingsCard { dev.asfakul.yumeiro.ui.screens.shorts.ShortsSettingsPage() } }
                 Category.MUSIC -> {
                     item("q") { GroupLabel(tr(R.string.quality, "Quality")); AudioQualityCard() }
                     item("c") {
@@ -606,6 +622,8 @@ private fun CategoryPage(
                             color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
                         }
                     }
+                    item("ym_cache") { GroupLabel(tr(R.string.ym_cache_group, "Offline cache")); SongCacheCard() }
+                    item("queue_swipe") { GroupLabel(tr(R.string.fb_queue_group, "Queue")); QueueSwipeCard() }
                     item("lyrics") {
                         GroupLabel(tr(R.string.lyrics_and_scrobbling, "Lyrics and scrobbling"))
                         SettingsCard {
@@ -615,16 +633,48 @@ private fun CategoryPage(
                         }
                     }
                 }
-                Category.LIBRARY -> item("c") {
-                    SettingsCard {
-                        SettingsActionRow(tr(R.string.rescan_this_device, "Rescan this device"), tr(R.string.look_for_new_music_and_videos, "Look for new music and videos right now"), "setting_manual_rescan") { onRescanClick() }
-                        Text(stringResource(R.string.yumeiro_reads_androids_media_index_every),
-                            color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+                Category.DOWNLOADS -> {
+                    item("c") { DownloadSettingsCard() }
+                    // r62 item 11: the same auto-download card as Downloads -> settings, so settings search finds it.
+                    item("a") { dev.asfakul.yumeiro.ui.screens.downloads.AutoDownloadSection() }
+                    item("v") { GroupLabel(tr(R.string.private_downloads, "Private downloads")); SettingsCard { PrivateDownloadsRows() } }
+                }
+                Category.LIBRARY -> {
+                    item("c") {
+                        GroupLabel(tr(R.string.hub_device, "On this device"))
+                        SettingsCard {
+                            SettingsActionRow(tr(R.string.rescan_this_device, "Rescan this device"), tr(R.string.look_for_new_music_and_videos, "Look for new music and videos right now"), "setting_manual_rescan") { onRescanClick() }
+                            Text(stringResource(R.string.yumeiro_reads_androids_media_index_every),
+                                color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+                        }
                     }
+                    item("hub") { SettingsHub("library", libraryGroups(), onOpenCategory) } // 22-Dec item 66 C
                 }
                 Category.DOWNLOADS -> {
                     item("c") { DownloadSettingsCard() }
                     item("v") { GroupLabel(tr(R.string.private_downloads, "Private downloads")); SettingsCard { PrivateDownloadsRows() } }
+                }
+                Category.NETWORK -> {
+                    item("c") { NetworkSettingsCard() }
+                    if (dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.APP_PROXY)) item("proxy") { GroupLabel(tr(R.string.proxy, "Proxy")); ProxySettingsCard() }
+                    // r58 item 33 (network parity): the user's own WireGuard config and the modern TLS engine.
+                    item("wireguard") { GroupLabel("WireGuard"); WireGuardSettingsCard() }
+                    item("tls") { GroupLabel(tr(R.string.secure_connections, "Secure connections")); ModernTlsCard() }
+                }
+                Category.PRIVACY -> {
+                    item("lock") { PrivacyLockSections() }
+                    item("perm") { GroupLabel(tr(R.string.permissions, "Permissions")); PermissionsCard(onMediaGranted = onRescanClick) }
+                    item("feedback") { GroupLabel(tr(R.string.fb_manage, "Manage my feedback")); ManageFeedbackCard() } // 22-Dec item 63
+                    item("data") { GroupLabel(tr(R.string.clear_data, "Clear data")); PrivacyDataCard(onClearWatchHistory = onClearWatchHistory, onClearListeningHistory = onClearListeningHistory) }
+                }
+                Category.UPDATES -> item("c") { UpdateSettingsCard() }
+                Category.ADDONS -> {
+                    item("hub") { SettingsHub("addons", addonGroups(), onOpenCategory) } // 22-Dec item 66 B
+                    item("c") { GroupLabel(tr(R.string.hub_manage_addons, "Manage add-ons")); AddonManagerPage() }
+                }
+                Category.CRASHES -> {
+                    item("c") { CrashReportsCard() }
+                    item("health") { FeatureHealthCard() } // 22-Dec item 72
                 }
                 Category.ABOUT -> {
                     item("dev") { DeveloperCard() }

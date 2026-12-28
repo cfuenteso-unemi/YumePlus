@@ -51,10 +51,17 @@ object SettingsCatalog {
         val settings: List<String> = emptyList(),
     ) {
         APPEARANCE(Group.PROFILE, tr(R.string.look_feel, "Look & feel"), tr(R.string.theme_accent_colour_time_of_day, "Theme, accent colour, time-of-day colours, pure black, backdrop"),
-            listOf("theme", "dark", "light", "amoled", "colour", "color", "accent", "ambient", "appearance"),
+            listOf("theme", "dark", "light", "amoled", "colour", "color", "accent", "ambient", "appearance", "logo", "provider logo", "icon", "seasonal", "christmas", "winter", "snow", "holiday"),
             settings = listOf(tr(R.string.pure_black_amoled, "Pure black (AMOLED)"), tr(R.string.ambient_colour_from_artwork, "Ambient colour from artwork"), tr(R.string.compact_text_and_corners, "Compact text and corners"), tr(R.string.japanese_accents, "Japanese accents"), tr(R.string.backdrop, "Backdrop"), tr(R.string.your_photo, "Your photo"), tr(R.string.intensity, "Intensity"),
                 // r41 items 62 / 64 / 61: glass, poster colours, smoothness.
-                tr(R.string.r41_poster_colours, "Poster colours"), tr(R.string.r41_glass, "Glass"), tr(R.string.r41_smoothness, "Smoothness"), tr(R.string.r41_jank_detector, "Jank detector"))),
+                tr(R.string.r41_poster_colours, "Poster colours"), tr(R.string.r41_glass, "Glass"), tr(R.string.r41_smoothness, "Smoothness"), tr(R.string.r41_jank_detector, "Jank detector"),
+                tr(R.string.r72_raw_titles, "Show raw title names as given"),
+                // r73 item 53: the opening animation on/off.
+                tr(R.string.opening_animation, "Opening animation"),
+                // 22-Dec item 68 D.
+                tr(R.string.logo_show, "Show provider logos"), tr(R.string.logo_clear_cache, "Clear logo cache"), tr(R.string.logo_custom, "Custom provider logo"),
+                // 22-Dec item 83 E.
+                tr(R.string.seasonal_theme, "Seasonal theme"), tr(R.string.seasonal_snow, "Snowfall"), tr(R.string.seasonal_message, "Seasonal message"))),
         // r34 item 15: Language is its own page (it was a row inside Look & feel, so people couldn't find it).
         LANGUAGE(Group.PROFILE, tr(R.string.l10n_language, "Language"), tr(R.string.lang_page_summary, "The language Yumeiro speaks, with regional variants, or follow the device"),
             listOf("language", "lang", "locale", "translation", "bangla", "bengali", "english", "hindi", "urdu", "arabic", "spanish", "french", "japanese", "chinese", "ভাষা", "भाषा", "لغة", "idioma", "langue", "言語", "语言"),
@@ -95,22 +102,39 @@ object SettingsCatalog {
             listOf("video", "pip", "floating", "minimize", "background", "volume", "boost", "louder", "compressor", "drc", "night mode", "dynamic range", "dialogue", "stats for nerds", "controls", "buttons", "customize", "landscape", "full screen", "device videos", "hide videos", "clock", "time", "battery", "read-ahead", "buffer", "preload"),
             settings = listOf(tr(R.string.background_play, "Background play"), tr(R.string.picture_in_picture_2, "Picture-in-picture"), tr(R.string.volume_boost_up_to_200, "Volume boost up to 200 %"), tr(R.string.dynamic_range_compressor, "Dynamic range compressor"), tr(R.string.back_button_while_a_video_plays, "Back button while a video plays"), tr(R.string.player_info_overlay, "Player info overlay"),
                 tr(R.string.player_controls, "Player controls"), tr(R.string.buttons_on_the_bar, "Buttons on the bar"), tr(R.string.previous_and_next_video, "Previous and next video"), tr(R.string.rewind_and_forward_buttons, "Rewind and forward buttons"), tr(R.string.seek_step, "Seek step"), tr(R.string.fullscreen_button, "Fullscreen button"),
-                tr(R.string.start_videos_full_screen, "Start videos in full screen"), tr(R.string.show_device_videos, "Show device videos"), tr(R.string.hide_titled_videos, "Hide videos that are in My titles"),
-                tr(R.string.show_clock_in_player, "Show the time in the player"), tr(R.string.show_battery_in_player, "Show the battery in the player"), tr(R.string.stream_read_ahead, "Stream read-ahead"))),
+                tr(R.string.start_videos_full_screen, "Start videos in full screen"), tr(R.string.r72_player_opens_in, "Player opens in"), tr(R.string.r72_orient_video, "Match the video"), tr(R.string.show_device_videos, "Show device videos"), tr(R.string.hide_titled_videos, "Hide videos that are in My titles"),
+                tr(R.string.show_clock_in_player, "Show the time in the player"), tr(R.string.show_battery_in_player, "Show the battery in the player"), tr(R.string.stream_read_ahead, "Stream read-ahead"),
+                // r73 item 55: swipe up / down between episodes in the vertical player.
+                tr(R.string.swipe_between_episodes, "Swipe between episodes"))),
         VIDEO_QUALITY(Group.MEDIA, tr(R.string.video_quality_playback, "Video quality & playback"), tr(R.string.default_quality_sub_or_dub_speed, "Default quality, Sub or Dub, speed, decoder, Anime4K, default player, torrents"),
-            listOf("video", "resolution", "1080p", "720p", "dub", "sub", "renderer", "external player", "vlc", "mx player", "upscale", "torrent", "magnet", "denoise", "de-blur", "sharpen"),
+            listOf("video", "resolution", "1080p", "720p", "dub", "sub", "streaming", "stream", "autoplay", "auto play", "next episode", "fallback", "recap", "badge", "renderer", "external player", "vlc", "mx player", "upscale", "torrent", "magnet", "denoise", "de-blur", "sharpen"),
             settings = listOf(tr(R.string.default_quality, "Default quality"), tr(R.string.default_audio, "Default audio"), tr(R.string.default_speed, "Default speed"), tr(R.string.resume_playback, "Resume playback"), tr(R.string.video_decoder, "Video decoder"), tr(R.string.video_renderer, "Video renderer"), tr(R.string.anime4k_enhancement, "Anime4K enhancement"), tr(R.string.anime4k_preset, "Anime4K preset"),
-                tr(R.string.default_player, "Default player"), tr(R.string.torrent_streaming, "Torrent streaming"), "TorrServer", tr(R.string.prepare_upcoming_episodes, "Prepare upcoming episodes"), tr(R.string.ask_before_playing_from_another_source, "Ask before playing from another source"), tr(R.string.yumix_opens_on, "Yumix opens on"))),
+                tr(R.string.default_player, "Default player"), tr(R.string.r72_play_live_tv_in, "Play Live TV in"), tr(R.string.torrent_streaming, "Torrent streaming"), "TorrServer", tr(R.string.prepare_upcoming_episodes, "Prepare upcoming episodes"), tr(R.string.ask_before_playing_from_another_source, "Ask before playing from another source"), tr(R.string.yumix_opens_on, "Yumix opens on"),
+                // 22-Dec item 30: Streaming.
+                tr(R.string.r71_st_pick, "Starting a video"), tr(R.string.r71_st_auto_switch, "Switch to the next source"), tr(R.string.r71_st_autoplay, "Autoplay"),
+                tr(R.string.r71_st_auto_next, "Play the next episode"), tr(R.string.r71_st_skip_recap, "Skip recaps too"), tr(R.string.r71_st_stream_badges, "Quality on sources"),
+                tr(R.string.r71_st_poster_badges, "Quality on posters"))),
+        // 22-Dec items 29 and 31: which scores a title page shows (and their order) and what the page itself shows.
+        TITLE_PAGES(Group.MEDIA, tr(R.string.r71_tp_title, "Title pages & ratings"), tr(R.string.r71_tp_summary, "Which scores show and in what order, the poster, cast, related titles, progress"),
+            listOf("rating", "ratings", "score", "imdb", "tmdb", "trakt", "simkl", "anilist", "myanimelist", "mal", "kitsu", "refract", "poster", "details page", "title page", "cast", "age rating", "certificate", "trailer", "recommendations", "tmdb key", "api key", "themoviedb"),
+            settings = listOf(tr(R.string.r71_tp_ratings, "Ratings"), tr(R.string.r71_tp_poster_scores, "Scores on posters"), tr(R.string.r71_tp_poster, "Show the poster"), tr(R.string.r71_tp_poster_size, "Poster size"),
+                tr(R.string.r70_hero_trailer, "Trailers on title pages"), tr(R.string.r71_tp_age, "Age rating"), tr(R.string.r71_tp_people, "Cast, characters and staff"),
+                tr(R.string.r71_tp_related, "Related titles"), tr(R.string.r71_tp_similar, "More like this"), tr(R.string.r71_tp_progress, "Watch progress"), tr(R.string.tmdb_api_key, "TMDB API key"))),
         SUBTITLES(Group.MEDIA, tr(R.string.subtitles_intros, "Subtitles & intros"), tr(R.string.captions_subtitle_style_and_search_skip, "Captions, subtitle style and search, skip intro and outro"),
             listOf("cc", "captions", "subs", "opensubtitles", "subdl", "subsource", "language", "aniskip", "introdb", "intro", "outro", "opening", "ending"),
             settings = listOf(tr(R.string.captions_on_by_default, "Captions on by default"), tr(R.string.subtitle_style, "Subtitle style"), tr(R.string.subtitle_search_language, "Subtitle search language"), tr(R.string.skip_intros_outros, "Skip intros & outros"), tr(R.string.skip_automatically, "Skip automatically"))),
+
+        // r76 Q3b: Shorts (own providers, speed, swipe, auto-advance).
+        SHORTS(Group.MEDIA, tr(R.string.shorts_title, "Shorts"), tr(R.string.shorts_settings_summary, "Short dramas: providers, speed, swipe direction and what plays next"),
+            listOf("shorts", "short drama", "reels", "vertical", "swipe", "auto advance", "next episode", "dramabox", "reelshort"),
+            settings = listOf(tr(R.string.shorts_enable, "Shorts"), tr(R.string.shorts_speed, "Speed"), tr(R.string.shorts_auto_advance, "Go to the next Short at the end"),
+                tr(R.string.shorts_auto_skip, "Skip a Short that can't play"),
+                tr(R.string.shorts_auto_next_ep, "Play the next episode by itself"), tr(R.string.shorts_sideways, "Swipe sideways instead of up and down"), tr(R.string.shorts_mute_on_open, "Start muted"))),
         MUSIC(Group.MEDIA, tr(R.string.music_sound, "Music & sound"), tr(R.string.hi_res_lossless_or_data_saver, "Hi-Res, lossless or data saver for Wi-Fi and mobile, equalizer, lyrics, Last.fm"),
             listOf("audio", "sound", "eq", "bass", "3d", "virtualizer", "quality", "flac", "lossless", "hi-res", "hires", "dolby", "atmos",
-                "kbps", "bitrate", "data saver", "320", "lyrics", "lrclib", "scrobble", "gapless"),
-            settings = listOf(tr(R.string.audio_quality, "Audio quality"), tr(R.string.equalizer_sound_effects, "Equalizer & sound effects"), tr(R.string.find_lyrics_online, "Find lyrics online"), tr(R.string.last_fm_scrobbling, "Last.fm scrobbling"))),
-        LIBRARY(Group.DOWNLOADS, tr(R.string.library_storage, "Library & storage"), tr(R.string.scan_this_device_for_music_and, "Scan this device for music and videos"),
-            listOf("scan", "rescan", "media", "files", "folder", "local"),
-            settings = listOf(tr(R.string.rescan_this_device, "Rescan this device"))),
+                "kbps", "bitrate", "data saver", "320", "lyrics", "lrclib", "scrobble", "gapless", "cache", "offline songs", "queue", "swipe", "play next"),
+            settings = listOf(tr(R.string.audio_quality, "Audio quality"), tr(R.string.equalizer_sound_effects, "Equalizer & sound effects"), tr(R.string.find_lyrics_online, "Find lyrics online"), tr(R.string.last_fm_scrobbling, "Last.fm scrobbling"), tr(R.string.ym_cache_toggle, "Cache played songs for offline"), tr(R.string.fb_swipe_left, "Swipe left on a queued song"), tr(R.string.fb_swipe_right, "Swipe right on a queued song"))),
+
         DOWNLOADS(Group.DOWNLOADS, tr(R.string.downloads, "Downloads"), tr(R.string.quality_folders_clean_up_and_private, "Quality, folders, clean-up and Private downloads"),
             listOf("offline", "storage", "quality", "delete", "save", "1dm", "adm", "download manager", "external", "private", "vault", "hidden downloads", "speed", "connections", "segments", "fast"),
             settings = listOf(tr(R.string.ask_before_each_download, "Ask before each download"), tr(R.string.permanent_by_default, "Permanent by default"), tr(R.string.save_youtube_and_link_downloads_to, "Save YouTube and link downloads to phone"), tr(R.string.show_tips_on_the_downloads_page, "Show tips on the Downloads page"),

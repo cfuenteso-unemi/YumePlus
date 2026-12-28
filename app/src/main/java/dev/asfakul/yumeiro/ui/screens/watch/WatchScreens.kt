@@ -127,6 +127,11 @@ fun WatchScaffold(
     // app bar and details use the user's theme (as the docked watch page does), so a light theme
     // no longer flashes a dark page while a stream is being found.
     val app = dev.asfakul.yumeiro.ui.theme.LocalAppPalette.current ?: dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
+    // r72 (TV): on a wide screen (TV, landscape phone) a full-width 16:9 area is as tall as the screen, so the details
+    // under it had no room and "Pick a source below" pointed at nothing. There the video area fills the page, as the
+    // player itself does in landscape (no docked watch page), and [screen] shows its full form ([LocalWatchWide]).
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val wide = config.screenWidthDp > config.screenHeightDp
     Column(
         Modifier.fillMaxSize().background(app.background).statusBarsPadding()
             .clickable(remember { MutableInteractionSource() }, null) {}
@@ -134,22 +139,25 @@ fun WatchScaffold(
     ) {
         // Same app bar as the docked player, so nothing jumps when the stream starts.
         dev.asfakul.yumeiro.ui.theme.AppThemeLayer { PlayerBrandBar(onMinimize = onBack, onClose = onBack, minimizeLabel = tr(R.string.back, "Back")) }
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+        Box(Modifier.fillMaxWidth().then(if (wide) Modifier.weight(1f) else Modifier.aspectRatio(16f / 9f)).background(Color.Black)) {
             if (backdrop != null) {
                 dev.asfakul.yumeiro.ui.screens.online.SoftBackdrop(backdrop, backdropHeaders, Modifier.fillMaxSize(), landscape = true)
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
             } else {
                 Box(Modifier.fillMaxSize().shimmer(yuRound(0)))
             }
-            screen()
+            androidx.compose.runtime.CompositionLocalProvider(LocalWatchWide provides wide) { screen() }
         }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        if (!wide) Box(Modifier.fillMaxWidth().weight(1f)) {
             dev.asfakul.yumeiro.ui.theme.AppThemeLayer {
                 Column(Modifier.fillMaxSize().pageBackground()) { content() }
             }
         }
     }
 }
+
+/** r72 (TV): true inside [WatchScaffold]'s video area when the page is wide and shows no details under it. */
+val LocalWatchWide = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Height of [PlayerBrandBar]; the docked player and the loading watch page share it. */
 val PlayerBrandBarHeight = 52.dp
@@ -504,7 +512,7 @@ fun YouTubeWatchPanel(onPlay: (YtItem) -> Unit, modifier: Modifier = Modifier, o
                     Modifier.size(40.dp).clip(CircleShape).background(Brush.linearGradient(listOf(SpotifyGreen, AccentSecondary))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text((info?.channel ?: item.channel).take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+                    dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.UserCircle, Color.White, 40.dp, fraction = 0.6f)
                     if (avatar != null) PosterImage(avatar, emptyMap(), Modifier.fillMaxSize())
                 }
                 Spacer(Modifier.width(12.dp))

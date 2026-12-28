@@ -34,6 +34,8 @@ object MangaLibrary {
         val updatedAt: Long = 0,
         val readAt: Long = 0,
         val addedAt: Long = 0,
+        /** 22-Dec item 5: the title's score out of 10 (AniList / MangaDex / MangaBaka, from its page), for the Reading poster. */
+        val score: Double? = null,
     ) { val key get() = "$providerId|$url" }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -148,6 +150,15 @@ object MangaLibrary {
         val c = cover?.takeIf { it.isNotBlank() } ?: cur.cover
         if (t == cur.title && c == cur.cover) return
         _entries.value = _entries.value.map { if (it.key == cur.key) it.copy(title = t, cover = c) else it }
+        save(context)
+    }
+
+    /** 22-Dec item 5: the title page found its score (0..100 %): the stored entry shows it out of 10. */
+    fun setScore(context: Context, providerId: String, url: String, percent: Int?) {
+        val s = percent?.takeIf { it in 1..100 }?.let { it / 10.0 } ?: return
+        load(context)
+        val cur = get(providerId, url)?.takeIf { it.score != s } ?: return
+        _entries.value = _entries.value.map { if (it.key == cur.key) it.copy(score = s) else it }
         save(context)
     }
 

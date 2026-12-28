@@ -11,7 +11,11 @@ import dev.asfakul.yumeiro.l10n.tr
 import dev.asfakul.yumeiro.R
 import android.content.Context
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.outlined.Cloud as OutlinedCloud
+import androidx.compose.material.icons.outlined.Headphones as OutlinedHeadphones
+import androidx.compose.material.icons.outlined.DownloadForOffline as OutlinedDownloadForOffline
+import androidx.compose.material.icons.filled.DownloadForOffline
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,6 +104,12 @@ object NavPrefs {
         // forkbycarl: titles the update could not check, grouped by error (like Mihon's "Update errors").
         UPDATE_ERRORS("update_errors", "Errores de actualización", "Títulos que no se pudieron revisar y por qué", nav("update_errors", "Errores", androidx.compose.material.icons.Icons.Filled.ErrorIconSel, androidx.compose.material.icons.Icons.Outlined.ErrorIconUnsel)),
         // r53 (owner, 17 Dec 02:37): YTG Cloud, in Yumeiro Space by default and removable like every tool.
+        // 22-Dec item 19: Audio Stories, in Yumeiro Space by default.
+        AUDIO_STORIES("audio_stories", tr(R.string.r71_audio_stories, "Audio stories"), tr(R.string.r71_audio_stories_detail, "Audiobooks, narrated stories and radio dramas"), nav("audio_stories", tr(R.string.r71_stories_short, "Stories"), androidx.compose.material.icons.Icons.Filled.Headphones, androidx.compose.material.icons.Icons.Outlined.OutlinedHeadphones)),
+        // 22-Dec item 23: the Offline gallery (every download and the phone's own videos and music), in Yumeiro Space.
+        OFFLINE("offline", tr(R.string.r71_offline_gallery, "Offline gallery"), tr(R.string.r71_offline_gallery_detail, "Downloaded movies, series, videos and songs"), nav("offline", tr(R.string.offline, "Offline"), androidx.compose.material.icons.Icons.Filled.DownloadForOffline, androidx.compose.material.icons.Icons.Outlined.OutlinedDownloadForOffline)),
+        // r76 Q3b / item 84: Shorts from the person's own Shorts providers (Yumeiro Space and the bar).
+        SHORTS("shorts", tr(R.string.shorts_title, "Shorts"), tr(R.string.shorts_detail, "Short dramas and clips from your Shorts providers"), nav("shorts", tr(R.string.shorts_title, "Shorts"), dev.asfakul.yumeiro.ui.icons.HugeIcons.Video01Duo, dev.asfakul.yumeiro.ui.icons.HugeIcons.Video01)),
         CLOUD("cloud", tr(R.string.ytg_cloud, "YTG Cloud"), tr(R.string.ytg_cloud_summary, "Save downloads to your own Telegram and play them from there"), nav("cloud", tr(R.string.ytg_cloud, "YTG Cloud"), androidx.compose.material.icons.Icons.Filled.Cloud, androidx.compose.material.icons.Icons.Outlined.OutlinedCloud)),
         ;
         companion object {

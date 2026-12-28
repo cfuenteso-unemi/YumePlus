@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -147,7 +148,9 @@ private fun HomePage(nav: SourcesPageNav, lastOpened: SourcePage?, onOpenCloudSt
         dev.asfakul.yumeiro.ui.components.HelpIconButton(tr(R.string.about_sources, "About sources"), SourcesNav.HOME_HELP, "sources_help")
     }
     if (any) UniversalAddDialog(onDismiss = { any = false }, onServer = { out -> AppMessages.show(context, out.message); any = false; nav.go(SourceRoute(SourcePage.SERVERS)) })
-    SourcesHome(lastOpened, onOpenCloudStream, onOpenNovels) { nav.go(SourceRoute(it)) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalProvidersAdd provides { any = true }) {
+        SourcesHome(lastOpened, onOpenCloudStream, onOpenNovels) { nav.go(SourceRoute(it)) }
+    }
 }
 
 /** Last fetched repository listings, so going Installed → Browse → back does not refetch every index. */
@@ -254,6 +257,32 @@ private fun afterChange() = OnlineRepository.clearCaches()
 
 // region Aniyomi / Mihon
 
+/** r73 item 50: the "Open site in the app" button of an installed Aniyomi/Mihon/Tsundoku extension (a menu when its sources use several sites). */
+@Composable
+internal fun TachiOpenSite(e: TachiyomiExtensions.Installed) {
+    val context = LocalContext.current
+    var pick by remember { mutableStateOf(false) }
+    fun open(site: String) {
+        dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(site) { ok ->
+            if (ok) {
+                dev.asfakul.yumeiro.online.OnlineRepository.clearCaches()
+                dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.site_opened_reload, "%1\$s will reload with this visit", e.name))
+            }
+        }
+    }
+    androidx.compose.foundation.layout.Box {
+        IconButton(onClick = { if (e.sites.size == 1) open(e.sites[0]) else pick = true }, modifier = Modifier.testTag("tachi_open_site_${e.pkg}")) {
+            Icon(Icons.Default.Language, tr(R.string.open_site_in_app, "Open site in the app"), tint = TextSecondary)
+        }
+        dev.asfakul.yumeiro.ui.components.YuMenu(expanded = pick, onDismissRequest = { pick = false }) {
+            e.sites.forEach { site ->
+                dev.asfakul.yumeiro.ui.components.YuMenuItem(text = { Text(runCatching { java.net.URI(site).host }.getOrNull() ?: site) },
+                    leadingIcon = { Icon(Icons.Default.Language, null) }, onClick = { pick = false; open(site) })
+            }
+        }
+    }
+}
+
 @Composable
 private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     val context = LocalContext.current
@@ -358,6 +387,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                                 if (configurable.size == 1) settingsSource = configurable.single() else settingsChoices = configurable
                             }) { Icon(Icons.Default.Settings, "Source settings", tint = TextSecondary) }
                             if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }, enabled = busy != e.pkg) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
+                            if (e.trusted && e.sites.isNotEmpty()) TachiOpenSite(e)
                             IconButton(onClick = { scope.launch {
                                 try {
                                     TachiyomiExtensions.uninstall(context, e.pkg)

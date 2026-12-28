@@ -205,6 +205,8 @@ object NovelOffline {
         if (!part.renameTo(out)) { part.delete(); error("Couldn't save the chapter") }
         dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, d.pluginId, d.name, d.path, chapter.name, chapter.path, out)
         dir.setLastModified(System.currentTimeMillis())
+        // r73 item 52: a copy in the picked download folder (Novels/<title>/<chapter>.html); never fails the save.
+        runCatching { dev.asfakul.yumeiro.online.download.ReadingCopies.novel(c, d, chapter, out) }
     }
 
     internal fun isRateLimit(e: Throwable): Boolean {

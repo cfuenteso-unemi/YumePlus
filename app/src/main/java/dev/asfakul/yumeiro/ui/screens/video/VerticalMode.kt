@@ -39,9 +39,10 @@ internal object VerticalMode {
     /** What a centre swipe does in vertical mode. Down with no previous item leaves vertical mode. */
     enum class Swipe { NEXT, PREVIOUS, LEAVE, NONE }
 
-    fun swipeUp(hasNext: Boolean, locked: Boolean): Swipe = if (!locked && hasNext) Swipe.NEXT else Swipe.NONE
-    fun swipeDown(hasPrevious: Boolean, locked: Boolean): Swipe = when {
-        locked -> Swipe.NONE
+    /** r73 item 55: [episodes] off (Settings › Player › Swipe between episodes) = the centre swipes are brightness / volume only. */
+    fun swipeUp(hasNext: Boolean, locked: Boolean, episodes: Boolean = true): Swipe = if (!locked && hasNext && episodes) Swipe.NEXT else Swipe.NONE
+    fun swipeDown(hasPrevious: Boolean, locked: Boolean, episodes: Boolean = true): Swipe = when {
+        locked || !episodes -> Swipe.NONE
         hasPrevious -> Swipe.PREVIOUS
         else -> Swipe.LEAVE
     }

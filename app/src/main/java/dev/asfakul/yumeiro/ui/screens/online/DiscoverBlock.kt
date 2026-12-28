@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -156,6 +157,20 @@ object Discover {
             Row("hot", tr(R.string.hot_right_now, "Hot right now"), null, "hot_today"), IfYouLike(),
             Row("hot_m", tr(R.string.trending_movies, "Trending movies"), null, "trending_movies"), Row("hot_t", tr(R.string.trending_series, "Trending series"), null, "trending_tv"),
         )
+    }
+
+    /**
+     * r65 item 16: the shelves Home shows for [section] when the profile switched Yumix cards off. A card and its
+     * shelf are one thing to the user: Genres off hides the genre grids, Streaming service off the service tiles,
+     * If you like off its row. (Discover off hides the whole Discover block; Home checks that one.)
+     */
+    internal fun shelves(section: Section, hidden: Set<YumixDeck.Card>): List<Shelf> = shelves(section).filter { sh ->
+        when (sh) {
+            is Genres -> YumixDeck.Card.GENRES !in hidden
+            is Services -> YumixDeck.Card.SERVICES !in hidden
+            is IfYouLike -> YumixDeck.Card.IF_YOU_LIKE !in hidden
+            is Row -> true
+        }
     }
 
     /** The phone's region for streaming services (ISO 3166-1, US when the locale has none). */
@@ -272,17 +287,22 @@ private fun rowPage(row: Discover.Row, attempt: Int): HubDiscover.Page? {
 private fun DiscoverRow(row: Discover.Row, onOpen: (OnlineItem) -> Unit, onGrid: (Discover.Row) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     val page = rowPage(row, attempt)
-    val items = remember(page) { page?.items.orEmpty().map { it.toOnlineItem() } }
+    val spec = remember(row.key) { dev.asfakul.yumeiro.online.HomeMix.specOf(row.key) }
+    val catalog = remember(page) { page?.items.orEmpty().map { it.toOnlineItem() } }
+    val items = mixedItems(catalog, spec, attempt)
+    val mixed = remember(items) { items.map { it.api }.filter { it != dev.asfakul.yumeiro.sources.hub.YumeiroHub.NAME }.distinct().size }
     if (page != null && page !== Failed && items.isEmpty()) return
     Column(Modifier.testTag("discover_row_${row.key}")) {
         // Group W (B12): See all is laid out while loading too (invisible, not focusable), so the header keeps its height.
-        SectionHeader(row.title, subtitle = tr(R.string.dw_subtitle_shelf, "Yumeiro Cloud · TMDB")) {
-            val ready = items.isNotEmpty()
+        val sub = if (mixed > 0) tr(R.string.r72_shelf_mixed, "Yumeiro Cloud and %1\$s of your extensions", mixed) else tr(R.string.dw_subtitle_shelf, "Yumeiro Cloud · TMDB")
+        SectionHeader(row.title, subtitle = sub) {
+            val ready = catalog.isNotEmpty()
             Box(if (ready) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}.focusProperties { canFocus = false }) { SeeAllButton { if (ready) onGrid(row) } }
         }
         when {
-            page == null -> ShelfPostersSkeleton(112.dp)
-            page === Failed -> ShelfError { attempt++ }
+            // Item 35 D: what came in shows, even while the catalog loads or after it failed.
+            items.isEmpty() && page == null -> ShelfPostersSkeleton(112.dp)
+            items.isEmpty() && page === Failed -> ShelfError(message = if (spec != null) tr(R.string.r72_no_sources_responded, "No sources responded for this section") else null) { attempt++ }
             else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(items, key = { i, it -> "${i}_${it.key}" }) { _, it -> PosterCard(it, onClick = { onOpen(it) }, width = 112.dp) }
             }
@@ -290,13 +310,24 @@ private fun DiscoverRow(row: Discover.Row, onOpen: (OnlineItem) -> Unit, onGrid:
     }
 }
 
+/** 22-Dec item 35: the shelf's titles with fitting ones from every extension "Show videos from" allows mixed in. */
+@Composable
+private fun mixedItems(catalog: List<OnlineItem>, spec: dev.asfakul.yumeiro.online.HomeMix.Spec?, attempt: Int): List<OnlineItem> {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (spec != null) LaunchedEffect(attempt) { dev.asfakul.yumeiro.online.HomeMix.ensure(context, force = attempt > 0) }
+    val homes by dev.asfakul.yumeiro.online.HomeMix.homes.collectAsState()
+    return remember(catalog, homes, spec) {
+        if (spec == null) catalog else dev.asfakul.yumeiro.online.HomeMix.mix(catalog, homes, spec, dev.asfakul.yumeiro.online.AdultContent::isAdult)
+    }
+}
+
 /** A failed shelf: the message and Try again over a still placeholder row, so the page does not move. */
 @Composable
-private fun ShelfError(posters: Boolean = true, height: androidx.compose.ui.unit.Dp = ServiceCardHeight, onRetry: () -> Unit) {
+private fun ShelfError(posters: Boolean = true, height: androidx.compose.ui.unit.Dp = ServiceCardHeight, message: String? = null, onRetry: () -> Unit) {
     Box(Modifier.fillMaxWidth().testTag("discover_shelf_error"), contentAlignment = Alignment.Center) {
         if (posters) Box(Modifier.alpha(0f)) { ShelfPostersSkeleton(112.dp, still = true) } else Spacer(Modifier.fillMaxWidth().height(height))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.yumeiro_cloud_didnt_answer), color = TextSecondary, fontSize = 13.sp)
+            Text(message ?: stringResource(R.string.yumeiro_cloud_didnt_answer), color = TextSecondary, fontSize = 13.sp)
             OnlineChip(stringResource(R.string.try_again), false, onRetry, Modifier.padding(top = 8.dp).testTag("discover_shelf_retry"))
         }
     }

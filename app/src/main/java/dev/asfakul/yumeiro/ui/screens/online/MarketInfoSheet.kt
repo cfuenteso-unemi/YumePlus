@@ -68,7 +68,7 @@ internal fun MarketInfoSheet(
     dev.asfakul.yumeiro.ui.components.YuSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = p.surfaceContainerHigh, dragHandle = sheetDragHandle(), modifier = Modifier.testTag("market_info_${ext.internalName}")) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ExtensionIcon(ext.iconUrl?.replace("%size%", "128"))
+                ExtensionIcon(ext.iconUrl)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(ext.name, color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)

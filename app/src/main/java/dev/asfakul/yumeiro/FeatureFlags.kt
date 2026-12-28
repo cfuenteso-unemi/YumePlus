@@ -128,6 +128,8 @@ object FeatureFlags {
         OFFICIAL_CLASSICS("own9_official_classics", true),
         /** ANIME-1 (item 20): "Yumeiro Anime", free full episodes from official anime YouTube channels, as a part of the built-in "Yumeiro" source. */
         OFFICIAL_ANIME("anime1_official_anime", true),
+        /** 22-Dec item 39: Yumeiro WWE (WWE's own free YouTube channels), on with the Yumeiro extension. */
+        OFFICIAL_WWE("r72_official_wwe", true),
         /** OWN-13: Yumeiro Drama and Yumeiro Classics shown and used as one built-in source, "Yumeiro" (all in one, no install). Off: two separate sources as in OWN-9. */
         YUMEIRO_HUB("own13_yumeiro_hub", true),
         /** OWN-15: after "Who's watching?" the app opens straight away, without the logo a second time. */
@@ -211,6 +213,9 @@ object FeatureFlags {
         SCRIPTS_HIKARI("scripts_hikari", true),
         /** R28 item 39: Sora (Sulfur) modules: video ones run as normal sources, manga ones in the reader, novel ones in Novels. */
         SCRIPTS_SORA("scripts_sora", true),
+        SCRIPTS_MIRUTIME("scripts_mirutime", true),
+        /** r72 item 44: Seanime extensions (online streaming, manga, custom sources; torrent providers list magnets). */
+        SCRIPTS_SEANIME("scripts_seanime", true),
         /** R28 item 39: Legado book sources (JSON rules) and Mangayomi novel sources read in Novels. */
         NOVEL_FORMATS("novel_formats", true),
         /** F-05-N-ERR: a script error is reported as "Error: message" (then the stack), not a bare stack line. */
@@ -305,8 +310,13 @@ object FeatureFlags {
 
     private fun load(context: Context): Map<String, Boolean> = runCatching {
         val p = context.applicationContext.getSharedPreferences("feature_flags", Context.MODE_PRIVATE)
-        Flag.entries.associate { it.key to p.getBoolean(it.key, it.default) }
+        // 22-Dec item 72: a feature switched off in Settings > Diagnostics (or every switchable one in Safe Mode) reads off.
+        val blocked = dev.asfakul.yumeiro.diagnostics.FeatureContainment.blockedFlagKeys(context)
+        Flag.entries.associate { it.key to (it.key !in blocked && p.getBoolean(it.key, it.default)) }
     }.getOrDefault(emptyMap())
+
+    /** 22-Dec item 72: reads the flags again (a feature was switched off or on, Safe Mode ended). */
+    fun reload() { cache = null; app?.let { warm(it) } }
 
     /** For tests and support: set a flag and drop the cache. */
     fun set(context: Context, flag: Flag, on: Boolean) {

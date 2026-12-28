@@ -45,6 +45,8 @@ object LaunchLook {
     /** Before setContent: the saved theme's look (prefs are already read for the theme itself). */
     fun beforeFirstFrame(activity: Activity) {
         ThemeSettings.init(activity)
+        // r73 item 53: the opening animation can be turned off (instant launch); read before anything asks for it.
+        dev.asfakul.yumeiro.ui.screens.splash.StartupAnimation.init(activity)
         val night = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)

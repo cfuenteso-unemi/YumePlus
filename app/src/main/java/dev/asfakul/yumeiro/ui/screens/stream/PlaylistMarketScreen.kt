@@ -343,7 +343,10 @@ private fun MarketCard(
     Surface(shape = yuRound(20), color = GlassFill, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("market_${entry.id}")) {
         Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(yuRound(12)).background(SpotifyGreen.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                Text(entry.country ?: entry.name.take(2).uppercase(), color = SpotifyGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                // R70 item 6: the playlist's country flag, else a TV glyph; never a name's letters.
+                val flag = dev.asfakul.yumeiro.stream.LiveFind.flag(entry.country)
+                if (flag != null) Text(flag, fontSize = 22.sp, maxLines = 1, modifier = Modifier.testTag("market_flag"))
+                else dev.asfakul.yumeiro.ui.components.LogoGlyph(dev.asfakul.yumeiro.ui.icons.HugeIcons.Tv01, SpotifyGreen, 44.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

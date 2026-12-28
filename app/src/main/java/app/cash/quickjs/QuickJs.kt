@@ -16,22 +16,27 @@ import java.io.Closeable
  * caller's thread. Scripts are sandboxed: no Java objects are exposed to them.
  *
  * Results follow the original contract: String, Integer / Double, Boolean, null; arrays come back
- * as `Object[]`.
+ * as `Object[]`. A script error (or the SRC-1 time limit) throws [QuickJsException], as the original does.
  */
 class QuickJs private constructor(private val js: com.dokar.quickjs.QuickJs) : Closeable {
 
     /** Evaluates [script] and returns its result. */
-    fun evaluate(script: String, fileName: String): Any? = convert(runBlocking(Dispatchers.Unconfined) {
+    fun evaluate(script: String, fileName: String): Any? = convert(guarded { runBlocking(Dispatchers.Unconfined) {
         js.evaluate<Any?>(script, fileName, false)
-    })
+    } })
 
     fun evaluate(script: String): Any? = evaluate(script, "?")
 
     /** Compiles [sourceCode] to QuickJS bytecode for [execute]. */
-    fun compile(sourceCode: String, fileName: String): ByteArray = js.compile(sourceCode, fileName, false)
+    fun compile(sourceCode: String, fileName: String): ByteArray = guarded { js.compile(sourceCode, fileName, false) }
 
     /** Runs bytecode from [compile]. */
-    fun execute(bytecode: ByteArray): Any? = convert(runBlocking(Dispatchers.Unconfined) { js.evaluate<Any?>(bytecode) })
+    fun execute(bytecode: ByteArray): Any? = convert(guarded { runBlocking(Dispatchers.Unconfined) { js.evaluate<Any?>(bytecode) } })
+
+    /** r75: a script error surfaces as [QuickJsException], the type Mihon's API throws and extensions catch. */
+    private inline fun <T> guarded(block: () -> T): T = try { block() } catch (e: com.dokar.quickjs.QuickJsException) {
+        throw QuickJsException(e.message, e.stack).apply { initCause(e) }
+    }
 
     override fun close() = dev.asfakul.yumeiro.sources.js.QuickJsGuard.close(js)
 
