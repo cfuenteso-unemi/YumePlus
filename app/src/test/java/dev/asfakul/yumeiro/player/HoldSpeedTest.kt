@@ -10,6 +10,34 @@ import org.junit.Test
  * Old code: no HoldSpeed (a hold only gave a haptic and, with a slide down, picture-in-picture).
  */
 class HoldSpeedTest {
+    @Test fun releaseDuringSeekRestoresOnlyTheOriginalSpeed() {
+        val speed = HoldSpeed()
+        assertNull(speed.request(speed.start(1.25f, false)!!, buffering = true))
+        assertNull(speed.request(speed.end()!!, buffering = true))
+        assertEquals(1.25f, speed.ready())
+        assertNull(speed.ready())
+    }
+
+    @Test fun explicitSelectionReplacesQueuedBoost() {
+        val speed = HoldSpeed()
+        speed.start(1f, false)
+        speed.request(2f, true)
+        speed.end()
+        assertEquals(1.5f, speed.request(1.5f, false))
+        assertNull(speed.ready())
+        assertNull(speed.end())
+    }
+
+    @Test fun repeatedSeeksKeepLastSpeedAndLiveResetClearsIt() {
+        val speed = HoldSpeed()
+        speed.request(2f, true)
+        speed.request(0.75f, true)
+        assertEquals(0.75f, speed.ready())
+        speed.request(2f, true)
+        assertEquals(1f, speed.request(1f, false))
+        assertNull(speed.ready())
+    }
+
     @Test fun holdPlaysAtTwiceAndReleaseRestoresTheViewersSpeed() {
         val s = HoldSpeed()
         assertEquals(2f, s.start(current = 1.25f, live = false))

@@ -89,7 +89,7 @@ class MpvPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var startMs = C.TIME_UNSET
     private var prepared = false
     private var playWhenReady = false
-    private var speed = 1f
+    @Volatile private var speed = 1f
     private var volume = 1f
     private var trackParams: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
     @Volatile private var surface: Surface? = null
@@ -239,7 +239,7 @@ class MpvPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         if (positionMs != C.TIME_UNSET) {
             timePosS = positionMs / 1000.0; ended = false
-            onNative { it.command("seek", MpvOptions.seconds(positionMs), "absolute") }
+            onNative { it.command("seek", MpvOptions.seconds(positionMs), "absolute+exact") }
         }
         return Futures.immediateVoidFuture()
     }
@@ -284,8 +284,9 @@ class MpvPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
     }
 
     override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> {
-        speed = playbackParameters.speed
-        onNative { it.setPropertyDouble("speed", speed.toDouble()) }
+        val requested = playbackParameters.speed
+        speed = requested
+        onNative { it.setPropertyDouble("speed", requested.toDouble()) }
         return Futures.immediateVoidFuture()
     }
 

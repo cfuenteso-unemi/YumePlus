@@ -379,10 +379,7 @@ private fun VideoPlayerModalContent(
     // Pinch-to-zoom of the picture only (subtitles and controls stay put). Resets per video.
     var videoZoom by remember(video.id) { mutableStateOf(dev.asfakul.yumeiro.player.VideoZoom.State()) }
     var playerAreaSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    var currentSpeed by remember { mutableFloatStateOf(dev.asfakul.yumeiro.player.VideoPrefs.speed.value) }
-    // P-2X: touch-and-hold 2x (restored on release) and the 1x / 2x quick toggle.
-    val holdSpeed = remember { dev.asfakul.yumeiro.player.HoldSpeed() }
-    var holdBoost by remember { mutableStateOf(false) }
+    // Speed state belongs to the player lease, including temporary boosts.
     var isScreenLocked by remember { mutableStateOf(false) }
     // The player opens in the normal (portrait) layout with system bars visible. Only the
     // fullscreen button switches to landscape + immersive mode.
@@ -516,6 +513,9 @@ private fun VideoPlayerModalContent(
     // the next video reuses it instead of building a second one next to it).
     // r65: a lease can be swapped once for the second engine (libmpv) when Media3 can't decode or read the video.
     var lease by remember(video.id) { mutableStateOf(dev.asfakul.yumeiro.player.PlaybackSession.acquire(context, video.id, video.uri)) }
+    var currentSpeed by remember(lease) { mutableFloatStateOf(lease.player.playbackParameters.speed) }
+    val holdSpeed = remember(lease) { dev.asfakul.yumeiro.player.HoldSpeed() }
+    var holdBoost by remember(lease) { mutableStateOf(false) }
     /** r65: where the video was when it moved to mpv (the new player starts there); null = not switched. */
     var engineSwitchAtMs by remember(video.id) { mutableStateOf<Long?>(null) }
     // r72 item 40: a format guessed from the address is re-detected once per video.
@@ -557,7 +557,7 @@ private fun VideoPlayerModalContent(
             val anime = dev.asfakul.yumeiro.online.OnlineSession.state.value?.takeIf { it.videoId == video.id }?.detail
                 ?.let { dev.asfakul.yumeiro.online.anime.AnimeIds.isAnime(it) } == true
             dev.asfakul.yumeiro.player.VideoPrefs.startSpeed(dev.asfakul.yumeiro.player.VideoPrefs.speed.value, dev.asfakul.yumeiro.player.VideoPrefs.animeSpeed.value, anime, isLive = false)
-                .takeIf { it != 1f }?.let { playbackParameters = PlaybackParameters(it); currentSpeed = it }
+                .let { currentSpeed = it; if (playbackParameters.speed != it) playbackParameters = PlaybackParameters(it) }
             // A4K-3: Anime4K (× iterations) and the picture preset / controls, in the defined order, for this title.
             dev.asfakul.yumeiro.player.PictureLook.setTitle(dev.asfakul.yumeiro.player.PictureLook.titleKey(video.title))
             val fx = dev.asfakul.yumeiro.player.PictureChain.effects(dev.asfakul.yumeiro.player.VideoPrefs.anime4k.value, hdr = false)
@@ -589,6 +589,20 @@ private fun VideoPlayerModalContent(
             }
             playWhenReady = autoPlayStart
           }
+        }
+    }
+    fun changeSpeed(speed: Float, permanent: Boolean = false) {
+        if (lease.revoked) return
+        val live = exoPlayer.isCurrentMediaItemLive
+        val target = if (live) 1f else speed
+        if (permanent || live) {
+            holdSpeed.end()
+            holdBoost = false
+            currentSpeed = target
+        }
+        val defer = !live && exoPlayer is ExoPlayer && exoPlayer.playbackState == Player.STATE_BUFFERING
+        holdSpeed.request(target, defer)?.let {
+            if (exoPlayer.playbackParameters.speed != it) exoPlayer.playbackParameters = PlaybackParameters(it)
         }
     }
     // ROT-1: one entry point for the rotate button, the More menu item and the reset pill.
@@ -703,7 +717,12 @@ private fun VideoPlayerModalContent(
                 return
             }
         }
+        // Establish the new audio clock at normal speed, then restore the latest choice once ready.
+        val restore = if (exoPlayer is ExoPlayer && !exoPlayer.isCurrentMediaItemLive)
+            holdSpeed.pending ?: exoPlayer.playbackParameters.speed else 1f
+        if (restore != 1f) exoPlayer.playbackParameters = PlaybackParameters.DEFAULT
         exoPlayer.seekTo(t)
+        if (restore != 1f) changeSpeed(restore)
         currentPositionMs = t
         pendingSeekMs = t
         pendingSeekAt = System.currentTimeMillis()
@@ -1733,7 +1752,10 @@ private fun VideoPlayerModalContent(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) dev.asfakul.yumeiro.player.StartTimeline.mark("player ready")
+                if (playbackState == Player.STATE_READY) {
+                    dev.asfakul.yumeiro.player.StartTimeline.mark("player ready")
+                    holdSpeed.ready()?.let { changeSpeed(it) }
+                }
                 dev.asfakul.yumeiro.player.PlaybackDiagnostics.update {
                     it.copy(state = when (playbackState) { Player.STATE_BUFFERING -> "BUFFERING"; Player.STATE_READY -> "READY"; Player.STATE_ENDED -> "ENDED"; else -> "IDLE" },
                         positionMs = exoPlayer.currentPosition)
@@ -1778,7 +1800,7 @@ private fun VideoPlayerModalContent(
                 // R29: a jump held while the timeline was a placeholder lands as soon as it turns seekable.
                 if (!repairing && seekReady() == true) queuedSeekMs?.let { q -> queuedSeekMs = null; seekPlayer(q) }
                 val nowLive = exoPlayer.isCurrentMediaItemLive
-                if (nowLive && !isLiveStream && exoPlayer.playbackParameters.speed != 1f) { exoPlayer.playbackParameters = PlaybackParameters(1f); currentSpeed = 1f }
+                if (nowLive && !isLiveStream) changeSpeed(1f, permanent = true)
                 isLiveStream = nowLive
                 dev.asfakul.yumeiro.player.PlaybackDiagnostics.update {
                     it.copy(durationMs = exoPlayer.duration.takeIf { d -> d > 0 && d != C.TIME_UNSET } ?: it.durationMs, live = exoPlayer.isCurrentMediaItemLive)
@@ -1849,6 +1871,11 @@ private fun VideoPlayerModalContent(
         VideoSessionBridge.player = exoPlayer
         onDispose {
             held.removeListener(listener)
+            if (!held.revoked && (holdSpeed.active || holdSpeed.pending != null)) {
+                holdSpeed.end()
+                holdSpeed.ready()
+                exoPlayer.playbackParameters = PlaybackParameters(if (exoPlayer.isCurrentMediaItemLive) 1f else currentSpeed)
+            }
             healthMonitor.detach(held)
             held.cancel("retry")
             held.cancel("stable")
@@ -2483,11 +2510,12 @@ private fun VideoPlayerModalContent(
                 onHoldStart = {
                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                     // P-2X: play at 2x while the finger stays down (not for live streams).
-                    val boost = holdSpeed.start(currentSpeed, exoPlayer.isCurrentMediaItemLive)
+                    val base = holdSpeed.pending ?: exoPlayer.playbackParameters.speed
+                    val boost = holdSpeed.start(base, exoPlayer.isCurrentMediaItemLive)
                     if (dev.asfakul.yumeiro.BuildConfig.DEBUG) android.util.Log.d("YuGesture", "hold start speed=$currentSpeed live=${exoPlayer.isCurrentMediaItemLive} -> $boost")
-                    boost?.let { exoPlayer.playbackParameters = PlaybackParameters(it); holdBoost = true }
+                    boost?.let { currentSpeed = base; changeSpeed(it); holdBoost = true }
                 },
-                onHoldEnd = { holdSpeed.end()?.let { exoPlayer.playbackParameters = PlaybackParameters(it) }; holdBoost = false },
+                onHoldEnd = { holdSpeed.end()?.let { changeSpeed(it) }; holdBoost = false },
                 holdEnabled = !isScreenLocked,
                 onPinch = if (isScreenLocked || docked) null else ({ zoomBy, pan ->
                     videoZoom = dev.asfakul.yumeiro.player.VideoZoom.step(videoZoom, zoomBy, pan.x, pan.y,
@@ -2757,9 +2785,8 @@ private fun VideoPlayerModalContent(
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides dev.asfakul.yumeiro.player.ControlScale.density(androidx.compose.ui.platform.LocalDensity.current, controlScale)) {
                 // r37 item 21: the same actions feed the top bar (docked) and the row under the seek bar (full screen).
                 val speedLongAction: () -> Unit = {
-                        val next = dev.asfakul.yumeiro.player.HoldSpeed.toggle(currentSpeed)
-                        currentSpeed = next
-                        exoPlayer.playbackParameters = PlaybackParameters(next)
+                        val next = if (exoPlayer.isCurrentMediaItemLive) 1f else dev.asfakul.yumeiro.player.HoldSpeed.toggle(currentSpeed)
+                        changeSpeed(next, permanent = true)
                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         showToast(tr(R.string.speed_x, "Speed: %1\$sx", next))
                     }
@@ -3151,9 +3178,8 @@ private fun VideoPlayerModalContent(
             PlaybackSpeedDialog(
                 currentSpeed = currentSpeed,
                 onSpeedSelect = { speed ->
-                    currentSpeed = speed
-                    exoPlayer.playbackParameters = PlaybackParameters(speed)
-                    showToast(tr(R.string.speed_x, "Speed: %1\$sx", speed))
+                    changeSpeed(speed, permanent = true)
+                    showToast(tr(R.string.speed_x, "Speed: %1\$sx", currentSpeed))
                 },
                 onDismiss = { chrome.showSpeedDialog = false }
             )

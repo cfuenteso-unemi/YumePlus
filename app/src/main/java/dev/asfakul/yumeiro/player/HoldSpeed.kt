@@ -7,6 +7,16 @@ package dev.asfakul.yumeiro.player
  */
 class HoldSpeed {
     private var saved: Float? = null
+    var pending: Float? = null
+        private set
+
+    /** Only the last request during buffering may be applied when the audio and video tracks are ready. */
+    fun request(speed: Float, buffering: Boolean): Float? {
+        pending = speed.takeIf { buffering }
+        return speed.takeUnless { buffering }
+    }
+
+    fun ready(): Float? = pending.also { pending = null }
 
     /** The speed to set now, or null to leave the player as it is. */
     fun start(current: Float, live: Boolean): Float? {
