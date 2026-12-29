@@ -72,7 +72,8 @@ object PhoneCopy {
             dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) != null) {
             val moved = dev.asfakul.yumeiro.storage.SafDownloads.moveFromMediaStore(context, item, published)
                 ?: return null.also { Log.w(TAG, "could not move ${item.id} from the phone's Movies folder to the chosen folder") }
-            OnlineDownloads.replace(item.id) { it.copy(publicUri = moved.toString()) }
+            if (!OnlineDownloads.recordPublicCopy(item, moved.toString())) return null
+            if (published != moved) runCatching { context.contentResolver.delete(published, null, null) }
             return moved
         }
         if (item.hidden || item.publicUri != null || !hasFile) return null
@@ -86,9 +87,8 @@ object PhoneCopy {
                 Log.w(TAG, "Selected-folder copy could not be verified for ${item.id}; retained offline file")
                 return null
             }
-            OnlineDownloads.replace(item.id) { it.copy(publicUri = uri.toString()) }
-            // Providers that cannot report length keep the local copy as a safety fallback.
-            if (storedBytes >= 0 && OnlineDownloads.get(item.id)?.publicUri == uri.toString()) file.delete()
+            if (!OnlineDownloads.recordPublicCopy(item, uri.toString())) return null
+            if (storedBytes >= 0) file.delete()
             return uri
         }
         if (!wanted(item, hasFile)) return null
@@ -98,8 +98,11 @@ object PhoneCopy {
             item.title.ifBlank { item.folder }, DownloadFolders.videoName(displayName(item, file.name), item.version), mimeOf(item, file.name), file) else null
         val uri = picked ?: YtDownloads.publish(context, file, DownloadFolders.videoName(displayName(item, file.name), item.version), mimeOf(item, file.name), music, item.profile, subFolder(item))
             ?: return null.also { Log.w(TAG, "phone copy failed for ${item.id}; the app copy stays") }
-        // The list is saved before the app copy goes, so a crash in between never loses the download.
-        OnlineDownloads.replace(item.id) { it.copy(publicUri = uri.toString()) }
+        val verified = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length == file.length() }
+        }.getOrNull() == true
+        if (!verified) return null
+        if (!OnlineDownloads.recordPublicCopy(item, uri.toString())) return null
         file.delete()
         return uri
     }

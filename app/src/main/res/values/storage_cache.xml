@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_cache_title">Storage and cache</string>
+    <string name="storage_cache_safe">Select safe categories</string>
+    <string name="storage_cache_protected">Protected storage</string>
+    <string name="storage_cache_protected_body">Active and paused downloads, offline content, and resumable files</string>
+    <string name="storage_cache_close">Close</string>
+    <string name="storage_cache_confirm">Clear the selection?</string>
+    <string name="storage_cache_clean">Clear</string>
+    <string name="storage_cache_cancel">Cancel</string>
+</resources>

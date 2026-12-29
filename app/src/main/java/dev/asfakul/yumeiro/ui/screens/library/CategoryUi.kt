@@ -106,8 +106,9 @@ internal fun CategoryTabsRow(
     val tabScroll = androidx.compose.foundation.lazy.rememberLazyListState(
         initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0),
     )
-    androidx.compose.runtime.LaunchedEffect(selectedIndex) {
-        if (selectedIndex < 0) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(selectedIndex, data.visible, data.showAll) {
+        val count = data.visible.size + if (data.showAll) 1 else 0
+        if (selectedIndex !in 0 until count) return@LaunchedEffect
         val layout = tabScroll.layoutInfo
         val visible = layout.visibleItemsInfo.any {
             it.index == selectedIndex && it.offset >= layout.viewportStartOffset &&

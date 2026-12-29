@@ -638,6 +638,7 @@ fun PageStreamFinderDialog(
     val drmState: androidx.compose.runtime.MutableState<String?> = keep?.drmNote ?: ownDrm
     val panelState: androidx.compose.runtime.MutableState<StreamPanel> = keep?.panel ?: ownPanel
     var progress by progressState
+    var webFailure by remember { mutableStateOf<String?>(null) }
     var pageTitle by titleState
     var currentUrl by urlState
     // r76 DRP: "Browsing — <site>" on Discord while Yumeiro's browser shows a page (site name only); cleared on close or minimize.
@@ -1172,6 +1173,7 @@ fun PageStreamFinderDialog(
                     }
                     if (!browser) IconButton(onClick = { webViewRef?.reload() }) { Icon(Icons.Default.Refresh, stringResource(R.string.reload), tint = TextSecondary) }
                 }
+                webFailure?.let { androidx.compose.material3.Text(it) }
                 if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, color = SpotifyGreen, modifier = Modifier.fillMaxWidth())
                 if (showHint && !autoActive) PageFinderHint(autoNote ?: reason, onHide = { showHint = false })
                 chainBanner?.let { b ->
@@ -1307,7 +1309,7 @@ fun PageStreamFinderDialog(
                                     main.post { if (!played) { played = true; webViewRef?.onPause(); onPlay(req.copy(title = req.title.ifBlank { pageTitle })) } }
                                     true
                                 }
-                                webViewClient = object : SafeWebViewClient(onGone = { onDismiss() }) {
+                                webViewClient = object : SafeWebViewClient(onGone = { onDismiss() }, onPageError = { webFailure = it; progress = 100 }) {
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                         // DW-BOT-1: a hop to another bot's mini app (the DiskWala bot sends its links on) opens it here.
                                         if (request?.isForMainFrame == true) dev.asfakul.yumeiro.online.telegram.td.TgMiniApp.parse(request.url.toString())?.let { openMini(it); return true }
@@ -1394,6 +1396,7 @@ fun PageStreamFinderDialog(
                                         }
                                     }
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        webFailure = null
                                         if (url != null && url.substringBefore('#') != currentUrl.substringBefore('#')) switched(null)
                                         url?.let { currentUrl = it }
                                         if (autoActive && url != null && PageStreamCapture.needsUser(url)) {

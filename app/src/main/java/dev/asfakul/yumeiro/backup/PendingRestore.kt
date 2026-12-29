@@ -92,6 +92,22 @@ object PendingRestore {
 
     data class Report(val prefs: Int, val files: Int, val failed: Int, val secrets: Int = 0)
 
+    internal const val SOURCE_QUEUE = "pending_apk_source_settings"
+
+    /** Called only after the installed APK passed the normal signer and trust checks. */
+    internal fun applySource(context: Context, id: Long) {
+        val pending = context.getSharedPreferences(SOURCE_QUEUE, Context.MODE_PRIVATE)
+        pending.all.keys.filter { PrefSections.sourceId(it) == id }.forEach { name ->
+            runCatching {
+                val json = pending.getString(name, null) ?: return@forEach
+                val values = PrefCodec.decode(JSONObject(json)).filterKeys { PrefSections.transferable(name, it) }
+                val prefs = dev.asfakul.yumeiro.profiles.ProfilePrefs.raw(context, name)
+                if (values.isNotEmpty()) check(PrefCodec.apply(prefs, values) { PrefSections.transferable(name, it) })
+                check(pending.edit().remove(name).commit())
+            }.onFailure { Log.w(TAG, "Could not restore source settings for $id", it) }
+        }
+    }
+
     private fun applyRestore(context: Context, d: File, plan: Plan): Report {
         var prefs = 0; var files = 0; var failed = 0
         // PR-1 (ADR-041): a restored (older) profile list can never remove a lock set on this phone.
@@ -103,8 +119,17 @@ object PendingRestore {
                 val ok = runCatching {
                     // R17 (G9): only the restored sections' values are replaced (a plan from before
                     // sections existed restores everything it holds).
-                    val owned: (String) -> Boolean = if (plan.sections.isEmpty()) { _ -> true } else { k -> PrefSections.sectionOf(name, k) in plan.sections }
-                    PrefCodec.apply(dev.asfakul.yumeiro.profiles.ProfilePrefs.raw(context, name), PrefCodec.decode(all.getJSONObject(name)), owned)
+                    val owned: (String) -> Boolean = { k ->
+                        PrefSections.transferable(name, k) && (plan.sections.isEmpty() || PrefSections.sectionOf(name, k) in plan.sections)
+                    }
+                    val values = PrefCodec.decode(all.getJSONObject(name)).filterKeys(owned)
+                    if (values.isEmpty()) return@runCatching true
+                    if (PrefSections.sourceId(name) != null) {
+                        context.getSharedPreferences(SOURCE_QUEUE, Context.MODE_PRIVATE).edit()
+                            .putString(name, PrefCodec.encode(values).toString()).commit()
+                    } else {
+                        PrefCodec.apply(dev.asfakul.yumeiro.profiles.ProfilePrefs.raw(context, name), values, owned)
+                    }
                 }.getOrDefault(false)
                 if (ok) prefs++ else failed++
             }

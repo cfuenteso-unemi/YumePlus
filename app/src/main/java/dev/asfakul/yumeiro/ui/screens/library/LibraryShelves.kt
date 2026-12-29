@@ -257,7 +257,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.videoCategorySection
     item(key = "lib_cat_tabs") {
         CategoryTabsRow(dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, data, counts, saved.size, sel, onSelect, onEdit)
     }
-    val title = sel?.let { id -> data.categories.first { it.id == id } }?.let { categoryLabel(dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, it) } ?: tr(R.string.all, "All")
+    val title = sel?.let { id -> data.categories.firstOrNull { it.id == id } }?.let { categoryLabel(dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, it) } ?: tr(R.string.all, "All")
     if (list.isEmpty()) item(key = "lib_cat_empty") { CategoryEmpty() }
     // r41 item 55: no "棚 · N saved / All / See all" header under the tabs: the selected tab already names the shelf
     // and counts it, and See all only opened the same titles again. The posters sit right under the tabs.

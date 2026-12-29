@@ -38,6 +38,16 @@ internal object PrefSections {
     /** Files that go with the sources (the extension list, servers, overrides). */
     val sourceFiles = setOf("tachiyomi_bridge", "provider_overrides", "pinned_extensions", "extension_order", "shorts_providers", "shorts_rest", "home_servers", "site_clones")
     private const val JS_SOURCE_PREFIX = "js_source_"
+    private val apkSource = Regex("source_-?[0-9]+")
+    fun sourceId(file: String): Long? = base(file).takeIf(apkSource::matches)?.removePrefix("source_")?.toLongOrNull()
+
+    // Never import trust decisions or export login material through the ordinary preferences ZIP.
+    private val privateKey = Regex("pass(word|wd)?|token|cookie|secret|credential|authorization|api[_-]?key|session|login|user[_-]?name|auth|bearer|refresh_key|private[_-]?key|email|headers?|^user$|^pwd$", RegexOption.IGNORE_CASE)
+    fun transferable(file: String, key: String): Boolean = when {
+        base(file) == "tachiyomi_bridge" -> key != "trusted" && key != "trusted_v2"
+        sourceId(file) != null -> !privateKey.containsMatchIn(key)
+        else -> true
+    }
 
     /** Library keys inside files that also hold settings. */
     private fun mixedLibraryKey(file: String, key: String): Boolean = when (file) {
@@ -49,7 +59,7 @@ internal object PrefSections {
 
     private fun sectionOfBase(file: String, key: String): Backup.Section = when {
         file in libraryFiles || mixedLibraryKey(file, key) -> Backup.Section.LIBRARY
-        file in sourceFiles || file.startsWith(JS_SOURCE_PREFIX) || file.startsWith("script_kv_") -> Backup.Section.SOURCES // B16: script plugins' own storage
+        sourceId(file) != null || file in sourceFiles || file.startsWith(JS_SOURCE_PREFIX) || file.startsWith("script_kv_") -> Backup.Section.SOURCES // B16: script plugins' own storage
         else -> Backup.Section.SETTINGS
     }
 

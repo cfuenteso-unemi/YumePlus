@@ -371,13 +371,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     cookieDays = it; DataCache.Settings.set(cookieDays = it)
                 }
                 SettingsDivider()
-                SettingsActionRow(ResetCenter.Scope.CACHE.label, ResetCenter.Scope.CACHE.hint, "reset_cache") {
-                    work(tr(R.string.clearing_cache, "Clearing cache")) {
-                        val freed = ResetCenter.clearCache(context)
-                        dev.asfakul.yumeiro.online.OnlineRepository.clearCaches()
-                        AppMessages.success(context, "Cache cleared · ${if (freed <= 0) "0 MB" else formatFileSize(freed)} freed")
-                    }
-                }
+                StorageCacheAction()
                 SettingsActionRow(ResetCenter.Scope.COOKIES.label, ResetCenter.Scope.COOKIES.hint, "reset_cookies") {
                     ResetCenter.clearCookies(); AppMessages.success(context, tr(R.string.cookies_cleared, "Cookies cleared"))
                 }

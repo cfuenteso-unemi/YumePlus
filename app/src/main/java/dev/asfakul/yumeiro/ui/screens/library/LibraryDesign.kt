@@ -467,8 +467,12 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val downloadedTitles = remember(dl) { dl.mapTo(hashSetOf()) { it.providerId to it.mangaUrl } }
     // r37 item 7: Reading categories over the saved manga; a long-press sets a title's categories.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
-    var catPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val categoryProfile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
+    var catPick by androidx.compose.runtime.saveable.rememberSaveable(categoryProfile) { mutableStateOf<String?>(null) }
     val catSel = validCategory(cats, catPick)
+    androidx.compose.runtime.LaunchedEffect(cats, catPick) {
+        if (catPick != null && catSel != catPick) catPick = null
+    }
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<MangaLibrary.Entry?>(null) }
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::mangaCategoryKey, catSel) }

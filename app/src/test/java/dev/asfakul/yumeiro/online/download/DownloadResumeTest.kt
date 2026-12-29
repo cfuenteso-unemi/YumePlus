@@ -14,6 +14,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DownloadResumeTest {
+    @Test fun sameLabelKeepsSeparateEpisodeAndSubtitleBases() {
+        val first = DownloadNaming.episodeFile("Especial", "a1", "mp4")
+        val second = DownloadNaming.episodeFile("Especial", "a2", "mp4")
+        org.junit.Assert.assertNotEquals(first, second)
+        org.junit.Assert.assertNotEquals(
+            DownloadTracks.sidecarName(first, "es", "vtt"),
+            DownloadTracks.sidecarName(second, "es", "vtt"),
+        )
+    }
+
+    @Test fun aRunningEpisodeShowsProgressOnlyWithKnownSize() {
+        val active = item("test", Status.RUNNING)
+        assertEquals("50%", active.copy(bytes = 5, total = 10).progressLabel)
+        assertEquals("…", active.copy(total = -1).progressLabel)
+        assertEquals(null, active.copy(status = Status.DONE).progressLabel)
+    }
+
 
     @Test fun aCompletePartIsFinishedNotFailed() {
         assertEquals(Action.COMPLETE, RangeResume.decide(1000, 416, "bytes */1000"))
@@ -23,7 +40,12 @@ class DownloadResumeTest {
 
     @Test fun aRangeAnswerIsAppendedOnlyAtTheRightOffset() {
         assertEquals(Action.APPEND, RangeResume.decide(500, 206, "bytes 500-999/1000"))
-        assertEquals(Action.APPEND, RangeResume.decide(500, 206, null))
+        assertEquals(Action.RESTART, RangeResume.decide(500, 206, null))
+        for (range in listOf("bytes 500-499/1000", "bytes 500-1000/1000", "bytes 500-999/*", "500-999/1000")) {
+            assertEquals(Action.RESTART, RangeResume.decide(500, 206, range))
+        }
+        assertEquals(null, RangeResume.endOfRange("bytes 500-999/1000", 500, 1000, 499))
+        assertEquals(749L, RangeResume.endOfRange("bytes 500-749/1000", 500, 1000, 250))
         assertEquals(Action.RESTART, RangeResume.decide(500, 206, "bytes 0-999/1000"))
         assertEquals(Action.APPEND, RangeResume.decide(500, 200, null))
     }

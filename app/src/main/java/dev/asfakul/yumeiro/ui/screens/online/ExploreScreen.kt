@@ -260,6 +260,7 @@ fun ExploreScreen(
     extensionsContent: (@Composable (kind: String, onBack: () -> Unit) -> Unit)? = null,
     migrationContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     videoCatalog: ExploreVideoCatalog? = null,
+    initialLibrary: String? = null,
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -275,7 +276,9 @@ fun ExploreScreen(
     val homeSection = if (fixedKind == null) ExploreSection.SEARCH else ExploreSection.SOURCES
     var section by rememberSaveable(videoCatalog) { mutableStateOf(homeSection) }
     BackHandler(enabled = section != homeSection) { section = homeSection }
-    var kind by rememberSaveable(videoCatalog) { mutableStateOf(fixedKind ?: ExploreKind.MANGA) }
+    var kind by rememberSaveable(videoCatalog, initialLibrary) {
+        mutableStateOf(fixedKind ?: ExploreKind.entries.firstOrNull { it.name == initialLibrary } ?: ExploreKind.MANGA)
+    }
     dev.asfakul.yumeiro.ui.components.MarkFeatureSeen(
         dev.asfakul.yumeiro.ui.components.FeatureNovelty.EXTENSIONS.takeIf { section == ExploreSection.EXTENSIONS },
     )

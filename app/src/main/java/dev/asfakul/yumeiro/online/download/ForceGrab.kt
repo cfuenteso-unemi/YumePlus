@@ -313,11 +313,13 @@ class Segmented(
     @Volatile private var expected = -1L
 
     /** Item 85: a part must start where it was asked to, and belong to a file of the size being saved. */
-    private fun checkPart(contentRange: String?, from: Long) {
-        val start = contentRange?.substringAfter("bytes ", "")?.substringBefore('-')?.trim()?.toLongOrNull()
-        if (start != null && start != from) throw IOException("Part starts at $start, asked for $from")
+    private fun checkPart(contentRange: String?, from: Long, to: Long, length: Long): Long {
+        val end = RangeResume.endOfRange(contentRange, from, null, length)
+            ?: throw IOException("Invalid Content-Range for byte $from")
+        if (end > to) throw IOException("Range exceeds requested end")
         val size = ForceGrab.totalFromContentRange(contentRange)
         if (size != null && expected > 0 && size != expected) throw SizeMismatch(size, expected)
+        return end
     }
 
     /**
@@ -354,12 +356,15 @@ class Segmented(
         val ranges = ForceGrab.chunks(total, chunk)
         checkSpace(total - (if (out.exists() && out.length() == total) out.length() / 2 else 0L))
         val state = File(out.parentFile, out.name + ".chunks")
-        val done = if (out.exists() && out.length() == total) ForceGrab.readDone(state) else HashSet<Int>().also { state.delete(); File(out.parentFile, out.name + ".pieces").delete() }
+        val reusable = out.isFile && out.length() == total
+        val done = if (reusable) ForceGrab.readDone(state) else hashSetOf<Int>()
+        if (!reusable || !state.exists()) state.writeText("")
         RandomAccessFile(out, "rw").use { it.setLength(total) }
         // Item 85 C2: where each unfinished chunk had got to (".pieces", written every 2 s), so a stop, a killed app
         // or a reboot loses at most the last seconds, not up to 4 MB per connection.
         val marks = File(out.parentFile, out.name + ".pieces")
-        val resumeAt = if (out.exists() && out.length() == total) PieceMarks.read(marks, ranges, done) else emptyMap()
+        if (!reusable && marks.exists() && !marks.delete()) throw IOException("Cannot reset segment markers")
+        val resumeAt = if (reusable) PieceMarks.read(marks, ranges, done) else emptyMap()
         val have = AtomicLong(done.sumOf { ranges.getOrNull(it)?.let { r -> r.last - r.first + 1 } ?: 0L } + resumeAt.entries.sumOf { (i, at) -> at - ranges[i].first })
         progress(have.get(), total)
         val lock = Mutex()
@@ -406,6 +411,7 @@ class Segmented(
                             try {
                                 val (slow, entry) = fetchPiece(url, headers, piece, out, pace = restarts < MAX_RESTARTS, after = after, gate = gate, trip = lastTrip) { n -> progress(have.addAndGet(n), total) }
                                 if (slow > 0) { restarts++; restartsAll.incrementAndGet(); slowRate = slow; trip = entry; continue } // same piece, fresh request
+                        if (piece.position() <= piece.end()) continue
                                 break
                             } catch (e: IOException) {
                                 if (DownloadRetry.stopsAtOnce(e)) throw e
@@ -433,7 +439,8 @@ class Segmented(
             // Item 85 (proof D4): the host answered a part with the whole file. The pieces on disk can't be trusted
             // to continue from, and a whole answer is never written into them: drop them, start over in one request.
             Log.i("ForceGrab", "${e.message} mid-download: restart in one connection")
-            state.delete(); marks.delete(); out.delete(); File(out.parentFile, out.name + ".size").delete()
+            if (out.exists() && !out.delete()) throw IOException("Cannot reset partial file")
+            state.delete(); marks.delete(); File(out.parentFile, out.name + ".size").delete()
             return single(url, headers, out, progress)
         }
         // G8-3: the record stays until the worker has renamed the finished file (removeSideFiles): a
@@ -442,6 +449,8 @@ class Segmented(
             "requests=${requests.get()} paceRestarts=${restartsAll.get()} splits=${splits.get()} retries=${retries.get()} droppedPastEnd=${dropped.get()}" +
             " paceHelped=${gate.helped} paceWasted=${gate.wasted} paceOff=${if (gate.open) 0 else 1} ownPauses=${ownPauses.get()} stallGrace=${stallGraces.get()} protocol=$protocol" +
             " trips=${synchronized(trips) { trips.joinToString(",", "[", "]") }}"
+        if (have.get() != total || out.length() != total || !ranges.indices.all { it in done })
+            throw IOException("Incomplete segmented download")
         return total
     }
 
@@ -485,6 +494,8 @@ class Segmented(
         r.use {
             if (r.code == 401 || r.code == 403) throw Refused(r.code)
             if (r.code != 206) return Probe(null, null)
+            if (RangeResume.endOfRange(r.header("Content-Range"), 0, null, r.body.contentLength()) != 0L)
+                return Probe(null, null)
             return Probe(ForceGrab.totalFromContentRange(r.header("Content-Range")), null)
         }
     }
@@ -532,7 +543,7 @@ class Segmented(
             if (resp.code == 200) throw RangesLost()
             if (DownloadRetry.transient(resp.code)) throw Busy(resp.code, DownloadRetry.retryAfterMs(resp.header("Retry-After")))
             if (resp.code != 206) throw HttpStatus(resp.code)
-            checkPart(resp.header("Content-Range"), from)
+            val last = checkPart(resp.header("Content-Range"), from, to, resp.body.contentLength())
             RandomAccessFile(out, "rw").use { raf ->
                 resp.body.byteStream().use { input ->
                     val buf = ByteArray(64 * 1024)
@@ -540,7 +551,7 @@ class Segmented(
                     ForceGrab.liveConnections.incrementAndGet()
                     try {
                         while (true) {
-                            val want = p.end() - p.position() + 1
+                            val want = minOf(p.end(), last) - p.position() + 1
                             if (want <= 0) { if (!judged) trip?.append("j-"); return -1.0 to null } // full, or another connection took the rest
                             val r0 = System.nanoTime()
                             val n = input.read(buf, 0, minOf(buf.size.toLong(), want).toInt()); if (n < 0) break
@@ -564,44 +575,64 @@ class Segmented(
 
     /** One connection, resumable with Range when the host allows it. */
     private suspend fun single(url: String, headers: Map<String, String>, out: File, progress: (Long, Long) -> Unit): Long {
-        val have = if (out.exists()) out.length() else 0L
-        // r48 item 16: the full size this part belongs to, so a fresh link (expired one replaced) resumes it only
-        // when it serves the same file.
-        val sizeRecord = File(out.parentFile, out.name + ".size")
-        val knownTotal = if (have > 0) runCatching { sizeRecord.readText().trim().toLongOrNull() }.getOrNull() else { sizeRecord.delete(); null }
-        val b = Request.Builder().url(url)
-        headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
-        if (have > 0) b.header("Range", "bytes=$have-")
-        http.newCall(b.build()).execute().use { r ->
-            if (r.code == 401 || r.code == 403) throw Refused(r.code)
-            // 416 for "bytes=<size>-": the file is already complete. R16 (G8): only when the server's
-            // size matches; a changed file (other size) or a range at another offset starts over.
-            if (have > 0 && (r.code == 416 || r.code == 206)) {
-                when (RangeResume.decide(have, r.code, r.header("Content-Range"), knownTotal)) {
-                    RangeResume.Action.COMPLETE -> { progress(have, have); return have }
-                    RangeResume.Action.RESTART -> { r.close(); out.delete(); sizeRecord.delete(); return single(url, headers, out, progress) }
-                    RangeResume.Action.APPEND -> Unit
-                }
-            }
-            if (!r.isSuccessful) throw HttpStatus(r.code)
-            val resumed = r.code == 206 && have > 0
-            val length = r.body.contentLength()
-            val total = if (length > 0) length + (if (resumed) have else 0) else -1
-            var done = if (resumed) have else 0L
-            if (total > 0) checkSpace(total - done)
-            if (total > 0) runCatching { sizeRecord.writeText(total.toString()) }
-            FileOutputStream(out, resumed).use { fos ->
-                r.body.byteStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf); if (n < 0) break
-                        fos.write(buf, 0, n); done += n; progress(done, total)
+        // A segmented file is preallocated. Its length is not a contiguous resume offset.
+        val markers = listOf(".chunks", ".pieces").map { File(out.parentFile, out.name + it) }
+        if (markers.any { it.exists() }) {
+            if (out.exists() && !out.delete()) throw IOException("Cannot reset segmented file")
+            markers.forEach { if (it.exists() && !it.delete()) throw IOException("Cannot reset segment state") }
+        }
+        var restarted = false
+        while (true) {
+            val have = if (out.exists()) out.length() else 0L
+            // r48 item 16: the full size this part belongs to, so a fresh link (expired one replaced) resumes it only
+            // when it serves the same file.
+            val sizeRecord = File(out.parentFile, out.name + ".size")
+            val knownTotal = if (have > 0) runCatching { sizeRecord.readText().trim().toLongOrNull() }.getOrNull() else { sizeRecord.delete(); null }
+            val b = Request.Builder().url(url)
+            headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
+            if (have > 0) b.header("Range", "bytes=$have-")
+            http.newCall(b.build()).execute().use { r ->
+                if (r.code == 401 || r.code == 403) throw Refused(r.code)
+                // 416 for "bytes=<size>-": the file is already complete. R16 (G8): only when the server's
+                // size matches; a changed file (other size) or a range at another offset starts over.
+                if (have > 0 && (r.code == 416 || r.code == 206)) {
+                    when (RangeResume.decide(have, r.code, r.header("Content-Range"), knownTotal)) {
+                        RangeResume.Action.COMPLETE -> { progress(have, have); return have }
+                        RangeResume.Action.RESTART -> {
+                            if (restarted) throw IOException("Repeated invalid Content-Range")
+                            restarted = true
+                            if (!out.delete()) throw IOException("Cannot restart partial download")
+                            sizeRecord.delete()
+                            return@use
+                        }
+                        RangeResume.Action.APPEND -> Unit
                     }
                 }
+                if (!r.isSuccessful) throw HttpStatus(r.code)
+                val resumed = r.code == 206 && have > 0
+                val length = r.body.contentLength()
+                val end = if (r.code == 206) RangeResume.endOfRange(r.header("Content-Range"), have, knownTotal, length)
+                    ?: throw IOException("Invalid partial response") else null
+                val total = if (end != null) r.header("Content-Range")!!.substringAfter('/').trim().toLong() else length
+                var done = if (resumed) have else 0L
+                if (total > 0) checkSpace(total - done)
+                if (total > 0) sizeRecord.writeText(total.toString()) else sizeRecord.delete()
+                FileOutputStream(out, resumed).use { fos ->
+                    r.body.byteStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf); if (n < 0) break
+                            if (end != null && n > end + 1 - done) throw IOException("Range overflow")
+                            fos.write(buf, 0, n); done += n; progress(done, total)
+                        }
+                    }
+                }
+                if (end != null && done != end + 1) throw IOException("Incomplete range")
+                if (end != null && done < total) return@use
+                if (total >= 0 && done != total) throw IOException("Unexpected file size")
+                return done
             }
-            if (total > 0 && done < total) throw IOException("Connection closed early")
-            return done
         }
     }
 }
@@ -809,7 +840,16 @@ class DashGrab(private val client: OkHttpClient, private val headers: Map<String
         else if (p.start > 0) b.header("Range", "bytes=${p.start}-")
         client.newCall(b.build()).execute().use { r ->
             if (!r.isSuccessful) throw HttpStatus(r.code)
-            return r.body.bytes()
+            if (r.code != 206 && (p.start > 0 || p.length > 0)) throw IOException("Missing DASH range")
+            val bytes = r.body.bytes()
+            if (r.code == 206) {
+                val range = r.header("Content-Range")
+                val end = RangeResume.endOfRange(range, p.start, null, bytes.size.toLong())
+                    ?: throw IOException("Invalid DASH range")
+                if (p.length > 0 && bytes.size.toLong() != p.length ||
+                    p.length <= 0 && end + 1 != range!!.substringAfter('/').trim().toLong()) throw IOException("Incomplete DASH part")
+            }
+            return bytes
         }
     }
 

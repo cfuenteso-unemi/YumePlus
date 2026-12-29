@@ -115,10 +115,11 @@ object DiagLog {
     /** Newest last. */
     fun events(): List<Event> = synchronized(ring) { ring.toList() }
 
-    fun clear(context: Context) {
+    fun clear(context: Context, waitForDisk: Boolean = false) {
         synchronized(ring) { ring.clear() }
         lastSeen.clear()
-        io.execute { runCatching { File(File(context.filesDir, "diag"), "events.jsonl").delete() } }
+        val task = io.submit { runCatching { File(File(context.filesDir, "diag"), "events.jsonl").delete() } }
+        if (waitForDisk) task.get()
     }
 
     /** For crash reports: the last [n] events as text (oldest first). */

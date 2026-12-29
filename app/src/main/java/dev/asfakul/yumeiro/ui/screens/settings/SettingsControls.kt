@@ -356,14 +356,7 @@ fun PrivacyDataCard(onClearWatchHistory: () -> Unit, onClearListeningHistory: ()
             }
         }
         SettingsDivider()
-        SettingsActionRow(tr(R.string.clear_cache, "Clear cache"), tr(R.string.thumbnails_and_temporary_files_frees_space, "Thumbnails and temporary files. Frees space; nothing personal is lost"), "privacy_clear_cache") {
-            pending = ClearAction(tr(R.string.clear_cache_2, "Clear cache?"), tr(R.string.images_and_temporary_files_are_downloaded, "Images and temporary files are downloaded again when needed."), tr(R.string.cache_cleared, "Cache cleared")) {
-                // r48: the same safe clear as Backup & reset (Telegram's and the song cache's open files are cleared
-                // through their owners, not deleted under them).
-                dev.asfakul.yumeiro.backup.ResetCenter.clearCache(context)
-                dev.asfakul.yumeiro.online.OnlineRepository.clearCaches()
-            }
-        }
+        StorageCacheAction()
     }
 }
 

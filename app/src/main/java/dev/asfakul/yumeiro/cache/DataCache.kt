@@ -237,13 +237,13 @@ object DataCache {
     }
 
     /** Drops every saved entry of [ns] (memory now, files on the background thread). FE-7b: account change. */
-    fun dropNamespace(ns: String) {
+    fun dropNamespace(ns: String, immediate: Boolean = false) {
         val stamp = System.currentTimeMillis()
         Settings.invalidate(ns, stamp)
         synchronized(memory) { memory.keys.filter { it.startsWith("$ns|") }.forEach { k -> memory.remove(k)?.let { memoryChars -= it.second.length } } }
         val dir = root?.let { File(it, ns.filter { c -> c.isLetterOrDigit() || c == '_' }) } ?: return
         log("invalidar", dir.path)
-        clearer.execute {
+        val cleanup = Runnable {
             runCatching {
                 dir.listFiles()?.forEach { f ->
                     synchronized(lockFor(f)) {
@@ -252,6 +252,12 @@ object DataCache {
                 }
             }.onFailure { log("error de invalidación", "$dir $it") }
         }
+        if (immediate) cleanup.run() else clearer.execute(cleanup)
+    }
+
+    internal fun namespaceSizes(): Map<String, Long>? = root?.let { dir ->
+        dir.listFiles()?.filter { it.isDirectory && !isManagedCacheFolder(it) }
+            ?.associate { folder -> folder.name to dataFiles(folder).sumOf(File::length) }
     }
 
     fun clearMemory() = synchronized(memory) { memory.clear(); memoryChars = 0 }

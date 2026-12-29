@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_cache_title">Almacenamiento y caché</string>
+    <string name="storage_cache_safe">Seleccionar categorías seguras</string>
+    <string name="storage_cache_protected">Almacenamiento protegido</string>
+    <string name="storage_cache_protected_body">Descargas activas o pausadas, contenido sin conexión y parciales reanudables</string>
+    <string name="storage_cache_close">Cerrar</string>
+    <string name="storage_cache_confirm">¿Limpiar la selección?</string>
+    <string name="storage_cache_clean">Limpiar</string>
+    <string name="storage_cache_cancel">Cancelar</string>
+</resources>

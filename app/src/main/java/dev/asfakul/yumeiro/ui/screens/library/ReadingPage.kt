@@ -88,7 +88,7 @@ private fun ReadingTabs(tab: ReadingTab, onPick: (ReadingTab) -> Unit) {
     // r33 item 28: the one sliding-pill tab style.
     dev.asfakul.yumeiro.ui.components.SegmentedTabs(
         labels = ReadingTab.entries.map { if (it == ReadingTab.MANGA) tr(R.string.manga, "Manga") else tr(R.string.novels, "Novels") },
-        selected = tab.ordinal, onSelect = { onPick(ReadingTab.entries[it]) }, tagFor = { "reading_tab_${ReadingTab.entries[it].tag}" },
+        selected = tab.ordinal, onSelect = { onPick((ReadingTab.entries.getOrNull(it) ?: ReadingTab.MANGA)) }, tagFor = { "reading_tab_${(ReadingTab.entries.getOrNull(it) ?: ReadingTab.MANGA).tag}" },
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), containerTag = "reading_tabs",
     )
 }
@@ -100,10 +100,13 @@ fun ReadingPage(
     onOpenNovel: (NovelItem) -> Unit, onOpenNovelSources: () -> Unit, onResumeNovel: ((NovelLibrary.Entry) -> Unit)?,
     modifier: Modifier = Modifier,
     fixedTab: ReadingTab? = null,
+    onTabActive: (ReadingTab) -> Unit = {},
 ) {
     // r31c item 14: Reading opens on Manga every time; Novels shows only while it is picked (not stored).
-    var chosenTab by rememberSaveable { mutableStateOf(ReadingTab.MANGA) }
+    val profile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
+    var chosenTab by rememberSaveable(profile) { mutableStateOf(ReadingTab.MANGA) }
     val tab = fixedTab ?: chosenTab
+    androidx.compose.runtime.LaunchedEffect(tab, profile) { onTabActive(tab) }
     // r36 B3 (#62-3): Continuing / History sits behind the clock icon at the top right; Back closes it.
     var history by rememberSaveable { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = history) { history = false }
@@ -129,7 +132,7 @@ fun ReadingPage(
             }
         }
         val swipe = if (fixedTab == null) {
-            Modifier.tabSwipe(tab.ordinal, ReadingTab.entries.size, { chosenTab = ReadingTab.entries[it] })
+            Modifier.tabSwipe(tab.ordinal, ReadingTab.entries.size, { chosenTab = (ReadingTab.entries.getOrNull(it) ?: ReadingTab.MANGA) })
         } else Modifier
         dev.asfakul.yumeiro.ui.components.TabSwap(history to tab, { (if (it.first) 2 else 0) + it.second.ordinal }, Modifier.fillMaxSize().then(swipe), label = "reading_tab_swap") { (h, t) ->
             when {
@@ -163,8 +166,12 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     fun item(e: NovelLibrary.Entry) = NovelItem(e.pluginId, e.name, e.path, e.cover)
     // r37 item 7: novel categories are independent from Manga.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL)
-    var catPick by rememberSaveable { mutableStateOf<String?>(null) }
+    val categoryProfile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
+    var catPick by rememberSaveable(categoryProfile) { mutableStateOf<String?>(null) }
     val catSel = validCategory(cats, catPick)
+    androidx.compose.runtime.LaunchedEffect(cats, catPick) {
+        if (catPick != null && catSel != catPick) catPick = null
+    }
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<NovelLibrary.Entry?>(null) }
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::novelCategoryKey, catSel) }

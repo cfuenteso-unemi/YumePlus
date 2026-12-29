@@ -73,6 +73,7 @@ fun BrowserCheckHost() {
     val p = pending ?: return
     var progress by remember(p) { mutableIntStateOf(0) }
     var rendererGone by remember(p) { mutableStateOf(false) }
+    var webFailure by remember(p) { mutableStateOf<String?>(null) }
     var visible by remember(p) { mutableStateOf(false) }
     var blocked by remember(p) { mutableIntStateOf(0) }
     var lastBlocked by remember(p) { mutableStateOf<String?>(null) }
@@ -107,6 +108,7 @@ fun BrowserCheckHost() {
             if (progress in 1..99) {
                 LinearProgressIndicator(progress = { progress / 100f }, color = SpotifyGreen, modifier = Modifier.fillMaxWidth().height(2.dp))
             } else Spacer(Modifier.height(2.dp))
+            webFailure?.let { androidx.compose.material3.Text(it) }
             if (rendererGone) {
                 Text(stringResource(R.string.the_page_stopped_responding_close_this), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
                 return@Column
@@ -172,7 +174,10 @@ fun BrowserCheckHost() {
                                     return true
                                 }
                             }
-                            webViewClient = object : SafeWebViewClient(onGone = { rendererGone = true }) {
+                            webViewClient = object : SafeWebViewClient(onGone = { rendererGone = true }, onPageError = { webFailure = it; progress = 100 }) {
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    webFailure = null
+                                }
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                                     val r = request ?: return false
                                     if (!r.isForMainFrame) return false

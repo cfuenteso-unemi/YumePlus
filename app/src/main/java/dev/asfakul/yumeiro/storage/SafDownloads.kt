@@ -19,6 +19,50 @@ import kotlinx.coroutines.CancellationException
 
 /** Final documents are streamed to SAF. Local staging remains usable by the existing offline readers. */
 internal object SafDownloads {
+    // Only compare content on a name collision. Equal lengths alone cannot identify an old file.
+    private fun sameContent(context: Context, uri: Uri, original: () -> java.io.InputStream): Boolean {
+        return try {
+            original().use { source ->
+                checkNotNull(context.contentResolver.openInputStream(uri)).use { saved ->
+                    val a = ByteArray(65536)
+                    val b = ByteArray(a.size)
+                    while (true) {
+                        val n = source.read(a)
+                        if (n < 0) break
+                        var offset = 0
+                        while (offset < n) {
+                            val count = saved.read(b, offset, n - offset)
+                            if (count <= 0) return false
+                            offset += count
+                        }
+                        if (n < a.size) {
+                            a.fill(0, n)
+                            b.fill(0, n)
+                        }
+                        if (!a.contentEquals(b)) return false
+                    }
+                    saved.read() == -1
+                }
+            }
+        } catch (_: Exception) { false }
+    }
+
+    private fun verifiedSize(context: Context, uri: Uri, size: Long): Boolean = runCatching {
+        val resolver = context.contentResolver
+        val declared = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        if (declared != null && declared >= 0) declared == size
+        else resolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(65536)
+            var read = 0L
+            while (read <= size) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                read += n
+            }
+            read == size
+        } == true
+    }.getOrDefault(false)
+
     fun publishVideo(context: Context, item: OnlineDownloads.Item, file: File): Uri? {
         if (item.hidden || !file.isFile || file.length() <= 0) return null
         val tree = StorageRoot.rootUri(context) ?: return null
@@ -33,14 +77,21 @@ internal object SafDownloads {
         val name = "${name(label, item.id)}.${file.extension}"
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
             ?: "application/octet-stream"
-        val video = export(context) { StorageRoot.writeDownloadDocument(context, tree, folder, name, mime) { file.copyInto(it) } }
+        val video = export(context) {
+            StorageRoot.writeDownloadDocument(context, tree, folder, name, mime,
+                alternateName = "${name.substringBeforeLast('.')} - ${file.length()}.${file.extension}",
+                reuse = { sameContent(context, it) { file.inputStream() } },
+                matches = { verifiedSize(context, it, file.length()) }) { file.copyInto(it) }
+        }
         if (video != null) {
             val siblings = file.parentFile?.list().orEmpty().toList()
             for ((subtitle, language) in DownloadTracks.sidecarsOf(file.name, siblings)) {
                 val sidecar = File(file.parentFile, subtitle)
                 val subtitleName = "${name(label, item.id)}.${name(language, subtitle)}.${sidecar.extension}"
                 export(context) {
-                    StorageRoot.writeDownloadDocument(context, tree, "$folder/subtitles", subtitleName, DownloadTracks.subtitleMime(subtitle)) {
+                    StorageRoot.writeDownloadDocument(context, tree, "$folder/subtitles", subtitleName, DownloadTracks.subtitleMime(subtitle),
+                        reuse = { sameContent(context, it) { sidecar.inputStream() } },
+                        matches = { verifiedSize(context, it, sidecar.length()) }) {
                         sidecar.copyInto(it)
                     }
                 }
@@ -70,18 +121,19 @@ internal object SafDownloads {
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase(Locale.ROOT)) ?: "application/octet-stream"
         val size = runCatching { resolver.openAssetFileDescriptor(old, "r")?.use { it.length } }.getOrNull() ?: return null
         val moved = export(context) {
-            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(label, item.id)}.$ext", mime) { out ->
+            if (size <= 0) error("No se pudo verificar el tamaño original")
+            StorageRoot.writeDownloadDocument(context, tree, folder, "${name(label, item.id)}.$ext", mime,
+                reuse = { sameContent(context, it) { checkNotNull(resolver.openInputStream(old)) } },
+                matches = { verifiedSize(context, it, size) }) { out ->
                 (resolver.openInputStream(old) ?: error("old copy unreadable")).use { it.copyTo(out, 1 shl 16) }
             }
         } ?: return null
         val written = runCatching { resolver.openAssetFileDescriptor(moved, "r")?.use { it.length } }.getOrNull()
-        if (size >= 0 && written != null && written >= 0 && written != size) {
+        if (written != size) {
             AppLog.storage(context, "tamaño incorrecto", "$old → $moved esperado=$size real=$written")
             return null
         }
-        runCatching { resolver.delete(old, null, null) }
-            .onSuccess { AppLog.storage(context, "migración", "$old → $moved bytes=$written eliminados=$it") }
-            .onFailure { AppLog.storage(context, "original conservado", "$old $it") }
+        // PhoneCopy retires the original only after saving the new URI.
         return moved
     }
 

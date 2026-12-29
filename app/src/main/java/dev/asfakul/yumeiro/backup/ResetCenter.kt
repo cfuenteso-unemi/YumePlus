@@ -48,52 +48,8 @@ object ResetCenter {
 
     /** Clears caches now; returns the bytes freed. */
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
-    suspend fun clearCache(context: Context): Long = withContext(Dispatchers.IO) {
-        val c = context.applicationContext
-        var freed = 0L
-        // r31 §11: Telegram's folder is cleared through TDLib while it runs (deleting under an open TDLib breaks its
-        // file database); every other cache folder is emptied on disk.
-        val tg = File(c.cacheDir, "tg")
-        val tgOpen = dev.asfakul.yumeiro.online.telegram.td.TgAccounts.openClient()
-        if (tgOpen != null) freed += runCatching {
-            dev.asfakul.yumeiro.online.telegram.td.TgCache.clear(c, tgOpen, dev.asfakul.yumeiro.online.telegram.td.TgAccounts.inUse())
-        }.getOrDefault(0L)
-        // r48 item 15: the song cache is open while the app runs; it is emptied through its index.
-        val imageCache = coil.Coil.imageLoader(c).diskCache
-        val imageDir = imageCache?.directory?.toFile()
-        val songs = File(c.cacheDir, "ym_song_cache")
-        freed += runCatching { val before = sizeOf(songs); dev.asfakul.yumeiro.youtube.music.SongCache.clear(c); before - sizeOf(songs) }.getOrDefault(0L)
-        val videoCache = dev.asfakul.yumeiro.stream.VideoDiskCache
-        freed += videoCache.clear(c)
-        val videoDir = File(c.cacheDir, videoCache.PRIVATE_DIR)
-        listOfNotNull(c.cacheDir, c.externalCacheDir, c.codeCacheDir.takeIf { false }).forEach { root ->
-            root.listFiles()?.forEach { file ->
-                if ((tgOpen != null && file == tg) || file == songs || file == videoDir) return@forEach
-                val before = sizeOf(file)
-                if (file == imageDir) imageCache?.clear() else file.deleteRecursively()
-                freed += before - sizeOf(file)
-            }
-        }
-        val data = dev.asfakul.yumeiro.cache.DataCache
-        val dataBefore = data.bytesUsed()
-        data.clearAll()
-        dev.asfakul.yumeiro.sources.tachiyomi.AniyomiPlaybackPreferences.clearRecent()
-        freed += dataBefore - data.bytesUsed()
-        val storage = dev.asfakul.yumeiro.storage.StorageRoot
-        storage.folderFile(c, "cache/${storage.CACHE_ASSETS}")?.listFiles()?.forEach { file ->
-            val before = sizeOf(file)
-            if (file == imageDir) {
-                imageCache?.clear()
-            } else if (file.name in setOf("image_cache", "manga_pages", "intel-meta", "lyrics_online")
-                || file.name.startsWith("upcoming_") || file.name.startsWith("epg_")
-            ) {
-                file.deleteRecursively()
-            }
-            freed += before - sizeOf(file)
-        }
-        runCatching { dev.asfakul.yumeiro.sources.manga.MangaTranslate.clear(c) } // F-11: in-memory page translations too
-        freed
-    }
+    suspend fun clearCache(context: Context): Long =
+        dev.asfakul.yumeiro.cache.CacheManager.clear(context, dev.asfakul.yumeiro.cache.CacheManager.safeCategories)
 
     fun clearCookies() {
         NetworkClient.cookies.clear()

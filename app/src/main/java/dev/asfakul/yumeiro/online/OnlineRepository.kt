@@ -310,13 +310,13 @@ object OnlineRepository {
     var globalOpenInfo: ((OnlineItem) -> Unit)? = null
 
     /** B9: searches kept for a quick reopen (memory and the phone's copies) go with the search history. */
-    fun clearSearchCache() {
+    fun clearSearchCache(immediate: Boolean = false) {
         searchCache.clear()
         searchPageCache.clear()
         searchFails.clear()
         runCatching {
-            dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search")
-            dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search-page")
+            dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search", immediate)
+            dev.asfakul.yumeiro.cache.DataCache.dropNamespace("search-page", immediate)
         }
     }
 
@@ -332,6 +332,11 @@ object OnlineRepository {
      * (slow feed after almost every launch). Now only the memory copies go; saved pages stay and are shown at
      * once, then refreshed in the background (stale-while-revalidate) because they predate the change.
      */
+    internal fun clearTitleMemory() {
+        homeCache.clear()
+        detailCache.clear()
+    }
+
     fun refreshAfterExtensionChange() {
         staleBefore = System.currentTimeMillis()
         homeCache.clear(); detailCache.clear(); searchCache.clear(); searchPageCache.clear()
@@ -930,7 +935,10 @@ object OnlineRepository {
             val event = result.fold(
                 { ok -> LinkEvent.Done(ok) },
                 { e -> if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    Log.w(TAG, "links ${api.name}", e); LinkEvent.Done(false, OnlineErrors.friendly(e, "Couldn't get links")) },
+                    val reason = OnlineErrors.friendly(e, "Couldn't get links")
+                    Log.w(TAG, "links ${api.name}: ${e.javaClass.simpleName} · $reason")
+                    LinkEvent.Done(false, reason)
+                },
             )
             trySend(event)
             channel.close()

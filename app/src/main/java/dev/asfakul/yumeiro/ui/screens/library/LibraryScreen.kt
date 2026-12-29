@@ -66,6 +66,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -164,7 +166,11 @@ fun LibraryScreen(
     val trackMap = remember(allTracks, outsideFavorites, playlistOutside) { libraryTrackMap(allTracks, outsideFavorites, playlistOutside) }
     // r50 item 25: playlists downloaded from YouTube Music (kept by DownloadedPlaylists), with their songs on the device.
     val libCtx = androidx.compose.ui.platform.LocalContext.current
-    val dlItems by dev.asfakul.yumeiro.online.download.OnlineDownloads.items.collectAsState()
+    val savedSongs by remember {
+        dev.asfakul.yumeiro.online.download.OnlineDownloads.items
+            .map { dev.asfakul.yumeiro.online.download.OnlineDownloads.savedSongs(it) }
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
     val dlPlaylistEntries by dev.asfakul.yumeiro.youtube.music.DownloadedPlaylists.all.collectAsState()
     androidx.compose.runtime.LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -172,8 +178,8 @@ fun LibraryScreen(
             dev.asfakul.yumeiro.youtube.music.DownloadedPlaylists.load(libCtx)
         }
     }
-    val downloadedPlaylists = remember(dlItems, dlPlaylistEntries) {
-        val byId = dev.asfakul.yumeiro.online.download.OnlineDownloads.savedSongs(dlItems)
+    val downloadedPlaylists = remember(savedSongs, dlPlaylistEntries) {
+        val byId = savedSongs
             .mapNotNull { d -> d.ytId?.let { it to dev.asfakul.yumeiro.youtube.YouTubePlayback.toTrack(dev.asfakul.yumeiro.ui.screens.youtube.ymSavedSong(d)) } }.toMap()
         libraryDownloadedPlaylists(dlPlaylistEntries, byId)
     }
@@ -198,7 +204,10 @@ fun LibraryScreen(
     }
     val catData by dev.asfakul.yumeiro.library.LibraryCategories.Store.state(dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO).collectAsState()
     val shelfSavedAll = remember(shelfBookmarks, catData) { LibraryShelves.saved(shelfBookmarks, catData) }
-    var catSelected by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var catSelected by androidx.compose.runtime.saveable.rememberSaveable(catProfile) { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(catData, catSelected) {
+        if (catSelected != null && catData.tabFor(catSelected) != catSelected) catSelected = null
+    }
     var catEditing by remember { mutableStateOf(false) }
     var catPicking by remember { mutableStateOf<dev.asfakul.yumeiro.online.OnlineBookmarks.Bookmark?>(null) }
     // #62: finished downloads (never the private vault) as a Downloaded shelf.
@@ -626,7 +635,7 @@ fun LibraryScreen(
         }
     } else {
         // r36 B4 (#62): the Library splits into Video and Music, the same sliding tabs as Reading's Manga / Novels.
-        var libTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(LibraryTab.VIDEO) }
+        var libTab by androidx.compose.runtime.saveable.rememberSaveable(catProfile) { mutableStateOf(LibraryTab.VIDEO) }
         // r53 item 22: the Video tab's search over the saved / downloaded titles (same rule as Reading's shelves).
         val videoQuery = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
         val shelfShown = remember(shelfUnified, videoQuery.value) { LibrarySearch.filter(shelfUnified, videoQuery.value) { it.name } }
@@ -636,7 +645,7 @@ fun LibraryScreen(
                 Box(Modifier.weight(1f)) {
                     dev.asfakul.yumeiro.ui.components.SegmentedTabs(
                         labels = LibraryTab.entries.map { if (it == LibraryTab.VIDEO) tr(R.string.video, "Video") else tr(R.string.music, "Music") },
-                        selected = libTab.ordinal, onSelect = { libTab = LibraryTab.entries[it] }, tagFor = { "library_tab_${LibraryTab.entries[it].tag}" },
+                        selected = libTab.ordinal, onSelect = { libTab = (LibraryTab.entries.getOrNull(it) ?: LibraryTab.VIDEO) }, tagFor = { "library_tab_${(LibraryTab.entries.getOrNull(it) ?: LibraryTab.VIDEO).tag}" },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), containerTag = "library_tabs",
                     )
                 }
@@ -647,7 +656,7 @@ fun LibraryScreen(
             }
             dev.asfakul.yumeiro.ui.components.TabSwap(
                 libTab, { it.ordinal },
-                Modifier.fillMaxSize().tabSwipe(libTab.ordinal, LibraryTab.entries.size, { libTab = LibraryTab.entries[it] }),
+                Modifier.fillMaxSize().tabSwipe(libTab.ordinal, LibraryTab.entries.size, { libTab = (LibraryTab.entries.getOrNull(it) ?: LibraryTab.VIDEO) }),
                 label = "library_tab_swap",
             ) { t ->
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -132,7 +132,8 @@ object YtDownloads {
     internal suspend fun fetch(client: OkHttpClient, url: String, headers: Map<String, String>, file: File, knownLength: Long, progress: (Long) -> Unit): Long {
         var have = if (file.exists()) file.length() else 0L
         var total = knownLength
-        if (total in 1..have) return have
+        if (total > 0 && have > total) throw IOException("Partial file exceeds expected size")
+        if (total > 0 && have == total) return have
         var drops = 0
         FileOutputStream(file, true).use { fos ->
             val buf = ByteArray(64 * 1024)
@@ -144,19 +145,29 @@ object YtDownloads {
                 var got = 0L
                 try {
                     client.newCall(b.build()).execute().use { r ->
-                        if (r.code == 416) return have
+                        if (r.code == 416 && RangeResume.decide(have, 416, r.header("Content-Range"), total) == RangeResume.Action.COMPLETE) return have
                         if (!r.isSuccessful) throw HttpStatus(r.code)
-                        if (r.code == 200 && have > 0) { fos.channel.truncate(0); have = 0 }
-                        r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()?.let { total = it }
-                        if (r.code == 200) total = r.body.contentLength().takeIf { it > 0 } ?: total
+                        val range = r.header("Content-Range")
+                        val last = if (r.code == 206) RangeResume.endOfRange(range, have, total, r.body.contentLength())
+                            ?.takeIf { it <= end } ?: throw IOException("Invalid YouTube range") else null
+                        if (last != null) total = range!!.substringAfter('/').trim().toLong()
+                        if (r.code == 200) {
+                            val length = r.body.contentLength()
+                            if (total > 0 && length >= 0 && length != total) throw IOException("Changed video size")
+                            if (have > 0) { fos.channel.truncate(0); have = 0 }
+                            if (length >= 0) total = length
+                        }
                         r.body.byteStream().use { input ->
                             while (true) {
                                 coroutineContext.ensureActive()
                                 val n = input.read(buf); if (n < 0) break
+                                if (last != null && n > last + 1 - have) throw IOException("Range overflow")
                                 fos.write(buf, 0, n); have += n; got += n
                                 progress(have)
                             }
                         }
+                        if (last != null && have != last + 1) throw IOException("Incomplete YouTube range")
+                        if (r.code == 200 && total <= 0) total = have
                     }
                     drops = 0
                 } catch (e: HttpStatus) { throw e } catch (e: IOException) {
@@ -170,7 +181,7 @@ object YtDownloads {
                 if (got == 0L) break
             }
         }
-        if (total > 0 && have < total) throw IOException("Connection closed early")
+        if (total > 0 && have != total) throw IOException("Unexpected file size")
         return have
     }
 
@@ -262,7 +273,10 @@ object YtDownloads {
         val uri = resolver.insert(collection, values) ?: return null
         return try {
             resolver.openOutputStream(uri)?.use { os -> file.inputStream().use { it.copyTo(os, 256 * 1024) } } ?: throw IOException("No output stream")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            if (resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } != file.length())
+                throw IOException("Incomplete MediaStore copy")
+            if (resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) != 1)
+                throw IOException("Failed to publish MediaStore copy")
             uri
         } catch (t: Throwable) {
             runCatching { resolver.delete(uri, null, null) }

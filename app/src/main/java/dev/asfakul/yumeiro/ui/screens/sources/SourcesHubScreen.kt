@@ -252,7 +252,7 @@ private fun LazyListScope.note(key: String, text: String) = item(key) {
     Text(text, color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
 }
 
-private fun afterChange() = OnlineRepository.clearCaches()
+private fun afterChange() = OnlineRepository.refreshAfterExtensionChange()
 
 // endregion
 
@@ -301,7 +301,9 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
     val cacheKey = kind.name + "/" + repos.size
     var available by remember(kind) { mutableStateOf(HubAvailable.tachi[cacheKey] ?: emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf<String?>(null) }
+    val installQueue by TachiyomiExtensions.installQueue.collectAsState()
+    var trustingPackages by remember(kind) { mutableStateOf(emptySet<String>()) }
+    val availableToTrust = pendingTrust.filter { it.pkg !in installQueue && it.pkg !in trustingPackages }
     var query by remember { mutableStateOf("") }
     var trustAsk by remember { mutableStateOf<TachiyomiExtensions.Installed?>(null) }
     var settingsSource by remember { mutableStateOf<AniyomiProvider?>(null) }
@@ -353,7 +355,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
             dev.asfakul.yumeiro.ui.components.AddIconButton(tr(R.string.add_a_repository_2, "Add a %1\$s repository", kind.label), kTag + "_add_plus", { addOpen = true })
             dev.asfakul.yumeiro.ui.components.HelpIconButton(tr(R.string.about_extensions, "About %1\$s extensions", kind.label), help, kTag + "_help", guide = if (kind == TachiyomiExtensions.Kind.ANIME) dev.asfakul.yumeiro.ui.screens.settings.SetupGuides.aniyomi else dev.asfakul.yumeiro.ui.screens.settings.SetupGuides.mihon)
         }
-        if (loading || trusting || busy != null) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
+        if (loading || trusting || installQueue.isNotEmpty() || trustingPackages.isNotEmpty()) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
         LazyColumn(Modifier.fillMaxSize().testTag("hub_tachiyomi_${kind.name.lowercase()}"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("hub_tachiyomi_" + kind.name + part.tag), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (part) {
                 HubPart.INSTALLED -> {
@@ -373,14 +375,14 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                         SectionTitle(tr(R.string.installed, "Installed"), "${installed.size}")
                         if (pendingTrust.isNotEmpty() || trusting) {
                             TextButton(
-                                onClick = { review = pendingTrust },
-                                enabled = !trusting && busy == null && state.ready,
+                                onClick = { review = availableToTrust },
+                                enabled = !trusting && availableToTrust.isNotEmpty() && state.ready,
                                 modifier = Modifier.testTag(kTag + "_trust_all"),
                             ) {
                                 Icon(Icons.Default.Verified, null, tint = SpotifyGreen)
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (trusting) stringResource(R.string.plus_trusting)
-                                    else stringResource(R.string.plus_trust_all, pendingTrust.size), color = SpotifyGreen)
+                                    else stringResource(R.string.plus_trust_all, availableToTrust.size), color = SpotifyGreen)
                             }
                         }
                     }
@@ -406,7 +408,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                             if (configurable.isNotEmpty()) IconButton(onClick = {
                                 if (configurable.size == 1) settingsSource = configurable.single() else settingsChoices = configurable
                             }) { Icon(Icons.Default.Settings, "Source settings", tint = TextSecondary) }
-                            if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }, enabled = !trusting && busy != e.pkg) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
+                            if (!e.trusted && e.signature != null) TextButton(onClick = { trustAsk = e }, enabled = !trusting && e.pkg !in installQueue && e.pkg !in trustingPackages) { Text(stringResource(R.string.trust), color = SpotifyGreen) }
                             if (e.trusted && e.sites.isNotEmpty()) TachiOpenSite(e)
                             IconButton(onClick = { scope.launch {
                                 try {
@@ -433,14 +435,12 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                             HubCard(a.displayName, "${extensionLanguageLabel(a.entry.lang)} · v${a.entry.version}" + (if (a.entry.nsfw == 1) " · 18+" else ""), badge = if (have != null && !upd) tr(R.string.installed, "Installed") else null) {
                                 if (have == null || upd) Button(
                                     onClick = {
-                                        if (busy != null) return@Button
-                                        busy = a.entry.pkg
-                                        scope.launch {
+                                            if (a.entry.pkg in installQueue || a.entry.pkg in trustingPackages) return@Button
+                                            scope.launch {
                                             try {
                                                 TachiyomiExtensions.install(context, a)
                                                     .onSuccess {
                                                         AppMessages.success(context, if (upd) "${a.displayName} updated" else "${a.displayName} installed")
-                                                        afterChange()
                                                     }
                                                     .onFailure { error ->
                                                         if (!dev.asfakul.yumeiro.online.ExtensionJobs.isCancel(error)) {
@@ -454,14 +454,24 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                                             } catch (error: Throwable) {
                                                 if (error is kotlinx.coroutines.CancellationException || error is OutOfMemoryError) throw error
                                                 AppMessages.error(context, OnlineErrors.friendly(error))
-                                            } finally {
-                                                busy = null
                                             }
                                         }
                                     },
-                                    enabled = busy == null,
+                                    enabled = a.entry.pkg !in installQueue && a.entry.pkg !in trustingPackages,
                                     colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent), shape = yuRound(20),
-                                ) { Text(if (upd) tr(R.string.update, "Update") else tr(R.string.install, "Install")) }
+                                ) {
+                                    val state = installQueue[a.entry.pkg]
+                                    val label = when {
+                                        state?.percent == 100 -> "Instalando…"
+                                        state?.percent == 99 -> "Preparado"
+                                        state?.percent != null -> "${state.percent}%"
+                                        state?.active == true -> "Descargando…"
+                                        state != null -> "En cola"
+                                        upd -> tr(R.string.update, "Update")
+                                        else -> tr(R.string.install, "Install")
+                                    }
+                                    Text(label)
+                                }
                             }
                         }
                     }
@@ -514,7 +524,8 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
         },
         confirmButton = { TextButton(onClick = { installModeDialog = false }) { Text(stringResource(R.string.done)) } },
     )
-    review?.let { batch ->
+    review?.let { reviewed ->
+        val batch = reviewed.filter { it.pkg !in installQueue && it.pkg !in trustingPackages }
         val resultFormat = stringResource(R.string.plus_trust_done)
         TsukiDialog(
             tone = dev.asfakul.yumeiro.ui.components.DialogTone.WARNING,
@@ -534,7 +545,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(enabled = batch.isNotEmpty(), onClick = {
                 review = null
                 trusting = true
                 dev.asfakul.yumeiro.online.ExtensionJobs.launch {
@@ -562,9 +573,12 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                     Text(e.signature.orEmpty().chunked(2).joinToString(":").uppercase(), fontSize = 11.sp, color = TextSecondary)
                 }
             },
-            confirmButton = { TextButton(onClick = { val sig = e.signature ?: return@TextButton; trustAsk = null
+            confirmButton = { TextButton(onClick = {
+                val sig = e.signature ?: return@TextButton
+                trustAsk = null
+                if (e.pkg in TachiyomiExtensions.installQueue.value || e.pkg in trustingPackages) return@TextButton
+                trustingPackages = trustingPackages + e.pkg
                 dev.asfakul.yumeiro.online.ExtensionJobs.launch {
-                    busy = e.pkg
                     try {
                         TachiyomiExtensions.trust(context, e.pkg, sig)
                         afterChange()
@@ -572,7 +586,7 @@ private fun TachiyomiTab(kind: TachiyomiExtensions.Kind, nav: SourcesPageNav) {
                     } catch (error: Throwable) {
                         if (error is kotlinx.coroutines.CancellationException || error is OutOfMemoryError) throw error
                         AppMessages.error(context, OnlineErrors.friendly(error))
-                    } finally { busy = null }
+                    } finally { trustingPackages = trustingPackages - e.pkg }
                 }
             }) { Text(stringResource(R.string.trust)) } },
             dismissButton = { TextButton(onClick = { trustAsk = null }) { Text(stringResource(R.string.cancel)) } },

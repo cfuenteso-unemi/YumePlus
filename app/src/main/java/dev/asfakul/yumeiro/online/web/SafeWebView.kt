@@ -56,6 +56,7 @@ object SafeWebView {
             allowFileAccess = false
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = false
+            cacheMode = WebSettings.LOAD_DEFAULT
             // With multiple windows OFF, an ad's window.open / target=_blank replaced the page
             // itself (the black ad screen on captcha pages). ON + a WebChromeClient that declines
             // onCreateWindow (the default) drops such pop-ups instead.
@@ -99,7 +100,35 @@ object SafeWebView {
 }
 
 /** A [WebViewClient] that never lets a renderer crash take the app down. */
-open class SafeWebViewClient(private val onGone: (() -> Unit)? = null) : WebViewClient() {
+open class SafeWebViewClient(
+    private val onGone: (() -> Unit)? = null,
+    private val onPageError: ((String) -> Unit)? = null,
+) : WebViewClient() {
+
+    override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+        if (!request.isForMainFrame) return
+        val message = when (error.errorCode) {
+            ERROR_TIMEOUT -> "La página tardó demasiado en responder"
+            ERROR_HOST_LOOKUP -> "No se pudo resolver el servidor"
+            ERROR_FAILED_SSL_HANDSHAKE -> "Falló la conexión segura"
+            ERROR_CONNECT -> "No se pudo conectar con el servidor"
+            else -> "No se pudo cargar la página (${error.errorCode})"
+        }
+        Log.w("SafeWebView", "Main-frame load error ${error.errorCode}")
+        onPageError?.invoke(message)
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {
+        if (!request.isForMainFrame) return
+        Log.w("SafeWebView", "Main-frame HTTP ${response.statusCode}")
+        onPageError?.invoke("El servidor respondió HTTP ${response.statusCode}")
+    }
+    override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+        handler.cancel()
+        Log.w("SafeWebView", "TLS certificate error ${error.primaryError}")
+        onPageError?.invoke("Falló la verificación del certificado del sitio")
+    }
+
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
         val handled = SafeWebView.handleRenderGone(view, detail)
         runCatching { onGone?.invoke() }

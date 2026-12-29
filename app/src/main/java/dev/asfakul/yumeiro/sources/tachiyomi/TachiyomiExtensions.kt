@@ -164,9 +164,12 @@ object TachiyomiExtensions {
 
     private val packageChanges = ConcurrentHashMap<String, PackageChange>()
     private val queueLock = Any()
-    private val waitingInstalls = LinkedHashMap<String, QueuedInstall>()
-    private var activePackage: String? = null
-    private var drainingInstalls = false
+    private val pendingInstalls = mutableMapOf<String, QueuedInstall>()
+    private val apkPreparation = Semaphore(3)
+    private val preparedSlots = Semaphore(4)
+    private val installTurn = Mutex()
+    private val preparedApkPaths = mutableMapOf<String, File>()
+    private var installedInBatch = false
     private val _installQueue = MutableStateFlow<Map<String, InstallProgress>>(emptyMap())
     val installQueue = _installQueue.asStateFlow()
 
@@ -180,7 +183,10 @@ object TachiyomiExtensions {
         val profile: String,
         val queuedAt: Long = SystemClock.elapsedRealtime(),
         val result: CompletableDeferred<Result<Unit>> = CompletableDeferred(),
-    )
+    ) {
+        lateinit var job: kotlinx.coroutines.Job
+        var installing = false
+    }
     @Volatile private var started = false
 
     internal val SUPPORTED_ANIME_LIB = listOf(12.0, 13.0, 14.0, 15.0, 16.0, 17.0)
@@ -602,8 +608,11 @@ object TachiyomiExtensions {
             .sortedByDescending { it.lastModified() }.forEach { file ->
                 val age = now - file.lastModified()
                 val size = file.length()
-                if (age !in 0 until APK_CACHE_MAX_AGE_MS || size > remaining) file.delete()
-                else remaining -= size
+                synchronized(queueLock) {
+                    if (file in preparedApkPaths.values) remaining -= size
+                    else if (age !in 0 until APK_CACHE_MAX_AGE_MS || size > remaining) file.delete()
+                    else remaining -= size
+                }
             }
     }
 
@@ -665,71 +674,90 @@ object TachiyomiExtensions {
         val request = QueuedInstall(context.applicationContext, item, modeOverride, onDownloadProgress,
             dev.asfakul.yumeiro.profiles.Profiles.currentId(context))
         val pkg = item.entry.pkg
-        val startWorker = synchronized(queueLock) {
-            if (pkg == activePackage || pkg in waitingInstalls) {
-                scope.launch { AppLog.extension(request.context, "duplicado", pkg) }
+        synchronized(queueLock) {
+            if (pkg in pendingInstalls) {
                 return CompletableDeferred(Result.failure(IllegalStateException("Instalación en curso: $pkg")))
             }
-            waitingInstalls[pkg] = request
+            pendingInstalls[pkg] = request
             _installQueue.update { it + (pkg to InstallProgress(active = false)) }
-            (!drainingInstalls).also { drainingInstalls = true }
+            request.job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { runInstall(request) }
+            request.job.invokeOnCompletion { failure ->
+                synchronized(queueLock) {
+                    pendingInstalls.remove(pkg)
+                    preparedApkPaths.remove(pkg)
+                    _installQueue.update { it - pkg }
+                    if (pendingInstalls.isEmpty() && installedInBatch) {
+                        installedInBatch = false
+                        dev.asfakul.yumeiro.online.OnlineRepository.refreshAfterExtensionChange()
+                    }
+                }
+                if (failure != null && !request.result.isCompleted) request.result.cancel()
+            }
+            request.job.start()
         }
-        scope.launch { AppLog.extension(request.context, "en cola", "$pkg versionCode=${item.entry.code}") }
-        if (startWorker) scope.launch { drainInstalls() }
         return request.result
     }
 
     internal fun cancelQueuedInstall(pkg: String) = cancelQueuedInstall(pkg, result = null)
 
     private fun cancelQueuedInstall(pkg: String, result: Deferred<Result<Unit>>?) {
-        val request = synchronized(queueLock) {
-            val pending = waitingInstalls[pkg] ?: return
-            if (result != null && pending.result !== result) return
-            waitingInstalls.remove(pkg)
-            _installQueue.update { it - pkg }
-            pending
+        synchronized(queueLock) {
+            val pending = pendingInstalls[pkg] ?: return
+            if (pending.installing || (result != null && pending.result !== result)) return
+            pending.job.cancel()
         }
-        request.result.cancel()
-        scope.launch { AppLog.extension(request.context, "cancelado en cola", pkg) }
     }
 
-    private suspend fun drainInstalls() {
-        while (true) {
-            val request = synchronized(queueLock) {
-                val next = waitingInstalls.entries.firstOrNull()
-                if (next == null) {
-                    drainingInstalls = false
-                    return
-                }
-                val (pkg, pending) = next
-                waitingInstalls.remove(pkg)
-                activePackage = pkg
-                _installQueue.update { it + (pkg to InstallProgress(active = true)) }
-                pending
+    private suspend fun runInstall(request: QueuedInstall) {
+        val pkg = request.item.entry.pkg
+        var apk: PreparedApk? = null
+        var holdsSlot = false
+        fun checkProfile() {
+            check(request.profile == dev.asfakul.yumeiro.profiles.Profiles.currentId(request.context)) {
+                "Cambió el perfil mientras $pkg estaba en cola"
             }
-            val pkg = request.item.entry.pkg
-            val result = try {
-                AppLog.extension(request.context, "turno de instalación", "$pkg esperaMs=${SystemClock.elapsedRealtime() - request.queuedAt}")
-                if (request.profile != dev.asfakul.yumeiro.profiles.Profiles.currentId(request.context)) {
-                    val error = IllegalStateException("Cambió el perfil mientras $pkg estaba en cola")
-                    AppLog.extension(request.context, "fallo de instalación", "$pkg $error")
-                    Result.failure(error)
-                } else installQueued(request.context, request.item, request.mode) { progress ->
+        }
+        try {
+            preparedSlots.acquire()
+            holdsSlot = true
+            val path = cachedApk(request.context, request.item)
+            synchronized(queueLock) { preparedApkPaths[pkg] = path }
+            val prepared = apkPreparation.withPermit {
+                checkProfile()
+                prepareApk(request.context, request.item) { progress ->
                     _installQueue.update { it + (pkg to InstallProgress(active = true, percent = progress)) }
-                    // Reporting progress must not interrupt a shared package operation.
                     runCatching { request.onProgress(progress) }.onFailure { Log.w(TAG, "Install progress", it) }
-                }
-            } catch (e: CancellationException) {
-                request.result.cancel(e)
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                Result.failure(e)
-            } finally {
-                synchronized(queueLock) {
-                    activePackage = null
-                    _installQueue.update { it - pkg }
+                }.also {
+                    apk = it
+                    _installQueue.update { queue -> queue + (pkg to InstallProgress(active = true, percent = 99)) }
                 }
             }
-            request.result.complete(result)
+            request.result.complete(installTurn.withLock {
+                synchronized(queueLock) {
+                    request.job.ensureActive()
+                    request.installing = true
+                }
+                checkProfile()
+                _installQueue.update { it + (pkg to InstallProgress(active = true, percent = 100)) }
+                AppLog.extension(request.context, "turno de instalación", "$pkg esperaMs=${SystemClock.elapsedRealtime() - request.queuedAt}")
+                installQueued(request.context, request.item, request.mode, prepared).onSuccess {
+                    synchronized(queueLock) { installedInBatch = true }
+                }
+            })
+        } catch (e: CancellationException) {
+            request.result.cancel(e)
+            throw e
+        } catch (e: Exception) {
+            request.result.complete(Result.failure(e))
+        } finally {
+            synchronized(queueLock) { preparedApkPaths.remove(pkg) }
+            if (holdsSlot) preparedSlots.release()
+            apk?.let { prepared ->
+                runCatching {
+                    if (prepared.temporary) prepared.file.delete()
+                    prepared.file.parentFile?.let(::pruneApkCache)
+                }.onFailure { Log.w(TAG, "No se pudo limpiar la caché APK", it) }
+            }
         }
     }
 
@@ -749,7 +777,7 @@ object TachiyomiExtensions {
     }
 
     private suspend fun installQueued(
-        context: Context, item: Available, modeOverride: InstallMode?, onProgress: (Int?) -> Unit,
+        context: Context, item: Available, modeOverride: InstallMode?, apk: PreparedApk,
     ): Result<Unit> {
         val pkg = item.entry.pkg
         val started = SystemClock.elapsedRealtime()
@@ -765,17 +793,10 @@ object TachiyomiExtensions {
                 throw InstallPermissionRequiredException()
             }
             AppLog.extension(context, "instalar", "$pkg versionCode=${item.entry.code} mode=$mode")
-            val apk = prepareApk(context, item, onProgress)
-            try {
-                onProgress(100)
-                if (mode == InstallMode.ANDROID) {
-                    installAndroid(context, apk.file, apk.info, item.repo.kind, item.iconUrl, item.repo.fingerprint, item.repo.url) {}
-                } else {
-                    installPrivate(context, apk.file, apk.info, item.repo.kind, item.iconUrl, item.repo.fingerprint, item.repo.url) {}
-                }
-            } finally {
-                if (apk.temporary) apk.file.delete()
-                apk.file.parentFile?.let(::pruneApkCache)
+            if (mode == InstallMode.ANDROID) {
+                installAndroid(context, apk.file, apk.info, item.repo.kind, item.iconUrl, item.repo.fingerprint, item.repo.url) {}
+            } else {
+                installPrivate(context, apk.file, apk.info, item.repo.kind, item.iconUrl, item.repo.fingerprint, item.repo.url) {}
             }
             val current = state.value.installed.firstOrNull { it.pkg == pkg }
             check(current?.versionCode == item.entry.code && current.installedInAndroid == (mode == InstallMode.ANDROID)) {
@@ -850,16 +871,17 @@ object TachiyomiExtensions {
         mode: InstallMode = InstallMode.PRIVATE,
         repoUrl: String? = null,
         onInstallReady: () -> Unit = {},
-    ) = mutex.withLock {
-        val pm = context.packageManager
-        val info = pm.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error(notReadable(apk))
-        val detected = kindOf(info) ?: error("This APK isn't an Aniyomi, Mihon or Tsundoku extension")
-        require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
-        // forkbycarl INSTALL-LOCK: the Android installer window can stay open for minutes. It used to run while the
-        // list's lock was held, so every other call (reload, uninstall, another install) waited behind it and the
-        // screen stayed on "Instalando…" forever. Now only the quick file work is locked.
-        if (mode == InstallMode.ANDROID) installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
-        else installPrivate(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
+    ) = withContext(Dispatchers.IO) {
+        installTurn.withLock {
+            val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error(notReadable(apk))
+            val detected = kindOf(info) ?: error("This APK isn't an Aniyomi, Mihon or Tsundoku extension")
+            require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
+            if (mode == InstallMode.ANDROID) {
+                installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
+            } else {
+                installPrivate(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
+            }
+        }
     }
 
     @SuppressLint("PackageManagerGetSignatures")
@@ -1270,7 +1292,7 @@ object TachiyomiExtensions {
             if (e is CancellationException || e is OutOfMemoryError) throw e
             _state.update { state ->
                 state.copy(installed = state.installed.map { item ->
-                    if (item.pkg == pkg) item.copy(trusted = true, error = e.message ?: e.javaClass.simpleName) else item
+                    if (item.pkg == pkg) item.copy(trusted = true, error = dev.asfakul.yumeiro.online.OnlineErrors.friendly(e, "No se pudo cargar la extensión")) else item
                 })
             }
             throw e
@@ -1356,7 +1378,7 @@ object TachiyomiExtensions {
                     }.getOrNull()
                     LoadResult(Installed(apk.pkg, apk.pkg, kind, info?.versionName ?: "?",
                         info?.let { OsCompat.versionCode(it) } ?: 0L, null, false, info?.let { signatures(it).lastOrNull() },
-                        false, 0, e.message ?: e.javaClass.simpleName, installedInAndroid = apk.installedInAndroid))
+                        false, 0, dev.asfakul.yumeiro.online.OnlineErrors.friendly(e, "No se pudo cargar la extensión"), installedInAndroid = apk.installedInAndroid))
                 }
                 val languages = (result.anime.map { it.lang } + result.manga.map { it.lang })
                     .filter { it.isNotBlank() }.distinct()
@@ -1442,6 +1464,8 @@ object TachiyomiExtensions {
         }
         val anime = objs.filterIsInstance<AnimeSource>()
         val manga = objs.filterIsInstance<MangaSource>()
+        anime.forEach { dev.asfakul.yumeiro.backup.PendingRestore.applySource(context, it.id) }
+        manga.forEach { dev.asfakul.yumeiro.backup.PendingRestore.applySource(context, it.id) }
         val sites = (anime.map { a -> runCatching { (a as? eu.kanade.tachiyomi.animesource.online.AnimeHttpSource)?.baseUrl }.getOrNull() } +
             manga.map { m -> runCatching { (m as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl }.getOrNull() })
             .mapNotNull { dev.asfakul.yumeiro.online.web.OpenSite.urlOf(it) }.distinct()

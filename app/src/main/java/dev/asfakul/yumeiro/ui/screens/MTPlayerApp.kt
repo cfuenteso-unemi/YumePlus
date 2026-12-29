@@ -194,7 +194,7 @@ fun MTPlayerApp(
     val tabShift = remember { androidx.compose.animation.core.Animatable(0f) }
     val reducedMotionNow = remember { dev.asfakul.yumeiro.ui.components.isReducedMotion(navContext) }
     /** The visible top-level page: the pager's tab on the root, otherwise the navigation route. */
-    val currentRoute = if (navRoute == Screen.Home.route) pageItems[tabPager.currentPage.coerceIn(0, pageItems.lastIndex)].route else navRoute
+    val currentRoute = if (navRoute == Screen.Home.route) pageItems.getOrNull(tabPager.currentPage)?.route ?: Screen.Home.route else navRoute
     val context = LocalContext.current
 
     // Splash is an overlay instead of a navigation destination, so the back stack always
@@ -392,6 +392,15 @@ fun MTPlayerApp(
         { c -> navigateSub(Screen.Assistant.route(c?.code)) }
     }
     val aiProfile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsStateWithLifecycle()
+    var lastLibrary by rememberSaveable(aiProfile) { mutableStateOf("MANGA") }
+    var lastVideo by rememberSaveable(aiProfile) { mutableStateOf("VIDEO") }
+    LaunchedEffect(currentRoute, aiProfile) {
+        when (currentRoute) {
+            Screen.Anime.route -> lastVideo = "VIDEO"
+            Screen.Streaming.route -> lastVideo = "STREAMING"
+            Screen.Library.route -> lastLibrary = lastVideo
+        }
+    }
     // Re-read on a profile switch: each profile has its own provider and key.
     androidx.compose.runtime.LaunchedEffect(aiProfile) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.intel.ai.AiSettings.get(context) } }
     val aiConfig by dev.asfakul.yumeiro.intel.ai.AiSettings.config.collectAsStateWithLifecycle()
@@ -1529,6 +1538,7 @@ fun MTPlayerApp(
                                 dev.asfakul.yumeiro.ui.screens.online.ExploreScreen(
                                     onBack = popSub,
                                     videoCatalog = videoCatalog,
+                                    initialLibrary = lastLibrary,
                                     onOpenVideo = openOnline,
                                     onOpenManga = { item -> navigateSub(Screen.MangaTitle.route(item.providerId, item.url, item.title, item.cover)) },
                                     onOpenNovel = { item -> navigateSub(Screen.NovelTitle.route(item.pluginId, item.path, item.name, item.cover)) },
@@ -2011,6 +2021,7 @@ fun MTPlayerApp(
                                     onOpenNovelSources = { navigateSub(Screen.NovelSources.route) },
                                     onResumeNovel = { e -> navigateSub(Screen.NovelReader.route(e.pluginId, e.path, e.name, e.chapterPath.orEmpty())) },
                                     fixedTab = readingTab,
+                                    onTabActive = { lastLibrary = it.name },
                                 )
                             }
                             }

@@ -31,6 +31,9 @@ object DownloadNaming {
     }
 
     /** `S01E03 - Name` / `E03 - Name` / `Episode 4` (no extension). */
+    fun episodeFile(base: String, id: String, ext: String): String =
+        "${clean(base, 90)}-${clean(id, 48)}.$ext"
+
     fun episodeBase(season: Int?, episode: Int?, name: String?, index: Int): String {
         val num = when {
             season != null && episode != null -> String.format(java.util.Locale.US, "S%02dE%02d", season, episode)

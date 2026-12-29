@@ -345,7 +345,14 @@ private fun SettingsHome(
             contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 110.dp)),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item("hero") { SettingsHero() }
+            item("hero") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingsHero()
+                    if (query.isBlank() || "Almacenamiento y caché Storage and cache".contains(query.trim(), ignoreCase = true)) {
+                        SettingsCard { StorageCacheAction() }
+                    }
+                }
+            }
 
             if (query.isNotBlank()) {
                 item("results") {

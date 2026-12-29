@@ -185,6 +185,7 @@ class HlsDownloader(
     internal fun text(url: String): String = fetchText(url)
 
     private fun fetchText(url: String): String = client.newCall(request(url)).execute().use { r ->
+        if (r.code == 206) throw IOException("Incomplete playlist")
         if (!r.isSuccessful) throw HttpStatus(r.code); r.body.string()
     }
 
@@ -222,6 +223,13 @@ class HlsDownloader(
     private fun fetchBytesNow(call: okhttp3.Call, start: Long, length: Long): ByteArray = call.execute().use { r ->
         if (!r.isSuccessful) throw HttpStatus(r.code)
         val body = r.body.bytes()
+        if (r.code == 206) {
+            val range = r.header("Content-Range")
+            val end = RangeResume.endOfRange(range, start.coerceAtLeast(0L), null, body.size.toLong())
+                ?: throw IOException("Invalid HLS range")
+            if (length > 0 && body.size.toLong() != length ||
+                length <= 0 && end + 1 != range!!.substringAfter('/').trim().toLong()) throw IOException("Incomplete HLS segment")
+        }
         when {
             start < 0 || length <= 0 || r.code == 206 -> body
             body.size < start + length -> throw IOException("Byte range $start+$length is past the end of ${body.size} bytes")

@@ -154,7 +154,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             // G8 (R17): deleted while the last bytes came in: don't leave an untracked file behind.
             if (OnlineDownloads.get(id) == null) { OnlineDownloads.removeFiles(named); OnlineDownloads.removeFiles(out); return Result.success() }
-            if (!part.renameTo(out)) { out.delete(); part.copyTo(out, overwrite = true); part.delete() }
+            if (bytes <= 0L || !part.isFile || part.length() != bytes) {
+                throw java.io.IOException("Descarga incompleta: ${part.length()} de $bytes bytes")
+            }
+            // Both paths are siblings. A failed atomic replace leaves the old destination intact.
+            java.io.RandomAccessFile(part, "rw").use { it.fd.sync() }
+            try {
+                android.system.Os.rename(part.absolutePath, out.absolutePath)
+            } catch (e: android.system.ErrnoException) {
+                throw java.io.IOException("No se pudo publicar la descarga", e)
+            }
             OnlineDownloads.removeSideFiles(part) // G8-3: the resume records stay until the file is in place
             // r53 item 27: any other download (HLS, DASH, YouTube…) for YTG Cloud is uploaded now and leaves the phone.
             if (item.cloud != null) {
@@ -292,7 +301,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val ext = DownloadNaming.extensionFor(link)
         val base = item.baseName ?: DownloadNaming.clean(item.episodeLabel ?: "Episode ${item.order + 1}", 90)
         // Same file name on retries so a partial file resumes.
-        val name = if (item.fileName.isNotBlank() && DownloadNaming.sameFile(item.fileName, ext, link.isHls)) item.fileName else "$base.$ext"
+        val name = if (item.fileName.isNotBlank() && DownloadNaming.sameFile(item.fileName, ext, link.isHls)) item.fileName else DownloadNaming.episodeFile(base, item.id, ext)
         OnlineDownloads.resolved(item.id) {
             it.copy(url = link.url, isHls = link.isHls, headers = OnlineDownloads.headersFor(link), fileName = name, quality = link.qualityLabel.ifBlank { null },
                 isDash = link.isDash, audioUrl = link.audioTracks.firstOrNull()?.first, moreAudio = link.audioTracks.drop(1).map { a -> a.first },
@@ -480,6 +489,16 @@ internal object RangeResume {
     enum class Action { APPEND, RESTART, COMPLETE }
 
     /** [knownTotal]: the size the saved part was started for (r48 item 16), null when not recorded. */
+    private val partial = Regex("""bytes ([0-9]+)-([0-9]+)/([0-9]+)""", RegexOption.IGNORE_CASE)
+    fun endOfRange(header: String?, from: Long, total: Long?, length: Long = -1): Long? {
+        val match = partial.matchEntire(header?.trim() ?: return null) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        val size = match.groupValues[3].toLongOrNull() ?: return null
+        if (start != from || end < start || end >= size || (total != null && total > 0 && total != size)) return null
+        return end.takeIf { length < 0 || length == end - start + 1 }
+    }
+
     fun decide(have: Long, code: Int, contentRange: String?, knownTotal: Long? = null): Action {
         val cr = contentRange?.trim()?.lowercase()?.removePrefix("bytes")?.trim()
         val crTotal = cr?.substringAfter('/', "")?.trim()?.toLongOrNull()
@@ -487,13 +506,8 @@ internal object RangeResume {
         if (knownTotal != null && knownTotal > 0 && crTotal != null && crTotal != knownTotal) return Action.RESTART
         return when (code) {
             // "bytes */12345": the server's full size; equal to what we have means the file is complete.
-            416 -> if (cr?.substringAfter('/', "")?.toLongOrNull() == have) Action.COMPLETE else Action.RESTART
-            // "bytes 500-999/1000": append only if it starts where the .part ends.
-            206 -> {
-                if (cr == null) return Action.APPEND
-                val start = cr.substringBefore('-', "").trim().toLongOrNull()
-                if (start == null || start == have) Action.APPEND else Action.RESTART
-            }
+            416 -> if (have > 0 && contentRange?.trim()?.equals("bytes */$have", true) == true) Action.COMPLETE else Action.RESTART
+            206 -> if (endOfRange(contentRange, have, knownTotal) != null) Action.APPEND else Action.RESTART
             else -> Action.APPEND
         }
     }

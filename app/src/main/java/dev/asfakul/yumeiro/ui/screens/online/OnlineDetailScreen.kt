@@ -347,12 +347,10 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
     val resume = remember(historyVersion, d.url) { OnlineHistory.entry(d.api, d.url)?.takeIf { !it.finished } }
     var gridMode by rememberSaveable(d.url) { mutableStateOf(true) }
     val tileCols = (gridColumns() + 2).coerceAtLeast(5)
-    val downloads by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
-    val savedData = remember(downloads, d.url, d.api) {
-        downloads.filter { it.api == d.api && it.titleUrl == d.url && it.status == dev.asfakul.yumeiro.online.download.OnlineDownloads.Status.DONE }.mapNotNull { it.data }.toSet()
+    val downloads = dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
+    val hasDownloads by remember(downloads, d.url, d.api) {
+        androidx.compose.runtime.derivedStateOf { downloads.value.any { it.api == d.api && it.titleUrl == d.url } }
     }
-    // #62: a title with downloads keeps its details and images for the offline page (refreshed at most once a day).
-    val hasDownloads = remember(downloads, d.url, d.api) { downloads.any { it.api == d.api && it.titleUrl == d.url } }
     LaunchedEffect(d.api, d.url, hasDownloads) {
         if (hasDownloads) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.online.download.OfflineMeta.save(ctx, d) }
     }
@@ -623,7 +621,7 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 line.forEach { (i, e) ->
                                     val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloaded = e.data in savedData, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
+                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloads = downloads, detail = d, version = version, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
                                 }
                                 repeat(tileCols - line.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -631,7 +629,7 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
                     } else {
                         items(shownEpisodes, key = { "ep_" + it.index + it.value.data }, contentType = { "episode" }) { (i, e) ->
                             val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
+                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e, downloads) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
                         }
                     }
                     if (EpisodeWindow.hasMore(epLimit, episodes.size)) item("ep_more") {
@@ -804,7 +802,9 @@ private fun DetailHero(
 }
 
 @Composable
-private fun EpisodeTile(e: OnlineEpisode, tag: String? = null, current: Boolean, progress: Float, watched: Boolean, modifier: Modifier, downloaded: Boolean = false, fresh: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun EpisodeTile(e: OnlineEpisode, tag: String? = null, current: Boolean, progress: Float, watched: Boolean, modifier: Modifier, downloads: androidx.compose.runtime.State<List<dev.asfakul.yumeiro.online.download.OnlineDownloads.Item>>, detail: OnlineDetail, version: String, fresh: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val download = episodeDownload(downloads, detail, version, e)
+    val downloaded = download?.status == dev.asfakul.yumeiro.online.download.OnlineDownloads.Status.DONE
     val bg = when { current -> SpotifyGreen.copy(alpha = 0.24f); watched -> TextPrimary.copy(alpha = 0.04f); else -> GlassFill }
     Box(modifier.aspectRatio(1.25f).clip(yuRound(12)).background(bg).combinedClickable(onLongClick = onLongClick, onClick = onClick)
         // r50 item 47: the watched state is read out (TalkBack), the same one the overview counts.
@@ -815,6 +815,10 @@ private fun EpisodeTile(e: OnlineEpisode, tag: String? = null, current: Boolean,
         // NF-1: a small green dot for an episode added since the last visit (TalkBack reads "Fresh").
         if (fresh && !downloaded) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(7.dp).clip(CircleShape).background(SpotifyGreen).semantics { contentDescription = "Fresh" }.testTag("online_episode_fresh"))
         if (downloaded) Icon(Icons.Default.CheckCircle, stringResource(R.string.downloaded_2), tint = SpotifyGreen, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
+        download?.progressLabel?.let {
+            Text(it, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp),
+                color = TextSecondary, fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1)
+        }
         if (progress > 0.01f) {
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(dev.asfakul.yumeiro.ui.theme.TextPrimary.copy(alpha = 0.14f))) {
                 Box(Modifier.fillMaxWidth(progress).height(3.dp).background(SpotifyGreen))

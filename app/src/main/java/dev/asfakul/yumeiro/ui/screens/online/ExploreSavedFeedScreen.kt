@@ -131,7 +131,8 @@ internal fun ExploreSavedFeedScreen(
     val pageIndex = page.coerceAtMost(pageCount - 1)
     val entries = allEntries.drop(pageIndex * 12).take(12)
     val results = remember { mutableStateMapOf<String, SavedFeedResult>() }
-    val latestResults = remember { mutableStateMapOf<String, SavedFeedResult>() }
+    val profile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
+    val latestResults = remember(profile, adult) { mutableStateMapOf<String, SavedFeedResult>() }
     var refreshVersion by remember { mutableIntStateOf(0) }
     var refreshedQueries by remember { mutableIntStateOf(0) }
     var refreshedSources by remember { mutableIntStateOf(0) }
@@ -162,16 +163,21 @@ internal fun ExploreSavedFeedScreen(
         }
         refreshedQueries = refresh
     }
-    LaunchedEffect(feedSources, videos, mangas, novels, adult, refresh) {
-        latestResults.clear()
+    LaunchedEffect(feedSources, videos, mangas, novels, adult, profile, refresh) {
+        val forceRefresh = refreshedSources != refresh
+        latestResults.keys.retainAll(feedSources.map { it.key }.toSet())
         val semaphore = Semaphore(3)
         coroutineScope {
             feedSources.forEach { source ->
-                latestResults[source.key] = SavedFeedResult.Loading
+                if (source.key !in latestResults) latestResults[source.key] = SavedFeedResult.Loading
                 launch {
                     val cached = withContext(Dispatchers.IO) { ExploreLatestFeedCache.read(source) }
                     val cachedResult = cached?.toSavedFeedResult()
+                    val previous = cachedResult ?: latestResults[source.key]?.takeIf {
+                        it !is SavedFeedResult.Failed && it != SavedFeedResult.Loading && it !is SavedFeedResult.Stale
+                    }
                     if (cachedResult != null) latestResults[source.key] = cachedResult
+                    if (cachedResult != null && !forceRefresh) return@launch
                     val fresh = semaphore.withPermit {
                         loadLatestSource(context, source, videos, mangas, novels, adult)
                     }
@@ -180,8 +186,8 @@ internal fun ExploreSavedFeedScreen(
                             withContext(Dispatchers.IO) { ExploreLatestFeedCache.write(source, data) }
                         }
                     }
-                    latestResults[source.key] = if (fresh is SavedFeedResult.Failed && cachedResult != null) {
-                        SavedFeedResult.Stale(cachedResult, fresh.message)
+                    latestResults[source.key] = if (fresh is SavedFeedResult.Failed && previous != null) {
+                        SavedFeedResult.Stale(previous, fresh.message)
                     } else fresh
                 }
             }

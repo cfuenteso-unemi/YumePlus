@@ -75,6 +75,8 @@ class SystemWebActivity : ComponentActivity() {
                 var title by remember { mutableStateOf("") }
                 var address by remember { mutableStateOf(start) }
                 var progress by remember { mutableIntStateOf(0) }
+                var pageError by remember { mutableStateOf<String?>(null) }
+                var browserInstance by remember { mutableIntStateOf(0) }
                 var canBack by remember { mutableStateOf(false) }
                 var canForward by remember { mutableStateOf(false) }
                 var menu by remember { mutableStateOf(false) }
@@ -107,12 +109,20 @@ class SystemWebActivity : ComponentActivity() {
                         }
                     }
                     if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                    pageError?.let { error ->
+                        androidx.compose.material3.TextButton(onClick = {
+                            pageError = null
+                            if (web == null) browserInstance++ else web?.reload()
+                        }) { Text(error + " · Reintentar") }
+                    }
+                    androidx.compose.runtime.key(browserInstance) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                         factory = { ctx ->
                             val page = WebView(ctx)
                             page.settings.allowFileAccess = false
                             page.settings.allowContentAccess = false
+                            dev.asfakul.yumeiro.online.web.SafeWebView.harden(page)
                             with(page.settings) {
                                 // Sites and Cloudflare's check need JavaScript and storage (as in Mihon's WebView screen). No JS bridge.
                                 javaScriptEnabled = true
@@ -133,13 +143,17 @@ class SystemWebActivity : ComponentActivity() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
                                 override fun onReceivedTitle(view: WebView?, t: String?) { title = t.orEmpty() }
                             }
-                            page.webViewClient = object : WebViewClient() {
+                            page.webViewClient = object : dev.asfakul.yumeiro.online.web.SafeWebViewClient(
+                                onPageError = { pageError = it; progress = 100 },
+                                onGone = { web = null; pageError = "El navegador se cerró"; progress = 100 },
+                            ) {
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                     val u = request?.url?.toString().orEmpty()
                                     // Web pages open here; app links (intent:, market:) are not followed.
                                     return !WebOpen.inApp(u)
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    pageError = null
                                     url?.let { address = it }
                                     canBack = view?.canGoBack() == true; canForward = view?.canGoForward() == true
                                 }
@@ -150,10 +164,14 @@ class SystemWebActivity : ComponentActivity() {
                                 }
                             }
                             web = page
-                            if (savedInstanceState == null || page.restoreState(savedInstanceState) == null) page.loadUrl(start)
+                            val destination = address.takeIf(WebOpen::inApp) ?: start
+                            if (browserInstance != 0 || savedInstanceState == null || page.restoreState(savedInstanceState) == null) {
+                                page.loadUrl(destination)
+                            }
                             page
                         },
                     )
+                    }
                 }
             }
         }

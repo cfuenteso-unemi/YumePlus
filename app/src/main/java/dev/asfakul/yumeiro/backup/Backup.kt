@@ -70,7 +70,7 @@ object Backup {
         "com.google.", "androidx.", "WebView", "org.chromium", "_",
         "telegram_keys", "telegram_account@", dev.asfakul.yumeiro.cloud.CloudSettings.SECRET_PREFS,
     )
-    internal fun prefIncluded(name: String) = name !in excludedPrefs && excludedPrefPrefixes.none { name.startsWith(it) }
+    internal fun prefIncluded(name: String) = name != PendingRestore.SOURCE_QUEUE && name !in excludedPrefs && excludedPrefPrefixes.none { name.startsWith(it) }
 
     // R17 (G9): which section a preference belongs to is decided per value by [PrefSections].
 
@@ -159,7 +159,7 @@ object Backup {
         val me = dev.asfakul.yumeiro.profiles.Profiles.currentId(context)
         prefNames(context).filterNot { ProfileBackup.prefHidden(it, me) }.forEach { name ->
             val all = runCatching { dev.asfakul.yumeiro.profiles.ProfilePrefs.raw(context, name).all }.getOrNull() ?: return@forEach
-            val chosen = all.filterKeys { k -> PrefSections.sectionOf(name, k) in sections }
+            val chosen = all.filterKeys { k -> PrefSections.transferable(name, k) && PrefSections.sectionOf(name, k) in sections }
             if (chosen.isNotEmpty()) root.put(name, PrefCodec.encode(chosen))
         }
         return root
@@ -446,7 +446,7 @@ object Backup {
             if (!prefIncluded(name) || name.contains('/') || name.contains("..")) return@forEach
             val src = all.optJSONObject(name) ?: return@forEach
             val kept = JSONObject()
-            src.keys().forEach { k -> if (PrefSections.sectionOf(name, k) in sections) kept.put(k, src.get(k)) }
+            src.keys().forEach { k -> if (PrefSections.transferable(name, k) && PrefSections.sectionOf(name, k) in sections) kept.put(k, src.get(k)) }
             if (kept.length() > 0) out.put(name, kept)
         }
         return out

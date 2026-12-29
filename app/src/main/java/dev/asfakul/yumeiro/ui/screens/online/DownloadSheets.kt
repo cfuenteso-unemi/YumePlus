@@ -83,28 +83,45 @@ import dev.asfakul.yumeiro.ui.theme.TextTertiary
 import dev.asfakul.yumeiro.youtube.YtItem
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
-/** Download state of one episode, shown on its row (tap: download / pause / nothing when saved). */
 @Composable
-internal fun EpisodeDownloadIcon(d: OnlineDetail, version: String, index: Int, e: OnlineEpisode) {
-    val context = LocalContext.current
-    val all by dev.asfakul.yumeiro.online.download.PrivateDownloads.visibleState()
-    val id = remember(d.api, d.url, version, e.data) { OnlineDownloads.episodeId(d.api, d.url, version.ifBlank { null }, e.data) }
-    // r53 item 28a: also a saved copy made when the extension's episode data still had its old token.
-    val item = all.firstOrNull { it.id == id } ?: OnlineDownloads.savedEpisodeOf(all, d.api, d.url, e.data, OnlineDownloads.EpisodeAlt(version.ifBlank { null }, e.label))
-    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-        when (item?.status) {
-            OnlineDownloads.Status.DONE -> Icon(Icons.Default.DownloadDone, stringResource(R.string.downloaded_2), tint = SpotifyGreen, modifier = Modifier.size(22.dp).testTag("episode_downloaded"))
-            OnlineDownloads.Status.RUNNING, OnlineDownloads.Status.QUEUED -> IconButton(onClick = { OnlineDownloads.pause(context, id) }) {
-                if (item.status == OnlineDownloads.Status.RUNNING && item.total > 0)
-                    CircularProgressIndicator(progress = { item.fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = SpotifyGreen)
-                else CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = SpotifyGreen)
-            }
-            OnlineDownloads.Status.FAILED -> IconButton(onClick = { OnlineDownloads.start(context, id) }) { Icon(Icons.Default.ErrorOutline, stringResource(R.string.retry_download), tint = TextTertiary) }
-            else -> IconButton(onClick = {
-                if (item?.status == OnlineDownloads.Status.PAUSED) { OnlineDownloads.start(context, id); return@IconButton }
-                askEpisodes(context, d, version, listOf(index to e), e.label)
-            }, modifier = Modifier.testTag("episode_download")) { Icon(Icons.Default.Download, stringResource(R.string.download_episode), tint = TextSecondary) }
+internal fun episodeDownload(
+    downloads: androidx.compose.runtime.State<List<OnlineDownloads.Item>>,
+    d: OnlineDetail, version: String, e: OnlineEpisode,
+): OnlineDownloads.Item? {
+    val item by remember(downloads, d.api, d.url, version, e.data, e.label) {
+        val id = OnlineDownloads.episodeId(d.api, d.url, version.ifBlank { null }, e.data)
+        val alt = OnlineDownloads.EpisodeAlt(version.ifBlank { null }, e.label)
+        androidx.compose.runtime.derivedStateOf {
+            val all = downloads.value
+            all.firstOrNull { it.id == id } ?: OnlineDownloads.savedEpisodeOf(all, d.api, d.url, e.data, alt)
         }
+    }
+    return item
+}
+
+@Composable
+internal fun EpisodeDownloadIcon(d: OnlineDetail, version: String, index: Int, e: OnlineEpisode,
+    downloads: androidx.compose.runtime.State<List<OnlineDownloads.Item>>) {
+    val context = LocalContext.current
+    val item = episodeDownload(downloads, d, version, e)
+    val id = item?.id.orEmpty()
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            when (item?.status) {
+                OnlineDownloads.Status.DONE -> Icon(Icons.Default.DownloadDone, stringResource(R.string.downloaded_2), tint = SpotifyGreen, modifier = Modifier.size(22.dp).testTag("episode_downloaded"))
+                OnlineDownloads.Status.RUNNING, OnlineDownloads.Status.QUEUED -> IconButton(onClick = { OnlineDownloads.pause(context, id) }) {
+                    if (item.status == OnlineDownloads.Status.RUNNING && item.total > 0)
+                        CircularProgressIndicator(progress = { item.fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = SpotifyGreen)
+                    else CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = SpotifyGreen)
+                }
+                OnlineDownloads.Status.FAILED -> IconButton(onClick = { OnlineDownloads.start(context, id) }) { Icon(Icons.Default.ErrorOutline, stringResource(R.string.retry_download), tint = TextTertiary) }
+                else -> IconButton(onClick = {
+                    if (item?.status == OnlineDownloads.Status.PAUSED) { OnlineDownloads.start(context, id); return@IconButton }
+                    askEpisodes(context, d, version, listOf(index to e), e.label)
+                }, modifier = Modifier.testTag("episode_download")) { Icon(Icons.Default.Download, stringResource(R.string.download_episode), tint = TextSecondary) }
+            }
+        }
+        item?.progressLabel?.let { Text(it, fontSize = 10.sp, color = TextSecondary, maxLines = 1) }
     }
 }
 

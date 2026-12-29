@@ -28,6 +28,20 @@ object SubtitleSaver {
         if (item.subsPref == DownloadTracks.SUBS_NONE) return@withContext out
         val dir = video.parentFile ?: return@withContext out
         val used = HashSet<String>()
+        fun publish(target: File, bytes: ByteArray) {
+            val temp = File.createTempFile(".subtitle-", ".part", dir)
+            try {
+                temp.outputStream().use { stream ->
+                    stream.write(bytes)
+                    stream.fd.sync()
+                }
+                check(temp.length() == bytes.size.toLong() && bytes.isNotEmpty())
+                android.system.Os.rename(temp.absolutePath, target.absolutePath)
+                out += target
+            } finally {
+                temp.delete()
+            }
+        }
         fun target(label: String, ext: String): File {
             var name = DownloadTracks.sidecarName(video.name, label, ext)
             var k = 2
@@ -43,21 +57,21 @@ object SubtitleSaver {
                 val body = if (t.trimStart('\uFEFF').trimStart().startsWith("#EXTM3U")) {
                     DownloadTracks.joinVtt(HlsDownloader.parseMedia(t, uri).take(MAX_SEGMENTS).map { hls.text(it.url) })
                 } else t
-                if (body.isNotBlank()) target(r.label, "vtt").also { it.writeText(body); out += it }
+                if (body.isNotBlank()) publish(target(r.label, "vtt"), body.toByteArray())
             }.onFailure { Log.w(TAG, "hls subtitle ${r.label}", it) }
         }.onFailure { Log.w(TAG, "hls master", it) }
         for ((label, url) in DownloadTracks.pickNamed(item.subs, item.subsPref)) runCatching {
             val b = Request.Builder().url(url)
             item.headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
             val bytes = client.newCall(b.build()).execute().use { r ->
-                if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
+                if (r.code != 200) throw java.io.IOException("Expected complete subtitle, HTTP ${r.code}")
                 val len = r.body.contentLength()
                 if (len > MAX_BYTES) throw java.io.IOException("subtitle too large")
                 r.body.bytes()
             }
             if (bytes.isEmpty() || bytes.size > MAX_BYTES) return@runCatching
             val head = String(bytes, 0, minOf(bytes.size, 64), Charsets.UTF_8)
-            target(label, DownloadTracks.subtitleExt(url, head)).also { it.writeBytes(bytes); out += it }
+            publish(target(label, DownloadTracks.subtitleExt(url, head)), bytes)
         }.onFailure { Log.w(TAG, "subtitle $label", it) }
         out
     }

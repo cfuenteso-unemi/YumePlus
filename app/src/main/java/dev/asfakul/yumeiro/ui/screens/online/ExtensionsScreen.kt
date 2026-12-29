@@ -294,7 +294,7 @@ fun ExtensionsScreen(
         val error = result.exceptionOrNull()
         if (error == null) {
             AppMessages.success(context, "${row.name} · ${offer.version}")
-            OnlineRepository.clearCaches()
+            if (offer !is ShelfUpdate.Apk) OnlineRepository.refreshAfterExtensionChange()
         } else if (error is TachiyomiExtensions.InstallPermissionRequiredException) {
             AppMessages.error(context, OnlineErrors.friendly(error), tr(R.string.settings, "Settings")) {
                 runCatching { context.startActivity(dev.asfakul.yumeiro.update.ApkInstaller.unknownSourcesSettingsIntent(context)) }
@@ -457,7 +457,7 @@ fun ExtensionsScreen(
         dev.asfakul.yumeiro.online.ExtensionJobs.launch { val r = ExtensionManager.applyAuto(app, updates) ?: return@launch; if (r.updated.isNotEmpty()) OnlineRepository.clearCaches() }
     }
 
-    fun afterChange() { OnlineRepository.clearCaches() }
+    fun afterChange() { OnlineRepository.refreshAfterExtensionChange() }
 
     fun update(ext: InstalledExtension, remote: RemoteExtension, mode: dev.asfakul.yumeiro.online.ExtensionReview.Mode = dev.asfakul.yumeiro.online.ExtensionReview.Mode.ALWAYS): kotlinx.coroutines.Job = dev.asfakul.yumeiro.online.ExtensionJobs.launch {
         runCatching { if (ext.manual) ExtensionManager.applyUpdate(context, ext, remote) else ExtensionManager.install(context, remote, mode) }

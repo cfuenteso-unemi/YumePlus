@@ -271,6 +271,7 @@ object StorageRoot {
         mime: String,
         alternateName: String? = null,
         matches: ((Uri) -> Boolean)? = null,
+        reuse: ((Uri) -> Boolean)? = matches,
         write: (java.io.OutputStream) -> Unit,
     ): Uri {
         requireSafeSegment(name)
@@ -279,12 +280,13 @@ object StorageRoot {
         val lock = safWriteLocks[("$parent/$name".hashCode() and Int.MAX_VALUE) % safWriteLocks.size]
         return synchronized(lock) {
             val existing = findDirectory(context, tree, parent, name, directory = false)
-            if (existing != null && (matches == null || matches(existing))) return@synchronized existing
+            if (existing != null && reuse?.invoke(existing) == true) return@synchronized existing
+            check(existing == null || alternateName != null) { "Ya existe un documento sin verificar: $name" }
             val destination = if (existing == null) name else checkNotNull(alternateName)
             requireSafeSegment(destination)
             if (destination != name) {
                 findDirectory(context, tree, parent, destination, directory = false)?.let {
-                    check(matches?.invoke(it) == true) { "Ya existe otro archivo llamado $destination" }
+                    check(reuse?.invoke(it) == true) { "Ya existe otro archivo llamado $destination" }
                     return@synchronized it
                 }
             }
@@ -295,9 +297,14 @@ object StorageRoot {
             var published = false
             try {
                 checkNotNull(resolver.openOutputStream(temporary, "w")).use(write)
+                if (matches != null) check(matches(temporary)) { "Incomplete temporary document" }
                 checkNotNull(DocumentsContract.renameDocument(resolver, temporary, destination)) {
                     "Could not publish the finished download"
                 }.also {
+                    if (matches != null && !matches(it)) {
+                        runCatching { DocumentsContract.deleteDocument(resolver, it) }
+                        error("Incomplete published document")
+                    }
                     published = true
                     AppLog.storage(context, "publicado", "$folder/$destination uri=$it")
                 }

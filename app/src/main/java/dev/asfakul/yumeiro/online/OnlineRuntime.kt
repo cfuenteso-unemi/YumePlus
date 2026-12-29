@@ -104,13 +104,18 @@ object OnlineErrors {
     fun friendly(e: Throwable, fallback: String = tr(R.string.something_went_wrong, "Something went wrong")): String {
         val chain = generateSequence(e) { it.cause }.take(8).toList()
         val root = chain.last()
-        val m = (e.message ?: root.message).orEmpty()
+        val http = chain.firstNotNullOfOrNull { error ->
+            HTTP_STATUS.find(error.message.orEmpty())?.groupValues?.get(1)
+        }
+        val message = chain.mapNotNull { safeProviderMessage(it.message) }.firstOrNull().orEmpty()
+        val m = http?.let { "HTTP $it" } ?: message
         return when {
-            e is ExtensionManager.ExtensionException -> m
+            e is ExtensionManager.ExtensionException && chain.size == 1 && m.isNotBlank() && http == null -> m
             // forkbycarl CF-UI: a Cloudflare block says so (the screen offers the WebView).
             chain.any { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException } ->
-                chain.first { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException }.message.orEmpty()
-            e is ServerDownException -> m
+                safeProviderMessage(chain.first { it is dev.asfakul.yumeiro.online.web.CloudflareBlockedException }.message)
+                    ?: "La fuente requiere una comprobación de Cloudflare"
+            chain.any { it is ServerDownException } -> m.ifBlank { "El servidor de la fuente no está disponible" }
             dev.asfakul.yumeiro.youtube.YtAccount.accountCanHelp(e) -> dev.asfakul.yumeiro.youtube.YtAccount.blockedHint()
             // Any link, not only the root: Android's UnknownHostException carries a GaiException as its
             // cause, so a root-only check showed the raw "Unable to resolve host" text (device run 43702633505).
@@ -161,7 +166,7 @@ object OnlineErrors {
             // empty; say that instead of the parser's words.
             isEmptyAnswer(chain) -> tr(R.string.the_site_sent_an_empty_answer,
                 "The site sent an empty answer. It may be down or blocking your network. Try again later, or try another source")
-            root is org.json.JSONException -> tr(R.string.the_server_sent_unreadable_data, "The server sent unreadable data")
+            chain.any { it is org.json.JSONException || it.javaClass.name.contains("Json", ignoreCase = true) } -> tr(R.string.the_server_sent_unreadable_data, "The server sent unreadable data")
             root is NotImplementedError -> tr(R.string.this_extension_doesnt_support_that, "This extension doesn't support that")
             isBadLink(root) || isBadLink(e) -> tr(R.string.the_site_sent_a_broken_link, "The site sent a broken link for this source — try another source")
             // Item 59: a raw Java crash text ("Attempt to invoke virtual method ... on a null object reference",
@@ -171,8 +176,10 @@ object OnlineErrors {
                 tr(R.string.extension_couldnt_read_page, "This extension couldn't read the site's page. Update the extension, or try another source")
             // 9 Dec 2026 owner bug: a class of the app that failed to load showed only its minified name ("s72").
             // A Java class name or an initializer failure is never a message for people.
-            isInternalLoadFailure(chain) -> fallback
+            isInternalLoadFailure(chain) -> "No se pudo inicializar la extensión. Comprueba que su versión sea compatible."
             // 22-Dec item 76 A: no exception names, class paths or stack lines, ever; the plain fallback instead.
+            chain.any { it.javaClass.name.contains("Selector", true) || it is org.xml.sax.SAXException } ->
+                "La extensión no pudo interpretar la página de la fuente"
             looksTechnical(m) -> fallback
             m.isNotBlank() -> m.take(160)
             else -> fallback
@@ -180,6 +187,12 @@ object OnlineErrors {
     }
 
     /** 22-Dec item 76 A: text written for developers (an exception type, a stack line, a Kotlin/Java message). */
+    private val HTTP_STATUS = Regex("""(?i)\bHTTP(?:/\d(?:\.\d)?)?(?:\s+error)?\s+([1-5]\d{2})\b""")
+    private val sensitiveMessage = Regex("""(?i)(https?://|authorization|cookie|bearer|token|password|passwd|api[_-]?key|secret|session[_-]?id|/data/|/storage/)""")
+
+    private fun safeProviderMessage(value: String?): String? =
+        value?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() && !sensitiveMessage.containsMatchIn(it) }
+
     private val EXCEPTION_NAME = Regex("""\b[A-Za-z]+(Exception|Error)\b""")
     private val CODE_PATH = Regex("""\b(java|javax|kotlin|kotlinx|android|androidx|okhttp3|com\.lagradost|dev\.asfakul)\.[a-z]""")
 

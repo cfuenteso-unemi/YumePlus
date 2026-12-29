@@ -118,6 +118,13 @@ object OnlineDownloads {
         val category: String? = null,
     ) {
         val fraction: Float get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f
+        internal val progressLabel: String? get() = when (status) {
+            Status.RUNNING -> if (total > 0) "${(fraction * 100).toInt()}%" else "…"
+            Status.QUEUED -> "Cola"
+            Status.PAUSED -> "Pausa"
+            Status.FAILED -> "Error"
+            Status.DONE -> null
+        }
         val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
     }
 
@@ -558,7 +565,7 @@ object OnlineDownloads {
     // R16 (G8): a progress tick that lands after the user paused keeps PAUSED (device run 43741091128:
     // the last segment's tick turned PAUSED back into RUNNING, so the stop then showed it as queued).
     internal fun progress(id: String, bytes: Long, total: Long) = set(id, persist = false) {
-        it.copy(status = if (it.status == Status.PAUSED) Status.PAUSED else Status.RUNNING, bytes = bytes, total = total)
+        if (it.active) it.copy(status = Status.RUNNING, bytes = bytes, total = total) else it
     }
     internal fun finished(id: String, bytes: Long) = set(id) { it.copy(status = Status.DONE, bytes = bytes, total = bytes, error = null, finishedAt = System.currentTimeMillis(), stage = null) }
     internal fun stage(id: String, stage: String?) = set(id, persist = false) { it.copy(stage = stage) }
@@ -621,12 +628,23 @@ object OnlineDownloads {
         writeNow()
     }
 
-    private fun writeNow() {
-        val f = file ?: return
-        synchronized(writeLock) {
+    /** Keep the old file until its replacement URI is durable. Called by PhoneCopy on IO. */
+    internal fun recordPublicCopy(item: Item, uri: String): Boolean {
+        set(item.id, persist = false) {
+            if (it.publicUri == item.publicUri && it.fileName == item.fileName) it.copy(publicUri = uri) else it
+        }
+        if (get(item.id)?.publicUri != uri) return false
+        if (writeNow()) return get(item.id)?.publicUri == uri
+        set(item.id, persist = false) { if (it.publicUri == uri) it.copy(publicUri = item.publicUri) else it }
+        return false
+    }
+
+    private fun writeNow(): Boolean {
+        val f = file ?: return false
+        return synchronized(writeLock) {
             lastWrite = System.currentTimeMillis()
             val o = JSONObject().put("version", 2).put("items", JSONArray().apply { _all.value.forEach { put(json(it)) } })
-            runCatching { dev.asfakul.yumeiro.data.SafeJsonFile.write(f, o.toString()) }.onFailure { Log.w(TAG, "save", it) }
+            runCatching { dev.asfakul.yumeiro.data.SafeJsonFile.write(f, o.toString()) }.onFailure { Log.w(TAG, "save", it) }.isSuccess
         }
     }
 
