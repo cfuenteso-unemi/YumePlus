@@ -80,7 +80,7 @@ internal fun TitlePageSettings() {
             VideoPrefs.setHeroTrailer(context, it)
         }
         SettingsDivider()
-        SettingsToggleRow(tr(R.string.r71_tp_age, "Age rating"), tr(R.string.r71_tp_age_sub, "The certificate (PG-13, TV-MA, 18) next to the year"),
+        SettingsToggleRow(tr(R.string.r71_tp_age, "Age rating"), tr(R.string.plus_age_rating_hint, "The certificate on title pages and a brief notice when playback starts"),
             s.ageRating, { v -> TitlePagePrefs.update(context) { it.copy(ageRating = v) } }, "tp_age")
         SettingsDivider()
         SettingsToggleRow(tr(R.string.r71_tp_people, "Cast, characters and staff"), tr(R.string.r71_tp_people_sub, "The Cast, Characters and Staff tabs"),

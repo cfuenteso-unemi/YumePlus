@@ -78,7 +78,27 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+import dev.asfakul.yumeiro.online.OnlineDetail
+import dev.asfakul.yumeiro.online.OnlineKind
+import dev.asfakul.yumeiro.online.download.OfflineMeta
+import dev.asfakul.yumeiro.online.download.OnlineDownloads
+import dev.asfakul.yumeiro.online.meta.AgeRating
+import dev.asfakul.yumeiro.online.meta.TitleFacts
+import dev.asfakul.yumeiro.online.meta.TitlePagePrefs
+import dev.asfakul.yumeiro.profiles.Profiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -1726,6 +1746,14 @@ private fun VideoPlayerModalContent(
         dismissButton = { androidx.compose.material3.TextButton(onClick = { askPlayer = false; handOffExternal() }, modifier = Modifier.testTag("ask_player_external")) { Text(stringResource(R.string.another_app)) } },
     )
 
+    val ageNoticeKey = when {
+        video.id.startsWith("online:") -> video.id.substringBeforeLast(':')
+        video.id.startsWith("download:") -> video.id
+        else -> null
+    }
+    var ageNoticeFirstFrameMs by rememberSaveable(ageNoticeKey) { mutableLongStateOf(0L) }
+    var subtitleInUpperArea by remember(lease) { mutableStateOf(false) }
+
     // ExoPlayer listener lifecycle
     val currentOnProgressUpdate by rememberUpdatedState(onProgressUpdate)
     DisposableEffect(lease) {
@@ -1740,7 +1768,14 @@ private fun VideoPlayerModalContent(
             currentOnProgressUpdate(video.id, held.positionMs, held.durationMs)
         }
         val listener = object : Player.Listener {
+            override fun onCues(cueGroup: CueGroup) {
+                if (ageNoticeKey != null) subtitleInUpperArea = cueGroup.cues.any(::cueInUpperArea)
+            }
+
             override fun onRenderedFirstFrame() {
+                if (ageNoticeKey != null && ageNoticeFirstFrameMs == 0L) {
+                    ageNoticeFirstFrameMs = android.os.SystemClock.elapsedRealtime()
+                }
                 dev.asfakul.yumeiro.player.StartTimeline.mark("first frame")
                 // H-3: a frame after a recovered error (Auto switched decoder, a retry worked) means that error is over.
                 dev.asfakul.yumeiro.player.PlaybackDiagnostics.update { it.copy(firstFrame = true, error = null) }
@@ -2399,6 +2434,7 @@ private fun VideoPlayerModalContent(
     // (upgrade check 44700731576). scripts/dex_register_budget.py now holds every method under 224.
     val playerSurface: @Composable () -> Unit = {
     val surfaceTransform = remember { dev.asfakul.yumeiro.player.VideoRotation.SurfaceTransform() }
+    var topControlsHeight by remember { mutableIntStateOf(0) }
     val surfaceHolder = remember { PlayerScreenshot.Holder() } // r55 item 21: the video surface the Screenshot button copies
     LaunchedEffect(video.id) {
         // ROT-1: each video starts upright; drop a GPU turn left from the one before.
@@ -2476,6 +2512,22 @@ private fun VideoPlayerModalContent(
             // R28-46: the surface may reach past its frame (Crop, Stretch, zoom); the player box clips it.
             modifier = Modifier.fillMaxSize().clipToBounds()
         )
+
+        if (ageNoticeKey != null) {
+            val title = onlineState?.takeIf { it.videoId == video.id }?.detail
+            val controlsUp = isControlsVisible && !isScreenLocked && !hideChrome
+            val top = with(LocalDensity.current) { if (controlsUp) topControlsHeight.toDp() else 0.dp }
+            PlaybackAgeNotice(
+                video = video,
+                detail = title,
+                firstFrameMs = ageNoticeFirstFrameMs,
+                visible = !hideChrome && !subtitleInUpperArea && playerError == null &&
+                    !isAnyDialogOpen && !(isScreenLocked && chrome.isLockedUnlockPillVisible),
+                modifier = Modifier.align(Alignment.TopStart)
+                    .then(if (isFullscreen) Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout) else Modifier)
+                    .padding(start = 12.dp, top = top + 8.dp, end = 12.dp),
+            )
+        }
 
         // Gesture Overlay Layer (handles Taps, Double Taps, Horizontal Scrub, Vertical Brightness & Volume)
         if (!hideChrome) {
@@ -2835,7 +2887,7 @@ private fun VideoPlayerModalContent(
                     qualityLabel = qualityNow,
                     onQualityClick = { chrome.showQualityDialog = true },
                     onLockClick = lockAction,
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topControlsHeight = it.height },
                     compact = docked,
                     sleepLabel = sleepLabel,
                     onSleepTimerClick = { chrome.showSleepSheet = true },
@@ -3459,6 +3511,90 @@ internal fun onlineRefusedDetail(title: String): String =
 
 /** True while the player is docked at the top of a watch page (not fullscreen / landscape / PiP). */
 val LocalPlayerDocked = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+private const val AGE_NOTICE_MS = 4_000L
+private const val AGE_NOTICE_FADE_MS = 250
+
+@OptIn(UnstableApi::class)
+private fun cueInUpperArea(cue: Cue): Boolean = when {
+    cue.line == Cue.DIMEN_UNSET -> cue.bitmap != null
+    cue.lineType == Cue.LINE_TYPE_NUMBER -> cue.line >= 0f
+    else -> cue.line < 0.65f
+}
+
+@Composable
+private fun PlaybackAgeNotice(
+    video: VideoItem,
+    detail: OnlineDetail?,
+    firstFrameMs: Long,
+    visible: Boolean,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    val profileId by Profiles.currentFlow.collectAsState()
+    val page by TitlePagePrefs.state.collectAsState()
+    var prefsReady by remember(profileId) { mutableStateOf(false) }
+    LaunchedEffect(profileId) {
+        TitlePagePrefs.init(context)
+        prefsReady = true
+    }
+    if (!prefsReady || !page.ageRating) return
+
+    val title = detail?.takeIf { it.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE) }
+    val own = remember(title?.contentRating) { AgeRating.from(title?.contentRating) }
+    val rating = own ?: androidx.compose.runtime.key(profileId, title?.api, title?.url, video.id.takeIf { it.startsWith("download:") }) {
+        val fallback by produceState<AgeRating?>(null, title) {
+            value = if (title != null) {
+                TitleFacts.loadAgeRating(context, title)
+            } else if (video.id.startsWith("download:")) {
+                withContext(Dispatchers.IO) {
+                    OnlineDownloads.ensureLoaded(context)
+                    val saved = OnlineDownloads.items.value.firstOrNull { it.id == video.id.removePrefix("download:") }
+                    saved?.let { AgeRating.from(OfflineMeta.get(context, it.api, it.titleUrl)?.contentRating) }
+                }
+            } else null
+        }
+        fallback
+    } ?: return
+
+    if (firstFrameMs == 0L) return
+    val opacity = remember(firstFrameMs) { Animatable(0f) }
+    var active by remember(firstFrameMs) { mutableStateOf(false) }
+    LaunchedEffect(firstFrameMs) {
+        val end = firstFrameMs + AGE_NOTICE_MS
+        if (end - android.os.SystemClock.elapsedRealtime() <= 2 * AGE_NOTICE_FADE_MS) return@LaunchedEffect
+        active = true
+        opacity.animateTo(1f, tween(AGE_NOTICE_FADE_MS))
+        delay((end - android.os.SystemClock.elapsedRealtime() - AGE_NOTICE_FADE_MS).coerceAtLeast(0))
+        opacity.animateTo(0f, tween(AGE_NOTICE_FADE_MS))
+        active = false
+    }
+
+    if (active && visible) {
+        Row(
+            modifier = modifier.widthIn(max = 310.dp)
+                .graphicsLayer { alpha = opacity.value }
+                .background(Color(0xDB151515))
+                .drawBehind { drawRect(Color(0xFFFF8736), size = Size(3.dp.toPx(), size.height)) }
+                .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
+                .testTag("video_age_notice"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(rating.label, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Column {
+                Text(
+                    stringResource(rating.audience), color = Color.White, fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    stringResource(rating.guidance), color = Color(0xFFF0F0F0), fontSize = 12.sp,
+                    lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
 
 /** What overlays (online controls, skip buttons) may read from / do to the player. */
 class PlayerHandle(

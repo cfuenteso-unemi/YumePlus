@@ -26,6 +26,29 @@ object DataCache {
     private const val TAG = "YuCache"
     internal const val DIR = "data_cache"
     @Volatile private var root: File? = null
+    @Volatile private var fastRoot: File? = null
+    private val fastNamespaces = setOf("detail", "facts", "facts_id", "facts_studios", "ratings")
+
+    private fun fastFile(ns: String, file: File): File? =
+        if (ns in fastNamespaces) fastRoot?.let { File(File(it, ns), file.name) } else null
+
+    private fun saveFast(file: File?, text: String, stamp: Long) {
+        if (file == null) return
+        val temp = File(file.path + ".tmp")
+        runCatching {
+            file.parentFile?.mkdirs()
+            if (text.length > 512 * 1024) {
+                file.delete()
+                return
+            }
+            temp.writeText(text)
+            check(temp.setLastModified(stamp) && temp.renameTo(file))
+        }.onFailure {
+            temp.delete()
+            file.delete()
+            Log.w(TAG, "metadata", it)
+        }
+    }
     /**
      * In-memory copies, least recently used first. G12 X12-1: bounded by total size as well as by
      * count. Before, 48 entries of up to 4 MB text each had no total limit (UTF-16: up to ~380 MB),
@@ -108,6 +131,7 @@ object DataCache {
         val app = context.applicationContext
         if (logger == null) logger = { step, detail -> AppLog.cache(app, step, detail) }
         Settings.init(app)
+        fastRoot = File(app.cacheDir, "metadata")
         if (clearedAt == 0L) clearedAt = Settings.clearedAt
         if (root == null) {
             val target = StorageRoot.dataCacheFolder(app) ?: File(app.filesDir, DIR)
@@ -137,7 +161,7 @@ object DataCache {
     }
 
     private fun isManagedCacheFolder(file: File): Boolean =
-        file.name == StorageRoot.CACHE_ASSETS || file.name == StorageRoot.CACHE_VIDEO
+        file.name == "trailers" || file.name == StorageRoot.CACHE_ASSETS || file.name == StorageRoot.CACHE_VIDEO
 
     private fun copyMissing(source: File, target: File) {
         if (!source.exists() || source.canonicalFile == target.canonicalFile) return
@@ -180,22 +204,25 @@ object DataCache {
         return synchronized(lockFor(f)) {
             cached()?.let { return it }
             runCatching {
-                if (!f.isFile) {
+                val fast = fastFile(ns, f)
+                val source = fast?.takeIf { it.isFile && now - it.lastModified() <= Settings.keepDays * 86_400_000L } ?: f
+                if (!source.isFile) {
                     log("miss", f.path)
                     return null
                 }
-                val at = f.lastModified()
+                val at = source.lastModified()
                 if (at <= maxOf(clearedAt, Settings.invalidated(ns)) || now - at !in -1L..maxAgeMs) {
                     log("caducada", "$f edad=${now - at}ms")
                     return null
                 }
-                val text = f.readText()
+                val text = source.readText()
                 val nl = text.indexOf('\n')
                 if (nl < 0 || text.substring(0, nl) != key.take(512)) {
                     log("inválida", f.path)
                     return null
                 }
                 val value = text.substring(nl + 1)
+                if (source == f) saveFast(fast, text, at)
                 if (at <= maxOf(clearedAt, Settings.invalidated(ns))) return null
                 synchronized(memory) { remember(mk, at, value) }
                 log("lectura local", f.path)
@@ -211,10 +238,13 @@ object DataCache {
         if (!Settings.enabled || value.length > 4 * 1024 * 1024) return
         val f = fileFor(ns, key) ?: return
         synchronized(lockFor(f)) {
+            val record = key.take(512) + "\n" + value
+            val stamp = maxOf(System.currentTimeMillis(), clearedAt + 1, Settings.invalidated(ns) + 1)
+            saveFast(fastFile(ns, f), record, stamp)
             val tmp = File(f.parentFile, f.name + ".tmp")
             runCatching {
                 f.parentFile?.mkdirs()
-                tmp.writeText(key.take(512) + "\n" + value)
+                tmp.writeText(record)
                 val cutoff = maxOf(clearedAt, Settings.invalidated(ns))
                 if (tmp.lastModified() <= cutoff) check(tmp.setLastModified(cutoff + 1))
                 check(tmp.renameTo(f)) { "No se pudo guardar $f" }
@@ -232,6 +262,7 @@ object DataCache {
         val f = fileFor(ns, key) ?: return
         synchronized(lockFor(f)) {
             synchronized(memory) { memory.remove("$ns|$key")?.let { memoryChars -= it.second.length } }
+            fastFile(ns, f)?.delete()
             log("eliminar", "$f ok=${!f.exists() || f.delete()}")
         }
     }
@@ -245,6 +276,9 @@ object DataCache {
         log("invalidar", dir.path)
         val cleanup = Runnable {
             runCatching {
+                if (ns in fastNamespaces) fastRoot?.let { root ->
+                    File(root, ns).listFiles()?.filter { it.lastModified() <= stamp }?.forEach { it.delete() }
+                }
                 dir.listFiles()?.forEach { f ->
                     synchronized(lockFor(f)) {
                         if (f.isFile && f.lastModified() <= stamp) f.delete()
@@ -265,6 +299,7 @@ object DataCache {
     /** Deletes everything now, on the calling thread. For background callers and tests; the UI uses [invalidateAll]. */
     fun clearAll() {
         clearMemory()
+        fastRoot?.deleteRecursively()
         root?.listFiles()?.filterNot(::isManagedCacheFolder)?.forEach { it.deleteRecursively() }
         log("limpieza", "$root")
     }
@@ -285,7 +320,7 @@ object DataCache {
         log("invalidación global", "$root stamp=$stamp")
         clearer.execute {
             runCatching {
-                root?.let { dataFiles(it).forEach { f ->
+                listOfNotNull(root, fastRoot).forEach { dataFiles(it).forEach { f ->
                     synchronized(lockFor(f)) { if (f.lastModified() <= stamp) f.delete() }
                 } }
             }.onFailure { Log.w(TAG, "clear", it) }
@@ -307,7 +342,7 @@ object DataCache {
      */
     fun purge(keepMs: Long = Settings.keepDays * 86_400_000L, maxBytes: Long = Settings.maxBytes, now: Long = System.currentTimeMillis()): Long {
         val r = root ?: return 0
-        val files = dataFiles(r).filterNot { it.extension == "tmp" && now - it.lastModified() <= 60_000L }.toMutableList()
+        val files = (dataFiles(r) + fastRoot?.let { dataFiles(it) }.orEmpty()).filterNot { it.extension == "tmp" && now - it.lastModified() <= 60_000L }.toMutableList()
         var freed = 0L
         // G12 X12-2: a fresh .tmp is a write in progress (deleting it lost that page); only stale ones go.
         val gone = clearedAt

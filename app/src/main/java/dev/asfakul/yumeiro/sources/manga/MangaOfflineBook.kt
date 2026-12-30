@@ -33,6 +33,13 @@ object MangaOfflineBook {
             val f = file(c, details.providerId, details.url); f.parentFile?.mkdirs()
             val tmp = File(f.path + ".part"); tmp.writeText(encode(Book(details, chapters)))
             if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            with(details) {
+                val summaryJson = JSONObject().put("title", title).put("synopsis", description)
+                    .put("genres", JSONArray(genres)).put("author", author).put("status", status)
+                    .put("chapters", chapters.size)
+                dev.asfakul.yumeiro.storage.StorageRoot.mirrorTitle(c, "metadata", "manga|$providerId|$url",
+                    "application/json", summaryJson.toString().toByteArray())
+            }
         }.onFailure { Log.w(TAG, "save", it) }
     }
 

@@ -73,7 +73,7 @@ object AutoModels {
         val zip = File(root(c).apply { mkdirs() }, "${m.name}.zip.part")
         try {
             val md = MessageDigest.getInstance("MD5")
-            NetworkClient.get().newCall(Request.Builder().url(m.url).build()).execute().use { r ->
+            NetworkClient.forTransfer().newCall(Request.Builder().url(m.url).build()).execute().use { r ->
                 if (!r.isSuccessful) error("HTTP ${r.code}")
                 val total = r.body.contentLength()
                 r.body.byteStream().use { input ->

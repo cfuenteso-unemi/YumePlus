@@ -430,7 +430,7 @@ object AddonManager {
 
     /** Downloads (if missing) and loads the engine now. */
     suspend fun downloadEngine(c: Context, key: String): Boolean = withContext(Dispatchers.IO) {
-        val http = NetworkClient.get(c)
+        val http = NetworkClient.forTransfer(c)
         if (key == ENGINE_TORRENT) TorrentEngine.ensure(c, http) else TdEngine.ensure(c, http)
     }
 

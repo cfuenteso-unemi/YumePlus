@@ -6,175 +6,309 @@
 package dev.asfakul.yumeiro.fork
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import dev.asfakul.yumeiro.ui.components.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
+import dev.asfakul.yumeiro.online.web.BrowserCheck
+import dev.asfakul.yumeiro.online.web.SafeWebView
+import dev.asfakul.yumeiro.online.web.SafeWebViewClient
 
-/**
- * forkbycarl WEB-SYSTEM: a plain page on the phone's Android System WebView, like Mihon / Chimahon's WebView screen
- * (close · title and address · back · forward · menu). No ad filter, no request blocking and no forced pop-up rules,
- * which kept Cloudflare's check white and stuck in the old window. The cookies the site sets here (cf_clearance,
- * logins) go to that source's requests when the page closes ([dev.asfakul.yumeiro.online.web.BrowserCheck.openSite]).
- */
+/** Browser used by BrowserCheck. Uses the same WebView cookies and user agent as the source. */
 class SystemWebActivity : ComponentActivity() {
     private var web: WebView? = null
+    private var pageFailed = false
+    private val loadHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var loadDeadline: Runnable? = null
+    private lateinit var content: FrameLayout
+    private lateinit var pageTitle: TextView
+    private lateinit var urlLabel: TextView
+    private lateinit var back: TextView
+    private lateinit var forward: TextView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var address: String
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val start = intent?.getStringExtra(EXTRA_URL).orEmpty()
-        if (!WebOpen.inApp(start)) { finish(); return }
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                var title by remember { mutableStateOf("") }
-                var address by remember { mutableStateOf(start) }
-                var progress by remember { mutableIntStateOf(0) }
-                var pageError by remember { mutableStateOf<String?>(null) }
-                var browserInstance by remember { mutableIntStateOf(0) }
-                var canBack by remember { mutableStateOf(false) }
-                var canForward by remember { mutableStateOf(false) }
-                var menu by remember { mutableStateOf(false) }
-                BackHandler { if (web?.canGoBack() == true) web?.goBack() else finish() }
-                Column(Modifier.fillMaxSize().background(Color(0xFF1E1B1A))) {
-                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { finish() }) { Icon(Icons.Default.Close, "Cerrar", tint = Color.White) }
-                        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                            Text(title.ifBlank { address }, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(address, color = Color(0xFFBDBDBD), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { web?.goBack() }, enabled = canBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás", tint = if (canBack) Color.White else Color.Gray) }
-                        IconButton(onClick = { web?.goForward() }, enabled = canForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Adelante", tint = if (canForward) Color.White else Color.Gray) }
-                        Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más", tint = Color.White) }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text("Recargar") }, onClick = { menu = false; web?.reload() })
-                                DropdownMenuItem(text = { Text("Compartir") }, onClick = {
-                                    menu = false
-                                    runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, address), null)) }
-                                })
-                                DropdownMenuItem(text = { Text("Abrir en el navegador") }, onClick = {
-                                    menu = false
-                                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                })
-                                DropdownMenuItem(text = { Text("Borrar cookies de este sitio") }, onClick = {
-                                    menu = false; clearCookies(address); web?.reload()
-                                })
-                            }
-                        }
-                    }
-                    if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
-                    pageError?.let { error ->
-                        androidx.compose.material3.TextButton(onClick = {
-                            pageError = null
-                            if (web == null) browserInstance++ else web?.reload()
-                        }) { Text(error + " · Reintentar") }
-                    }
-                    androidx.compose.runtime.key(browserInstance) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                        factory = { ctx ->
-                            val page = WebView(ctx)
-                            page.settings.allowFileAccess = false
-                            page.settings.allowContentAccess = false
-                            dev.asfakul.yumeiro.online.web.SafeWebView.harden(page)
-                            with(page.settings) {
-                                // Sites and Cloudflare's check need JavaScript and storage (as in Mihon's WebView screen). No JS bridge.
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                databaseEnabled = true
-                                useWideViewPort = true
-                                loadWithOverviewMode = true
-                                setSupportZoom(true)
-                                builtInZoomControls = true
-                                displayZoomControls = false
-                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                // The same agent the source's requests send, so the clearance made here fits them.
-                                runCatching { dev.asfakul.yumeiro.online.web.BrowserCheck.userAgent() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { userAgentString = it }
-                            }
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(page, true)
-                            page.webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
-                                override fun onReceivedTitle(view: WebView?, t: String?) { title = t.orEmpty() }
-                            }
-                            page.webViewClient = object : dev.asfakul.yumeiro.online.web.SafeWebViewClient(
-                                onPageError = { pageError = it; progress = 100 },
-                                onGone = { web = null; pageError = "El navegador se cerró"; progress = 100 },
-                            ) {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val u = request?.url?.toString().orEmpty()
-                                    // Web pages open here; app links (intent:, market:) are not followed.
-                                    return !WebOpen.inApp(u)
-                                }
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    pageError = null
-                                    url?.let { address = it }
-                                    canBack = view?.canGoBack() == true; canForward = view?.canGoForward() == true
-                                }
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    url?.let { address = it }
-                                    canBack = view?.canGoBack() == true; canForward = view?.canGoForward() == true
-                                    runCatching { CookieManager.getInstance().flush() }
-                                }
-                            }
-                            web = page
-                            val destination = address.takeIf(WebOpen::inApp) ?: start
-                            if (browserInstance != 0 || savedInstanceState == null || page.restoreState(savedInstanceState) == null) {
-                                page.loadUrl(destination)
-                            }
-                            page
-                        },
-                    )
-                    }
+        if (!WebOpen.inApp(start)) {
+            finish()
+            return
+        }
+        pageFailed = savedInstanceState?.getBoolean(STATE_PAGE_FAILED) ?: false
+        address = savedInstanceState?.getString(STATE_ADDRESS)?.takeIf(WebOpen::inApp) ?: start
+        val backgroundColor = Color.rgb(30, 27, 26)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(backgroundColor)
+        }
+        val toolbar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+        }
+        toolbar.addView(action("×", "Cerrar") { finish() })
+        val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pageTitle = label("Navegador", 17f, Color.WHITE)
+        urlLabel = label(address, 12f, Color.LTGRAY)
+        labels.addView(pageTitle)
+        labels.addView(urlLabel)
+        toolbar.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        back = action("‹", "Atrás") { web?.goBack() }
+        forward = action("›", "Adelante") { web?.goForward() }
+        toolbar.addView(back)
+        toolbar.addView(forward)
+        toolbar.addView(action("⋮", "Más opciones", ::showMenu))
+        root.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(Color.rgb(86, 201, 139))
+            visibility = View.INVISIBLE
+        }
+        root.addView(progressBar, LinearLayout.LayoutParams(-1, dp(2)))
+        content = FrameLayout(this).apply { setBackgroundColor(backgroundColor) }
+        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        updateHistory()
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (web?.canGoBack() == true) web?.goBack() else finish()
+            }
+        })
+
+        // Give the toolbar its first frame before creating Chromium on the main thread.
+        root.doOnPreDraw {
+            root.postOnAnimation {
+                if (!isFinishing && !isDestroyed && web == null) {
+                    openPage(savedInstanceState?.getBundle(STATE_WEB))
                 }
             }
         }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun label(value: String, size: Float, color: Int) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun action(symbol: String, description: String, run: (View) -> Unit) =
+        label(symbol, 26f, Color.WHITE).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            gravity = Gravity.CENTER
+            contentDescription = description
+            isFocusable = true
+            val style = android.util.TypedValue()
+            if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, style, true)) {
+                setBackgroundResource(style.resourceId)
+            }
+            setOnClickListener { run(it) }
+        }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openPage(savedState: Bundle? = null) {
+        try {
+            val page = WebView(this)
+            web = page
+            SafeWebView.harden(page)
+            page.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                BrowserCheck.userAgent().takeIf { it.isNotBlank() }?.let { userAgentString = it }
+            }
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(page, true)
+            }
+            page.webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    if (view !== web || pageFailed) return
+                    if (loadDeadline != null && newProgress > progressBar.progress) armLoadDeadline(page)
+                    progressBar.progress = newProgress
+                    progressBar.visibility = if (newProgress < 100) View.VISIBLE else View.INVISIBLE
+                }
+
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    if (view === web) pageTitle.text = title.orEmpty().ifBlank { "Navegador" }
+                }
+            }
+            page.webViewClient = object : SafeWebViewClient(
+                onGone = {
+                    if (web === page) {
+                        web = null
+                        updateHistory()
+                        showError("El navegador se cerró")
+                    }
+                },
+                onPageError = { if (web === page) showError(it) },
+            ) {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    return request?.isForMainFrame == true && !WebOpen.inApp(request.url.toString())
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    if (view !== web) return
+                    updateAddress(url)
+                    updateHistory()
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    if (view !== web) return
+                    pageFailed = false
+                    progressBar.progress = 0
+                    if (loadDeadline == null) armLoadDeadline(page)
+                }
+
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    if (view === web) cancelLoadDeadline()
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (view !== web) return
+                    cancelLoadDeadline()
+                    updateAddress(url)
+                    updateHistory()
+                    flushCookies()
+                }
+            }
+            content.removeAllViews()
+            content.addView(page, FrameLayout.LayoutParams(-1, -1))
+            armLoadDeadline(page)
+            if (savedState == null || page.restoreState(savedState) == null) page.loadUrl(address)
+        } catch (error: Exception) {
+            android.util.Log.w("SystemWebActivity", "WebView initialization failed: ${error.javaClass.simpleName}")
+            SafeWebView.dispose(web)
+            web = null
+            updateHistory()
+            showError("No se pudo iniciar Android System WebView")
+        }
+    }
+
+    private fun updateAddress(url: String?) {
+        url?.takeIf(WebOpen::inApp)?.let {
+            address = it
+            urlLabel.text = it
+        }
+    }
+
+    private fun updateHistory() {
+        back.isEnabled = web?.canGoBack() == true
+        forward.isEnabled = web?.canGoForward() == true
+        back.alpha = if (back.isEnabled) 1f else 0.45f
+        forward.alpha = if (forward.isEnabled) 1f else 0.45f
+    }
+
+    private fun armLoadDeadline(page: WebView) {
+        cancelLoadDeadline()
+        val deadline = Runnable {
+            loadDeadline = null
+            if (web !== page) return@Runnable
+            page.stopLoading()
+            showError("La página tardó demasiado en mostrar contenido")
+        }
+        loadDeadline = deadline
+        loadHandler.postDelayed(deadline, LOAD_IDLE_TIMEOUT_MS)
+    }
+
+    private fun cancelLoadDeadline() {
+        loadDeadline?.let { loadHandler.removeCallbacks(it) }
+        loadDeadline = null
+    }
+
+    private fun showError(message: String) {
+        cancelLoadDeadline()
+        pageFailed = true
+        progressBar.visibility = View.INVISIBLE
+        content.findViewWithTag<View>("web_error")?.let(content::removeView)
+        val retry = android.widget.Button(this).apply {
+            tag = "web_error"
+            text = "$message · Reintentar"
+            setOnClickListener { reloadPage() }
+        }
+        content.addView(retry, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+    }
+
+    private fun reloadPage() {
+        content.findViewWithTag<View>("web_error")?.let(content::removeView)
+        val page = web
+        pageFailed = false
+        if (page == null) {
+            openPage()
+        } else {
+            progressBar.progress = 0
+            armLoadDeadline(page)
+            page.reload()
+        }
+    }
+
+    private fun showMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add("Recargar").setOnMenuItemClickListener { reloadPage(); true }
+            menu.add("Abrir en el navegador").setOnMenuItemClickListener {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }
+                true
+            }
+            menu.add("Copiar URL").setOnMenuItemClickListener {
+                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("URL", address))
+                true
+            }
+            menu.add("Borrar cookies de este sitio").setOnMenuItemClickListener {
+                runCatching { clearCookies(address) }
+                reloadPage()
+                true
+            }
+            show()
+        }
+    }
+
+    private fun flushCookies() {
+        runCatching { CookieManager.getInstance().flush() }
     }
 
     private fun clearCookies(url: String) {
@@ -189,34 +323,50 @@ class SystemWebActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web?.saveState(outState)
+        outState.putBoolean(STATE_PAGE_FAILED, pageFailed)
+        if (::address.isInitialized) outState.putString(STATE_ADDRESS, address)
+        web?.let { page -> outState.putBundle(STATE_WEB, Bundle().apply { page.saveState(this) }) }
     }
 
     override fun onDestroy() {
-        runCatching { CookieManager.getInstance().flush() }
-        if (isFinishing) {
-            onClosed?.invoke(); onClosed = null
-            // New cookies (a Cloudflare pass, a login): covers that failed are asked again.
+        cancelLoadDeadline()
+        flushCookies()
+        SafeWebView.dispose(web)
+        web = null
+        if (isFinishing && ::address.isInitialized) {
+            val token = intent.getStringExtra(EXTRA_CALLBACK)
+            onClosed?.takeIf { it.first == token }?.let { (_, callback) ->
+                onClosed = null
+                callback(pageFailed)
+            }
             dev.asfakul.yumeiro.ui.image.CoverRetry.bump()
         }
-        web?.let { w -> runCatching { w.stopLoading(); w.destroy() } }
-        web = null
         super.onDestroy()
     }
 
     companion object {
+        private const val LOAD_IDLE_TIMEOUT_MS = 25_000L
         private const val EXTRA_URL = "url"
-        /** Told when the page closes (the opener then reads the site's cookies). One page at a time. */
-        @Volatile private var onClosed: (() -> Unit)? = null
+        private const val STATE_ADDRESS = "browser_address"
+        private const val STATE_WEB = "browser_webview"
+        private const val STATE_PAGE_FAILED = "browser_page_failed"
+        private const val EXTRA_CALLBACK = "browser_callback"
+        @Volatile private var onClosed: Pair<String, (Boolean?) -> Unit>? = null
 
         /** Opens [url] on the system WebView. False when it couldn't open (the caller falls back). */
-        fun open(context: Context, url: String, closed: (() -> Unit)? = null): Boolean {
+        fun open(context: Context, url: String, closed: (() -> Unit)? = null): Boolean =
+            openWithResult(context, url) { closed?.invoke() }
+
+        /** Reports a page error at close, or null when another browser replaces this session. */
+        internal fun openWithResult(context: Context, url: String, closed: (Boolean?) -> Unit): Boolean {
             if (!WebOpen.inApp(url)) return false
-            onClosed?.invoke()
-            onClosed = closed
+            val token = java.util.UUID.randomUUID().toString()
+            onClosed?.second?.invoke(null)
+            onClosed = token to closed
             return runCatching {
-                context.startActivity(Intent(context, SystemWebActivity::class.java).putExtra(EXTRA_URL, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.isSuccess.also { if (!it) onClosed = null }
+                context.startActivity(Intent(context, SystemWebActivity::class.java)
+                    .putExtra(EXTRA_URL, url).putExtra(EXTRA_CALLBACK, token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess.also { if (!it && onClosed?.first == token) onClosed = null }
         }
     }
 }

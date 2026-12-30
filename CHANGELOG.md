@@ -5,6 +5,10 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## 2.14.4
+
+- Fichas con logo, recarga y diagnóstico de extensiones. Acciones por página en el lector y mejoras de caché.
+
 ## Fusión con Yumeiro 2.7.1 (original)
 
 - Se incorporan las novedades del original (v2.7.0 y v2.7.1) sin reemplazar lo del fork: YTG Cloud, sitios web como fuentes, TLS moderno, WireGuard, mejoras del reproductor, tarjetas CNC Verse, mini reproductor y Mi lista en el reproductor.

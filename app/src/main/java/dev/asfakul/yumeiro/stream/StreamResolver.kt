@@ -88,7 +88,7 @@ object StreamResolver {
         if (torrent != null) debrid(context) { torrent(request, torrent.link, it) { n -> debridNote = n } }?.let { return@withContext it }
         if (torrent != null && dev.asfakul.yumeiro.stream.torrent.TorrentStreams.enabled(context)) {
             val opened = try {
-                dev.asfakul.yumeiro.stream.torrent.TorrentStreams.open(context, torrent.link, request.title, NetworkClient.get(context))
+                dev.asfakul.yumeiro.stream.torrent.TorrentStreams.open(context, torrent.link, request.title, NetworkClient.forTransfer(context))
             } catch (e: java.io.IOException) {
                 if (TorrentSettings.server.value.isBlank()) return@withContext Resolution.Failed(tr(R.string.torrent_cant_play, "Torrent can't play"), listOfNotNull(debridNote, e.message ?: tr(R.string.the_torrent_didnt_start, "The torrent didn't start.")).joinToString("\n"))
                 null

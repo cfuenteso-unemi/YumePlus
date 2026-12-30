@@ -37,6 +37,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -114,6 +115,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import dev.asfakul.yumeiro.ui.components.Icon
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -783,6 +785,9 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             }
             if (offlineOn && (provider != null || savedUrls.isNotEmpty()) && !chapters.isNullOrEmpty())
                 dev.asfakul.yumeiro.ui.components.ReadingDownloadButton(saved = savedUrls.isNotEmpty()) { dlSheet = true }
+            IconButton(onClick = { attempt++ }) {
+                Icon(androidx.compose.material.icons.Icons.Default.Refresh, "Actualizar")
+            }
             dev.asfakul.yumeiro.fork.MangaTitleMenu(
                 onRefresh = { attempt++; dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Actualizando…") },
                 onCategories = {
@@ -799,11 +804,6 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         Box(Modifier.fillMaxSize()) {
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; attempt++ }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("manga_detail_list"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // r39 item 41: the person's own banner over the title page (manga sources have none of their own).
-            myBanner?.let { bn -> item("banner") {
-                coil.compose.AsyncImage(model = bn, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(150.dp).clip(yuRound(16)).testTag("title_custom_banner"))
-            } }
             item("head") {
                 var coverPreview by remember(providerId, url) { mutableStateOf(false) }
                 dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }) { modifier ->
@@ -811,6 +811,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                 }
                 dev.asfakul.yumeiro.fork.MangaTitleHeader(
                     providerId, myCover, item.title, details?.author, details?.status, provider?.name,
+                    banner = myBanner, titleKey = artKey,
                     onCoverClick = { coverPreview = true },
                     metadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
                         provider?.ecosystem,
@@ -1001,6 +1002,7 @@ fun MangaCoverImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     mangaUrl: String? = null,
+    titleKey: String? = null,
 ) {
     val hub by SourceHub.state.collectAsState()
     val provider = remember(providerId, hub.generation) { SourceHub.manga(providerId) }
@@ -1015,7 +1017,7 @@ fun MangaCoverImage(
     // forkbycarl COVER-1: Mihon extensions load covers with their own client (cookies, Cloudflare), as in Chimahon.
     val viaSource = remember(provider) { provider is dev.asfakul.yumeiro.sources.tachiyomi.MihonMangaProvider }
     dev.asfakul.yumeiro.ui.screens.online.PosterImage(
-        safeCover, headers, modifier,
+        safeCover, headers, modifier, titleKey = titleKey,
         fallbackIcon = Icons.AutoMirrored.Filled.MenuBookMirrored,
         contentScale = contentScale,
         sourceId = if (viaSource && safeCover != null && !safeCover.startsWith("file:") && !safeCover.startsWith("content:") && !safeCover.startsWith("/")) providerId else null,
@@ -1409,6 +1411,10 @@ private fun MangaReaderChapter(
             }
             .focusRequester(surface).focusable(),
     ) {
+        var selectedPage by remember(providerId, chapterUrl) { mutableStateOf<Pair<MangaPageRef, PageBitmap>?>(null) }
+        selectedPage?.let { (page, image) ->
+            if (provider != null) ReaderPageActions(provider, page, providerId, mangaUrl, image, tlUse) { selectedPage = null }
+        }
         val list = pages
         // r48 (#91): the next pages are downloaded while this one is read (they used to start only on screen).
         if (list != null && provider != null && provider.ecosystem != "offline") LaunchedEffect(list, current, rs.loadAll) {
@@ -1468,7 +1474,7 @@ private fun MangaReaderChapter(
                 ZoomBox(strip = true, onTap = { at, box -> tapAt(at, box) }, zoomed = zoomed, listState = state) {
                     LazyColumn(state = state, modifier = Modifier.fillMaxSize().testTag("reader_strip"),
                         verticalArrangement = Arrangement.spacedBy(if (rs.webtoonGap) 8.dp else 0.dp)) {
-                        itemsIndexed(list, key = { i, _ -> i }) { _, p -> androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality, LocalTlView provides tlView) { PageImage(provider!!, p, fillWidth = rs.webtoonFitWidth, tl = tlUse, filter = pageFilter) } }
+                        itemsIndexed(list, key = { i, _ -> i }) { _, p -> androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality, LocalTlView provides tlView) { PageImage(provider = provider!!, page = p, fillWidth = rs.webtoonFitWidth, tl = tlUse, filter = pageFilter, onHold = { ref, image -> selectedPage = ref to image }) } }
                         if (next != null) item(key = "next_chapter") { NextChapterCard(next) { onGo(next) } }
                         else if (provider?.ecosystem == "offline") item(key = "saved_end") { SavedEndCard() }
                     }
@@ -1508,7 +1514,7 @@ private fun MangaReaderChapter(
                 HorizontalPager(pager, modifier = Modifier.fillMaxSize().testTag("reader_pager"), reverseLayout = mode == MangaReaderControls.Mode.PAGED_RTL,
                     beyondViewportPageCount = 1) { i ->
                     if (i >= list.size) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { next?.let { n -> NextChapterCard(n) { onGo(n) } } ?: SavedEndCard() }
-                    else ZoomBox(strip = false, onTap = { at, box -> tapAt(at, box) }, zoomed = if (i == pager.currentPage) zoomed else null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality, LocalTlView provides tlView) { PageImage(provider!!, list[i], fillWidth = false, tl = tlUse, filter = pageFilter) } } }
+                    else ZoomBox(strip = false, onTap = { at, box -> tapAt(at, box) }, zoomed = if (i == pager.currentPage) zoomed else null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.runtime.CompositionLocalProvider(LocalOriginalPages provides rs.originalQuality, LocalTlView provides tlView) { PageImage(provider = provider!!, page = list[i], fillWidth = false, tl = tlUse, filter = pageFilter, onHold = { ref, image -> selectedPage = ref to image }) } } }
                 }
                 }
             }
@@ -1982,7 +1988,8 @@ private fun rememberPageBitmap(provider: MangaProvider, page: MangaPageRef, atte
 }
 
 @Composable
-private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Boolean, tl: MangaTranslate.Settings? = null,
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun PageImage(onHold: (MangaPageRef, PageBitmap) -> Unit, provider: MangaProvider, page: MangaPageRef, fillWidth: Boolean, tl: MangaTranslate.Settings? = null,
     filter: androidx.compose.ui.graphics.ColorFilter? = null) {
     var attempt by remember { mutableStateOf(0) }
     val context = LocalContext.current
@@ -2013,7 +2020,19 @@ private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Bo
         }
         else -> {
             val p = r.getOrThrow()
-            if (p.strips.size == 1) Box(if (fillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
+            val hold = Modifier.pointerInput(page, p) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (awaitLongPressOrCancellation(down.id) != null) {
+                        onHold(page, p)
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+            }
+            if (p.strips.size == 1) Box(if (fillWidth) hold.fillMaxWidth() else hold.fillMaxSize()) {
                 Image(p.strips[0].asImageBitmap(), tr(R.string.page_2, "Page %1\$s", page.index + 1), contentScale = if (fillWidth) ContentScale.FillWidth else ContentScale.Fit,
                     colorFilter = filter, modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
                 bubbles?.let { TlOverlay(TlPageBoxes(it, page.index, p.width, p.height), fillWidth, view.style, Modifier.matchParentSize()) }
@@ -2023,7 +2042,7 @@ private fun PageImage(provider: MangaProvider, page: MangaPageRef, fillWidth: Bo
                 val images = remember(p) { p.strips.map { it.asImageBitmap() } }
                 val ratio = p.width.toFloat() / p.height
                 val box = if (fillWidth) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxSize().wrapContentSize().aspectRatio(ratio)
-                Box(box) {
+                Box(box.then(hold)) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Page ${page.index + 1}" }) {
                     val k = size.width / p.width
                     var top = 0f

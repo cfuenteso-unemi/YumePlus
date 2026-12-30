@@ -76,28 +76,65 @@ object TachiyomiIndex {
 
     // region v2
 
+    internal const val MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024
+    private const val MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+
+    internal class ReadFailure(message: String, cause: java.io.IOException? = null) :
+        java.io.IOException(message, cause)
+
+    internal fun readDownload(stream: java.io.InputStream, contentLength: Long): ByteArray {
+        if (contentLength > MAX_DOWNLOAD_BYTES) throw ReadFailure("Extension index exceeds $MAX_DOWNLOAD_BYTES bytes")
+        return readLimited(stream, MAX_DOWNLOAD_BYTES)
+    }
+
+    private fun readLimited(stream: java.io.InputStream, limit: Int): ByteArray {
+        try {
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = stream.read(buffer, 0, minOf(buffer.size, limit - output.size() + 1))
+                if (count == -1) return output.toByteArray()
+                if (count > limit - output.size()) throw ReadFailure("Extension index exceeds $limit bytes")
+                output.write(buffer, 0, count)
+            }
+        } catch (error: ReadFailure) {
+            throw error
+        } catch (error: java.io.IOException) {
+            throw ReadFailure("Could not read the extension index", error)
+        }
+    }
+
+    private fun unpack(bytes: ByteArray): ByteArray {
+        if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) return bytes
+        try {
+            return GZIPInputStream(ByteArrayInputStream(bytes)).use { readLimited(it, MAX_DECOMPRESSED_BYTES) }
+        } catch (error: ReadFailure) {
+            throw error
+        } catch (error: java.io.IOException) {
+            throw ReadFailure("Could not decompress the extension index", error)
+        }
+    }
+
     /** Decodes a v2 index from raw bytes: gzip or not, protobuf or JSON (sniffed, not trusted from the URL). */
     fun parseV2(bytes: ByteArray, indexUrl: String, bareList: Boolean = false): Parsed {
-        val raw = if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
-            GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
-        } else bytes
+        val raw = unpack(bytes)
         val first = raw.firstOrNull { it.toInt().toChar() !in " \t\r\n\uFEFF" }
         return if (first == '{'.code.toByte()) parseV2Json(raw.decodeToString(), indexUrl) else parseV2Proto(raw, indexUrl, bareList)
     }
 
     /** `extensionListUrl` stores (the list lives in a second file) return it here instead of entries. */
-    fun extensionListUrl(bytes: ByteArray): String? = runCatching {
-        val raw = if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
-            GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
-        } else bytes
-        val first = raw.firstOrNull { it.toInt().toChar() !in " \t\r\n\uFEFF" }
-        if (first == '{'.code.toByte()) {
-            TachiyomiRuntime.json.parseToJsonElement(raw.decodeToString()).jsonObject.str("extensionListUrl")
-        } else {
-            @OptIn(ExperimentalSerializationApi::class)
-            ProtoBuf.decodeFromByteArray<PbIndex>(raw).extensionListUrl
-        }
-    }.getOrNull()?.takeIf { it.isNotBlank() }
+    fun extensionListUrl(bytes: ByteArray): String? {
+        val raw = unpack(bytes)
+        return runCatching {
+            val first = raw.firstOrNull { it.toInt().toChar() !in " \t\r\n\uFEFF" }
+            if (first == '{'.code.toByte()) {
+                TachiyomiRuntime.json.parseToJsonElement(raw.decodeToString()).jsonObject.str("extensionListUrl")
+            } else {
+                @OptIn(ExperimentalSerializationApi::class)
+                ProtoBuf.decodeFromByteArray<PbIndex>(raw).extensionListUrl
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
 
     fun parseV2Json(body: String, indexUrl: String): Parsed {
         val root = TachiyomiRuntime.json.parseToJsonElement(body).jsonObject

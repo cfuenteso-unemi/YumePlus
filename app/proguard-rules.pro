@@ -211,3 +211,6 @@
 
 # Item 70: the app-wide coroutine handler is found by ServiceLoader (META-INF/services), never by a direct reference.
 -keep class dev.asfakul.yumeiro.diagnostics.CoroutineCrashRecorder { <init>(); }
+
+# MPV native player: libplayer.so looks up MPV callbacks by name via JNI.
+-keep class is.xyz.mpv.** { *; }

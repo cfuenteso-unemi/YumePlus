@@ -21,4 +21,17 @@
     <string name="plus_trust_done">Extensiones cargadas: %1$d. Fallos: %2$d.</string>
     <string name="plus_trusting">Aprobando extensiones…</string>
     <string name="plus_inside">Dentro de YumePlus</string>
+    <string name="plus_age_rating_hint">La clasificación en la ficha y un aviso breve al iniciar la reproducción</string>
+    <string name="age_all_audience">Todas las edades</string>
+    <string name="age_all_guidance">Contenido familiar sin violencia ni temas sensibles.</string>
+    <string name="age_pg_audience">Público joven (con guía)</string>
+    <string name="age_pg_guidance">Humor grosero, violencia leve o temas de pérdida.</string>
+    <string name="age_12_audience">Niños mayores y adolescentes</string>
+    <string name="age_12_guidance">Lenguaje obsceno ocasional, violencia leve o acoso escolar.</string>
+    <string name="age_14_audience">Adolescentes</string>
+    <string name="age_14_guidance">Violencia fuerte con algo de sangre y temas sugerentes.</string>
+    <string name="age_16_audience">Adolescentes mayores</string>
+    <string name="age_16_guidance">Violencia gráfica, lenguaje fuerte y desnudos no explícitos.</string>
+    <string name="age_18_audience">Solo adultos</string>
+    <string name="age_18_guidance">Violencia extrema, desnudez y contenido sexual explícito.</string>
 </resources>

@@ -88,6 +88,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import dev.asfakul.yumeiro.ui.components.Icon
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import dev.asfakul.yumeiro.ui.components.GlassOutlinedButton as OutlinedButton
@@ -799,6 +800,9 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, item.name,
                 dev.asfakul.yumeiro.ui.screens.library.novelCategoryKey(item.pluginId, item.path),
             ) { askCategories = false }
+            IconButton(onClick = { attempt++ }) {
+                Icon(androidx.compose.material.icons.Icons.Default.Refresh, "Actualizar")
+            }
             dev.asfakul.yumeiro.fork.MangaTitleMenu(
                 onRefresh = { attempt++ },
                 onCategories = { if (!saved) scope.launch(Dispatchers.IO) { NovelLibrary.setSaved(context, item, true) }; askCategories = true },
@@ -831,10 +835,6 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
         // forkbycarl CACHE-ALL: pull down to ask the site again (the kept page shows until then).
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; attempt++ }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("novel_chapters"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp)) {
-            myBanner?.let { bn -> item("banner") {
-                coil.compose.AsyncImage(model = bn, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(150.dp).padding(bottom = 10.dp).clip(yuRound(16)).testTag("title_custom_banner"))
-            } }
             item("head") {
                 // forkbycarl: the same header and action row as the manga page.
                 val imageHeaders = remember(d.pluginId) { dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId) }
@@ -848,10 +848,11 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 }
                 dev.asfakul.yumeiro.fork.TitleHeader(
                     imageHeaders, myCover, d.name, d.author, d.status, sourcePlugin?.name,
+                    banner = myBanner,
                     onCoverClick = { coverPreview = true },
                     poster = {
                         dev.asfakul.yumeiro.ui.screens.online.PosterImage(
-                            myCover, imageHeaders, Modifier.fillMaxSize(),
+                            myCover, imageHeaders, Modifier.fillMaxSize(), titleKey = artKey,
                             fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,
                         )
                     },

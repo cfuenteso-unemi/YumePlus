@@ -178,6 +178,19 @@ object MangaTranslate {
         }
     }
 
+    /** Manual OCR bypasses translated-page caches without replacing the full page. */
+    internal suspend fun recognizeCrop(c: Context, image: Bitmap, area: android.graphics.Rect, s: Settings): String =
+        withContext(Dispatchers.Default) {
+            lock.withLock {
+                val crop = Bitmap.createBitmap(image, area.left, area.top, area.width(), area.height())
+                try {
+                    engine(c).ocr(crop, MangaTlPlan.script(s.from), s.quality).joinToString("\n") { it.text }
+                } finally {
+                    if (crop !== image) crop.recycle()
+                }
+            }
+        }
+
     /** OCR (or what it read before), language, reading order, translation. Under [lock]. */
     private suspend fun work(c: Context, pageId: String, strips: List<Bitmap>, s: Settings, pagedRtl: Boolean): List<MangaTlPlan.Bubble> {
         val e = engine(c)

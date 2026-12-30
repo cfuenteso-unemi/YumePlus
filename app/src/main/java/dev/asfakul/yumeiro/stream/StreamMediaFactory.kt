@@ -188,7 +188,10 @@ object StreamMediaFactory {
      * which adds the playing video's Referer / Origin / User-Agent / Cookie / headers on each connection
      * (r62 item 3: unit-tested on manifest + segment + key, see WebsiteStreamHeadersTest).
      */
-    internal fun mediaChain(appContext: Context, uriNow: () -> String): MediaChain {
+    internal fun mediaChain(appContext: Context, uriNow: () -> String): MediaChain =
+        buildChain(appContext, uriNow, false)
+
+    private fun buildChain(appContext: Context, uriNow: () -> String, trailer: Boolean): MediaChain {
         val defaultUa = Util.getUserAgent(appContext, "Yumeiro")
         // Headers are looked up on every connection so a stream resolved (or refreshed) after the
         // player was created still gets its Referer / Cookie / token headers.
@@ -197,7 +200,7 @@ object StreamMediaFactory {
         // r77: local files are read 64 KB at a time.
         val upstream = LocalReadAheadDataSource.Factory(DefaultDataSource.Factory(appContext, http))
         val adFilter = AdFilterDataSource.Factory {
-            VideoCacheDataSource(appContext, upstream) { StreamRepository.requestFor(uriNow()) }
+            VideoCacheDataSource(appContext, upstream, trailer) { StreamRepository.requestFor(uriNow()) }
         }
         return MediaChain(http, adFilter, SafeSubtitleDataSource.Factory(adFilter))
     }
@@ -206,9 +209,15 @@ object StreamMediaFactory {
      * [uriNow] is the key of the video the player is playing now (headers, DRM): a player reused by
      * [dev.asfakul.yumeiro.player.PlaybackSession] for the next video looks up that video's request.
      */
-    fun createPlayer(context: Context, uri: String, uriNow: () -> String = { uri }): ExoPlayer {
+    fun createPlayer(context: Context, uri: String, uriNow: () -> String = { uri }): ExoPlayer =
+        buildPlayer(context, uri, uriNow, false)
+
+    internal fun createTrailerPlayer(context: Context, uri: String): ExoPlayer =
+        buildPlayer(context, uri, { uri }, true)
+
+    private fun buildPlayer(context: Context, uri: String, uriNow: () -> String, trailer: Boolean): ExoPlayer {
         val appContext = context.applicationContext
-        val chain = mediaChain(appContext, uriNow)
+        val chain = buildChain(appContext, uriNow, trailer)
         val http = chain.http
         val adFilter = chain.adFilter
         val dataSourceFactory: DataSource.Factory = chain.factory
@@ -374,22 +383,24 @@ internal object VideoDiskCache {
     private const val TAG = "VideoDiskCache"
     internal const val PRIVATE_DIR = "ym_video_cache"
     private const val MAX_BYTES = 256L * 1024 * 1024
+    private const val TRAILERS = "trailers"
+    private const val TRAILER_BYTES = 64L * 1024 * 1024
     private val openCaches = mutableMapOf<File, SimpleCache>()
 
-    private fun customDir(context: Context): File? =
-        runCatching { StorageRoot.folderFile(context, "cache/${StorageRoot.CACHE_VIDEO}") }
+    private fun customDir(context: Context, trailer: Boolean = false): File? =
+        runCatching { StorageRoot.folderFile(context, if (trailer) "cache/trailers" else "cache/${StorageRoot.CACHE_VIDEO}") }
             .getOrNull()?.takeIf { it.isDirectory && it.canWrite() }
 
     @Synchronized
-    fun get(context: Context): SimpleCache? {
-        val fallback = File(context.cacheDir, PRIVATE_DIR)
-        return customDir(context)?.let { open(context, it) } ?: open(context, fallback)
+    fun get(context: Context, trailer: Boolean = false): SimpleCache? {
+        val fallback = File(context.cacheDir, if (trailer) TRAILERS else PRIVATE_DIR)
+        return customDir(context, trailer)?.let { open(context, it) } ?: open(context, fallback)
     }
 
     private fun open(context: Context, dir: File): SimpleCache? {
         openCaches[dir]?.let { return it }
         return runCatching {
-            val cache = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_BYTES), StandaloneDatabaseProvider(context))
+            val cache = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(if (dir.name == TRAILERS) TRAILER_BYTES else MAX_BYTES), StandaloneDatabaseProvider(context))
             try {
                 cache.checkInitialization()
             } catch (error: Exception) {
@@ -402,7 +413,8 @@ internal object VideoDiskCache {
 
     @Synchronized
     fun clear(context: Context): Long {
-        val folders = openCaches.keys + listOfNotNull(File(context.cacheDir, PRIVATE_DIR), customDir(context))
+        val folders = openCaches.keys + listOfNotNull(File(context.cacheDir, PRIVATE_DIR), customDir(context),
+            File(context.cacheDir, TRAILERS), customDir(context, true))
         return folders.sumOf { dir ->
             val cache = openCaches[dir]
             if (cache != null) {
@@ -424,6 +436,7 @@ internal object VideoDiskCache {
 private class VideoCacheDataSource(
     private val context: Context,
     private val upstream: DataSource.Factory,
+    private val trailer: Boolean,
     private val request: () -> StreamRequest?,
 ) : DataSource {
     private val listeners = mutableListOf<TransferListener>()
@@ -440,8 +453,8 @@ private class VideoCacheDataSource(
         // Playlists, live segments and local files must always use their normal upstream.
         val useCache = dataSpec.uri.scheme in setOf("http", "https") &&
             !isLoopbackUrl(dataSpec.uri.toString()) && dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET &&
-            extension in videoExtensions
-        val cache = if (useCache) VideoDiskCache.get(context) else null
+            (extension in videoExtensions || (trailer && dataSpec.uri.getQueryParameter("itag") != null))
+        val cache = if (useCache) VideoDiskCache.get(context, trailer) else null
         val source = if (cache == null) upstream.createDataSource() else CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
@@ -451,7 +464,11 @@ private class VideoCacheDataSource(
                 val headers = stream?.requestHeaders().orEmpty() + stream?.headersFor(spec.uri.toString()).orEmpty() +
                     spec.httpRequestHeaders
                 val identity = buildString {
-                    appendLine(spec.key ?: spec.uri.toString())
+                    val track = if (trailer) spec.uri.getQueryParameter("itag") else null
+                    val page = stream?.pageUrl
+                    if (trailer && !page.isNullOrBlank() && track != null) {
+                        appendLine("$page|$track|" + spec.uri.getQueryParameter("lmt") + "|" + spec.uri.getQueryParameter("range"))
+                    } else appendLine(spec.key ?: spec.uri.toString())
                     appendLine(stream?.userAgent.orEmpty())
                     headers.toSortedMap().forEach { (name, value) -> appendLine("$name: $value") }
                 }
@@ -484,7 +501,7 @@ private class VideoCacheDataSource(
 
 /** R35 item 6: the app's own loopback streams get their own client ([NetworkClient.loopback]); the rest the shared one. */
 internal fun baseClientFor(url: String?, context: Context?): okhttp3.OkHttpClient =
-    if (url != null && isLoopbackUrl(url)) NetworkClient.loopback() else NetworkClient.get(context)
+    if (url != null && isLoopbackUrl(url)) NetworkClient.loopback() else NetworkClient.forTransfer(context)
 
 /** A link to this phone's own loopback server (plain Java parsing; works off the main thread and in tests). */
 fun isLoopbackUrl(url: String): Boolean = runCatching { java.net.URI(url).host?.trim('[', ']')?.lowercase() }.getOrNull()

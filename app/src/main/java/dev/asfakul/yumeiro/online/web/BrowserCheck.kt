@@ -65,6 +65,7 @@ object BrowserCheck {
         val html: String? = null,
         /** r56: where the widget's token goes. */
         internal val token: CompletableDeferred<String>? = null,
+        internal val onManualClose: ((Boolean?) -> Unit)? = null,
     )
 
     /** Why a site page is shown. */
@@ -347,8 +348,9 @@ object BrowserCheck {
      */
     fun passPresent(host: String): Boolean = webCookies("https://$host/").isNotEmpty()
 
-    private fun hasClearance(cookies: Map<String, String>) =
-        cookies.keys.any { it == "cf_clearance" || it.startsWith("__ddg") || it == "__ddgid_" }
+    private fun isClearanceCookie(name: String) = name == "cf_clearance" || name.startsWith("__ddg")
+
+    private fun hasClearance(cookies: Map<String, String>) = cookies.keys.any(::isClearanceCookie)
 
     /**
      * Gets a clearance for [url]: first silently, then (when [interactive] and the app is open) by
@@ -612,12 +614,14 @@ object BrowserCheck {
     fun onBlocked(host: String) {
         declined[host] = System.currentTimeMillis()
         noteBlocked(host)
+        _pending.value?.done?.complete(false)
         cancel()
     }
 
     /** Called by the UI when the user closes the check page. */
-    fun cancel() {
+    fun cancel(pageFailed: Boolean = false) {
         val p = _pending.value
+        p?.onManualClose?.invoke(true.takeIf { pageFailed })
         p?.done?.complete(false); _pending.value = null
         // r56: the user closed a Turnstile widget: the site is paused like any closed check.
         if (p?.token != null && !p.token.isCompleted) VerificationCenter.report(p.host, VerificationCenter.Outcome.CLOSED_BY_USER)
@@ -652,7 +656,11 @@ object BrowserCheck {
     }
 
     /** Called by the UI when the user taps Done on a page they opened themselves. */
-    fun finish() { _pending.value?.done?.complete(true) }
+    fun finish(pageFailed: Boolean = false) {
+        val pending = _pending.value ?: return
+        val close = pending.onManualClose
+        if (close != null) close(pageFailed) else pending.done.complete(!pageFailed)
+    }
 
     /** Called by the UI after each page load of the check page. */
     fun onPageLoaded(url: String) {
@@ -673,20 +681,39 @@ object BrowserCheck {
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return
         _pending.value?.done?.complete(false)
         val done = CompletableDeferred<Boolean>()
-        // forkbycarl WEB-SYSTEM: the page opens on the phone's System WebView screen (Mihon / Chimahon-like); closing
-        // it counts as Done, so its cookies (cf_clearance, logins) reach this site's requests. The old window is only
-        // the fallback when that screen can't open.
+        val previousCookies = if (purpose == Purpose.CHECK) webCookies(url) else emptyMap()
+        var cookies = emptyMap<String, String>()
+        val close: (Boolean?) -> Unit = close@{ pageFailed ->
+            if (done.isCompleted) return@close
+            if (pageFailed == false || (pageFailed == true && purpose == Purpose.LOGIN)) {
+                cookies = webCookies(url)
+            }
+            val validated = purpose == Purpose.CHECK && pageFailed == false &&
+                cookies.any { (name, value) -> isClearanceCookie(name) && value.isNotBlank() && value != previousCookies[name] }
+            if (purpose == Purpose.CHECK && !validated) {
+                val blocked = VerificationCenter.site(host)?.let {
+                    it.state == VerificationCenter.State.BLOCKED && VerificationPolicy.holding(it, System.currentTimeMillis())
+                } == true
+                if (pageFailed == true) {
+                    VerificationCenter.report(host, VerificationCenter.Outcome.FAILED)
+                } else if (blocked) {
+                    Log.i(TAG, "$host: verification closed without validation; keeping the active block")
+                } else {
+                    VerificationCenter.report(host, VerificationCenter.Outcome.CLOSED_BY_USER)
+                }
+            }
+            done.complete(validated || (purpose == Purpose.LOGIN && pageFailed != null))
+        }
         val ctx = appContext
-        val opened = ctx != null && dev.asfakul.yumeiro.fork.SystemWebActivity.open(ctx, url) { done.complete(true) }
-        if (!opened) _pending.value = Pending(url, host, done, manual = true, purpose = purpose)
+        val opened = ctx != null && dev.asfakul.yumeiro.fork.SystemWebActivity.openWithResult(ctx, url, close)
+        if (!opened) _pending.value = Pending(url, host, done, manual = true, purpose = purpose, onManualClose = close)
         scope.launch {
             val ok = try { done.await() } finally { if (_pending.value?.done === done) _pending.value = null }
             if (ok) {
                 runCatching { CookieManager.getInstance().flush() }
                 declined.remove(host); blockedNoticeAt.remove(host); askAgainNoticeAt.remove(host)
-                val c = webCookies(url)
-                if (c.isNotEmpty()) cleared[host] = Clearance(c, userAgent())
-                if (hasClearance(c) || purpose == Purpose.CHECK) VerificationCenter.report(host, VerificationCenter.Outcome.PASSED)
+                if (cookies.isNotEmpty()) cleared[host] = Clearance(cookies, userAgent())
+                if (hasClearance(cookies)) VerificationCenter.report(host, VerificationCenter.Outcome.PASSED)
                 SiteLogins.add(appContext, host)
             }
             onDone?.invoke(ok)

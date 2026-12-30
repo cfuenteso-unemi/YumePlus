@@ -107,8 +107,13 @@ object NovelOffline {
         var success = true
         for ((dir, book) in indexed(c, profile)) {
             for (chapter in book.chapters.filter { it.path in book.saved }) {
-                if (dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, book.pluginId, book.name, book.path,
-                        chapter.name, chapter.path, chapterFile(dir, chapter.path)) == null) success = false
+                try {
+                    if (dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, book.pluginId, book.name, book.path,
+                            chapter.name, chapter.path, chapterFile(dir, chapter.path)) == null) success = false
+                } catch (failure: dev.asfakul.yumeiro.storage.SafDownloads.ReadingPublicationException) {
+                    Log.w(TAG, "Could not republish " + chapter.path, failure)
+                    success = false
+                }
             }
         }
         return success
@@ -134,8 +139,16 @@ object NovelOffline {
         val o = JSONObject().put("plugin", d.pluginId).put("path", d.path).put("name", d.name).put("cover", d.cover.orEmpty())
             .put("author", d.author.orEmpty()).put("status", d.status.orEmpty()).put("summary", d.summary.orEmpty())
             .put("genres", JSONArray(d.genres)).put("chapters", arr)
-        val tmp = File(dir, "book.json.part"); tmp.writeText(o.toString())
-        if (!tmp.renameTo(File(dir, "book.json"))) { File(dir, "book.json").delete(); tmp.renameTo(File(dir, "book.json")) }
+        val target = File(dir, "book.json")
+        val temporary = File.createTempFile("book-", ".part", dir)
+        try {
+            temporary.writeText(o.toString())
+            android.system.Os.rename(temporary.path, target.path)
+        } finally {
+            if (!temporary.delete() && temporary.exists()) {
+                android.util.Log.w(TAG, "Could not remove temporary book index: $temporary")
+            }
+        }
     }
 
     /** r39 item 38: keeps the stored page current when the title loads online (only for a novel with downloads). */
@@ -144,6 +157,13 @@ object NovelOffline {
         if (d.chapters.isEmpty()) return
         val dir = bookDir(c, d.pluginId, d.path)
         runCatching { dir.mkdirs(); writeBook(dir, merge(d, details(c, d.pluginId, d.path))) }
+        with(d) {
+            val summaryJson = JSONObject().put("title", name).put("synopsis", summary)
+                .put("genres", JSONArray(genres)).put("author", author).put("status", status)
+                .put("chapters", this.chapters.size)
+            dev.asfakul.yumeiro.storage.StorageRoot.mirrorTitle(c, "metadata", "novel|$pluginId|$path",
+                "application/json", summaryJson.toString().toByteArray())
+        }
     }
 
     fun refreshBook(c: Context, d: NovelDetails) {
@@ -256,7 +276,7 @@ object NovelOffline {
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    Log.w(TAG, "save: ${error.message}")
+                    Log.w(TAG, "save: ${error.message}", error)
                     error
                 } finally {
                     _progress.update { it - key }

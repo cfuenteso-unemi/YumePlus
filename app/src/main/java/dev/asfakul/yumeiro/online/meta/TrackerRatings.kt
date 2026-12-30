@@ -69,7 +69,7 @@ object TrackerRatings {
 
     /** A cached GET: the body is kept a day so the page does not ask every tracker each time it opens. */
     private suspend fun cached(key: String, fetch: suspend () -> String?): String? =
-        dev.asfakul.yumeiro.cache.DataCache.read(NS, key, CACHE_MS)
+        TitleFacts.readFact(NS, key, CACHE_MS)
             ?: fetch()?.also { dev.asfakul.yumeiro.cache.DataCache.write(NS, key, it) }
 
     private suspend fun tmdb(ids: Ids): Rating? {

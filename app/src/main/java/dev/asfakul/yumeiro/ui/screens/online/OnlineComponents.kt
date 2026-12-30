@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.asfakul.yumeiro.online.OnlineItem
@@ -100,6 +101,7 @@ internal fun PosterImage(
     contentScale: ContentScale = ContentScale.Crop,
     /** forkbycarl COVER-1: load through this manga source's own client (Mihon-like) instead of the app's. */
     sourceId: String? = null,
+    titleKey: String? = null,
     onLoadError: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -108,7 +110,8 @@ internal fun PosterImage(
     val online by dev.asfakul.yumeiro.network.Connectivity.online.collectAsState()
     val retry by dev.asfakul.yumeiro.ui.image.CoverRetry.gen.collectAsState()
     val latestLoadError by androidx.compose.runtime.rememberUpdatedState(onLoadError)
-    val request = remember(url, headers, online, sourceId, retry) {
+    val mirrorScope = if (titleKey != null) androidx.compose.runtime.rememberCoroutineScope() else null
+    val request = remember(url, headers, online, sourceId, retry, titleKey) {
         val via = if (sourceId != null && !url.isNullOrBlank()) dev.asfakul.yumeiro.ui.image.SourceCover(sourceId, url) else null
         ImageRequest.Builder(context).data(via ?: url?.takeIf { it.isNotBlank() }).apply {
             if (via != null) {
@@ -117,7 +120,12 @@ internal fun PosterImage(
                 // forkbycarl COVER-4: any failure (download or reading the picture, e.g. a format the phone can't
                 // decode) goes to the manga log once per address, so it can be told apart.
             } else headers.forEach { (k, v) -> runCatching { addHeader(k, v) } }
-            listener(onError = { _, r ->
+            if (titleKey != null) allowHardware(false)
+            listener(onSuccess = { _, result ->
+                if (titleKey != null) mirrorScope?.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    mirrorArtwork(context, "images", titleKey, result.drawable)
+                }
+            }, onError = { _, r ->
                 if (via != null) dev.asfakul.yumeiro.ui.image.CoverRetry.report(context, via.url, r.throwable)
                 latestLoadError?.invoke()
             })
@@ -571,4 +579,18 @@ private fun tappedImpression(ctx: android.content.Context, item: OnlineItem) {
     if (!dev.asfakul.yumeiro.intel.Interest.state.value.autoDetect) return
     val t = item.interestTarget()
     runCatching { dev.asfakul.yumeiro.intel.Interest.impression(ctx, t.kind, t.key, t.title, tapped = true) }
+}
+
+internal fun mirrorArtwork(
+    context: android.content.Context, folder: String, key: String, drawable: android.graphics.drawable.Drawable,
+) {
+    runCatching {
+        if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) == null) return
+        val image = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return
+        if (image.width.toLong() * image.height > 2_000_000L) return
+        val out = java.io.ByteArrayOutputStream()
+        if (image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) {
+            dev.asfakul.yumeiro.storage.StorageRoot.mirrorTitle(context, folder, key, "image/png", out.toByteArray())
+        }
+    }.onFailure { android.util.Log.w("TitleArt", folder, it) }
 }

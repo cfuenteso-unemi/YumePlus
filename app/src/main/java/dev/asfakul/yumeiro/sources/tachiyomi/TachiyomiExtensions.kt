@@ -386,7 +386,10 @@ object TachiyomiExtensions {
         val base = repo.base()
         val http = NetworkClient.get(context)
         fun request(url: String, previous: ExtensionIndexCache.Document? = null): IndexResponse {
-            val builder = Request.Builder().url(url).header("Cache-Control", "no-cache")
+            val builder = Request.Builder().url(url)
+                .header("Cache-Control", "no-cache")
+                // Keep HTTP transport decoding from bypassing the download byte limit.
+                .header("Accept-Encoding", "identity")
             previous?.etag?.let { builder.header("If-None-Match", it) }
             previous?.lastModified?.let { builder.header("If-Modified-Since", it) }
             val started = SystemClock.elapsedRealtime()
@@ -398,7 +401,7 @@ object TachiyomiExtensions {
                     response.code == 304 && previous != null -> IndexResponse(previous, null)
                     response.code == 404 -> IndexResponse(ExtensionIndexCache.Document("404"), null)
                     response.isSuccessful -> {
-                        val body = response.body.bytes()
+                        val body = TachiyomiIndex.readDownload(response.body.byteStream(), response.body.contentLength())
                         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(body)
                             .joinToString("") { "%02x".format(it) }
                         IndexResponse(ExtensionIndexCache.Document(digest, response.header("ETag"),
@@ -417,6 +420,7 @@ object TachiyomiExtensions {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (e is TachiyomiIndex.ReadFailure) throw e
                         AppLog.extension(context, "fallo GET", "$url $e")
                         null
                     }
@@ -463,17 +467,26 @@ object TachiyomiExtensions {
             )
         }
 
-        val meta = runCatching { TachiyomiIndex.parseRepoJson(bytes("$base/repo.json").decodeToString()) }
-            .getOrDefault(TachiyomiIndex.Meta())
-        meta.indexV2?.let { url -> runCatching { v2(url, meta) }.onFailure { AppLog.extension(context, "índice v2", "$base $it") }.getOrNull()?.takeIf { it.entries.isNotEmpty() }?.let { return snapshot(it) } }
+        fun <T> tryFormat(label: String, parse: () -> T): Result<T> = runCatching(parse).onFailure { error ->
+            if (error is TachiyomiIndex.ReadFailure || error is CancellationException) throw error
+            AppLog.extension(context, label, "$base $error")
+        }
 
-        val v1 = runCatching { TachiyomiIndex.parseV1(bytes("$base/index.min.json").decodeToString()) }
-        val v1List = v1.onFailure { AppLog.extension(context, "index.min.json", "$base $it") }.getOrNull()
+        val meta = tryFormat("repo.json") { TachiyomiIndex.parseRepoJson(bytes("$base/repo.json").decodeToString()) }
+            .getOrDefault(TachiyomiIndex.Meta())
+        meta.indexV2?.let { url ->
+            tryFormat("índice v2") { v2(url, meta) }.getOrNull()
+                ?.takeIf { it.entries.isNotEmpty() }?.let { return snapshot(it) }
+        }
+
+        val v1 = tryFormat("index.min.json") { TachiyomiIndex.parseV1(bytes("$base/index.min.json").decodeToString()) }
+        val v1List = v1.getOrNull()
         if (v1List != null && v1List.isNotEmpty() && !TachiyomiIndex.isPlaceholderOnly(v1List)) {
             return snapshot(TachiyomiIndex.Parsed(v1List, meta))
         }
         for (file in listOf("index.pb", "index.json")) {
-            runCatching { v2("$base/$file", meta) }.onFailure { AppLog.extension(context, "índice v2", "$base $it") }.getOrNull()?.takeIf { it.entries.isNotEmpty() }?.let { return snapshot(it) }
+            tryFormat("índice v2") { v2("$base/$file", meta) }.getOrNull()
+                ?.takeIf { it.entries.isNotEmpty() }?.let { return snapshot(it) }
         }
         if (v1List != null) {
             // Only update stubs and no readable v2 index next to them.
@@ -871,15 +884,25 @@ object TachiyomiExtensions {
         mode: InstallMode = InstallMode.PRIVATE,
         repoUrl: String? = null,
         onInstallReady: () -> Unit = {},
+    ) = installArchive(context, apk, kind, iconUrl, repoFingerprint, mode, repoUrl, onInstallReady)
+
+    private suspend fun installArchive(
+        context: Context, apk: File, kind: Kind, iconUrl: String? = null, repoFingerprint: String? = null,
+        mode: InstallMode, repoUrl: String? = null, onInstallReady: () -> Unit = {},
+        rollbackPackage: String? = null,
     ) = withContext(Dispatchers.IO) {
         installTurn.withLock {
             val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, FLAGS) ?: error(notReadable(apk))
+            require(rollbackPackage == null || info.packageName == rollbackPackage) {
+                "El APK de respaldo no corresponde a $rollbackPackage"
+            }
             val detected = kindOf(info) ?: error("This APK isn't an Aniyomi, Mihon or Tsundoku extension")
             require(detected == kind) { "This is a ${detected.label} extension, not ${kind.label}" }
             if (mode == InstallMode.ANDROID) {
                 installAndroid(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
             } else {
-                installPrivate(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl, onInstallReady)
+                installPrivate(context, apk, info, kind, iconUrl, repoFingerprint, repoUrl,
+                    allowDowngrade = rollbackPackage != null, onInstallReady = onInstallReady)
             }
         }
     }
@@ -887,12 +910,17 @@ object TachiyomiExtensions {
     @SuppressLint("PackageManagerGetSignatures")
     private suspend fun installPrivate(
         context: Context, apk: File, info: PackageInfo, kind: Kind, iconUrl: String?, repoFingerprint: String?,
-        repoUrl: String?, onInstallReady: () -> Unit,
+        repoUrl: String?, allowDowngrade: Boolean = false, onInstallReady: () -> Unit,
     ) = mutex.withLock {
         val pm = context.packageManager
         val target = File(extDir(context, kind), info.packageName + ".ext")
         val old = if (target.isFile) pm.getPackageArchiveInfo(target.absolutePath, FLAGS) else null
         if (old != null) {
+            val installedCode = OsCompat.versionCode(old)
+            val incomingCode = OsCompat.versionCode(info)
+            require(allowDowngrade || incomingCode >= installedCode) {
+                "No se puede instalar la versión $incomingCode sobre la versión $installedCode. Usa Restaurar versión anterior para volver al respaldo."
+            }
             val newSig = signatures(info)
             val oldSig = signatures(old)
             require(oldSig.isNotEmpty() && newSig.containsAll(oldSig)) { "Signature doesn't match the installed version" }
@@ -1215,7 +1243,7 @@ object TachiyomiExtensions {
                 val mode = if (_state.value.installed.firstOrNull { it.pkg == pkg }?.installedInAndroid == true) {
                     InstallMode.ANDROID
                 } else InstallMode.PRIVATE
-                installFile(context, tmp, kind, mode = mode)
+                installArchive(context, tmp, kind, mode = mode, rollbackPackage = pkg)
             } finally { tmp.delete() }
         }
     }

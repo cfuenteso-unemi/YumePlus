@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the crash report folder, the Vault (F1) and downloaded videos (r34 item 2: "Open in" another player) are shareable. -->
+<!-- Reader pages, the crash report folder, the Vault (F1) and downloaded videos (r34 item 2: "Open in" another player) are shareable. -->
 <paths>
     <files-path name="crash" path="crash/" />
     <files-path name="vault" path="vault/" />
     <external-files-path name="downloads" path="Movies/Downloads/" />
+    <cache-path name="reader_pages" path="reader-pages/" />
     <!-- forkbycarl INSTALL-FIX: the classic extension installer reads its APK copy from here. -->
     <cache-path name="extension_apks" path="extension-apks/legacy/" />
 </paths>

@@ -174,7 +174,7 @@ internal object SafDownloads {
         val file = validFilename(chapter)
         val id = digest(identity)
         val marker = byteArrayOf(0x55, 0x59, 16, 0) + id.toByteArray(Charsets.US_ASCII)
-        return export(context) {
+        return try {
             StorageRoot.writeDownloadDocument(context, tree, folder, "$file.$extension", mime,
                 alternateName = "$file - $id.$extension", matches = { uri ->
                     runCatching {
@@ -186,8 +186,18 @@ internal object SafDownloads {
                         } == true
                     }.getOrDefault(false)
                 }) { output -> write(output, marker) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AppLog.storage(context, "lectura guardada solo localmente", "$media/$title/$chapter: $error")
+            throw ReadingPublicationException(error)
         }
     }
+
+    internal class ReadingPublicationException(cause: Exception) : java.io.IOException(
+        "El capítulo se guardó en el dispositivo, pero no se pudo publicar en la carpeta seleccionada. Reintenta para publicar la copia local.",
+        cause,
+    )
 
     private fun validFilename(label: String): String {
         val safe = label.map { if (it < ' ' || it in "\\/:*?\"<>|") '_' else it }.joinToString("").trim(' ', '.')

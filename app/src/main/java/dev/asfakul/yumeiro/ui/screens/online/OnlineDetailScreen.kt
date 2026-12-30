@@ -68,6 +68,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import dev.asfakul.yumeiro.ui.components.Icon
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
@@ -153,6 +156,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         mutableStateOf<DetailState>(playing?.let { DetailState.Ready(it) } ?: DetailState.Loading)
     }
     var attempt by remember(api, url) { mutableIntStateOf(0) }
+    var revision by remember(api, url) { mutableIntStateOf(0) }
     var refreshing by remember(api, url) { mutableStateOf(false) }
     // B4 (Group M): the title page failed on the site's check; once the check is passed it loads again by itself.
     LaunchedEffect(api) {
@@ -176,10 +180,10 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         if (!isActive) return@LaunchedEffect
         val shown = state as? DetailState.Ready
         state = result.fold(
-            { DetailState.Ready(it) },
+            { revision = attempt; DetailState.Ready(it) },
             { e ->
                 if (shown != null) { dev.asfakul.yumeiro.ui.components.AppMessages.show(context, OnlineErrors.friendly(e, tr(R.string.couldnt_refresh, "Couldn't refresh")), dev.asfakul.yumeiro.ui.components.AppMessages.Kind.INFO); shown }
-                else DetailState.Failed(OnlineErrors.friendly(e, tr(R.string.couldnt_open_this_title, "Couldn't open this title")))
+                else DetailState.Failed(extensionDiagnostic(e))
             },
         )
         (state as? DetailState.Ready)?.let { r ->
@@ -204,8 +208,42 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
             }
             is DetailState.Failed -> Column {
                 SubPageHeader(preview?.name ?: tr(R.string.title, "Title"), onBack)
-                StateMessage(Icons.Default.ErrorOutline, tr(R.string.couldnt_open_this_title, "Couldn't open this title"), s.message, tint = ErrorColor,
-                    primary = tr(R.string.retry, "Retry") to { attempt++ }, secondary = tr(R.string.go_back, "Go back") to onBack, testTag = "online_detail_error")
+                val site = remember(url, provider) {
+                    val base = runCatching { provider?.mainUrl }.getOrNull()
+                    listOfNotNull(dev.asfakul.yumeiro.fork.videoWebUrl(url, base), base).firstOrNull {
+                        val uri = android.net.Uri.parse(it)
+                        uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null
+                    }
+                }
+                var expanded by remember(s) { mutableStateOf(false) }
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(20.dp).testTag("online_detail_error")) {
+                    Text(tr(R.string.couldnt_open_this_title, "Couldn't open this title"), fontWeight = FontWeight.Bold)
+                    val summary = remember(s.message) {
+                        s.message.lineSequence().firstOrNull { line ->
+                            line.startsWith("DNS") || line.startsWith("TLS") || line.startsWith("Tiempo") ||
+                                line.contains("HTTP", true) || line.contains("403")
+                        } ?: s.message.lineSequence().last()
+                    }
+                    Text(summary, modifier = Modifier.padding(vertical = 12.dp))
+                    androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) "Ocultar detalles técnicos" else "Detalles técnicos")
+                    }
+                    if (expanded) {
+                        Text(s.message, fontSize = 13.sp)
+                        androidx.compose.material3.TextButton(onClick = {
+                            context.getSystemService(android.content.ClipboardManager::class.java)
+                                ?.setPrimaryClip(android.content.ClipData.newPlainText("Error", s.message))
+                        }) { Text("Copiar error") }
+                    }
+                    androidx.compose.material3.Button(onClick = { attempt++ }) { Text("Reintentar") }
+                    if (site != null) androidx.compose.material3.OutlinedButton(onClick = {
+                        dev.asfakul.yumeiro.online.web.BrowserCheck.openSite(site) { ok ->
+                            if (ok && state == s) attempt++
+                        }
+                    }) { Text("Abrir en WebView") }
+                    androidx.compose.material3.TextButton(onClick = onBack) { Text("Volver") }
+                }
             }
             is DetailState.Ready -> PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; attempt++ }) {
                 dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(s.detail.posterUrl)
@@ -219,6 +257,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
                     preview?.name?.let { n -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.online.meta.RawTitles.remember(context, "$api|$url", n) } }
                 }
                 DetailContent(
+                    revision = revision, refresh = { refreshing = true; attempt++ },
                     d = s.detail, shownName = dev.asfakul.yumeiro.online.meta.RawTitles.shown(titlePrefs.rawTitles, rawName, s.detail.name),
                     sourceApi = provider, onBack = onBack, onOpenTitle = onOpenTitle,
                     onPlay = { version, index -> playOrSaved(context, scope, s.detail, version, index, onPlayVideo) },
@@ -257,7 +296,7 @@ internal fun savedCopy(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3.MainAPI?, shownName: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (version: String, index: Int) -> Unit, onOpenSearch: (() -> Unit)? = null) {
+private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, sourceApi: com.lagradost.cloudstream3.MainAPI?, shownName: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (version: String, index: Int) -> Unit, onOpenSearch: (() -> Unit)? = null) {
     val versions = remember(d) { d.versions }
     val sourceMetadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
         sourceApi?.let { dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).label },
@@ -357,8 +396,8 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
 
     // META-1 (owner list 13): release date, IMDb rating and votes, country, language, director, writers, companies,
     // cast and trailers; the extension's own answer at once, the free sources (TitleFacts) when they arrive.
-    val facts by androidx.compose.runtime.produceState(dev.asfakul.yumeiro.online.meta.TitleFacts.fromDetail(d), d.api, d.url) {
-        value = dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, d)
+    val facts by androidx.compose.runtime.produceState(dev.asfakul.yumeiro.online.meta.TitleFacts.fromDetail(d), d, revision) {
+        value = dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, d, force = revision > 0)
     }
     // 22-Dec item 5: a saved title keeps its first community score for its Library poster.
     LaunchedEffect(facts, d.score) {
@@ -403,7 +442,7 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
     val tabs = DetailTab.shownBy(page, DetailTab.available(
         episodes = episodes.isNotEmpty(), details = about.isNotEmpty(), relations = relations.isNotEmpty() || richRelations,
         cast = facts.cast.isNotEmpty() || rich?.cast?.isNotEmpty() == true, production = production.isNotEmpty(), trailer = facts.trailers.isNotEmpty(),
-        overview = rich != null, characters = rich?.characters?.isNotEmpty() == true, similar = rich?.recommendations?.isNotEmpty() == true,
+        overview = rich != null, characters = rich?.characters?.isNotEmpty() == true, similar = d.recommendations.isNotEmpty() || rich?.recommendations?.isNotEmpty() == true,
         staff = rich?.staff?.isNotEmpty() == true || rich?.crew?.isNotEmpty() == true,
     ))
     var pickedTab by rememberSaveable(d.url) { mutableStateOf<String?>(null) }
@@ -475,8 +514,8 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
     Column(Modifier.fillMaxSize()) {
         // forkbycarl: the manga page's top bar: artwork · download · menu (tracking and My List moved to the row below).
         SubPageHeader(title = d.name, onBack = onBack, subtitle = d.api) {
+            IconButton(onClick = refresh) { Icon(Icons.Default.Refresh, "Actualizar") }
             dev.asfakul.yumeiro.ui.components.TitleArtButton { artSheet = true }
-            if (canDownload) TitleDownloadButton(d, version, ordered, episodes, season?.title?.takeIf { seasons.size > 1 }, current = target, onVersion = { version = it }, toolbar = true)
             dev.asfakul.yumeiro.fork.VideoTitleMenu(
                 d,
                 onMarkAll = ordered.takeIf { it.isNotEmpty() }?.let { all -> { on: Boolean -> OnlineHistory.markWatched(ctx, d.api, all.map { it.data }, on) } },
@@ -486,16 +525,6 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
     LazyColumn(Modifier.fillMaxSize().testTag("online_detail_list")
         // r33 item 28: swipe left / right on the page moves to the next / previous detail tab.
         .tabSwipe(tabs.indexOf(tab).coerceAtLeast(0), tabs.size, { pickedTab = tabs[it].id }), state = listState, contentPadding = PaddingValues(bottom = 48.dp)) {
-        myBanner?.let { banner ->
-            item("banner") {
-                PosterImage(
-                    banner, d.posterHeaders,
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(150.dp)
-                        .clip(yuRound(16)).testTag("title_custom_banner"),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                )
-            }
-        }
         item(key = "hero", contentType = "hero") {
             var trailerVisible by remember(d.api, d.url) { mutableStateOf(false) }
             val trailerAsk = remember(d.name, d.year, facts.languages) {
@@ -507,19 +536,22 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
             }
             // forkbycarl: the manga page's header: "Status • Source" under the name, then the same small chips.
             DetailHero(
-                name = d.name, api = d.api, poster = myPoster, headers = d.posterHeaders,
-                logo = null, onPosterClick = { posterPreview = true },
+                name = shownName, api = d.api, poster = myPoster, headers = d.posterHeaders,
+                logo = d.logoUrl, revision = revision, titleKey = artKey, onPosterClick = { posterPreview = true },
                 status = dev.asfakul.yumeiro.online.meta.DetailFacts.statusLabel(d),
                 backdrop = {
+                    myBanner?.let { PosterImage(it, d.posterHeaders, Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
                     androidx.compose.runtime.key(d.api, d.url) {
                         HeroTrailer(facts.trailers, trailerAsk, Modifier.fillMaxSize()) { trailerVisible = it }
                     }
                 },
-                trailerVisible = trailerVisible,
+                trailerVisible = trailerVisible || myBanner != null,
                 pills = {
                     if (page.ageRating) {
-                        val age = d.contentRating?.takeIf { it.isNotBlank() } ?: facts.certification
-                        if (!age.isNullOrBlank()) AgeBadge(age)
+                        val age = dev.asfakul.yumeiro.online.meta.AgeRating.from(d.contentRating)
+                            ?: dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)
+                        if (age != null) AgeBadge(age.label)
                     }
                 },
             ) {
@@ -548,6 +580,23 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
             }
         }
 
+        item("quick_actions") {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canPlay) androidx.compose.material3.FilledIconButton(onClick = playNow) {
+                    Icon(Icons.Default.PlayArrow, playLabel)
+                }
+                if (canDownload) TitleDownloadButton(d, version, ordered, episodes, season?.title?.takeIf { seasons.size > 1 },
+                    current = target, onVersion = { version = it }, toolbar = true)
+                FavoriteButton(d)
+                InterestButton(d)
+                if (onOpenSearch != null) SearchAllSourcesButton(shownName, onOpenSearch)
+            }
+        }
         item("chima_actions") { // forkbycarl: same row as the manga page
             dev.asfakul.yumeiro.fork.VideoActionRow(d) {
                 dev.asfakul.yumeiro.ui.screens.tracking.TrackButton(
@@ -570,7 +619,9 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
                 val cleanTags = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.tags)
                 if (cleanTags.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    dev.asfakul.yumeiro.fork.MangaGenreChips(cleanTags, null)
+                    dev.asfakul.yumeiro.fork.MangaGenreChips(cleanTags, onOpenSearch?.let { open ->
+                        { genre -> OnlineSearchPending.query = genre; open() }
+                    })
                 }
                 // r39 item 42: the person's note on this title (on the phone only; shows offline too).
                 Spacer(Modifier.height(12.dp))
@@ -658,7 +709,7 @@ private fun DetailContent(d: OnlineDetail, sourceApi: com.lagradost.cloudstream3
         // B20: anime alike in characters and story (AniList tags), beside the source's own "More like this".
         val similarRef = dev.asfakul.yumeiro.intel.TasteRefs.online(d)?.takeIf { it.category == dev.asfakul.yumeiro.intel.MediaCategory.ANIME }
         if (page.similar && similarRef != null) item("similar_story") { dev.asfakul.yumeiro.ui.screens.intel.SimilarByStory(similarRef, gutter = 16.dp) }
-        if (page.similar && d.recommendations.isNotEmpty()) {
+        if (page.similar && tab == DetailTab.SIMILAR && d.recommendations.isNotEmpty()) {
             item("recs") {
                 Column {
                     SectionHeader(tr(R.string.more_like_this, "More like this"))
@@ -767,7 +818,7 @@ private const val RAW_NAME_LINES = 6
 @Suppress("LongParameterList") // Compose slots (pills, topEnd, extra) and the hero's art.
 @Composable
 private fun DetailHero(
-    name: String, api: String, poster: String?, headers: Map<String, String>, logo: String?,
+    name: String, api: String, poster: String?, headers: Map<String, String>, logo: String?, revision: Int = 0, titleKey: String? = null,
     pills: @Composable () -> Unit, onPosterClick: (() -> Unit)? = null, status: String? = null,
     backdrop: (@Composable () -> Unit)? = null, trailerVisible: Boolean = false,
     extra: @Composable () -> Unit,
@@ -786,15 +837,31 @@ private fun DetailHero(
         titleTag = "online_detail_title",
         poster = {
             Box(Modifier.fillMaxSize().testTag("online_detail_poster")) {
-                if (poster != null) PosterImage(poster, headers, Modifier.fillMaxSize())
+                if (poster != null) PosterImage(poster, headers, Modifier.fillMaxSize(), titleKey = titleKey)
                 else Box(Modifier.fillMaxSize().shimmer(yuRound(14)))
             }
         },
         details = {
-            if (logo != null) coil.compose.AsyncImage(
-                model = logo, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().height(32.dp).padding(bottom = 4.dp).testTag("online_detail_logo"),
-            )
+            if (logo != null) {
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                val request = remember(context, logo, revision) {
+                    coil.request.ImageRequest.Builder(context).data(logo).allowHardware(false).apply {
+                        if (revision > 0) {
+                            memoryCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
+                            diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
+                        }
+                    }.build()
+                }
+                coil.compose.AsyncImage(
+                    model = request, onSuccess = { state ->
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            mirrorArtwork(context, "logos", titleKey ?: logo, state.result.drawable)
+                        }
+                    }, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(vertical = 6.dp).testTag("online_detail_logo"),
+                )
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { pills() }
             extra()
         },
@@ -979,7 +1046,7 @@ private fun RatingChips(list: List<dev.asfakul.yumeiro.online.meta.TitleFacts.Ra
                     val name = if (r.source == dev.asfakul.yumeiro.online.meta.TrackerRatings.REFRACT_OWN) tr(R.string.rating_refract_own, "Your Refract") else r.source.take(24)
                     Text(" $name", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
                 }
-                Text(String.format(java.util.Locale.US, " %.1f", r.value) + if (r.max != 10) "/${r.max}" else "", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(String.format(java.util.Locale.US, " %.1f", r.value) + "/${r.max}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 r.votes?.let { Text(" · " + dev.asfakul.yumeiro.online.meta.TitleFacts.votesText(it), color = TextTertiary, fontSize = 11.sp) }
             }
         }
@@ -1186,3 +1253,18 @@ private fun SearchAllSourcesButton(title: String, onOpenSearch: () -> Unit) {
         )
     }
 }
+
+internal fun extensionDiagnostic(error: Throwable): String =
+    generateSequence(error) { it.cause }.take(4).joinToString("\n") { cause ->
+        val kind = when (cause) {
+            is java.net.UnknownHostException -> "DNS"
+            is javax.net.ssl.SSLException -> "TLS"
+            is java.net.SocketTimeoutException, is kotlinx.coroutines.TimeoutCancellationException -> "Tiempo de espera agotado"
+            else -> cause.javaClass.simpleName
+        }
+        val message = cause.message.orEmpty().take(512).lineSequence().firstOrNull().orEmpty()
+            .replace(Regex("""(?i)https?://\S+"""), "[URL]")
+            .replace(Regex("""(?i)(authorization|cookie|password|token|api[_-]?key|bearer)\b.*"""), "[privado]")
+            .take(180)
+        if (message.isBlank()) kind else "$kind · $message"
+    }

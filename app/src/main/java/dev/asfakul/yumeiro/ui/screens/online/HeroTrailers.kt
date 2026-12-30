@@ -69,14 +69,14 @@ import kotlinx.coroutines.withContext
 
 /**
  * 22-Dec item 11: the title page's background trailer, the way Netflix, Prime Video and Nuvio do it. The real
- * backdrop shows first; after [DELAY_MS] the title's YouTube trailer (login-free extractor, 480p at most) starts
+ * backdrop shows first; after [DELAY_MS] the title's YouTube trailer (login-free extractor, 360p target) starts
  * muted behind the gradient and fades in on its first frame. It never takes audio focus while muted (music keeps
  * playing), pauses when the app leaves the screen, is released with the page, and follows Settings → Quality and
  * audio → Trailers on title pages (Wi-Fi only by default).
  */
 object HeroTrailers {
     const val DELAY_MS = 1_000L
-    const val MAX_HEIGHT = 480
+    const val MAX_HEIGHT = 360
     private const val FADE_MS = 600
 
     fun allowed(mode: VideoPrefs.HeroTrailer, unmetered: Boolean): Boolean = when (mode) {
@@ -164,7 +164,7 @@ object HeroTrailers {
     /** A muted, looping player for [req] (no audio focus: the user's music keeps playing). */
     internal fun player(context: Context, req: StreamRequest, name: String, onFrame: (Boolean) -> Unit): ExoPlayer {
         dev.asfakul.yumeiro.stream.StreamRepository.register(req)
-        val p = dev.asfakul.yumeiro.stream.StreamMediaFactory.createPlayer(context, req.url)
+        val p = dev.asfakul.yumeiro.stream.StreamMediaFactory.createTrailerPlayer(context, req.url)
         p.setAudioAttributes(muteAttributes, false)
         p.volume = 0f
         p.repeatMode = Player.REPEAT_MODE_ONE

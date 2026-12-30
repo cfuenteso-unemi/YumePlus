@@ -91,7 +91,7 @@ class YouTubeAudioDataSource private constructor(
         private val upstream: DataSource.Factory by lazy {
             DefaultDataSource.Factory(
                 context.applicationContext,
-                OkHttpDataSource.Factory(NetworkClient.get(context.applicationContext)).setUserAgent(NewPipeDownloader.USER_AGENT),
+                OkHttpDataSource.Factory(NetworkClient.forTransfer(context.applicationContext)).setUserAgent(NewPipeDownloader.USER_AGENT),
             )
         }
 

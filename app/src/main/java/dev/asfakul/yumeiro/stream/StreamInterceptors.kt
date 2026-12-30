@@ -17,7 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object StreamInterceptors {
     private val byUrl = ConcurrentHashMap<String, List<Interceptor>>()
-    private val clients = ConcurrentHashMap<String, OkHttpClient>()
+    private data class DerivedClient(val base: OkHttpClient, val client: OkHttpClient)
+    private val clients = ConcurrentHashMap<String, DerivedClient>()
 
     fun register(url: String, interceptors: List<Interceptor>) {
         if (interceptors.isEmpty()) { byUrl.remove(url); clients.remove(url); return }
@@ -31,7 +32,10 @@ object StreamInterceptors {
     /** Client for [url]: the app client plus the stream's interceptors, or [base] when none. */
     fun clientFor(url: String?, base: OkHttpClient): OkHttpClient {
         val list = url?.let { byUrl[it] } ?: return base
-        return clients.getOrPut(url) { base.newBuilder().apply { list.forEach { addInterceptor(it) } }.build() }
+        clients[url]?.takeIf { it.base === base }?.let { return it.client }
+        val client = base.newBuilder().apply { list.forEach { addInterceptor(it) } }.build()
+        clients[url] = DerivedClient(base, client)
+        return client
     }
 
     internal fun clear() { byUrl.clear(); clients.clear() }

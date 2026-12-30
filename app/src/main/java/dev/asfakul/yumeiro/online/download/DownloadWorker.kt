@@ -82,7 +82,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         OnlineDownloads.stage(id, null) // item 85: a retry that runs again is no longer "trying again"
         DownloadNotices.open(id)
         runCatching { setForeground(foreground(notifId, label, 0, 0, true)) }
-        val client = NetworkClient.get(applicationContext).newBuilder().addInterceptor(BrowserCheck.MediaInterceptor).build()
+        val client = NetworkClient.forTransfer(applicationContext).newBuilder().addInterceptor(BrowserCheck.MediaInterceptor).build()
         try {
             OnlineDownloads.progress(id, item.bytes, item.total)
             if (item.kind == OnlineDownloads.Kind.EPISODE && (item.url.isBlank() || item.fileName.isBlank() || runAttemptCount > 0)) {

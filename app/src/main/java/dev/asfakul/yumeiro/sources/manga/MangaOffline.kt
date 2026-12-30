@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import dev.asfakul.yumeiro.notify.AppNotifier
 import dev.asfakul.yumeiro.notify.TitleLinks
@@ -139,8 +140,13 @@ object MangaOffline {
     internal fun publishIndexed(c: Context, profile: String): Boolean {
         var success = true
         for ((dir, item) in indexed(c, profile)) {
-            if (dev.asfakul.yumeiro.storage.SafDownloads.manga(c, profile, item.providerId, item.mangaTitle,
-                    item.mangaUrl, item.chapterName, item.chapterUrl, (0 until item.pages).map { pageFile(dir, it) }) == null) {
+            try {
+                if (dev.asfakul.yumeiro.storage.SafDownloads.manga(c, profile, item.providerId, item.mangaTitle,
+                        item.mangaUrl, item.chapterName, item.chapterUrl, (0 until item.pages).map { pageFile(dir, it) }) == null) {
+                    success = false
+                }
+            } catch (failure: dev.asfakul.yumeiro.storage.SafDownloads.ReadingPublicationException) {
+                Log.w(TAG, "Could not republish " + item.chapterUrl, failure)
                 success = false
             }
         }
@@ -210,11 +216,11 @@ object MangaOffline {
                 .put("pages", saved.pages).put("bytes", saved.bytes).put("at", saved.savedAt).put("number", saved.number.toDouble()).toString())
             dir.deleteRecursively()
             if (!part.renameTo(dir)) error("Couldn't save the chapter")
+            _changes.update { it + 1 }
             dev.asfakul.yumeiro.storage.SafDownloads.manga(
                 c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
                 refs.indices.map { pageFile(dir, it) }, provider.name, provider.lang,
             )
-            _changes.value++
             // r73 item 52: a copy in the picked download folder (Manga/<title>/<chapter>.cbz); never fails the save.
             runCatching { dev.asfakul.yumeiro.online.download.ReadingCopies.manga(c, saved) }
             saved

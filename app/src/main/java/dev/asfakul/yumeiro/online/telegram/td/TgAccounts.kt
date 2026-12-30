@@ -117,7 +117,7 @@ object TgAccounts {
     suspend fun session(context: Context): TgSession? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         appContext = app
-        if (!TdEngine.ensure(app, NetworkClient.get(app))) return@withContext null
+        if (!TdEngine.ensure(app, NetworkClient.forTransfer(app))) return@withContext null
         lock.withLock {
             // r53: the default account of the open profile (the primary keeps the profile's own key).
             val profile = TgAccountSlots.currentKey(app)

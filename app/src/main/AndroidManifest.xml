@@ -128,6 +128,7 @@
         <activity
             android:name=".fork.SystemWebActivity"
             android:exported="false"
+            android:hardwareAccelerated="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:label="WebView"
             android:theme="@style/Theme.MyApplication" />

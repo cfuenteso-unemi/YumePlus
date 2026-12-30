@@ -12,6 +12,7 @@ import dev.asfakul.yumeiro.BuildConfig
 import dev.asfakul.yumeiro.network.NetworkClient
 import dev.asfakul.yumeiro.online.OnlineDetail
 import dev.asfakul.yumeiro.online.OnlineKind
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +27,33 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.Locale
+
+internal enum class AgeRating(val label: String, val audience: Int, val guidance: Int) {
+    ALL("ALL", R.string.age_all_audience, R.string.age_all_guidance),
+    PG("PG", R.string.age_pg_audience, R.string.age_pg_guidance),
+    AGE_12("12+", R.string.age_12_audience, R.string.age_12_guidance),
+    AGE_14("14+", R.string.age_14_audience, R.string.age_14_guidance),
+    AGE_16("16+", R.string.age_16_audience, R.string.age_16_guidance),
+    AGE_18("18+", R.string.age_18_audience, R.string.age_18_guidance);
+
+    companion object {
+        private val separator = Regex("[\\s_\\p{Pd}]+")
+        private val description = Regex("\\s+-\\s+|\\s*[(:]")
+
+        fun from(certificate: String?): AgeRating? = when (
+            certificate?.trim()?.split(description, limit = 2)?.first()
+                ?.uppercase(Locale.ROOT)?.replace(separator, "")
+        ) {
+            "ALL", "G", "TVG", "TVY", "U", "0", "0+" -> ALL
+            "PG", "TVPG", "TVY7", "TVY7FV", "6", "6+", "7", "7+", "8", "8+", "10", "10+" -> PG
+            "12", "12+", "12A", "13", "13+", "PG13" -> AGE_12
+            "14", "14+", "TV14", "15", "15+" -> AGE_14
+            "16", "16+", "17", "17+", "R", "R17", "R+" -> AGE_16
+            "18", "18+", "TVMA", "NC17", "R18", "R18+", "RX", "AO" -> AGE_18
+            else -> null
+        }
+    }
+}
 
 /**
  * META-1 (owner list 13): the facts a title page shows — release date, length, IMDb rating with its vote count,
@@ -130,33 +158,75 @@ object TitleFacts {
     )
 
     /** Extension facts plus, with an IMDb id, the free sources above; companies from TMDB / AniList. Never throws; off the main thread. */
-    suspend fun load(context: Context, d: OnlineDetail): Facts = withContext(Dispatchers.IO) {
-        val own = fromDetail(d)
-        val client = NetworkClient.get(context)
-        coroutineScope {
-            // R28-47: anime studios from AniList by the source's AniList / MAL id (no IMDb id needed).
-            val anime = async { if (d.aniListId != null || d.malId != null) runCatching { aniListStudios(d.aniListId, d.malId) }.getOrNull().orEmpty() else emptyList() }
-            // H-11 (owner item 11): many extensions give no IMDb id, so the page had no rating, cast or trailers.
-            // The id is then looked up by title and year on Cinemeta's public search (exact title only).
-            val imdb = d.imdbId?.takeIf { IMDB.matches(it) }
-                ?: (if (d.kind == OnlineKind.MOVIE || d.kind == OnlineKind.SERIES || d.kind == OnlineKind.ANIME) runCatching { findImdb(client, d.name, d.year, d.kind == OnlineKind.MOVIE) }.getOrNull() else null)
-            val remote = if (imdb == null) Facts() else {
-                val cached = dev.asfakul.yumeiro.cache.DataCache.read(CACHE_NS, imdb, CACHE_MS)
-                    ?.let { runCatching { json.decodeFromString(Facts.serializer(), it) }.getOrNull() }
-                cached ?: fetch(client, imdb, d.kind == OnlineKind.MOVIE).also { f ->
-                    if (!f.isEmpty) dev.asfakul.yumeiro.cache.DataCache.write(CACHE_NS, imdb, json.encodeToString(Facts.serializer(), f))
-                }
+    // The refresh flag follows only this load and its child tracker requests across IO threads.
+    private val refreshing = ThreadLocal<Boolean>()
+
+    internal fun readFact(namespace: String, key: String, age: Long): String? =
+        if (refreshing.get() == true) null else dev.asfakul.yumeiro.cache.DataCache.read(namespace, key, age)
+
+    suspend fun load(context: Context, d: OnlineDetail, force: Boolean = false): Facts =
+        withContext(Dispatchers.IO + refreshing.asContextElement(force)) {
+            val own = fromDetail(d)
+            val client = NetworkClient.get(context)
+            coroutineScope {
+                // R28-47: anime studios from AniList by the source's AniList / MAL id (no IMDb id needed).
+                val anime = async { if (d.aniListId != null || d.malId != null) runCatching { aniListStudios(d.aniListId, d.malId) }.getOrNull().orEmpty() else emptyList() }
+                // H-11 (owner item 11): many extensions give no IMDb id, so the page had no rating, cast or trailers.
+                // The id is then looked up by title and year on Cinemeta's public search (exact title only).
+                val (imdb, remote) = remoteFacts(client, d)
+                val ref = dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url)
+                val tmdb = d.tmdbId ?: ref?.id?.toInt() ?: remote.tmdbId
+                val tv = ref?.let { it.kind == "tv" } ?: (d.kind != OnlineKind.MOVIE)
+                val hub = if (tmdb != null) runCatching { hubStudios(tmdb, tv) }.getOrNull().orEmpty() else emptyList()
+                val merged = own.or(remote).let { it.copy(studios = mergeStudios(hub + anime.await(), it.studios)) }
+                // 22-Dec item 5: TMDB, AniList, MyAnimeList, Trakt and the person's Refract rating next to IMDb / Simkl.
+                val have = merged.ratings.map { it.source }.toSet() + (if (ref != null) setOf("TMDB") else emptySet())
+                val more = runCatching { TrackerRatings.load(TrackerRatings.ids(d, imdb, tmdb, tv), have) }.getOrNull().orEmpty()
+                val result = merged.copy(ratings = (merged.ratings + more).distinctBy { it.source })
+                runCatching {
+                    if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) == null) return@runCatching
+                    // Keep private tracker scores, signed URLs and extension headers out of exported summaries.
+                    val scores = ratingChips(d.score, d.api, result).filterNot { it.source == TrackerRatings.REFRACT_OWN }
+                    val summary = org.json.JSONObject().put("title", d.name).put("synopsis", d.plot)
+                        .put("genres", org.json.JSONArray(d.tags)).put("age", d.contentRating ?: result.certification)
+                        .put("ratings", org.json.JSONArray().apply {
+                            scores.forEach { score ->
+                                put(org.json.JSONObject().put("source", score.source).put("value", score.value)
+                                    .put("max", score.max).put("votes", score.votes))
+                            }
+                        })
+                    dev.asfakul.yumeiro.storage.StorageRoot.mirrorTitle(context, "metadata", "video|" + d.api + "|" + d.url,
+                        "application/json", summary.toString().toByteArray())
+                }.onFailure { android.util.Log.w("TitleFacts", "metadata", it) }
+                result
             }
-            val ref = dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url)
-            val tmdb = d.tmdbId ?: ref?.id?.toInt() ?: remote.tmdbId
-            val tv = ref?.let { it.kind == "tv" } ?: (d.kind != OnlineKind.MOVIE)
-            val hub = if (tmdb != null) runCatching { hubStudios(tmdb, tv) }.getOrNull().orEmpty() else emptyList()
-            val merged = own.or(remote).let { it.copy(studios = mergeStudios(hub + anime.await(), it.studios)) }
-            // 22-Dec item 5: TMDB, AniList, MyAnimeList, Trakt and the person's Refract rating next to IMDb / Simkl.
-            val have = merged.ratings.map { it.source }.toSet() + (if (ref != null) setOf("TMDB") else emptySet())
-            val more = runCatching { TrackerRatings.load(TrackerRatings.ids(d, imdb, tmdb, tv), have) }.getOrNull().orEmpty()
-            merged.copy(ratings = (merged.ratings + more).distinctBy { it.source })
         }
+
+    internal suspend fun loadAgeRating(context: Context, detail: OnlineDetail): AgeRating? =
+        AgeRating.from(detail.contentRating) ?: withContext(Dispatchers.IO) {
+            val client = NetworkClient.get(context)
+            val imdb = resolveImdb(client, detail) ?: return@withContext null
+            val certificate = cachedFacts(imdb)?.certification
+                ?: simklFacts(client, imdb, detail.kind == OnlineKind.MOVIE)?.certification
+            AgeRating.from(certificate)
+        }
+
+    private fun resolveImdb(client: OkHttpClient, detail: OnlineDetail): String? {
+        detail.imdbId?.takeIf { IMDB.matches(it) }?.let { return it }
+        if (detail.kind != OnlineKind.MOVIE && detail.kind != OnlineKind.SERIES && detail.kind != OnlineKind.ANIME) return null
+        return runCatching { findImdb(client, detail.name, detail.year, detail.kind == OnlineKind.MOVIE) }.getOrNull()
+    }
+
+    private fun cachedFacts(imdb: String): Facts? =
+        readFact(CACHE_NS, imdb, CACHE_MS)
+            ?.let { runCatching { json.decodeFromString(Facts.serializer(), it) }.getOrNull() }
+
+    private suspend fun remoteFacts(client: OkHttpClient, detail: OnlineDetail): Pair<String?, Facts> {
+        val imdb = resolveImdb(client, detail) ?: return null to Facts()
+        val remote = cachedFacts(imdb) ?: fetch(client, imdb, detail.kind == OnlineKind.MOVIE).also { facts ->
+            if (!facts.isEmpty) dev.asfakul.yumeiro.cache.DataCache.write(CACHE_NS, imdb, json.encodeToString(Facts.serializer(), facts))
+        }
+        return imdb to remote
     }
 
     // region R28-47 companies
@@ -184,7 +254,7 @@ object TitleFacts {
      */
     internal suspend fun hubTitle(tmdb: Int, tv: Boolean): String? {
         val key = "tm${if (tv) "t" else "m"}$tmdb"
-        return dev.asfakul.yumeiro.cache.DataCache.read(STUDIO_NS, key, CACHE_MS)
+        return readFact(STUDIO_NS, key, CACHE_MS)
             ?: hubGet("/title?type=${if (tv) "tv" else "movie"}&id=$tmdb")?.also { body ->
                 if (root(body)?.let { "companies" in it || "rating" in it } == true) dev.asfakul.yumeiro.cache.DataCache.write(STUDIO_NS, key, body)
             }
@@ -205,7 +275,7 @@ object TitleFacts {
     /** AniList studios of an anime: animation studios marked main first, then producers (cached 7 days). */
     internal suspend fun aniListStudios(aniListId: Int?, malId: Int?): List<Studio> {
         val key = aniListId?.let { "al$it" } ?: malId?.let { "mal$it" } ?: return emptyList()
-        val text = dev.asfakul.yumeiro.cache.DataCache.read(STUDIO_NS, key, CACHE_MS) ?: run {
+        val text = readFact(STUDIO_NS, key, CACHE_MS) ?: run {
             val v = org.json.JSONObject().apply { if (aniListId != null) put("id", aniListId) else put("mal", malId) }
             aniList(AL_STUDIOS, v)?.toString()?.also { if (parseAniListStudios(it).isNotEmpty()) dev.asfakul.yumeiro.cache.DataCache.write(STUDIO_NS, key, it) }
         } ?: return emptyList()
@@ -225,16 +295,18 @@ object TitleFacts {
 
     // endregion
 
+    private fun simklFacts(client: OkHttpClient, imdb: String, movie: Boolean): Facts? {
+        val id = runCatching { dev.asfakul.yumeiro.tracking.Simkl.clientId() }.getOrNull().orEmpty()
+        return if (id.isBlank()) null else get(
+            client, "https://api.simkl.com/${if (movie) "movies" else "tv"}/$imdb".toHttpUrl().newBuilder()
+                .addQueryParameter("extended", "full").addQueryParameter("client_id", id)
+                .addQueryParameter("app-name", "yumeiro").addQueryParameter("app-version", BuildConfig.VERSION_NAME).build().toString(),
+        )?.let(::parseSimkl)
+    }
+
     internal suspend fun fetch(client: OkHttpClient, imdb: String, movie: Boolean): Facts = coroutineScope {
         val cine = async { get(client, "https://v3-cinemeta.strem.io/meta/${if (movie) "movie" else "series"}/$imdb.json")?.let(::parseCinemeta) }
-        val simkl = async {
-            val id = runCatching { dev.asfakul.yumeiro.tracking.Simkl.clientId() }.getOrNull().orEmpty()
-            if (id.isBlank()) null else get(
-                client, "https://api.simkl.com/${if (movie) "movies" else "tv"}/$imdb".toHttpUrl().newBuilder()
-                    .addQueryParameter("extended", "full").addQueryParameter("client_id", id)
-                    .addQueryParameter("app-name", "yumeiro").addQueryParameter("app-version", BuildConfig.VERSION_NAME).build().toString(),
-            )?.let(::parseSimkl)
-        }
+        val simkl = async { simklFacts(client, imdb, movie) }
         val wiki = async {
             get(client, "https://query.wikidata.org/sparql".toHttpUrl().newBuilder().addQueryParameter("query", wikidataQuery(imdb))
                 .addQueryParameter("format", "json").build().toString())?.let(::parseWikidata)
@@ -253,7 +325,7 @@ object TitleFacts {
     /** H-11: the IMDb id for [title] ([year]) from Cinemeta search; cached 7 days (also "none", as an empty id). */
     internal fun findImdb(client: OkHttpClient, title: String, year: Int?, movie: Boolean): String? {
         val key = "${if (movie) "m" else "s"}|${norm(title)}|${year ?: 0}"
-        dev.asfakul.yumeiro.cache.DataCache.read(ID_NS, key, CACHE_MS)?.let { return it.ifBlank { null } }
+        readFact(ID_NS, key, CACHE_MS)?.let { return it.ifBlank { null } }
         val body = get(client, "https://v3-cinemeta.strem.io/catalog/${if (movie) "movie" else "series"}/top/search=${java.net.URLEncoder.encode(title.take(80), "UTF-8").replace("+", "%20")}.json")
             ?: return null // offline or failed: not cached, asked again next time
         val id = pickImdb(parseSearch(body), title, year)
@@ -381,10 +453,13 @@ object TitleFacts {
      */
     fun ratingChips(ownScore: Double?, ownSource: String, facts: Facts): List<Rating> {
         val out = ArrayList<Rating>()
-        ownScore?.takeIf { it > 0 && it <= 10 }?.let { out += Rating(ownSource, it) }
-        facts.rating?.takeIf { it > 0 }?.let { out += Rating("IMDb", it, 10, facts.votes) }
+        ownScore?.takeIf { it in 0.0..10.0 }?.let { out += Rating(ownSource, it) }
+        facts.rating?.takeIf { it in 0.0..10.0 }?.let { out += Rating("IMDb", it, 10, facts.votes) }
         out += facts.ratings
-        return out.distinctBy { it.source }
+        return out.distinctBy { it.source }.map { rating ->
+            val votes = out.firstOrNull { it.source == rating.source && it.votes != null }?.votes
+            if (rating.votes == null && votes != null) rating.copy(votes = votes) else rating
+        }
     }
 
     fun parseWikidata(text: String): Facts? {

@@ -80,7 +80,7 @@ fun BrowserCheckHost() {
     // "Open anyway" loads the held-back page in the check page. Holds a loader, not the WebView itself,
     // so no WebView object lives in Compose state (and none outlives the dialog).
     var openInPage by remember(p) { mutableStateOf<((String) -> Unit)?>(null) }
-    Dialog(onDismissRequest = { BrowserCheck.cancel() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismissRequest = { BrowserCheck.cancel(pageFailed = p.purpose == BrowserCheck.Purpose.CHECK && (webFailure != null || rendererGone)) }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         FullScreenDialogBars()
         Column(Modifier.fillMaxSize().pageBackground().testTag("browser_check")) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -99,10 +99,10 @@ fun BrowserCheckHost() {
                         color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp,
                     )
                 }
-                if (p.manual) androidx.compose.material3.TextButton(onClick = { BrowserCheck.finish() }, modifier = Modifier.testTag("browser_check_done")) {
+                if (p.manual) androidx.compose.material3.TextButton(onClick = { BrowserCheck.finish(webFailure != null || rendererGone) }, modifier = Modifier.testTag("browser_check_done")) {
                     Text(stringResource(R.string.done), color = SpotifyGreen, fontWeight = FontWeight.Bold)
                 }
-                IconButton(onClick = { BrowserCheck.cancel() }, modifier = Modifier.testTag("browser_check_cancel")) { Icon(Icons.Default.Close, stringResource(R.string.cancel), tint = TextPrimary) }
+                IconButton(onClick = { BrowserCheck.cancel(pageFailed = p.purpose == BrowserCheck.Purpose.CHECK && (webFailure != null || rendererGone)) }, modifier = Modifier.testTag("browser_check_cancel")) { Icon(Icons.Default.Close, stringResource(R.string.cancel), tint = TextPrimary) }
             }
             if (p.manual && p.purpose == BrowserCheck.Purpose.LOGIN) SignupGuide(p.host)
             if (progress in 1..99) {

@@ -139,7 +139,8 @@ val releasePackage: String = if (legacyBetaBridge) "dev.asfakul.yumeiro.beta" el
  */
 val effectiveVersionCode: Int = if (appVersionCode < 10_000) appVersionCode * 10_000 + 9_000 else appVersionCode
 
-val yumeiroAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+val onlyArm64 = providers.gradleProperty("yumeiro.onlyArm64").orNull == "true"
+val yumeiroAbis = if (onlyArm64) listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 val abiSplits = providers.gradleProperty("yumeiro.abiSplits").orNull == "true"
 
 android {

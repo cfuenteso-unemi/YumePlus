@@ -128,6 +128,7 @@ object StorageRoot {
         _configurationRequested.value = false
     }
 
+    @Synchronized
     fun select(context: Context, uri: Uri) {
         val app = context.applicationContext
         require(uri.scheme == "content" && uri.authority == EXTERNAL_STORAGE_AUTHORITY) {
@@ -263,6 +264,28 @@ object StorageRoot {
     private val safWriteLocks = Array(32) { Any() }
 
     /** Publishes a complete document in the selected tree. Repeated saves reuse the same final name. */
+    private val activeDownloadGrants = mutableMapOf<Uri, Int>()
+
+    private fun <T> withDownloadGrant(context: Context, tree: Uri, write: () -> T): T {
+        synchronized(this) {
+            check(storedTree(context) == tree) { "La carpeta de descargas cambió antes de publicar." }
+            activeDownloadGrants[tree] = (activeDownloadGrants[tree] ?: 0) + 1
+        }
+        try {
+            return write()
+        } finally {
+            synchronized(this) {
+                val remaining = activeDownloadGrants.getValue(tree) - 1
+                if (remaining == 0) {
+                    activeDownloadGrants.remove(tree)
+                    if (storedTree(context) != tree) releaseGrant(context, tree)
+                } else {
+                    activeDownloadGrants[tree] = remaining
+                }
+            }
+        }
+    }
+
     internal fun writeDownloadDocument(
         context: Context,
         tree: Uri,
@@ -273,12 +296,12 @@ object StorageRoot {
         matches: ((Uri) -> Boolean)? = null,
         reuse: ((Uri) -> Boolean)? = matches,
         write: (java.io.OutputStream) -> Unit,
-    ): Uri {
+    ): Uri = withDownloadGrant(context, tree) {
         requireSafeSegment(name)
         AppLog.storage(context, "publicando", "$tree/$folder/$name")
         val parent = synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, folder) }
         val lock = safWriteLocks[("$parent/$name".hashCode() and Int.MAX_VALUE) % safWriteLocks.size]
-        return synchronized(lock) {
+        synchronized(lock) {
             val existing = findDirectory(context, tree, parent, name, directory = false)
             if (existing != null && reuse?.invoke(existing) == true) return@synchronized existing
             check(existing == null || alternateName != null) { "Ya existe un documento sin verificar: $name" }
@@ -312,6 +335,26 @@ object StorageRoot {
                 if (!published) runCatching { DocumentsContract.deleteDocument(resolver, temporary) }
             }
         }
+    }
+
+    /** Only derived data. A missing or revoked tree must never interrupt a title load. */
+    internal fun mirrorTitle(context: Context, folder: String, identity: String, mime: String, bytes: ByteArray) {
+        if (!dev.asfakul.yumeiro.cache.DataCache.Settings.enabled || bytes.size > 2 * 1024 * 1024) return
+        runCatching {
+            val tree = storedTree(context) ?: return
+            val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(context)
+            val name = dev.asfakul.yumeiro.library.TitleArt.hash("$profile|$identity") +
+                if (mime == "application/json") ".json" else ".png"
+            withDownloadGrant(context, tree) {
+                val parent = synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, "cache/$folder") }
+                val resolver = context.contentResolver
+                synchronized(safWriteLocks[(name.hashCode() and Int.MAX_VALUE) % safWriteLocks.size]) {
+                    val uri = findDirectory(context, tree, parent, name, directory = false)
+                        ?: checkNotNull(DocumentsContract.createDocument(resolver, parent, mime, name))
+                    checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                }
+            }
+        }.onFailure { Log.w("StorageRoot", "cache/$folder", it) }
     }
 
     private fun findDirectory(context: Context, tree: Uri, parent: Uri, name: String, directory: Boolean = true): Uri? {
@@ -372,6 +415,7 @@ object StorageRoot {
         )?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     private fun releaseGrant(context: Context, uri: Uri) {
+        if (uri in activeDownloadGrants) return
         val flags = if (LocalSources.usesFolderGrant(context, uri)) Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching {

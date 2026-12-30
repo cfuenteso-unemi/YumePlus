@@ -93,15 +93,18 @@ fun MangaTitleHeader(
    source: String?,
    onCoverClick: () -> Unit = {},
    metadata: List<String> = emptyList(),
+   banner: String? = null,
+   titleKey: String? = null,
 ) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
     TitleHeader(
         headers, cover, title, author, status, source,
+        banner = banner,
         onCoverClick = onCoverClick,
         poster = {
             Box(Modifier.fillMaxSize().testTag("manga_title_cover")) {
-                MangaCoverImage(providerId, cover, Modifier.fillMaxSize())
+                MangaCoverImage(providerId, cover, Modifier.fillMaxSize(), titleKey = titleKey)
             }
         },
         details = { TitleMetadataChips(metadata) },
@@ -148,13 +151,22 @@ fun TitleHeader(
     titleTag: String? = null,
     toolbar: (@Composable RowScope.() -> Unit)? = null,
     backdrop: (@Composable () -> Unit)? = null,
-    backdropHeight: androidx.compose.ui.unit.Dp = 0.dp,
+    banner: String? = null,
+    backdropHeight: androidx.compose.ui.unit.Dp = when {
+        banner != null -> 112.dp
+        cover != null -> 64.dp
+        else -> 0.dp
+    },
     details: @Composable ColumnScope.() -> Unit = {},
 ) {
     Box(modifier.fillMaxWidth().clip(yuRound(18))) {
-        SoftBackdrop(cover, headers, Modifier.matchParentSize())
+        if (banner == null) SoftBackdrop(cover, headers, Modifier.matchParentSize())
+        else coil.compose.AsyncImage(
+            model = banner, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.matchParentSize().testTag("title_custom_banner"),
+        )
         if (backdrop != null) Box(Modifier.matchParentSize()) { backdrop() }
-        val scrim = MaterialTheme.colorScheme.background.copy(alpha = 0.68f)
+        val scrim = MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
         Box(Modifier.matchParentSize().then(
             if (backdropHeight > 0.dp) Modifier.drawWithCache {
                 val fade = androidx.compose.ui.graphics.Brush.verticalGradient(
