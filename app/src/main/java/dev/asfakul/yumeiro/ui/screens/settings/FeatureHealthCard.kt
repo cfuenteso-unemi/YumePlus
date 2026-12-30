@@ -40,7 +40,7 @@ internal fun FeatureHealthCard() {
         SettingsCard {
             SettingsActionRow(
                 tr(R.string.safe_mode_on, "Safe Mode is on"),
-                tr(R.string.safe_mode_on_sub, "Yumeiro stopped while starting %1\$d times, so optional features are off. Tap to turn them back on.", StartupGuard.SAFE_AFTER),
+                tr(R.string.safe_mode_on_sub, "YumePlus stopped while starting %1\$d times, so optional features are off. Tap to turn them back on.", StartupGuard.SAFE_AFTER),
                 "diag_safe_mode_off", status = tr(R.string.turn_off, "Turn off"), ok = false,
             ) {
                 StartupGuard.leaveSafeMode(context)
@@ -72,7 +72,7 @@ internal fun FeatureHealthCard() {
             SettingsToggleRow(
                 f.label,
                 if (safe) tr(R.string.off_in_safe_mode, "Off while Safe Mode is on")
-                else if (disabled) tr(R.string.feature_off_sub, "Off. The rest of Yumeiro works as usual") else tr(R.string.feature_on_sub, "On"),
+                else if (disabled) tr(R.string.feature_off_sub, "Off. The rest of YumePlus works as usual") else tr(R.string.feature_on_sub, "On"),
                 checked = !disabled && !safe,
                 onCheckedChange = { on -> FeatureContainment.setOff(context, f, !on) },
                 testTag = "diag_switch_${f.name.lowercase()}",

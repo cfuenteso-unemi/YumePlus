@@ -93,7 +93,7 @@ fun BrowserCheckHost() {
                     Text(
                         when {
                             !p.manual -> "${p.host} checks visitors — tap the box if one is shown. This closes on its own."
-                            login -> tr(R.string.sign_in_on_the_site_then, "Sign in on the site, then tap Done. Yumeiro keeps the login for this site only.")
+                            login -> tr(R.string.sign_in_on_the_site_then, "Sign in on the site, then tap Done. YumePlus keeps the login for this site only.")
                             else -> tr(R.string.solve_the_captcha_or_sign_in, "Solve the captcha or sign in if the site asks, then tap Done.")
                         },
                         color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp,

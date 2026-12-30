@@ -194,7 +194,7 @@ private suspend fun checkSource(api: MainAPI): Health {
 
 private fun shareReport(context: android.content.Context, apis: List<MainAPI>, results: Map<String, Health>, s: Map<String, SourceStatusLog.Summary>) {
     val text = buildString {
-        appendLine(tr(R.string.yumeiro_source_status, "Yumeiro source status — ") + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+        appendLine(tr(R.string.yumeiro_source_status, "YumePlus source status — ") + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
         appendLine()
         appendLine(tr(R.string.source_type_status_time_details, "| Source | Type | Status | Time | Details |"))
         appendLine("|---|---|---|---|---|")

@@ -72,7 +72,10 @@ object StorageRoot {
         val root = fileRoot(app, tree) ?: return null
         val segments = relativePath.split('/').filter(String::isNotBlank)
         segments.forEach(::requireSafeSegment)
-        return File(root, segments.joinToString(File.separator)).apply { mkdirs() }
+        return File(root, segments.joinToString(File.separator)).apply {
+            mkdirs()
+            if (segments.firstOrNull() == "cache") protectCache(root)
+        }
     }
 
     fun offlineFolder(context: Context, media: String, profile: String): File? =
@@ -194,6 +197,7 @@ object StorageRoot {
             val directory = File(root, it.replace('/', File.separatorChar))
             check(directory.isDirectory || directory.mkdirs()) { "No se pudo crear ${directory.absolutePath}." }
         }
+        protectCache(root)
         val noMedia = File(root, "downloads/.nomedia")
         check(noMedia.exists() || noMedia.createNewFile()) { "No se pudo crear .nomedia en descargas." }
         refresh(app)
@@ -256,6 +260,10 @@ object StorageRoot {
                     DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getDocumentId(created))
                 }
                 ?: error("No se pudo crear la carpeta $segment.")
+            if (segment == "cache" && relativePath.substringBefore('/') == "cache") {
+                runCatching { ensureMarker(context, tree, parent) }
+                    .onFailure { Log.w("StorageRoot", "cache/.nomedia", it) }
+            }
         }
         return parent
     }
@@ -384,8 +392,26 @@ object StorageRoot {
         return null
     }
 
+    private fun protectCache(root: File) {
+        runCatching {
+            val marker = File(root, "cache/.nomedia")
+            if (!marker.exists()) marker.createNewFile()
+        }.onFailure { Log.w("StorageRoot", "cache/.nomedia", it) }
+    }
+
+    internal fun ensureCacheMarker(context: Context) {
+        runCatching {
+            val tree = storedTree(context) ?: return
+            synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, "cache") }
+        }.onFailure { Log.w("StorageRoot", "cache/.nomedia", it) }
+    }
+
     private fun ensureNoMediaFile(context: Context, tree: Uri) {
         val downloads = ensureSafDirectory(context, tree, "downloads")
+        ensureMarker(context, tree, downloads)
+    }
+
+    private fun ensureMarker(context: Context, tree: Uri, downloads: Uri) {
         val parentId = DocumentsContract.getDocumentId(downloads)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
         context.contentResolver.query(

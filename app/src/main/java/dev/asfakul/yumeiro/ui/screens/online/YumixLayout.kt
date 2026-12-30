@@ -104,7 +104,7 @@ internal fun YumixCustomizeSheet(onDismiss: () -> Unit) {
         ) {
             Text(tr(R.string.customize_home, "Customize home"), style = dev.asfakul.yumeiro.ui.theme.SectionTitleStyle, color = p.textPrimary)
             Text(
-                tr(R.string.yumix_customize_hint, "Turn sections on or off. Long-press the Yumeiro logo to come back here."),
+                tr(R.string.yumix_customize_hint, "Turn sections on or off. Long-press the YumePlus logo to come back here."),
                 style = MaterialTheme.typography.bodySmall, color = p.textSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
             )
             YumixLayout.sections.forEach { (key, label) ->

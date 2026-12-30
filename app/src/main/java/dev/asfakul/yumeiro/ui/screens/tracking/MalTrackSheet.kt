@@ -155,7 +155,7 @@ fun MalTrackSheet(key: String, title: String, manga: Boolean, novel: Boolean, on
                 }
             }
             if (!signedIn || link?.error == MalTrack.ERR_SIGNED_OUT) {
-                Text(tr(R.string.mal_signin_hint, "Sign in to MyAnimeList to send your progress. Yumeiro only sends; it never changes your library from MAL."),
+                Text(tr(R.string.mal_signin_hint, "Sign in to MyAnimeList to send your progress. YumePlus only sends; it never changes your library from MAL."),
                     color = TextSecondary, fontSize = 13.sp)
                 Button(onClick = {
                     MyAnimeList.loginUrl(context)?.let { u -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -294,7 +294,7 @@ fun MalSyncRow(onSignIn: () -> Unit) {
                     else tr(R.string.mal_waiting, "%1\$d linked · %2\$d waiting to sync", links.size, waiting),
                     color = TextSecondary, fontSize = 12.sp, modifier = Modifier.testTag("mal_sync_waiting"),
                 )
-                Text(tr(R.string.mal_one_way, "Yumeiro sends to MAL. Changes made on MAL are never copied back."), color = TextTertiary, fontSize = 11.sp)
+                Text(tr(R.string.mal_one_way, "YumePlus sends to MAL. Changes made on MAL are never copied back."), color = TextTertiary, fontSize = 11.sp)
             }
             OutlinedButton(onClick = { MalTrack.syncNow(context); dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.mal_syncing, "Syncing with MyAnimeList…")) },
                 shape = yuRound(18), contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.testTag("mal_sync_now")) { Text(tr(R.string.sync_now, "Sync now")) }

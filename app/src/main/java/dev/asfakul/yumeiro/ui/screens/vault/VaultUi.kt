@@ -193,7 +193,7 @@ fun VaultScreen(onBack: () -> Unit) {
     page?.let { (e, s) ->
         PageStreamFinderDialog(
             pageUrl = s.url,
-            reason = tr(R.string.opening_press_play_yumeiro_plays_the, "Opening %1\$s. Press play; Yumeiro plays the stream in its own player.", s.name),
+            reason = tr(R.string.opening_press_play_yumeiro_plays_the, "Opening %1\$s. Press play; YumePlus plays the stream in its own player.", s.name),
             base = StreamRequest(url = s.url, title = e.title, referer = s.referer),
             onPlay = { req -> page = null; IncomingMedia.open(context, req.copy(title = req.title.ifBlank { e.title })) },
             onDismiss = { page = null },
@@ -232,7 +232,7 @@ fun VaultScreen(onBack: () -> Unit) {
                 }
             }
             list.isEmpty() -> StateMessage(Icons.Default.Inventory2, tr(R.string.your_vault_is_empty, "Your Vault is empty"),
-                tr(R.string.open_a_website_play_the_title, "Open a website, play the title, then choose Save to Vault in the page menu. Each title is kept as a small page in Download › Yumeiro › Vault."),
+                tr(R.string.open_a_website_play_the_title, "Open a website, play the title, then choose Save to Vault in the page menu. Each title is kept as a small page in Download › YumePlus › Vault."),
                 testTag = "vault_empty", primary = tr(R.string.import_files, "Import files") to { importer.launch(arrayOf("text/html", "application/octet-stream")) })
             else -> LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("vault_list")) {
                 items(list, key = { it.id }) { e -> EntryRow(e, onOpen = { openId = e.id }, onRename = { renaming = e }, onShare = { share(context, e) }, onDelete = { deleting = e }) }

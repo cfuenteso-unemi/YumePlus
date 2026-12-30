@@ -118,14 +118,14 @@ object SourcesNav {
     fun restore(keys: List<String>): List<SourceRoute> = keys.mapNotNull { SourceRoute.parse(it) }.ifEmpty { listOf(home) }
 
     /** Page help ("?") text, also shown on TV where long paragraphs would push the list off screen. */
-    val HOME_HELP: String get() = tr(R.string.yumeiro_plays_from_many_kinds_of, "Yumeiro plays from many kinds of sources. Each row opens its own page:\n\n") +
+    val HOME_HELP: String get() = tr(R.string.yumeiro_plays_from_many_kinds_of, "YumePlus plays from many kinds of sources. Each row opens its own page:\n\n") +
         tr(R.string.cloudstream_extensions_for_movies_series_anime, "• CloudStream: extensions for movies, series, anime and live TV.\n") +
         tr(R.string.aniyomi_and_mihon_anime_and_manga, "• Aniyomi and Mihon: anime and manga extensions from repositories you add.\n") +
         tr(R.string.stremio_add_ons_with_catalogs_and, "• Stremio: add-ons with catalogs and streams.\n") +
         tr(R.string.javascript_mangayomi_format_sources_in_a, "• JavaScript: Mangayomi-format sources in a sandbox.\n") +
         tr(R.string.script_repos_vega_provider_repositories, "• Script repos: Vega provider repositories.\n") +
         tr(R.string.home_servers_jellyfin_emby_plex_dlna, "• Home servers: Jellyfin, Emby, Plex, DLNA, WebDAV and SMB.\n\n") +
-        "+ adds anything: paste a repository, add-on or server link and Yumeiro works out what it is."
+        "+ adds anything: paste a repository, add-on or server link and YumePlus works out what it is."
 }
 
 /** One overview row (whole row is the button; 72 dp tall, focusable on TV). */

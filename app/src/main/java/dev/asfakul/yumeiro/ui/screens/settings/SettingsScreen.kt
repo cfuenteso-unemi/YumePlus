@@ -398,7 +398,7 @@ private fun SettingsHero() {
             .padding(16.dp).testTag("settings_hero_home"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            YumeiroMark(Modifier.size(40.dp))
+            YumeiroMark()
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(dev.asfakul.yumeiro.ui.components.kanaOverline("設定", tr(R.string.settings, "Settings")), style = dev.asfakul.yumeiro.ui.theme.OverlineStyle, maxLines = 1)
@@ -686,7 +686,7 @@ private fun CategoryPage(
                 Category.ABOUT -> {
                     item("dev") { DeveloperCard() }
                     item("social") { GroupLabel(tr(R.string.community, "Community")); SocialMediaCard() }
-                    item("support") { GroupLabel(tr(R.string.support_yumeiro, "Support Yumeiro")); dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(full = true) }
+                    item("support") { GroupLabel(tr(R.string.support_yumeiro, "Support YumePlus")); dev.asfakul.yumeiro.ui.screens.extras.SupportYumeiroCard(full = true) }
 
                     item("credits") { GroupLabel(tr(R.string.data_credits, "Data credits")); DataCreditsCard() }
                 }
@@ -714,7 +714,7 @@ internal fun DataCreditsCard() {
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     SettingsCard {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            Text(tr(R.string.yumeiro_uses_trakt_but_is_not, "Yumeiro uses Trakt but is not endorsed or certified by Trakt."),
+            Text(tr(R.string.yumeiro_uses_trakt_but_is_not, "YumePlus uses Trakt but is not endorsed or certified by Trakt."),
                 color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("about_trakt_notice"))
             androidx.compose.material3.TextButton(onClick = { runCatching { uri.openUri("https://trakt.tv") } },
                 modifier = Modifier.testTag("about_trakt_link")) { Text("trakt.tv", color = SpotifyGreen, fontSize = 13.sp) }

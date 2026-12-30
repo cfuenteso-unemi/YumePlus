@@ -214,7 +214,7 @@ fun QualityAndAudioCard() {
             { dev.asfakul.yumeiro.online.anticipation.AnticipationPrefs.setEnabled(context, it) }, "qa_prepare_upcoming")
         if (prepare) {
             SettingsDivider()
-            SettingsToggleRow(tr(R.string.ask_before_playing_from_another_source, "Ask before playing from another source"), tr(R.string.when_an_episodes_own_extension_has, "When an episode's own extension has nothing, ask before playing the source Yumeiro prepared. Off: it plays with a note"), askAlt,
+            SettingsToggleRow(tr(R.string.ask_before_playing_from_another_source, "Ask before playing from another source"), tr(R.string.when_an_episodes_own_extension_has, "When an episode's own extension has nothing, ask before playing the source YumePlus prepared. Off: it plays with a note"), askAlt,
                 { dev.asfakul.yumeiro.online.anticipation.AnticipationPrefs.setAskBeforeAlternative(context, it) }, "qa_ask_alternative")
         }
     }
@@ -265,14 +265,14 @@ fun QualityAndAudioCard() {
             ChoiceRow(tr(R.string.r72_play_live_tv_in, "Play Live TV in"), "qa_live_player", liveOptions, livePicked,
                 { o -> when (o) {
                     lp.SAME -> tr(R.string.r72_live_same, "Same as videos")
-                    lp.YUMEIRO -> tr(R.string.r72_live_yumeiro, "Yumeiro player")
+                    lp.YUMEIRO -> tr(R.string.r72_live_yumeiro, "YumePlus player")
                     lp.ASK -> tr(R.string.ask_every_time, "Ask every time")
                     else -> apps.firstOrNull { it?.pkg == lp.pkgOf(o) }?.label ?: lp.pkgOf(o).orEmpty()
                 } },
                 { o -> when (o) {
                     lp.SAME -> tr(R.string.r72_live_same_desc, "Follows Default player")
-                    lp.YUMEIRO -> tr(R.string.r72_live_yumeiro_desc, "Channels play inside Yumeiro")
-                    lp.ASK -> tr(R.string.choose_yumeiro_or_another_app_for, "Choose Yumeiro or another app for each video")
+                    lp.YUMEIRO -> tr(R.string.r72_live_yumeiro_desc, "Channels play inside YumePlus")
+                    lp.ASK -> tr(R.string.choose_yumeiro_or_another_app_for, "Choose YumePlus or another app for each video")
                     else -> tr(R.string.r72_live_app_desc, "Channels open in this app")
                 } }) { VideoPrefs.setLivePlayer(context, it) }
             SettingsDivider()

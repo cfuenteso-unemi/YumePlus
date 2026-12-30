@@ -75,7 +75,7 @@ fun ReliabilityGuideDialog(onClose: () -> Unit, inline: Boolean = false) {
             Text(stringResource(R.string.keep_notifications_on_time), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
             Spacer(Modifier.height(6.dp))
             Text(
-                if (status.stalled) tr(R.string.yumeiros_background_checks_havent_run_for, "Yumeiro's background checks haven't run for a while, so alerts arrive late. These settings let them run while the app is closed.")
+                if (status.stalled) tr(R.string.yumeiros_background_checks_havent_run_for, "YumePlus's background checks haven't run for a while, so alerts arrive late. These settings let them run while the app is closed.")
                 else tr(R.string.android_and_your_phone_maker_can, "Android and your phone maker can stop apps that are closed. Check each item once."),
                 color = TextSecondary, fontSize = 14.sp,
             )

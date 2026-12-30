@@ -106,7 +106,7 @@ fun RedditScreen(onBack: () -> Unit) {
         if (tabs) WebsiteTab.open(context, url, name) else page = url
     }
 
-    val reason = tr(R.string.reddit_browsing, "Browsing Reddit. Press play on any video; Yumeiro plays it in its own player.")
+    val reason = tr(R.string.reddit_browsing, "Browsing Reddit. Press play on any video; YumePlus plays it in its own player.")
     tab?.takeIf { tabs && it.visible && RedditWeb.isReddit(it.keep.pageUrl) }?.let { t ->
         androidx.compose.runtime.key(t.id) {
             PageStreamFinderDialog(
@@ -131,7 +131,7 @@ fun RedditScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().pageBackground().testTag("reddit_screen")) {
         SubPageHeader(
             title = tr(R.string.reddit, "Reddit"), onBack = onBack,
-            subtitle = tr(R.string.reddit_hub_line, "The real Reddit, inside Yumeiro"),
+            subtitle = tr(R.string.reddit_hub_line, "The real Reddit, inside YumePlus"),
         ) {
             IconButton(onClick = { open(RedditWeb.loginUrl(), tr(R.string.reddit, "Reddit")) }, modifier = Modifier.testTag("reddit_sign_in")) {
                 Icon(Icons.AutoMirrored.Filled.Login, tr(R.string.sign_in, "Sign in"), tint = p.textPrimary)

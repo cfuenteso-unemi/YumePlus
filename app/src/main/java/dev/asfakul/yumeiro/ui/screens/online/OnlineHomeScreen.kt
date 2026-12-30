@@ -602,8 +602,8 @@ fun OnlineHomeScreen(
         when {
             YumixHeader.needsYumeiro(yumeiroOn, YumixHeader.thirdParty(providers.map { it.name }), engine.ready || engine.installed.isEmpty()) -> androidx.compose.foundation.layout.Box(Modifier.padding(top = topInset, bottom = bottomInset)) { StateMessage(
                 icon = Icons.Default.Extension,
-                title = tr(R.string.yumix_needs_yumeiro, "Turn on the Yumeiro extension"),
-                message = tr(R.string.yumix_needs_yumeiro_message, "Yumix builds its feed from the Yumeiro extension. Turn it on to see what's new."),
+                title = tr(R.string.yumix_needs_yumeiro, "Turn on the YumePlus extension"),
+                message = tr(R.string.yumix_needs_yumeiro_message, "Yumix builds its feed from the YumePlus extension. Turn it on to see what's new."),
                 primary = tr(R.string.turn_on, "Turn on") to {
                     dev.asfakul.yumeiro.sources.hub.YumeiroHub.setEnabled(context, true)
                     hubAsk++

@@ -98,7 +98,7 @@ fun OnlineRoomCard(status: WatchTogether.Status, modifier: Modifier = Modifier) 
             Text(status.code, color = TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, modifier = Modifier.testTag("wt_online_code"))
             IconButton(onClick = {
                 val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Yumeiro room", status.code))
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("YumePlus room", status.code))
                 AppMessages.success(context, tr(R.string.code_copied, "Code copied"))
             }, modifier = Modifier.testTag("wt_copy_code")) { Icon(Icons.Default.ContentCopy, tr(R.string.copy_code, "Copy code"), tint = TextSecondary) }
         }

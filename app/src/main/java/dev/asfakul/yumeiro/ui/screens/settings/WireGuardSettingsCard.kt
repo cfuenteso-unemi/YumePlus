@@ -76,7 +76,7 @@ fun ModernTlsCard() {
         )
         Text(
             when {
-                restart -> tr(R.string.applies_after_you_restart_yumeiro, "Applies after you restart Yumeiro.")
+                restart -> tr(R.string.applies_after_you_restart_yumeiro, "Applies after you restart YumePlus.")
                 ModernTls.installed -> tr(R.string.in_use_conscrypt, "In use: Conscrypt.")
                 else -> tr(R.string.in_use_androids_own_tls, "In use: Android's own TLS.")
             },
@@ -155,7 +155,7 @@ fun WireGuardSettingsCard() {
         SettingsDivider()
         WgStatusLine(ui, status)
         Text(
-            tr(R.string.wireguard_footnote, "Android allows one VPN at a time: this turns off another VPN app. Your WireGuard server sees which sites Yumeiro opens."),
+            tr(R.string.wireguard_footnote, "Android allows one VPN at a time: this turns off another VPN app. Your WireGuard server sees which sites YumePlus opens."),
             color = TextTertiary, fontSize = 11.sp,
         )
     }
@@ -165,7 +165,7 @@ fun WireGuardSettingsCard() {
 private fun WgHeader() {
     Text(WIREGUARD, color = TextPrimary, style = MaterialTheme.typography.titleMedium)
     Text(
-        tr(R.string.wireguard_card_sub, "Send only Yumeiro's traffic through your own WireGuard server or a VPN you chose. Paste or import its .conf file. Yumeiro ships no servers."),
+        tr(R.string.wireguard_card_sub, "Send only YumePlus's traffic through your own WireGuard server or a VPN you chose. Paste or import its .conf file. YumePlus ships no servers."),
         color = TextSecondary, style = MaterialTheme.typography.bodySmall,
     )
     Spacer(Modifier.height(8.dp))
@@ -230,7 +230,7 @@ private fun WgSaved(ui: WgUi, s: YuWireGuard.Summary, status: YuWireGuard.Status
     SettingsToggleRow(
         title = tr(R.string.use_wireguard, "Use WireGuard"),
         subtitle = if (s.fullRoute) {
-            tr(R.string.wireguard_full_route_sub, "All of Yumeiro's traffic uses the tunnel; home network devices (casting, servers) may be out of reach")
+            tr(R.string.wireguard_full_route_sub, "All of YumePlus's traffic uses the tunnel; home network devices (casting, servers) may be out of reach")
         } else {
             tr(R.string.wireguard_split_route_sub, "Only the config's AllowedIPs use the tunnel")
         },

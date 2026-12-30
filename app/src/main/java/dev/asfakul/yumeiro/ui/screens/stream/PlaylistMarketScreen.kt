@@ -265,7 +265,7 @@ fun PlaylistMarketScreen(
                         Text(
                             tr(R.string.playlists_are_collected_from_public_github, "Playlists are collected from public GitHub repositories, repaired and checked every 3 days. ") +
                                 tr(R.string.responding_is_measured_from_githubs_servers, "\"Responding\" is measured from GitHub's servers, so region-locked lists (e.g. BDIX) may work only in their country. ") +
-                                tr(R.string.yumeiro_does_not_host_or_bypass, "Yumeiro does not host or bypass protection of any stream."),
+                                tr(R.string.yumeiro_does_not_host_or_bypass, "YumePlus does not host or bypass protection of any stream."),
                             color = TextTertiary, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 6.dp),
                         )
                     }

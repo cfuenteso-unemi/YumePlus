@@ -144,7 +144,7 @@ fun ReminderHost(blocked: Boolean) {
         Reminders.Kind.FOLLOW -> FollowCard(onClose = close)
         Reminders.Kind.STAR -> ReminderCard(
             icon = Icons.Default.Star, tag = "reminder_star",
-            title = tr(R.string.enjoying_yumeiro, "Enjoying Yumeiro?"),
+            title = tr(R.string.enjoying_yumeiro, "Enjoying YumePlus?"),
             body = SupportMessage.STAR,
             action = tr(R.string.star_on_github, "Star on GitHub"),
             onAction = { if (Links.open(context, Reminders.GITHUB_URL)) Reminders.recordStar(context); close() },
@@ -152,7 +152,7 @@ fun ReminderHost(blocked: Boolean) {
         )
         Reminders.Kind.SUPPORT -> ReminderCard(
             icon = Icons.Default.Favorite, tag = "reminder_support",
-            title = tr(R.string.help_keep_yumeiro_alive, "Help keep Yumeiro alive"),
+            title = tr(R.string.help_keep_yumeiro_alive, "Help keep YumePlus alive"),
             body = SupportMessage.SHORT,
             action = tr(R.string.buy_me_a_coffee, "Buy me a coffee"),
             onAction = { Reminders.recordSupportOpened(context); close(); AppPages.open(AppPages.Page.SUPPORT) },
@@ -323,7 +323,7 @@ internal fun FollowCard(inline: Boolean = false, onClose: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Text(stringResource(R.string.join_the_yumeiro_community), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 19.sp)
             Spacer(Modifier.height(6.dp))
-            Text(tr(R.string.follow_strict_body, "Yumeiro is free and made by one developer. Join the community to keep it growing: pick one to continue."),
+            Text(tr(R.string.follow_strict_body, "YumePlus is free and made by one developer. Join the community to keep it growing: pick one to continue."),
                 color = TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
             FollowButtons { if (openedAt == 0L) openedAt = android.os.SystemClock.elapsedRealtime() }

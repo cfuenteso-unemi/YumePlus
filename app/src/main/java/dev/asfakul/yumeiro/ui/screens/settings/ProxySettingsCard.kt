@@ -77,7 +77,7 @@ fun ProxySettingsCard() {
     SettingsCard {
         Text(stringResource(R.string.proxy), color = TextPrimary, style = MaterialTheme.typography.titleMedium)
         Text(
-            tr(R.string.send_yumeiros_traffic_through_your_own, "Send Yumeiro's traffic through your own proxy: streams, extensions, images, downloads, subtitles, updates and web pages. ") +
+            tr(R.string.send_yumeiros_traffic_through_your_own, "Send YumePlus's traffic through your own proxy: streams, extensions, images, downloads, subtitles, updates and web pages. ") +
                 tr(R.string.use_it_when_your_network_blocks, "Use it when your network blocks a site by its address (DNS can't fix that). Local devices (casting, home servers) stay direct."),
             color = TextSecondary, style = MaterialTheme.typography.bodySmall,
         )

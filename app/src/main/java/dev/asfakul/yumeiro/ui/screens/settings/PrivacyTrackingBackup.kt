@@ -130,8 +130,8 @@ internal fun PrivacyLockSections() {
                 SettingsToggleRow(tr(R.string.incognito, "Incognito"), if (incognito) tr(R.string.on_history_is_paused, "On — history is paused") else tr(R.string.off, "Off"), incognito, { Privacy.setIncognito(context, it) }, "privacy_incognito")
             }
         }
-        Section(tr(R.string.app_lock, "App lock"), tr(R.string.ask_for_your_fingerprint_face_or, "Ask for your fingerprint, face or screen lock when Yumeiro opens.")) {
-            SettingsToggleRow(tr(R.string.lock_yumeiro, "Lock Yumeiro"), if (Privacy.canAuthenticate(context)) tr(R.string.uses_the_devices_own_lock, "Uses the device's own lock") else tr(R.string.set_a_screen_lock_in_android, "Set a screen lock in Android settings first"), lock, { on ->
+        Section(tr(R.string.app_lock, "App lock"), tr(R.string.ask_for_your_fingerprint_face_or, "Ask for your fingerprint, face or screen lock when YumePlus opens.")) {
+            SettingsToggleRow(tr(R.string.lock_yumeiro, "Lock YumePlus"), if (Privacy.canAuthenticate(context)) tr(R.string.uses_the_devices_own_lock, "Uses the device's own lock") else tr(R.string.set_a_screen_lock_in_android, "Set a screen lock in Android settings first"), lock, { on ->
                 if (activity != null) Privacy.setLockEnabled(activity, on) { ok -> if (!ok && on) AppMessages.error(context, "App lock wasn't turned on") }
             }, "privacy_lock")
             if (lock) {
@@ -600,7 +600,7 @@ fun TrackingScreen(onBack: () -> Unit) {
     }
     traktCode?.let { c ->
         DeviceCodeDialog(service = "Trakt", userCode = c.userCode, url = c.verificationUrl, expiresSec = c.expiresSec, tag = "trakt",
-            note = tr(R.string.trakt_development_note, "If Trakt says the app is still in development, only testers can sign in until Trakt approves Yumeiro. Tap Cancel."),
+            note = tr(R.string.trakt_development_note, "If Trakt says the app is still in development, only testers can sign in until Trakt approves YumePlus. Tap Cancel."),
             onOpen = { open(c.verificationUrl) }, onCancel = { traktJob?.cancel(); traktJob = null; traktCode = null })
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { traktJob?.cancel(); simklJob?.cancel(); lastfmJob?.cancel() } }

@@ -171,7 +171,7 @@ fun AppearanceSettingsCard() {
         val opening by dev.asfakul.yumeiro.ui.screens.splash.StartupAnimation.on.collectAsState()
         SettingsToggleRow(
             title = tr(R.string.opening_animation, "Opening animation"),
-            subtitle = tr(R.string.opening_animation_desc, "Play Yumeiro's logo animation when the app starts. Off opens straight on Home"),
+            subtitle = tr(R.string.opening_animation_desc, "Play YumePlus's logo animation when the app starts. Off opens straight on Home"),
             checked = opening,
             onCheckedChange = { dev.asfakul.yumeiro.ui.screens.splash.StartupAnimation.set(context, it) },
             testTag = "toggle_opening_animation",
@@ -221,7 +221,7 @@ fun AppearanceSettingsCard() {
         SettingsDivider()
         SettingsToggleRow(
             title = tr(R.string.compact_text_and_corners, "Compact text and corners"),
-            subtitle = tr(R.string.slightly_smaller_text_and_softer_tighter, "Slightly smaller text and softer, tighter corners across Yumeiro. Off: the larger standard size. If you chose large text in Android settings, your size is kept"),
+            subtitle = tr(R.string.slightly_smaller_text_and_softer_tighter, "Slightly smaller text and softer, tighter corners across YumePlus. Off: the larger standard size. If you chose large text in Android settings, your size is kept"),
             checked = dev.asfakul.yumeiro.ui.theme.UiScale.compact,
             onCheckedChange = { on ->
                 dev.asfakul.yumeiro.ui.theme.UiScale.set(context, on)

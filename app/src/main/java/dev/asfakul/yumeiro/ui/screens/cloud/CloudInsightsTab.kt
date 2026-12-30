@@ -60,7 +60,7 @@ internal fun CloudInsightsTab() {
         Section(tr(R.string.cloud_largest, "Largest"), ins.largest)
         if (ins.duplicates.isNotEmpty()) Section(tr(R.string.cloud_duplicates, "Duplicates"), ins.duplicates.flatten())
         Section(tr(R.string.cloud_recent, "Recent"), ins.recent)
-        Text(tr(R.string.cloud_insights_note, "Counted from the files Yumeiro saved; Telegram itself has no storage limit."), color = p.textTertiary, fontSize = 12.sp)
+        Text(tr(R.string.cloud_insights_note, "Counted from the files YumePlus saved; Telegram itself has no storage limit."), color = p.textTertiary, fontSize = 12.sp)
     }
 }
 

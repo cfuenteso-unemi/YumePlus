@@ -195,7 +195,7 @@ object DownloadPrompt {
         val err = handOff() ?: return true.also {
             AppMessages.success(context, tr(R.string.sent_to, "Sent to %1\$s", dev.asfakul.yumeiro.online.download.ExternalDownloader.label(DownloadSettings.downloader.value)))
         }
-        AppMessages.show(context, tr(R.string.using_yumeiros_downloader_instead, "%1\$s. Using Yumeiro's downloader instead", err))
+        AppMessages.show(context, tr(R.string.using_yumeiros_downloader_instead, "%1\$s. Using YumePlus's downloader instead", err))
         return false
     }
 
@@ -357,7 +357,7 @@ internal fun DownloadConfirmBody(req: DownloadPrompt.Request, keep: Boolean, onK
         Spacer(Modifier.height(4.dp))
         InfoLine(Icons.Default.Folder, tr(R.string.downloads_open_it_from_home_or, "Downloads → %1\$s  (open it from Home or Library → Videos)", req.folder))
         if (yt && toPhone) InfoLine(Icons.Default.PhoneAndroid, tr(R.string.phone_yumeiro_so_your_gallery_and, "Phone: %1\$s/Yumeiro, so your gallery and other players see it too", if (audio) "Music" else "Movies"))
-        else InfoLine(Icons.Default.PhoneAndroid, tr(R.string.phone_private_to_yumeiro, "Phone: %1\$s (private to Yumeiro)", phonePath ?: "app storage"), small = true)
+        else InfoLine(Icons.Default.PhoneAndroid, tr(R.string.phone_private_to_yumeiro, "Phone: %1\$s (private to YumePlus)", phonePath ?: "app storage"), small = true)
 
         // Keep as
         Spacer(Modifier.height(12.dp))

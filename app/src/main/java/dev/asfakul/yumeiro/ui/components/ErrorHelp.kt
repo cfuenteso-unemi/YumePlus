@@ -60,9 +60,9 @@ object ErrorHelp {
         when {
             // G10 ER-21: before "firewall" (browser check) and "refused" (403 tips).
             has("blocking yumeiro's internet") -> {
-                out += tr(R.string.open_settings_apps_yumeiro_mobile_data, "Open Settings › Apps › Yumeiro › Mobile data & Wi-Fi and allow background and mobile data")
-                out += tr(R.string.turn_off_data_saver_or_allow, "Turn off Data Saver, or allow Yumeiro in it")
-                out += tr(R.string.if_you_use_a_firewall_ad, "If you use a firewall, ad-block or VPN app, allow Yumeiro there")
+                out += tr(R.string.open_settings_apps_yumeiro_mobile_data, "Open Settings › Apps › YumePlus › Mobile data & Wi-Fi and allow background and mobile data")
+                out += tr(R.string.turn_off_data_saver_or_allow, "Turn off Data Saver, or allow YumePlus in it")
+                out += tr(R.string.if_you_use_a_firewall_ad, "If you use a firewall, ad-block or VPN app, allow YumePlus there")
             }
             has("on device", "on this phone", "file not found", "filenotfound", "file was moved", "enoent") -> {
                 out += tr(R.string.the_file_was_moved_or_deleted, "The file was moved or deleted — rescan your music or videos")
@@ -79,14 +79,14 @@ object ErrorHelp {
             }
             has("451", "geo", "region", "country", "not available in your") -> {
                 out += tr(R.string.this_content_is_limited_to_some, "This content is limited to some countries — pick another source or server")
-                out += tr(R.string.yumeiro_doesnt_bypass_region_locks, "Yumeiro doesn't bypass region locks")
+                out += tr(R.string.yumeiro_doesnt_bypass_region_locks, "YumePlus doesn't bypass region locks")
             }
             // R17 G10 (ER-1): the shared mapper's own texts (OnlineErrors.friendly) must get the matching
             // tips. "Your network refused the connection" got the 403 header tips, "Secure connection
             // failed" the offline tips, "The server took too long to answer" only the generic ones.
             has("refused the connection") -> {
                 out += tr(R.string.the_site_may_be_blocked_on, "The site may be blocked on this network — turn a VPN on or off, or try another network")
-                out += tr(R.string.retry_yumeiro_also_retries_automatically, "Retry — Yumeiro also retries automatically")
+                out += tr(R.string.retry_yumeiro_also_retries_automatically, "Retry — YumePlus also retries automatically")
             }
             has("secure connection", "ssl", "certificate verif", "handshake", "tls") && !has("certificate mismatch") -> {
                 out += tr(R.string.check_the_phones_date_time_are, "Check the phone's date & time are correct")
@@ -114,7 +114,7 @@ object ErrorHelp {
             has("no internet", "offline", "unable to resolve", "unknownhost", "network", "connection", "dns") -> {
                 out += tr(R.string.check_that_youre_online_wi_fi, "Check that you're online (Wi-Fi or mobile data)")
                 out += tr(R.string.turn_off_a_vpn_private_dns, "Turn off a VPN / private DNS, or try another network")
-                out += tr(R.string.retry_yumeiro_also_retries_automatically, "Retry — Yumeiro also retries automatically")
+                out += tr(R.string.retry_yumeiro_also_retries_automatically, "Retry — YumePlus also retries automatically")
             }
             has("ssl", "certificate", "handshake", "tls") && !has("certificate mismatch") -> {
                 out += tr(R.string.check_the_phones_date_time_are, "Check the phone's date & time are correct")
@@ -135,7 +135,7 @@ object ErrorHelp {
                 out += tr(R.string.try_another_server_or_another_extension, "Try another server or another extension")
             }
             has("storage", "space", "disk", "enospc") -> out += tr(R.string.free_some_storage_space_and_retry, "Free some storage space and retry")
-            has("permission") -> out += tr(R.string.allow_the_permission_in_android_settings, "Allow the permission in Android settings → Apps → Yumeiro")
+            has("permission") -> out += tr(R.string.allow_the_permission_in_android_settings, "Allow the permission in Android settings → Apps → YumePlus")
             // r55: "This source isn't installed any more" is a missing source, not a broken app update.
             has("isn't installed", "isn’t installed", "not installed", "no longer installed", "uninstalled") ->
                 out += tr(R.string.source_missing_install_again, "Install the source again in Yumix, or open the title from another source")

@@ -128,6 +128,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -960,7 +961,7 @@ private fun VideoPlayerModalContent(
                 }
                 showErrorCard(
                     tr(R.string.couldnt_start_this_video, "Couldn't start this video"),
-                    tr(R.string.the_picture_stopped_and_every_fix, "The picture stopped and nothing Yumeiro tried brought it back. Try again or pick another source."),
+                    tr(R.string.the_picture_stopped_and_every_fix, "The picture stopped and nothing YumePlus tried brought it back. Try again or pick another source."),
                 )
                 return@LaunchedEffect
             }
@@ -1064,7 +1065,7 @@ private fun VideoPlayerModalContent(
                 if (onFatalError?.invoke(exoPlayer.currentPosition) == true) return
                 playerError = when {
                     error.errorCodeName.contains("FILE_NOT_FOUND") -> tr(R.string.this_file_was_moved_or_deleted, "This file was moved or deleted.")
-                    error.errorCodeName.contains("NO_PERMISSION") -> tr(R.string.yumeiro_cant_read_this_file_allow, "Yumeiro can't read this file. Allow media access in Settings.")
+                    error.errorCodeName.contains("NO_PERMISSION") -> tr(R.string.yumeiro_cant_read_this_file_allow, "YumePlus can't read this file. Allow media access in Settings.")
                     error.errorCodeName.contains("DECOD") || error.errorCodeName.contains("FORMAT") -> tr(R.string.this_phone_cant_decode_this_videos, "This phone can't decode this video's format. It may play in another app or after converting to MP4.")
                     else -> tr(R.string.this_video_couldnt_play, "This video couldn't play (%1\$s).", error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '))
                 }
@@ -1645,7 +1646,7 @@ private fun VideoPlayerModalContent(
                 dev.asfakul.yumeiro.player.StartRotation.Step.OTHER_PLAYER -> {
                     showErrorCard(
                         tr(R.string.this_video_is_slow_to_start, "This video is slow to start here"),
-                        tr(R.string.yumeiros_player_got_no_picture_another, "Yumeiro's player got no picture. Another player on this phone may open it."),
+                        tr(R.string.yumeiros_player_got_no_picture_another, "YumePlus's player got no picture. Another player on this phone may open it."),
                         canRetry = true, action = tr(R.string.play_in_another_app, "Play in another app") to { handOffExternal() },
                     )
                     return@LaunchedEffect
@@ -1752,6 +1753,11 @@ private fun VideoPlayerModalContent(
         else -> null
     }
     var ageNoticeFirstFrameMs by rememberSaveable(ageNoticeKey) { mutableLongStateOf(0L) }
+    LaunchedEffect(lease, ageNoticeKey, isPlaying) {
+        if (ageNoticeKey != null && ageNoticeFirstFrameMs == 0L && exoPlayer.isPlaying) {
+            ageNoticeFirstFrameMs = android.os.SystemClock.elapsedRealtime()
+        }
+    }
     var subtitleInUpperArea by remember(lease) { mutableStateOf(false) }
 
     // ExoPlayer listener lifecycle
@@ -2121,7 +2127,7 @@ private fun VideoPlayerModalContent(
                     if (onFatalError?.invoke(pos) == true) return@LaunchedEffect
                     showErrorCard(
                         tr(R.string.couldnt_start_this_video, "Couldn't start this video"),
-                        tr(R.string.the_picture_stopped_and_every_fix, "The picture stopped and nothing Yumeiro tried brought it back. Try again or pick another source."),
+                        tr(R.string.the_picture_stopped_and_every_fix, "The picture stopped and nothing YumePlus tried brought it back. Try again or pick another source."),
                     )
                     return@LaunchedEffect
                 }
@@ -2516,14 +2522,14 @@ private fun VideoPlayerModalContent(
         if (ageNoticeKey != null) {
             val title = onlineState?.takeIf { it.videoId == video.id }?.detail
             val controlsUp = isControlsVisible && !isScreenLocked && !hideChrome
-            val top = with(LocalDensity.current) { if (controlsUp) topControlsHeight.toDp() else 0.dp }
+            val top = with(LocalDensity.current) { if (controlsUp) maxOf(52.dp, topControlsHeight.toDp()) else 0.dp }
             PlaybackAgeNotice(
                 video = video,
                 detail = title,
                 firstFrameMs = ageNoticeFirstFrameMs,
                 visible = !hideChrome && !subtitleInUpperArea && playerError == null &&
                     !isAnyDialogOpen && !(isScreenLocked && chrome.isLockedUnlockPillVisible),
-                modifier = Modifier.align(Alignment.TopStart)
+                modifier = Modifier.align(Alignment.TopStart).zIndex(1f)
                     .then(if (isFullscreen) Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout) else Modifier)
                     .padding(start = 12.dp, top = top + 8.dp, end = 12.dp),
             )
@@ -3112,7 +3118,7 @@ private fun VideoPlayerModalContent(
                 selected = null,
                 autoLabel = null,
                 footer = when {
-                    altQualities.any { it.alt?.engineHeight != null } -> tr(R.string.this_source_sends_one_quality_yumeiro, "This source sends one quality. Yumeiro renders the other levels from it on your GPU.")
+                    altQualities.any { it.alt?.engineHeight != null } -> tr(R.string.this_source_sends_one_quality_yumeiro, "This source sends one quality. YumePlus renders the other levels from it on your GPU.")
                     altQualities.isEmpty() -> tr(R.string.quality_options_appear_when_the_first, "Quality options appear when the first frame is shown.")
                     else -> null
                 },
@@ -3505,7 +3511,7 @@ private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching 
 
 /** Error text when every link of an online title was refused (401/403). */
 internal fun onlineRefusedDetail(title: String): String =
-    tr(R.string.every_source_for_this_video_refused, "Every source for this video refused playback (%1\$s). Yumeiro already retried each link with browser, site and player ", title) +
+    tr(R.string.every_source_for_this_video_refused, "Every source for this video refused playback (%1\$s). YumePlus already retried each link with browser, site and player ", title) +
         "headers, re-extracted fresh links and tried the site's own page. The host is blocking this title right now: retry later, " +
         "pick another episode, or update the extension under Online → Extensions."
 
@@ -3560,8 +3566,12 @@ private fun PlaybackAgeNotice(
     if (firstFrameMs == 0L) return
     val opacity = remember(firstFrameMs) { Animatable(0f) }
     var active by remember(firstFrameMs) { mutableStateOf(false) }
-    LaunchedEffect(firstFrameMs) {
-        val end = firstFrameMs + AGE_NOTICE_MS
+    var started by rememberSaveable(firstFrameMs) { mutableLongStateOf(0L) }
+    LaunchedEffect(firstFrameMs, visible) {
+        if (!visible) return@LaunchedEffect
+        if (started == 0L) started = android.os.SystemClock.elapsedRealtime()
+        val end = started + AGE_NOTICE_MS
+        active = false
         if (end - android.os.SystemClock.elapsedRealtime() <= 2 * AGE_NOTICE_FADE_MS) return@LaunchedEffect
         active = true
         opacity.animateTo(1f, tween(AGE_NOTICE_FADE_MS))

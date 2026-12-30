@@ -594,3 +594,25 @@ internal fun mirrorArtwork(
         }
     }.onFailure { android.util.Log.w("TitleArt", folder, it) }
 }
+
+@Composable
+internal fun OfficialTitleLogo(logo: String, revision: Int, titleKey: String?) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val request = androidx.compose.runtime.remember(context, logo, revision) {
+        coil.request.ImageRequest.Builder(context).data(logo).allowHardware(false).apply {
+            if (revision > 0) {
+                memoryCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
+                diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
+            }
+        }.build()
+    }
+    coil.compose.AsyncImage(
+        model = request, onSuccess = { state ->
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                mirrorArtwork(context, "logos", titleKey ?: logo, state.result.drawable)
+            }
+        }, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        modifier = Modifier.fillMaxWidth().padding(top = 60.dp, start = 64.dp, end = 64.dp).height(64.dp).testTag("online_detail_logo"),
+    )
+}

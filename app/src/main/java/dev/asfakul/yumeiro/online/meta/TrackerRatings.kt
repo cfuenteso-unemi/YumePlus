@@ -72,6 +72,52 @@ object TrackerRatings {
         TitleFacts.readFact(NS, key, CACHE_MS)
             ?: fetch()?.also { dev.asfakul.yumeiro.cache.DataCache.write(NS, key, it) }
 
+    internal suspend fun animeIds(d: dev.asfakul.yumeiro.online.OnlineDetail): Pair<Int?, Int?> {
+        val original = d.aniListId to d.malId
+        if ((d.kind != OnlineKind.ANIME && !d.type.contains("anime", true)) || d.aniListId != null || d.malId != null) return original
+        val name = TitleFacts.cleanTitle(d.name)
+        return runCatching {
+            val text = cached("anime|$name|" + d.year) {
+                val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format startDate{year} title{english romaji native}}}}"
+                TitleFacts.aniList(query, JSONObject().put("q", name))?.optJSONObject("Page")?.optJSONArray("media")?.toString()
+            } ?: return original
+            val rows = org.json.JSONArray(text)
+            val hit = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { row ->
+                val titles = row.optJSONObject("title") ?: return@filter false
+                row.optString("format") != "MOVIE" &&
+                    (d.year == null || row.optJSONObject("startDate")?.optInt("year") == d.year) &&
+                    listOf("english", "romaji", "native").any { TitleFacts.matchesTitle(titles.optString(it), name) }
+            }.singleOrNull() ?: return original
+            hit.optInt("id").takeIf { it > 0 } to hit.optInt("idMal").takeIf { it > 0 }
+        }.getOrDefault(original)
+    }
+
+    internal suspend fun malCertificate(mal: Int?): String? = runCatching {
+        if (mal == null) return null
+        val body = cached("mal$mal") { http(hosts.jikan + "/v4/anime/$mal", emptyMap()) } ?: return null
+        JSONObject(body).optJSONObject("data")?.optString("rating")?.substringBefore(" - ")
+            ?.takeIf { AgeRating.from(it) != null }
+    }.getOrNull()
+
+    internal suspend fun searchImdb(d: dev.asfakul.yumeiro.online.OnlineDetail): String? = runCatching {
+        if (d.kind !in listOf(OnlineKind.MOVIE, OnlineKind.SERIES, OnlineKind.ANIME)) return null
+        val client = dev.asfakul.yumeiro.tracking.Trakt.clientId().takeIf { it.isNotBlank() } ?: return null
+        val name = TitleFacts.cleanTitle(d.name)
+        val kind = if (d.kind == OnlineKind.MOVIE) "movie" else "show"
+        val path = "/search/$kind?query=" + java.net.URLEncoder.encode(name, "UTF-8")
+        val body = cached("tr$path") {
+            http(hosts.trakt + path, mapOf("trakt-api-version" to "2", "trakt-api-key" to client))
+        } ?: return null
+        val rows = org.json.JSONArray(body)
+        val hits = (0 until rows.length()).mapNotNull { i ->
+            val row = rows.optJSONObject(i)?.optJSONObject(kind) ?: return@mapNotNull null
+            val imdb = row.optJSONObject("ids")?.optString("imdb")?.takeIf { it.matches(Regex("tt\\d+")) }
+                ?: return@mapNotNull null
+            TitleFacts.Hit(imdb, row.optString("title"), row.optInt("year"))
+        }
+        TitleFacts.pickImdb(hits, name, d.year)
+    }.getOrNull()
+
     private suspend fun tmdb(ids: Ids): Rating? {
         val id = ids.tmdb ?: return null
         return TitleFacts.hubTitle(id, ids.tv)?.let(::parseHub)
@@ -143,7 +189,7 @@ object TrackerRatings {
     fun parseHub(text: String): Rating? = runCatching {
         val o = JSONObject(text)
         val v = o.optDouble("rating").takeIf { it > 0 && it <= 10 } ?: return null
-        Rating("TMDB", v, 10, o.optLong("votes").takeIf { it > 0 })
+        Rating("TMDB", v, 10, o.optLong("votes", o.optLong("vote_count")).takeIf { it > 0 })
     }.getOrNull()
 
     /** AniList `data` → (score out of 10 from averageScore %, its MAL id). */

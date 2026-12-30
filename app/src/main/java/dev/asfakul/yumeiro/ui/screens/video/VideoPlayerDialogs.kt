@@ -1332,7 +1332,7 @@ private fun aiDubLine(st: dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status, 
         is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Speaking -> stringResource(R.string.dub_speaking, s.language)
         is dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.Status.Unavailable -> s.message
         else -> if (ready) tr(R.string.r71_ai_dub_ready, "Ready: tap to hear the subtitle that's on, spoken")
-        else tr(R.string.ai_dub_summary, "Hear this video in your language: Yumeiro writes, translates and speaks it")
+        else tr(R.string.ai_dub_summary, "Hear this video in your language: YumePlus writes, translates and speaks it")
     }
 }
 

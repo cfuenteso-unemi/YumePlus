@@ -690,7 +690,7 @@ fun ExtensionsScreen(
                             }
                         },
                         secondary = tr(R.string.add_a_repository, "Add a repository") to { showAnyDialog = true }, testTag = "extensions_empty")
-                    else StateMessage(Icons.Default.Extension, tr(R.string.no_extensions_installed, "No extensions installed"), tr(R.string.extensions_add_more_online_sources_home, "Extensions add more online sources: home rows, search, details and streams. Yumeiro's own built-in sources are above."),
+                    else StateMessage(Icons.Default.Extension, tr(R.string.no_extensions_installed, "No extensions installed"), tr(R.string.extensions_add_more_online_sources_home, "Extensions add more online sources: home rows, search, details and streams. YumePlus's own built-in sources are above."),
                         primary = tr(R.string.browse_market, "Browse market") to onOpenMarket, secondary = tr(R.string.add_a_repository, "Add a repository") to { showRepoDialog = true }, testTag = "extensions_empty")
                 }
                 if (!shelfEmpty && (!showCs || shown.isEmpty()) && otherRows.isEmpty() && availableRows.isEmpty() && (query.isNotBlank() || status != "all" || providers.isNotEmpty())) item("no_match") {

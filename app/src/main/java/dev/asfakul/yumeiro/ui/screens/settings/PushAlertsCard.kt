@@ -83,7 +83,7 @@ fun PushAlertsCard() {
     SettingsCard {
         SettingsToggleRow(
             tr(R.string.reliable_alerts_unifiedpush, "Reliable alerts (UnifiedPush)"),
-            if (st.enabled) tr(R.string.a_free_push_app_wakes_yumeiro, "A free push app wakes Yumeiro every few hours, so new-episode and news alerts aren't held back")
+            if (st.enabled) tr(R.string.a_free_push_app_wakes_yumeiro, "A free push app wakes YumePlus every few hours, so new-episode and news alerts aren't held back")
             else tr(R.string.free_and_optional_uses_the_open, "Free and optional. Uses the open-source ntfy app instead of Google services. Best if alerts arrive late"),
             st.enabled,
             { on -> if (on) turnOn() else { PushWake.disable(context); AppMessages.success(context, tr(R.string.reliable_alerts_are_off, "Reliable alerts are off")) } },

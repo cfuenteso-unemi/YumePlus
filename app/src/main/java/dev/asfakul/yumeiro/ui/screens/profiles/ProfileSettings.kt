@@ -315,13 +315,13 @@ fun WhosWatchingSettings(activity: Activity?) {
     Column(Modifier.testTag("whos_watching_settings")) {
         dev.asfakul.yumeiro.ui.screens.settings.SettingsToggleRow(
             tr(R.string.ww_ask, "Ask who's watching at start"),
-            tr(R.string.ww_ask_hint, "Off: Yumeiro opens the last profile straight away."),
+            tr(R.string.ww_ask_hint, "Off: YumePlus opens the last profile straight away."),
             ask, { Profiles.setAskPicker(context, it) }, "ww_ask",
         )
         dev.asfakul.yumeiro.ui.screens.settings.SettingsDivider()
         dev.asfakul.yumeiro.ui.screens.settings.SettingsToggleRow(
             tr(R.string.ww_lock, "Locked profiles ask to unlock"),
-            tr(R.string.ww_lock_hint, "A profile with a PIN or screen lock asks for it each time Yumeiro starts."),
+            tr(R.string.ww_lock_hint, "A profile with a PIN or screen lock asks for it each time YumePlus starts."),
             lock, { on ->
                 val me = list.firstOrNull { it.id == current }
                 if (!on && me != null) guarded(me) { Profiles.setLockPrompt(context, false) } else Profiles.setLockPrompt(context, on)

@@ -70,7 +70,7 @@ internal fun AnimePlanetCard() {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Anime-Planet", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(
-                tr(R.string.r44_ap_explain, "Anime-Planet has no way for apps to sign in, so Yumeiro saves your list as a file Anime-Planet imports. It holds the titles linked to MyAnimeList here."),
+                tr(R.string.r44_ap_explain, "Anime-Planet has no way for apps to sign in, so YumePlus saves your list as a file Anime-Planet imports. It holds the titles linked to MyAnimeList here."),
                 color = TextTertiary, fontSize = 12.sp, modifier = Modifier.testTag("anime_planet_explain"),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

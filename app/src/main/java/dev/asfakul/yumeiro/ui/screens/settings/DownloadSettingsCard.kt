@@ -65,8 +65,8 @@ fun DownloadSettingsCard() {
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         Text(stringResource(R.string.download_with), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            if (installed.isEmpty()) tr(R.string.yumeiros_own_downloader_install_a_free, "Yumeiro's own downloader. Install a free download manager such as 1DM or ADM to hand videos to it instead.")
-            else tr(R.string.send_download_this_video_to_another, "Send \"Download this video\" to another app. Whole-season and YouTube downloads always use Yumeiro."),
+            if (installed.isEmpty()) tr(R.string.yumeiros_own_downloader_install_a_free, "YumePlus's own downloader. Install a free download manager such as 1DM or ADM to hand videos to it instead.")
+            else tr(R.string.send_download_this_video_to_another, "Send \"Download this video\" to another app. Whole-season and YouTube downloads always use YumePlus."),
             color = TextTertiary, fontSize = 12.sp,
         )
         FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -115,7 +115,7 @@ fun DownloadSettingsCard() {
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         Text(stringResource(R.string.where_files_go), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Episodes and movies: ${appPath ?: "app storage"}/<series folder>, private to Yumeiro and removed if you uninstall. " +
+            "Episodes and movies: ${appPath ?: "app storage"}/<series folder>, private to YumePlus and removed if you uninstall. " +
                 "YouTube: ${if (toPhone) "Movies/Yumeiro and Music/Yumeiro on your phone" else "the same app folder"}.",
             color = TextTertiary, fontSize = 12.sp,
         )

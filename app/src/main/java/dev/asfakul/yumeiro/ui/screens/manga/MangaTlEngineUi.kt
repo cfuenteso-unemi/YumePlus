@@ -38,7 +38,7 @@ internal fun engineLabel(e: MangaTlEngineKind): String = when (e) {
     MangaTlEngineKind.GOOGLE -> tr(R.string.mtl_engine_google, "Google Translate (online)")
     MangaTlEngineKind.GEMINI -> tr(R.string.mtl_engine_gemini, "Gemini (your free key)")
     MangaTlEngineKind.GROQ -> tr(R.string.mtl_engine_groq, "Groq (your free key)")
-    MangaTlEngineKind.AI -> tr(R.string.yumeiro_ai, "Yumeiro AI")
+    MangaTlEngineKind.AI -> tr(R.string.yumeiro_ai, "YumePlus AI")
 }
 
 private fun engineNote(e: MangaTlEngineKind): String = when (e) {
@@ -67,7 +67,7 @@ private fun EngineKeyRow(e: MangaTlEngineKind, refresh: Int, onSaved: () -> Unit
     val own = remember(e, refresh) { MangaTlKeys.hasOwnKey(context, e) }
     var typed by remember(e) { mutableStateOf("") }
     Text(
-        when { own -> tr(R.string.mtl_key_saved, "Key saved on this phone."); has -> tr(R.string.mtl_key_from_ai, "Uses your Yumeiro AI key."); else -> tr(R.string.mtl_key_needed, "Add your free key to use this engine.") },
+        when { own -> tr(R.string.mtl_key_saved, "Key saved on this phone."); has -> tr(R.string.mtl_key_from_ai, "Uses your YumePlus AI key."); else -> tr(R.string.mtl_key_needed, "Add your free key to use this engine.") },
         color = if (has) SpotifyGreen else TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("tl_key_state"),
     )
     Row(verticalAlignment = Alignment.CenterVertically) {

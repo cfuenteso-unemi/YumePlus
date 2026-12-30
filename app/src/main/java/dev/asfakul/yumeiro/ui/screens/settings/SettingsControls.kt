@@ -125,7 +125,7 @@ fun NotificationSettingsCard() {
     }
     SettingsCard {
         SettingsActionRow(
-            tr(R.string.notification_inbox, "Notification inbox"), if (unread > 0) "$unread new · everything Yumeiro told you" else tr(R.string.everything_yumeiro_told_you_in_one, "Everything Yumeiro told you, in one place"),
+            tr(R.string.notification_inbox, "Notification inbox"), if (unread > 0) "$unread new · everything YumePlus told you" else tr(R.string.everything_yumeiro_told_you_in_one, "Everything YumePlus told you, in one place"),
             "settings_open_inbox", onClick = { AppPages.open(AppPages.Page.INBOX) },
         )
         SettingsDivider()
@@ -144,7 +144,7 @@ fun NotificationSettingsCard() {
         SettingsToggleRow(tr(R.string.show_notifications, "Show notifications"), tr(R.string.off_keeps_everything_quietly_in_the, "Off keeps everything quietly in the inbox only"), enabled,
             { ns.set(context, Key.ENABLED, it); block = dev.asfakul.yumeiro.notify.AppNotifier.block(context) }, "toggle_notify_enabled")
         SettingsDivider()
-        SettingsActionRow(tr(R.string.send_a_test_notification, "Send a test notification"), tr(R.string.check_that_yumeiro_shows_up_in, "Check that Yumeiro shows up in the status bar and plays its chime"), "settings_test_notification") {
+        SettingsActionRow(tr(R.string.send_a_test_notification, "Send a test notification"), tr(R.string.check_that_yumeiro_shows_up_in, "Check that YumePlus shows up in the status bar and plays its chime"), "settings_test_notification") {
             val why = dev.asfakul.yumeiro.notify.AppNotifier.sendTest(context)
             if (why == dev.asfakul.yumeiro.notify.AppNotifier.Block.NONE) AppMessages.success(context, tr(R.string.test_sent_check_your_status_bar, "Test sent. Check your status bar"))
             else {
@@ -164,7 +164,7 @@ fun NotificationSettingsCard() {
             SettingsToggleRow(tr(R.string.new_stream_playlists, "New stream playlists"), tr(R.string.when_new_playlists_are_added_to, "When new playlists are added to the stream market"), pl,
                 { ns.setPlaylists(context, it) }, "toggle_notify_playlists")
             SettingsDivider()
-            SettingsToggleRow(tr(R.string.yumeiro_news, "Yumeiro news"), tr(R.string.new_features_releases_and_announcements, "New features, releases and announcements"), news,
+            SettingsToggleRow(tr(R.string.yumeiro_news, "YumePlus news"), tr(R.string.new_features_releases_and_announcements, "New features, releases and announcements"), news,
                 { ns.set(context, Key.NEWS, it) }, "toggle_notify_news")
             SettingsDivider()
             SettingsToggleRow(tr(R.string.service_alerts, "Service alerts"), tr(R.string.planned_maintenance_outages_and_messages_for, "Planned maintenance, outages and messages for this device. Rare, but worth knowing"), service,
@@ -173,7 +173,7 @@ fun NotificationSettingsCard() {
             SettingsToggleRow(tr(R.string.suggestions, "Suggestions"), tr(R.string.an_occasional_evening_idea_like_a, "An occasional evening idea, like a movie or some music (at most every 3 days)"), nudge,
                 { ns.setNudges(context, it) }, "toggle_notify_nudges")
             SettingsDivider()
-            SettingsToggleRow(tr(R.string.yumeiro_chime, "Yumeiro chime"), tr(R.string.play_yumeiros_own_sound_off_makes, "Play Yumeiro's own sound. Off makes notifications silent"), sound,
+            SettingsToggleRow(tr(R.string.yumeiro_chime, "YumePlus chime"), tr(R.string.play_yumeiros_own_sound_off_makes, "Play YumePlus's own sound. Off makes notifications silent"), sound,
                 { ns.set(context, Key.SOUND, it) }, "toggle_notify_sound")
         }
         if (pushBuilt) {
@@ -188,7 +188,7 @@ fun NotificationSettingsCard() {
             val supportId = remember(pushStatus) { if (instant) dev.asfakul.yumeiro.notify.FcmPush.supportId() else null }
             if (supportId != null) {
                 TextButton(
-                    onClick = { copyToClipboard(context, tr(R.string.yumeiro_support_id, "Yumeiro support ID"), supportId) },
+                    onClick = { copyToClipboard(context, tr(R.string.yumeiro_support_id, "YumePlus support ID"), supportId) },
                     modifier = Modifier.testTag("notify_support_id"),
                 ) { Text(stringResource(R.string.copy_support_id, supportId), color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
             }
@@ -210,7 +210,7 @@ fun BackgroundActivityCard(onOpenPage: (String) -> Unit = {}) {
     var battery by remember { mutableStateOf(PermissionCenter.batteryUnrestricted(context)) }
     LifecycleResumeEffect(Unit) { battery = PermissionCenter.batteryUnrestricted(context); onPauseOrDispose { } }
     SettingsCard {
-        SettingsToggleRow(tr(R.string.background_checks, "Background checks"), tr(R.string.look_for_yumeiro_news_every_2, "Look for Yumeiro news every 2 hours and new episodes every 4 hours, even when the app is closed. Opening the app catches up right away"), bg,
+        SettingsToggleRow(tr(R.string.background_checks, "Background checks"), tr(R.string.look_for_yumeiro_news_every_2, "Look for YumePlus news every 2 hours and new episodes every 4 hours, even when the app is closed. Opening the app catches up right away"), bg,
             { NotifySettings.set(context, Key.BACKGROUND, it) }, "toggle_background")
         if (bg) {
             SettingsDivider()
@@ -238,7 +238,7 @@ fun BackgroundActivityCard(onOpenPage: (String) -> Unit = {}) {
         )
         if (guide) dev.asfakul.yumeiro.ui.screens.extras.ReliabilityGuideDialog(onClose = { guide = false })
         Text(if (dev.asfakul.yumeiro.notify.FcmPush.configured()) tr(R.string.news_updates_and_service_alerts_arrive, "News, updates and service alerts arrive instantly with Instant alerts. New episodes still rely on these checks being allowed to run; for on-time episode alerts, turn on Reliable alerts under Notifications (free, with ntfy).")
-            else tr(R.string.yumeiro_has_no_push_server_of, "Yumeiro has no push server of its own, so notifications rely on these checks being allowed to run. For on-time alerts, turn on Reliable alerts under Notifications (free, with ntfy)."), color = TextSecondary,
+            else tr(R.string.yumeiro_has_no_push_server_of, "YumePlus has no push server of its own, so notifications rely on these checks being allowed to run. For on-time alerts, turn on Reliable alerts under Notifications (free, with ntfy)."), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
     }
 }
@@ -273,12 +273,12 @@ fun PermissionsCard(onMediaGranted: () -> Unit) {
             if (media) PermissionCenter.openAppSettings(context) else mediaLauncher.launch(PermissionCenter.mediaPermissions())
         }
         SettingsDivider()
-        SettingsActionRow(tr(R.string.install_app_updates, "Install app updates"), tr(R.string.lets_yumeiro_install_its_own_updates, "Lets Yumeiro install its own updates after you tap Update"), "perm_install",
+        SettingsActionRow(tr(R.string.install_app_updates, "Install app updates"), tr(R.string.lets_yumeiro_install_its_own_updates, "Lets YumePlus install its own updates after you tap Update"), "perm_install",
             status = if (install) tr(R.string.allowed, "Allowed") else tr(R.string.ask_when_needed, "Ask when needed"), ok = if (install) true else null) {
             PermissionCenter.openInstallSettings(context)
         }
         SettingsDivider()
-        SettingsActionRow(tr(R.string.all_app_permissions, "All app permissions"), tr(R.string.open_yumeiro_in_android_settings, "Open Yumeiro in Android settings"), "perm_app_settings") {
+        SettingsActionRow(tr(R.string.all_app_permissions, "All app permissions"), tr(R.string.open_yumeiro_in_android_settings, "Open YumePlus in Android settings"), "perm_app_settings") {
             PermissionCenter.openAppSettings(context)
         }
     }
@@ -366,8 +366,8 @@ fun SocialMediaCard() {
     val more = androidx.compose.runtime.remember(context) { dev.asfakul.yumeiro.FeatureFlags.on(context, dev.asfakul.yumeiro.FeatureFlags.Flag.SOCIAL_LINKS) }
     SettingsCard {
         Text(
-            if (more) tr(R.string.yumeiro_has_its_own_website_yumeiro_2, "Yumeiro has its own website (yumeiro.click), a Telegram channel and group, a Discord server, and is @%1\$s everywhere else.", dev.asfakul.yumeiro.notify.SocialLinks.HANDLE)
-            else tr(R.string.yumeiro_has_its_own_website_yumeiro, "Yumeiro has its own website (yumeiro.click) and community on Telegram: news in the channel, help and ideas in the group."), color = TextSecondary,
+            if (more) tr(R.string.yumeiro_has_its_own_website_yumeiro_2, "YumePlus has its own website (yumeiro.click), a Telegram channel and group, a Discord server, and is @%1\$s everywhere else.", dev.asfakul.yumeiro.notify.SocialLinks.HANDLE)
+            else tr(R.string.yumeiro_has_its_own_website_yumeiro, "YumePlus has its own website (yumeiro.click) and community on Telegram: news in the channel, help and ideas in the group."), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 4.dp))
         Reminders.Social.entries.forEachIndexed { i, s ->
             if (i > 0) SettingsDivider()

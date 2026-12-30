@@ -62,7 +62,7 @@ internal fun YumeiroHubCard(modifier: Modifier = Modifier) {
     val on by dev.asfakul.yumeiro.sources.hub.YumeiroHub.enabled.collectAsState()
     BuiltinSourceCard(
         name = dev.asfakul.yumeiro.sources.hub.YumeiroHub.NAME, glyph = "夢", kind = tr(R.string.official_all_in_one_no_install, "Official · all in one · no install"), on = on, tag = "market_builtin_yumeiro",
-        about = tr(R.string.everything_yumeiro_brings_by_itself_in, "Everything Yumeiro brings by itself in one source: short dramas from DramaBox, ShortMax, NetShort and more, plus classic films, ") +
+        about = tr(R.string.everything_yumeiro_brings_by_itself_in, "Everything YumePlus brings by itself in one source: short dramas from DramaBox, ShortMax, NetShort and more, plus classic films, ") +
             "film noir, sci-fi, silent films, documentaries, cartoons, old TV and films by country (India, France, Germany, Italy, Japan, Russia and more) " +
             "that are free to watch, and free anime episodes from the official channels of Muse Asia, Ani-One Asia, Gundam, VIZ Media, RetroCrush and Tezuka Productions. " +
             tr(R.string.one_home_one_search_one_switch, "One home, one search, one switch."),

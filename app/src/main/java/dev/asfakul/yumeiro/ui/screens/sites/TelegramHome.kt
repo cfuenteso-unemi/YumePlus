@@ -260,7 +260,7 @@ fun TelegramHome(onBack: () -> Unit) {
     if (adding) AddLinkSheet(
         title = tr(R.string.add_a_public_telegram_channel, "Add a public Telegram channel"),
         placeholder = "@channel or t.me/channel",
-        hint = tr(R.string.its_video_posts_play_in_yumeiro, "Its video posts play in Yumeiro, no login needed."),
+        hint = tr(R.string.its_video_posts_play_in_yumeiro, "Its video posts play in YumePlus, no login needed."),
         tag = "tg_add",
         onDismiss = { adding = false },
         showRetry = false,
@@ -547,7 +547,7 @@ internal fun TelegramSignInHero(enabled: Boolean, unavailable: String?, tv: Bool
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             first(Modifier); second(Modifier)
         }
-        Text(tr(R.string.telegram_sends_the_code_yumeiro_never, "Telegram sends the code; Yumeiro never sees your password"), color = p.textTertiary, fontSize = 11.sp, modifier = Modifier.padding(top = 12.dp))
+        Text(tr(R.string.telegram_sends_the_code_yumeiro_never, "Telegram sends the code; YumePlus never sees your password"), color = p.textTertiary, fontSize = 11.sp, modifier = Modifier.padding(top = 12.dp))
     }
 }
 
@@ -649,14 +649,14 @@ internal fun TelegramUserSheet(
                     // r53: several accounts; the checked one is the default for Telegram and YTG Cloud.
                     TelegramAccountsList(onSwitched = onSignedOut, onAdd = onSignIn)
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.textPrimary.copy(alpha = 0.08f))
-                    SettingLink(Icons.AutoMirrored.Filled.Logout, if (signingOut) tr(R.string.signing_out, "Signing out…") else tr(R.string.sign_out, "Sign out"), tr(R.string.yumeiro_forgets_this_login_on_this, "Yumeiro forgets this login on this phone"), "tg_user_signout") {
+                    SettingLink(Icons.AutoMirrored.Filled.Logout, if (signingOut) tr(R.string.signing_out, "Signing out…") else tr(R.string.sign_out, "Sign out"), tr(R.string.yumeiro_forgets_this_login_on_this, "YumePlus forgets this login on this phone"), "tg_user_signout") {
                         if (!signingOut) confirmLogout = true
                     }
                 }
                 else -> {
                     Text(stringResource(R.string.your_telegram_account), color = p.textPrimary, fontWeight = FontWeight.SemiBold)
                     Text(TelegramHomeWords.SIGN_IN_LINE, color = p.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
-                    SettingLink(Icons.AutoMirrored.Filled.Login, tr(R.string.sign_in, "Sign in"), tr(R.string.telegram_sends_the_code_yumeiro_never, "Telegram sends the code; Yumeiro never sees your password"), "tg_user_sign_in") { onSignIn() }
+                    SettingLink(Icons.AutoMirrored.Filled.Login, tr(R.string.sign_in, "Sign in"), tr(R.string.telegram_sends_the_code_yumeiro_never, "Telegram sends the code; YumePlus never sees your password"), "tg_user_sign_in") { onSignIn() }
                 }
             }
         }
@@ -682,7 +682,7 @@ internal object TelegramHomeWords {
     val SIGN_IN_LINE: String get() = tr(R.string.watch_videos_from_your_chats_groups_2, "Watch videos from your chats, groups and the private channels you have joined, and the big videos public channels keep for signed-in users.")
 
     fun empty(signInOffered: Boolean) =
-        tr(R.string.add_a_public_channel_with_name, "Add a public channel with @name or a t.me link. Its video posts play in Yumeiro.") +
+        tr(R.string.add_a_public_channel_with_name, "Add a public channel with @name or a t.me link. Its video posts play in YumePlus.") +
             if (signInOffered) tr(R.string.or_sign_in_to_watch_your, " Or sign in to watch your own chats.") else ""
 
     fun imported(added: Int, duplicates: Int, bad: Int, overLimit: Int) = buildString {

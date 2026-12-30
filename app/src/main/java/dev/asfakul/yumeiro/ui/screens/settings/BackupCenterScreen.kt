@@ -268,7 +268,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     PasswordField(pw2, tr(R.string.password_again, "Password again"), "backup_password_again") { pw2 = it }
                     Text(
                         if (pw.isNotEmpty() && pwProblem != null) pwProblem
-                        else tr(R.string.yumeiro_never_saves_this_password_without, "Yumeiro never saves this password. Without it, nobody (not even you) can open this backup."),
+                        else tr(R.string.yumeiro_never_saves_this_password_without, "YumePlus never saves this password. Without it, nobody (not even you) can open this backup."),
                         color = if (pw.isNotEmpty() && pwProblem != null) dev.asfakul.yumeiro.ui.theme.DangerTone else TextTertiary,
                         fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp).testTag("backup_password_hint"),
                     )
@@ -378,12 +378,12 @@ fun BackupScreen(onBack: () -> Unit) {
             }
 
             // Reset
-            Block(tr(R.string.reset, "Reset"), tr(R.string.a_backup_is_saved_first_then, "A backup is saved first, then Yumeiro restarts")) {
+            Block(tr(R.string.reset, "Reset"), tr(R.string.a_backup_is_saved_first_then, "A backup is saved first, then YumePlus restarts")) {
                 ResetCenter.Scope.entries.filter { it.needsRestart }.forEach { s ->
                     SettingsActionRow(s.label, s.hint, "reset_${s.id}", danger = true) { resetting = s }
                 }
                 SettingsDivider()
-                SettingsActionRow(tr(R.string.erase_everything_2, "Erase everything"), tr(R.string.like_a_fresh_install_backups_in, "Like a fresh install. Backups in Download › Yumeiro stay"), "reset_erase", danger = true) { erase = true }
+                SettingsActionRow(tr(R.string.erase_everything_2, "Erase everything"), tr(R.string.like_a_fresh_install_backups_in, "Like a fresh install. Backups in Download › YumePlus stay"), "reset_erase", danger = true) { erase = true }
             }
 
             Text(
@@ -513,7 +513,7 @@ private fun RestoreDialog(info: Backup.Info, onDismiss: () -> Unit, onRestore: (
             Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                 Text(buildString {
                     append(tr(R.string.made, "Made ")).append(whenText(info.createdAt))
-                    if (info.version.isNotBlank()) append(" with Yumeiro ").append(info.version)
+                    if (info.version.isNotBlank()) append(" with YumePlus ").append(info.version)
                     if (info.device.isNotBlank()) append(" on ").append(info.device)
                     append('.')
                 }, fontSize = 13.sp, color = TextSecondary)

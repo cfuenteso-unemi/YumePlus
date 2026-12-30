@@ -159,8 +159,8 @@ internal fun TopNavSettingsSection() {
         dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.entries.forEach { a ->
             val (title, sub) = when (a) {
                 dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.SEARCH -> tr(R.string.search, "Search") to tr(R.string.top_nav_search_detail, "Search the page you are on")
-                dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.INBOX -> tr(R.string.inbox, "Inbox") to tr(R.string.news_and_messages_from_yumeiro, "News and messages from Yumeiro")
-                dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.ASSISTANT -> tr(R.string.yumeiro_ai, "Yumeiro AI") to tr(R.string.ask_for_what_to_watch_or, "Ask for what to watch or read next")
+                dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.INBOX -> tr(R.string.inbox, "Inbox") to tr(R.string.news_and_messages_from_yumeiro, "News and messages from YumePlus")
+                dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.ASSISTANT -> tr(R.string.yumeiro_ai, "YumePlus AI") to tr(R.string.ask_for_what_to_watch_or, "Ask for what to watch or read next")
                 dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.EXTENSIONS -> tr(R.string.extensions, "Extensions") to tr(R.string.install_and_manage_extensions, "Install and manage extensions")
                 dev.asfakul.yumeiro.ui.navigation.TopNavPrefs.Action.SHOW_VIDEOS -> tr(R.string.show_videos_from, "Show videos from") to tr(R.string.top_nav_show_videos_detail, "Shown by itself on Yumix when you have extensions to pick from")
             }
@@ -383,8 +383,8 @@ internal fun TorrServerCard() {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.built_in_torrent_engine), color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text(
-                        if (accepted) tr(R.string.magnet_and_torrent_links_play_in, "Magnet and .torrent links play in Yumeiro. TorrServer below is only a fallback.")
-                        else tr(R.string.play_magnet_and_torrent_links_in, "Play magnet and .torrent links in Yumeiro, no TorrServer needed."),
+                        if (accepted) tr(R.string.magnet_and_torrent_links_play_in, "Magnet and .torrent links play in YumePlus. TorrServer below is only a fallback.")
+                        else tr(R.string.play_magnet_and_torrent_links_in, "Play magnet and .torrent links in YumePlus, no TorrServer needed."),
                         color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp,
                     )
                 }

@@ -149,7 +149,7 @@ fun AddAnythingSheet(onDismiss: () -> Unit, onOpenRoute: (String) -> Unit = {}) 
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text(tr(R.string.add_anything, "Add anything"), color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            Text(tr(R.string.r71_aa_sub, "Paste a link to an extension, repository, add-on, home server or website. Yumeiro works out what it is."),
+            Text(tr(R.string.r71_aa_sub, "Paste a link to an extension, repository, add-on, home server or website. YumePlus works out what it is."),
                 color = p.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp))
             OutlinedTextField(
                 value = text, onValueChange = { text = it }, singleLine = true, enabled = !adding,

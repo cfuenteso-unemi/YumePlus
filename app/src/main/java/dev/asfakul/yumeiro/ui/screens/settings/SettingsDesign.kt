@@ -288,7 +288,7 @@ private fun GuideStep(n: Int, s: SetupGuide.Step, context: Context) {
                 Row(
                     Modifier.clip(yuRound(10)).background(if (dark) Color.Black.copy(alpha = 0.22f) else BrandGold.copy(alpha = 0.12f))
                         .border(0.5.dp, BrandGold.copy(alpha = 0.35f), yuRound(10))
-                        .clickable { copyToClipboard(context, tr(R.string.yumeiro_setup, "Yumeiro setup"), s.copy) }
+                        .clickable { copyToClipboard(context, tr(R.string.yumeiro_setup, "YumePlus setup"), s.copy) }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

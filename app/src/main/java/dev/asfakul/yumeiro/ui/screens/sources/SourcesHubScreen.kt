@@ -809,7 +809,7 @@ private fun ServersTab(nav: SourcesPageNav) {
     Column(Modifier.fillMaxSize()) {
         nav.Header(tr(R.string.home_servers, "Home servers"), tr(R.string.play_your_own_media, "Play your own media")) {
             dev.asfakul.yumeiro.ui.components.HelpIconButton(tr(R.string.about_home_servers, "About home servers"),
-                tr(R.string.play_your_own_media_from_jellyfin, "Play your own media from Jellyfin, Emby, Plex, DLNA/UPnP, WebDAV or SMB shares. Yumeiro talks to your server directly; passwords and tokens are encrypted with the Android Keystore.") +
+                tr(R.string.play_your_own_media_from_jellyfin, "Play your own media from Jellyfin, Emby, Plex, DLNA/UPnP, WebDAV or SMB shares. YumePlus talks to your server directly; passwords and tokens are encrypted with the Android Keystore.") +
                     tr(R.string.servers_with_self_signed_https_certificates, "\n\nServers with self-signed HTTPS certificates aren't supported yet; use plain HTTP on your home network or a real certificate."), "hub_servers_help", guide = dev.asfakul.yumeiro.ui.screens.settings.SetupGuides.servers)
         }
         if (scanning) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
@@ -912,7 +912,7 @@ private fun ServerForm(kind: HomeServers.Kind, onDismiss: () -> Unit, onSaved: (
                     OutlinedTextField(pass, { pass = it }, singleLine = true, label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("server_pass"))
                 } else {
-                    Text(plexCode?.let { tr(R.string.waiting_for_you_to_approve_code, "Waiting for you to approve code %1\$s in the browser…", it) } ?: tr(R.string.sign_in_with_your_plex_account, "Sign in with your Plex account in the browser. Yumeiro only stores the token Plex gives back."),
+                    Text(plexCode?.let { tr(R.string.waiting_for_you_to_approve_code, "Waiting for you to approve code %1\$s in the browser…", it) } ?: tr(R.string.sign_in_with_your_plex_account, "Sign in with your Plex account in the browser. YumePlus only stores the token Plex gives back."),
                         color = TextSecondary, fontSize = 13.sp)
                 }
                 error?.let { e ->

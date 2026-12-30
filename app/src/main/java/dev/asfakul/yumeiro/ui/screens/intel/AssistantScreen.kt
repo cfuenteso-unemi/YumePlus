@@ -189,7 +189,7 @@ fun AssistantScreen(initialCategory: MediaCategory?, onBack: () -> Unit, onOpenS
 
     Column(Modifier.fillMaxSize().imePadding().testTag("assistant")) {
         SubPageHeader(
-            title = tr(R.string.yumeiro_ai, "Yumeiro AI"), onBack = onBack,
+            title = tr(R.string.yumeiro_ai, "YumePlus AI"), onBack = onBack,
             subtitle = listOf(profileName.ifBlank { null }, cfg.preset?.takeIf { cfg.ready }?.label?.substringBefore(" (")).filterNotNull().joinToString(" · ").ifBlank { tr(R.string.assistant, "Assistant") },
             actions = {
                 IconButton(onClick = { historyOpen = true }, modifier = Modifier.testTag("assistant_history")) { Icon(Icons.Default.History, stringResource(R.string.as_past_chats), tint = TextPrimary) }
@@ -274,7 +274,7 @@ fun AssistantScreen(initialCategory: MediaCategory?, onBack: () -> Unit, onOpenS
 private fun SetupCard(keySet: Boolean, onOpenSettings: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(16.dp).clip(yuRound(16)).background(GlassFill).padding(18.dp).testTag("assistant_setup"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(if (keySet) tr(R.string.the_assistant_is_turned_off, "The assistant is turned off") else tr(R.string.add_your_own_ai_key, "Add your own AI key"), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        Text(if (keySet) tr(R.string.turn_on_assistant_in_settings_yumeiro, "Turn on \"Assistant\" in Settings → Yumeiro AI to chat here.") else
+        Text(if (keySet) tr(R.string.turn_on_assistant_in_settings_yumeiro, "Turn on \"Assistant\" in Settings → YumePlus AI to chat here.") else
             tr(R.string.the_assistant_uses_your_own_key, "The assistant uses your own key: free ones from Google Gemini, Groq, OpenRouter, Cerebras, Mistral or Cloudflare, paid ones from OpenAI, xAI, Anthropic or DeepSeek, or your own server. ") +
                 tr(R.string.for_you_and_similar_by_story, "For You and Similar by story work without it."), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
         Button(onClick = onOpenSettings, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent), modifier = Modifier.testTag("assistant_setup_open")) {
@@ -473,7 +473,7 @@ private fun AssistantModelPage(cfg: AiSettings.Config, onBack: () -> Unit, onPic
             Text(stringResource(R.string.choose_a_model), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
         dev.asfakul.yumeiro.ui.screens.settings.ModelPickerList(cfg.preset, models, status, cfg.model,
-            note = tr(R.string.ai_auto_switch_note, "If a model is busy or out of free use, Yumeiro switches to another one that works on your key.")) { m ->
+            note = tr(R.string.ai_auto_switch_note, "If a model is busy or out of free use, YumePlus switches to another one that works on your key.")) { m ->
             AiSettings.setModel(context, m.id)
             scope.launch { runCatching { AiSettings.probe(context, m.id) } }
             onPicked()

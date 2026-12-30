@@ -214,7 +214,7 @@ fun NovelHomeScreen(onBack: () -> Unit, onOpenNovel: (NovelItem) -> Unit, onOpen
         if (!ready) { Column(Modifier.fillMaxSize().padding(top = 8.dp)) { repeat(3) { dev.asfakul.yumeiro.ui.components.CoverRowSkeleton() } }; return@Column } // SKELETON-2
         if (state.installed.isEmpty()) {
             StateMessage(Icons.AutoMirrored.Filled.MenuBook, tr(R.string.no_novel_sources_yet, "No novel sources yet"),
-                tr(R.string.novel_empty_formats, "Add an LNReader plugin list or Legado book sources, then install a source. Sora and Mangayomi novel sources from Sources show here too. Yumeiro doesn't include any novel source."),
+                tr(R.string.novel_empty_formats, "Add an LNReader plugin list or Legado book sources, then install a source. Sora and Mangayomi novel sources from Sources show here too. YumePlus doesn't include any novel source."),
                 primary = tr(R.string.open_novel_sources, "Open novel sources") to onOpenSources, testTag = "novel_empty")
             return@Column
         }
@@ -538,7 +538,7 @@ fun NovelSourcesScreen(onBack: () -> Unit) {
             // GROUP C: + opens the add sheet, ? explains the page (no link box or paragraph in the page).
             dev.asfakul.yumeiro.ui.components.AddIconButton(tr(R.string.add_a_novel_repository, "Add a novel repository"), "novel_repo_plus", { addOpen = true })
             dev.asfakul.yumeiro.ui.components.HelpIconButton(tr(R.string.about_novel_sources, "About novel sources"),
-                tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json), Legado book sources (JSON) or a Tsundoku novel extension repository (NovelSourcery). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; Yumeiro only runs them."),
+                tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json), Legado book sources (JSON) or a Tsundoku novel extension repository (NovelSourcery). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; YumePlus only runs them."),
                 "novel_sources_help")
         }
         LazyColumn(Modifier.fillMaxSize().testTag("novel_sources_list"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

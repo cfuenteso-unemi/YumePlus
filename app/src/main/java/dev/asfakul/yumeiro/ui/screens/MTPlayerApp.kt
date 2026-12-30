@@ -2196,7 +2196,7 @@ fun MTPlayerApp(
         var ringAfterStorage by remember { mutableStateOf<dev.asfakul.yumeiro.data.model.AudioTrack?>(null) }
         fun setRingtone(track: dev.asfakul.yumeiro.data.model.AudioTrack) {
             if (!dev.asfakul.yumeiro.music.Ringtones.canWrite(context)) {
-                dev.asfakul.yumeiro.ui.components.AppMessages.info(context, tr(R.string.rt_allow, "Allow Yumeiro to modify system settings, then tap Set as ringtone again"))
+                dev.asfakul.yumeiro.ui.components.AppMessages.info(context, tr(R.string.rt_allow, "Allow YumePlus to modify system settings, then tap Set as ringtone again"))
                 dev.asfakul.yumeiro.music.Ringtones.askPermission(context)
                 return
             }

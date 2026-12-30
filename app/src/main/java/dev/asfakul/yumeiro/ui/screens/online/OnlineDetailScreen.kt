@@ -537,7 +537,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
             // forkbycarl: the manga page's header: "Status • Source" under the name, then the same small chips.
             DetailHero(
                 name = shownName, api = d.api, poster = myPoster, headers = d.posterHeaders,
-                logo = d.logoUrl, revision = revision, titleKey = artKey, onPosterClick = { posterPreview = true },
+                logo = d.logoUrl?.takeIf { it.isNotBlank() } ?: facts.logoUrl, revision = revision, titleKey = artKey, onPosterClick = { posterPreview = true },
                 status = dev.asfakul.yumeiro.online.meta.DetailFacts.statusLabel(d),
                 backdrop = {
                     myBanner?.let { PosterImage(it, d.posterHeaders, Modifier.fillMaxSize(),
@@ -548,6 +548,9 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
                 },
                 trailerVisible = trailerVisible || myBanner != null,
                 pills = {
+                    Pill(dev.asfakul.yumeiro.online.OnlineRepository.typeLabel(d.type))
+                    year?.let { Pill(it.toString()) }
+                    runtime?.let { Pill(if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m") }
                     if (page.ageRating) {
                         val age = dev.asfakul.yumeiro.online.meta.AgeRating.from(d.contentRating)
                             ?: dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)
@@ -557,11 +560,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
             ) {
                 val episodeCount = ordered.size.takeIf { it > 1 }?.let { "$it episodios" }
                 dev.asfakul.yumeiro.fork.TitleMetadataChips(
-                    listOfNotNull(
-                        dev.asfakul.yumeiro.online.OnlineRepository.typeLabel(d.type),
-                        year?.toString(),
-                        runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
-                    ) + sourceMetadata + listOfNotNull(episodeCount),
+                    sourceMetadata + listOfNotNull(episodeCount),
                 )
                 // F8 (Group O): every real score, each named by who gives it.
                 val ownSource = if (dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url) != null) "TMDB" else d.api
@@ -587,7 +586,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (canPlay) androidx.compose.material3.FilledIconButton(onClick = playNow) {
+                if (canPlay) androidx.compose.material3.FilledIconButton(onClick = playNow, modifier = Modifier.testTag("online_detail_play")) {
                     Icon(Icons.Default.PlayArrow, playLabel)
                 }
                 if (canDownload) TitleDownloadButton(d, version, ordered, episodes, season?.title?.takeIf { seasons.size > 1 },
@@ -718,15 +717,6 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
             }
         }
     }
-    // forkbycarl: always on screen, like the manga page's "Empezar a leer" / "Continuar".
-    if (canPlay) androidx.compose.material3.ExtendedFloatingActionButton(
-        onClick = playNow, containerColor = SpotifyGreen, contentColor = OnAccent, shape = yuRound(18),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("online_detail_play"),
-    ) {
-        Icon(Icons.Default.PlayArrow, null)
-        Spacer(Modifier.width(8.dp))
-        Text(playLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
     }
     }
 }
@@ -832,7 +822,10 @@ private fun DetailHero(
         source = api,
         modifier = Modifier.testTag("online_detail_hero"),
         backdrop = backdrop,
-        backdropHeight = if (trailerVisible) 112.dp else 0.dp,
+        bannerOverlay = {
+            if (logo != null) OfficialTitleLogo(logo, revision, titleKey)
+        },
+        backdropHeight = if (trailerVisible || logo != null) 132.dp else 0.dp,
         onCoverClick = onPosterClick,
         titleTag = "online_detail_title",
         poster = {
@@ -842,26 +835,6 @@ private fun DetailHero(
             }
         },
         details = {
-            if (logo != null) {
-                val context = LocalContext.current
-                val scope = rememberCoroutineScope()
-                val request = remember(context, logo, revision) {
-                    coil.request.ImageRequest.Builder(context).data(logo).allowHardware(false).apply {
-                        if (revision > 0) {
-                            memoryCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
-                            diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
-                        }
-                    }.build()
-                }
-                coil.compose.AsyncImage(
-                    model = request, onSuccess = { state ->
-                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            mirrorArtwork(context, "logos", titleKey ?: logo, state.result.drawable)
-                        }
-                    }, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(vertical = 6.dp).testTag("online_detail_logo"),
-                )
-            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { pills() }
             extra()
         },
@@ -1028,7 +1001,7 @@ private fun InterestButton(d: OnlineDetail) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RatingChips(list: List<dev.asfakul.yumeiro.online.meta.TitleFacts.Rating>) {
-    FlowRow(Modifier.padding(top = 6.dp).testTag("online_detail_ratings"), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(top = 6.dp).testTag("online_detail_ratings"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         list.forEach { r ->
             val imdb = r.source == "IMDb"
             Row(
@@ -1046,8 +1019,8 @@ private fun RatingChips(list: List<dev.asfakul.yumeiro.online.meta.TitleFacts.Ra
                     val name = if (r.source == dev.asfakul.yumeiro.online.meta.TrackerRatings.REFRACT_OWN) tr(R.string.rating_refract_own, "Your Refract") else r.source.take(24)
                     Text(" $name", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
                 }
-                Text(String.format(java.util.Locale.US, " %.1f", r.value) + "/${r.max}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                r.votes?.let { Text(" · " + dev.asfakul.yumeiro.online.meta.TitleFacts.votesText(it), color = TextTertiary, fontSize = 11.sp) }
+                Text(String.format(java.util.Locale.US, " %.1f", r.value) + if (r.max == 10) "" else "/${r.max}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                r.votes?.let { Text(" · " + dev.asfakul.yumeiro.online.meta.TitleFacts.votesText(it) + " " + androidx.compose.ui.res.stringResource(R.string.detail_vote_label), color = TextTertiary, fontSize = 11.sp) }
             }
         }
     }
@@ -1140,7 +1113,7 @@ private fun NextEpisodeBell(d: OnlineDetail) {
                     val allowed = dev.asfakul.yumeiro.notify.AppNotifier.systemAllowed(context)
                     dev.asfakul.yumeiro.ui.components.AppMessages.show(context,
                         if (allowed) tr(R.string.rr_added, "You'll get a notification when %1\$s is out", d.name)
-                        else tr(R.string.rr_notifications_off, "Reminder saved, but notifications are off for Yumeiro. Turn them on in Settings → Notifications."))
+                        else tr(R.string.rr_notifications_off, "Reminder saved, but notifications are off for YumePlus. Turn them on in Settings → Notifications."))
                 }
             }
         },

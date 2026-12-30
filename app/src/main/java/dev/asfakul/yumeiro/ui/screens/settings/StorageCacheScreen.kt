@@ -1,6 +1,16 @@
 package dev.asfakul.yumeiro.ui.screens.settings
 
 import android.text.format.Formatter
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.Icon
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
@@ -22,7 +32,15 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun StorageCacheAction() {
     var open by remember { mutableStateOf(false) }
-    SettingsActionRow("Almacenamiento y caché", "Consulta el espacio y limpia categorías", "storage_cache") { open = true }
+    val accent = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.accent
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Storage, null, tint = accent)
+        }
+        Spacer(Modifier.width(12.dp))
+        SettingsActionRow(stringResource(R.string.storage_cache_title), "Consulta el espacio y limpia categorías", "storage_cache") { open = true }
+    }
     if (open) StorageCacheScreen { open = false }
 }
 

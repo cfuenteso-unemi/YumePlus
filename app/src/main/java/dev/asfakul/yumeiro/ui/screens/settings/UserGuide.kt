@@ -393,7 +393,7 @@ private fun guideChapters(): List<GuideChapter> = listOf(
         tr(R.string.your_starting_point_it_remembers_what, "Your starting point. It remembers what you played last and keeps suggesting more."),
         listOf(
             tr(R.string.tap_the_song_or_video_card, "Tap the song or video card under Continue to pick up where you stopped."),
-            tr(R.string.spaces_jump_to_every_part_of, "Spaces jump to every part of Yumeiro. Eight show at first; tap Show all for the rest."),
+            tr(R.string.spaces_jump_to_every_part_of, "Spaces jump to every part of YumePlus. Eight show at first; tap Show all for the rest."),
             tr(R.string.mood_of_the_hour_changes_with, "Mood of the hour changes with the time of day; tap Shuffle for another. Yumix random at the bottom never ends."),
         ),
         tip = tr(R.string.customize_home_at_the_bottom_turns, "Customize home (at the bottom) turns sections on or off. Search, alerts and Settings sit in the top-right corner."),
@@ -422,7 +422,7 @@ private fun guideChapters(): List<GuideChapter> = listOf(
         tr(R.string.keep_watching_while_you_browse_just, "Keep watching while you browse — just like YouTube."),
         listOf(
             tr(R.string.press_back_while_a_video_plays, "Press Back while a video plays: it pops out into picture-in-picture."),
-            tr(R.string.hold_the_player_and_swipe_down, "Hold the player and swipe down: it shrinks into a small floating player inside Yumeiro."),
+            tr(R.string.hold_the_player_and_swipe_down, "Hold the player and swipe down: it shrinks into a small floating player inside YumePlus."),
             tr(R.string.drag_the_floating_player_anywhere_tap, "Drag the floating player anywhere. Tap it to open it again, or tap × to close."),
             tr(R.string.leave_the_app_while_playing_and, "Leave the app while playing and it continues in Android's picture-in-picture window."),
         ),
@@ -430,12 +430,12 @@ private fun guideChapters(): List<GuideChapter> = listOf(
     ) { FloatingDiagram() },
     GuideChapter(
         "watch", Icons.Default.PlayArrow, tr(R.string.watch_page_the_moon_dial, "Watch page: the moon dial"),
-        tr(R.string.under_every_yumix_youtube_and_live, "Under every Yumix, YouTube and Live TV player sits Yumeiro's moon dial and source card."),
+        tr(R.string.under_every_yumix_youtube_and_live, "Under every Yumix, YouTube and Live TV player sits YumePlus's moon dial and source card."),
         listOf(
             tr(R.string.dim_veils_everything_except_the_player, "Dim veils everything except the player; tap anywhere to brighten again."),
             tr(R.string.autoplay_starts_the_video_as_soon, "Autoplay starts the video as soon as it opens; Auto-advance (Auto-zap for live TV) moves to the next one when it ends or fails."),
             tr(R.string.skip_intros_jumps_over_openings_when, "Skip intros jumps over openings when the extension marks them."),
-            tr(R.string.the_source_card_shows_what_is, "The source card shows what is playing. Stuck on black? Tap another source or open-as mode. Yumeiro remembers what worked for each site."),
+            tr(R.string.the_source_card_shows_what_is, "The source card shows what is playing. Stuck on black? Tap another source or open-as mode. YumePlus remembers what worked for each site."),
             tr(R.string.long_series_show_an_episode_board, "Long series show an episode board: pick a range, type a number in Jump to #, tap a tile."),
         ),
     ) { Flow(tr(R.string.moon_dial, "Moon dial") to Icons.Default.Tune, tr(R.string.source_card, "Source card") to Icons.Default.LiveTv, tr(R.string.episode_board, "Episode board") to Icons.Default.PlayArrow) },
@@ -445,16 +445,16 @@ private fun guideChapters(): List<GuideChapter> = listOf(
         listOf(
             tr(R.string.open_the_yumix_store_from_home, "Open the Yumix store from Home → Explore, add a repository link, then install the extensions you want."),
             tr(R.string.browse_an_extension_or_open_for, "Browse an extension or open For you to see picks from all of them; tap a title, then an episode."),
-            tr(R.string.yumeiro_picks_the_best_source_and, "Yumeiro picks the best source and automatically switches server if one fails."),
+            tr(R.string.yumeiro_picks_the_best_source_and, "YumePlus picks the best source and automatically switches server if one fails."),
         ),
         tip = tr(R.string.only_install_extensions_for_content_you, "Only install extensions for content you have the right to watch."),
     ) { Flow(tr(R.string.add_repo, "Add repo") to Icons.Default.Link, tr(R.string.install_extension, "Install extension") to Icons.Default.Extension, tr(R.string.pick_title, "Pick title") to Icons.Default.Search, tr(R.string.watch, "Watch") to Icons.Default.PlayArrow) },
     GuideChapter(
         "stream", Icons.Default.LiveTv, tr(R.string.live_tv_links_iptv, "Live TV: links & IPTV"),
-        tr(R.string.paste_any_video_link_or_iptv, "Paste any video link or IPTV playlist. Yumeiro inspects it and plays it in a watch page with the channel list below."),
+        tr(R.string.paste_any_video_link_or_iptv, "Paste any video link or IPTV playlist. YumePlus inspects it and plays it in a watch page with the channel list below."),
         listOf(
             tr(R.string.open_videos_live_tv_paste_a, "Open Videos → Live TV, paste a link (or open an .m3u file / pick one in the playlist market) and tap Play."),
-            tr(R.string.yumeiro_checks_the_link_if_the, "Yumeiro checks the link. If the server refuses it, it retries automatically like a browser, like the site's own player and like VLC."),
+            tr(R.string.yumeiro_checks_the_link_if_the, "YumePlus checks the link. If the server refuses it, it retries automatically like a browser, like the site's own player and like VLC."),
             tr(R.string.while_watching_switch_channels_from_the, "While watching, switch channels from the list under the player or use Previous / Next channel."),
         ),
         tip = tr(R.string.still_access_denied_refresh_the_playlist, "Still \"Access denied\"? Refresh the playlist (tokens expire) or add the site's Referer / Cookie under Headers & DRM."),
@@ -476,11 +476,11 @@ private fun guideChapters(): List<GuideChapter> = listOf(
             tr(R.string.for_online_videos_tap_another_source, "For online videos, tap another source on the source card under the player."),
             tr(R.string.check_your_connection_and_turn_off, "Check your connection and turn off VPN or data saver if streams keep failing."),
         ),
-        tip = tr(R.string.yumeiro_never_bypasses_region_locks_or, "Yumeiro never bypasses region locks or logins — some content can only be played in its own app."),
+        tip = tr(R.string.yumeiro_never_bypasses_region_locks_or, "YumePlus never bypasses region locks or logins — some content can only be played in its own app."),
     ) { Flow(tr(R.string.error, "Error") to Icons.Default.Shield, tr(R.string.try_this_tips, "Try this tips") to Icons.Outlined.Lightbulb, tr(R.string.retry, "Retry") to Icons.Default.PlayArrow) },
     GuideChapter(
         "updates", Icons.Default.SystemUpdate, tr(R.string.updates, "Updates"),
-        tr(R.string.yumeiro_updates_itself_from_github_releases, "Yumeiro updates itself from GitHub Releases. Every update is checked against the official signature."),
+        tr(R.string.yumeiro_updates_itself_from_github_releases, "YumePlus updates itself from GitHub Releases. Every update is checked against the official signature."),
         listOf(
             tr(R.string.when_an_update_is_ready_youll, "When an update is ready you'll see a card — tap Update and confirm the install."),
             tr(R.string.settings_app_updates_lets_you_check, "Settings → App Updates lets you check manually and choose the update channel."),

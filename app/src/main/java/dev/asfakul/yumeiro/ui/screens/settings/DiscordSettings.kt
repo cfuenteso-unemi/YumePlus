@@ -195,7 +195,7 @@ private fun DiscordSignInPage(onDone: (Boolean) -> Unit) {
 
     Column(Modifier.fillMaxSize().pageBackground().statusBarsPadding().testTag("discord_login_page")) {
         SubPageHeader(title = tr(R.string.discord_sign_in, "Sign in to Discord"), onBack = { onDone(false) },
-            subtitle = tr(R.string.discord_sign_in_sub, "Discord's own page · Yumeiro never sees your password"), handleBack = false)
+            subtitle = tr(R.string.discord_sign_in_sub, "Discord's own page · YumePlus never sees your password"), handleBack = false)
         if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, color = DiscordBlurple, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
         webFailure?.let { androidx.compose.material3.Text(it) }
         if (gone) {

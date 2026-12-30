@@ -132,7 +132,7 @@ private fun EngineChooser(engine: AutoSubs.Engine, aiReady: Boolean, onPick: (Au
         else tr(R.string.auto_subs_ai_hint, "More accurate. The sound is sent to your AI provider's speech-to-text."),
         color = TextSecondary, fontSize = 12.sp,
     )
-    if (!aiReady) Text(tr(R.string.auto_subs_ai_setup, "For Yumeiro AI, add a Groq (free), OpenAI or Mistral key in Settings › Yumeiro AI."), color = TextSecondary, fontSize = 12.sp)
+    if (!aiReady) Text(tr(R.string.auto_subs_ai_setup, "For YumePlus AI, add a Groq (free), OpenAI or Mistral key in Settings › YumePlus AI."), color = TextSecondary, fontSize = 12.sp)
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -173,8 +173,8 @@ internal object DialogText {
 private fun DialogIntro(dubMode: DubMode?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Text(
-        if (dubMode != null) tr(R.string.ai_dub_body, "Yumeiro listens to this video, writes what is said, translates it and speaks it over the video with the original turned down. It is kept for next time.")
-        else tr(R.string.auto_subs_body, "Yumeiro listens to this video and writes subtitles for it. They are kept, so they are there next time."),
+        if (dubMode != null) tr(R.string.ai_dub_body, "YumePlus listens to this video, writes what is said, translates it and speaks it over the video with the original turned down. It is kept for next time.")
+        else tr(R.string.auto_subs_body, "YumePlus listens to this video and writes subtitles for it. They are kept, so they are there next time."),
         color = TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
     if (dubMode?.hasSubtitle == true) {
         TextButton(onClick = { dev.asfakul.yumeiro.subtitles.dub.SubtitleDub.setEnabled(context, true); onDismiss() },

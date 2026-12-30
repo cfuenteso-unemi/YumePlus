@@ -174,7 +174,7 @@ fun InboxScreen(onBack: () -> Unit, onAction: (String) -> Unit) {
                         StateMessage(
                             Icons.Default.NotificationsNone,
                             if (items.isEmpty()) tr(R.string.youre_all_caught_up_2, "You're all caught up") else "Sin notificaciones en esta categoría",
-                            if (items.isEmpty()) tr(R.string.new_episodes_extensions_streams_and_yumeiro, "New episodes, extensions, streams and Yumeiro news show up here. Pull down to check now.") else "Prueba otra categoría para ver tus notificaciones.",
+                            if (items.isEmpty()) tr(R.string.new_episodes_extensions_streams_and_yumeiro, "New episodes, extensions, streams and YumePlus news show up here. Pull down to check now.") else "Prueba otra categoría para ver tus notificaciones.",
                             tint = TextSecondary, testTag = "inbox_empty",
                         )
                     }

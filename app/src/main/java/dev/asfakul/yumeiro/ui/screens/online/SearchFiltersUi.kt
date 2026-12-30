@@ -425,7 +425,7 @@ internal fun CatalogueRow(state: CatalogueState, onOpenTitle: (OnlineItem) -> Un
 
 @Composable
 private fun CatalogueNotes(r: CatalogueSearch.Result) {
-    val failed = r.failed.map { if (it == CatalogueSearch.From.ANILIST) "AniList" else "Yumeiro Cloud" }
+    val failed = r.failed.map { if (it == CatalogueSearch.From.ANILIST) "AniList" else "YumePlus Cloud" }
     if (failed.isNotEmpty()) Text(stringResource(R.string.sf_failed, failed.joinToString(", ")), color = WarnColor, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("sf_catalogue_failed"))
     r.skipped.forEach { Text(skipText(it), color = TextTertiary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("sf_catalogue_skip_${it.name.lowercase()}")) }
 }

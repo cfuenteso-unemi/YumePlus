@@ -747,7 +747,7 @@ fun PageStreamFinderDialog(
                                 val label: String
                                 if (dest is dev.asfakul.yumeiro.online.web.ChainDestination.Kind.Media) { u = dest.url; label = dest.label }
                                 else { val fh = dest as dev.asfakul.yumeiro.online.web.ChainDestination.Kind.FileHost; u = fh.url; label = fh.label }
-                                chainBanner = ChainBanner(tr(R.string.link_reached, "Link reached"), tr(R.string.playing_in_yumeiro, "%1\$s · playing in Yumeiro", label), ChainBanner.Kind.DONE)
+                                chainBanner = ChainBanner(tr(R.string.link_reached, "Link reached"), tr(R.string.playing_in_yumeiro, "%1\$s · playing in YumePlus", label), ChainBanner.Kind.DONE)
                                 if (!played) {
                                     played = true
                                     val req = StreamRequest(
@@ -1087,7 +1087,7 @@ fun PageStreamFinderDialog(
             kotlinx.coroutines.delay(PageStreamCapture.AUTO_TIMEOUT_MS)
             if (autoActive && !played) {
                 autoActive = false
-                autoNote = tr(R.string.yumeiro_couldnt_start_this_video_by, "Yumeiro couldn't start this video by itself. Start it on the page and it will play here.")
+                autoNote = tr(R.string.yumeiro_couldnt_start_this_video_by, "YumePlus couldn't start this video by itself. Start it on the page and it will play here.")
             }
         }
         // First capture → short settle (prefer a manifest) → play.
@@ -1410,7 +1410,7 @@ fun PageStreamFinderDialog(
                                         // r34 item 3: a Telegram post page plays straight away the way the Telegram page does.
                                         dev.asfakul.yumeiro.online.telegram.TelegramInBrowser.post(url)?.let { playTelegramPost(it) }
                                         if (dev.asfakul.yumeiro.online.telegram.TelegramInBrowser.isTelegramWeb(url) && autoNote == null)
-                                            autoNote = tr(R.string.tgb_web_note, "Telegram Web plays videos only inside its own page. Open the channel in Websites › Telegram to play them in Yumeiro's player.")
+                                            autoNote = tr(R.string.tgb_web_note, "Telegram Web plays videos only inside its own page. Open the channel in Websites › Telegram to play them in YumePlus's player.")
                                         history(view)
                                         applyBlock(view, url)
                                         // WEB-RECENT-1: the site goes to "Recently visited" on the Websites page.

@@ -85,11 +85,11 @@ internal fun CrashReportsCard() {
                 SettingsActionRow(r.headline.take(90), "${r.kind} · ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(r.time))}", "crash_item_$i") { open = r }
             }
             SettingsActionRow(tr(R.string.share_all, "Share all"), tr(R.string.every_report_attached_as_files, "Every report, attached as files"), "crash_share_all") {
-                share(reports.firstOrNull(), reports.map { it.file }, tr(R.string.yumeiro_crash_reports, "Yumeiro crash reports (%1\$s)", reports.size))
+                share(reports.firstOrNull(), reports.map { it.file }, tr(R.string.yumeiro_crash_reports, "YumePlus crash reports (%1\$s)", reports.size))
             }
             // G12 X6: this used to delete at once, and said "from this phone" while the copies in
             // Download/Yumeiro/Crash reports stay. Now it asks first and says what it removes.
-            SettingsActionRow(tr(R.string.delete_all, "Delete all"), tr(R.string.remove_them_from_yumeiro_copies_in, "Remove them from Yumeiro; copies in Download stay"), "crash_clear", danger = true) { confirmClear = true }
+            SettingsActionRow(tr(R.string.delete_all, "Delete all"), tr(R.string.remove_them_from_yumeiro_copies_in, "Remove them from YumePlus; copies in Download stay"), "crash_clear", danger = true) { confirmClear = true }
         }
         // r48 item 30: the categorized diagnostics log (what happened before a problem).
         val diagCount = remember(version) { dev.asfakul.yumeiro.diagnostics.DiagLog.events().size }
@@ -128,7 +128,7 @@ internal fun CrashReportsCard() {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { share(r, emptyList(), "Yumeiro crash report"); open = null }, modifier = Modifier.testTag("crash_share")) { Text(stringResource(R.string.share)) } },
+            confirmButton = { TextButton(onClick = { share(r, emptyList(), "YumePlus crash report"); open = null }, modifier = Modifier.testTag("crash_share")) { Text(stringResource(R.string.share)) } },
             dismissButton = { TextButton(onClick = { open = null }, modifier = Modifier.testTag("crash_close")) { Text(stringResource(R.string.close)) } },
         )
     }
@@ -176,7 +176,7 @@ private fun DiagLogDialog(onClose: () -> Unit) {
                 Row(Modifier.padding(top = 6.dp)) {
                     TextButton(onClick = {
                         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Yumeiro diagnostics", report()))
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("YumePlus diagnostics", report()))
                         dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.diag_copied, "Diagnostics log copied"))
                     }, modifier = Modifier.testTag("diag_copy")) { Text(tr(R.string.diag_copy, "Copy")) }
                     DiagSaveButton { bugReportText(context, null, shown.asReversed(), cat) }
@@ -188,7 +188,7 @@ private fun DiagLogDialog(onClose: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                scope.launch { shareBugReport(context, null, emptyList(), "Yumeiro diagnostics log", LogPick(shown.asReversed(), cat)) }
+                scope.launch { shareBugReport(context, null, emptyList(), "YumePlus diagnostics log", LogPick(shown.asReversed(), cat)) }
             }, modifier = Modifier.testTag("diag_share")) { Text(stringResource(R.string.share)) }
         },
         dismissButton = { TextButton(onClick = onClose, modifier = Modifier.testTag("diag_close")) { Text(stringResource(R.string.close)) } },
@@ -240,7 +240,7 @@ private fun DiagSaveButton(report: () -> String) {
 internal fun diagMeta(context: android.content.Context): dev.asfakul.yumeiro.diagnostics.DiagLog.ReportMeta {
     val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
     return dev.asfakul.yumeiro.diagnostics.DiagLog.ReportMeta(
-        app = "Yumeiro ${dev.asfakul.yumeiro.BuildConfig.VERSION_NAME}",
+        app = "YumePlus ${dev.asfakul.yumeiro.BuildConfig.VERSION_NAME}",
         build = "${dev.asfakul.yumeiro.BuildConfig.VERSION_CODE} · ${dev.asfakul.yumeiro.BuildConfig.BUILD_TYPE}",
         device = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
         android = "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",

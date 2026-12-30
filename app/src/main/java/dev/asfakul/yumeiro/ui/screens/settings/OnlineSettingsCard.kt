@@ -96,7 +96,7 @@ fun OnlineSettingsCard(part: OnlinePart) {
                         "os" -> tr(R.string.free_key_sign_up_at_opensubtitles, "Free key: sign up at opensubtitles.com, open Consumers, create one and paste its API key. Used only to search subtitles.")
                         "subdl" -> tr(R.string.free_key_sign_in_at_subdl, "Free key: sign in at subdl.com, open your account panel and copy the API key. Used only to search and download subtitles.")
                         "subsource" -> tr(R.string.free_key_sign_in_at_subsource, "Free key: sign in at subsource.net, open your profile and create an API key. Used only to search and download subtitles.")
-                        "tmdb" -> tr(R.string.tmdb_api_key_hint, "Optional. Free key: sign in at themoviedb.org, open Settings → API and copy the API key (v3) or the read access token. With it, titles and Nuvio sources ask TMDB with your key instead of Yumeiro Cloud's shared one. Leave empty to use the shared key.")
+                        "tmdb" -> tr(R.string.tmdb_api_key_hint, "Optional. Free key: sign in at themoviedb.org, open Settings → API and copy the API key (v3) or the read access token. With it, titles and Nuvio sources ask TMDB with your key instead of YumePlus Cloud's shared one. Leave empty to use the shared key.")
                         else -> tr(R.string.two_letter_code_e_g_en, "Two-letter code, e.g. en, bn, hi, es, ar (pt-br for Brazilian Portuguese).")
                     }, color = TextSecondary, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
@@ -153,7 +153,7 @@ fun OnlineSettingsCard(part: OnlinePart) {
                 ValueRow(tr(R.string.subsource_api_key, "SubSource API key"), if (subsourceKey.isBlank()) tr(R.string.not_set, "Not set") else tr(R.string.set, "Set")) { edit = "subsource" }
             }
             OnlinePart.TMDB -> {
-                ValueRow(tr(R.string.tmdb_api_key, "TMDB API key"), if (tmdbKey.isBlank()) tr(R.string.tmdb_shared_key, "Yumeiro Cloud (shared)") else tr(R.string.your_key, "Your key"), "setting_tmdb_key") { edit = "tmdb" }
+                ValueRow(tr(R.string.tmdb_api_key, "TMDB API key"), if (tmdbKey.isBlank()) tr(R.string.tmdb_shared_key, "YumePlus Cloud (shared)") else tr(R.string.your_key, "Your key"), "setting_tmdb_key") { edit = "tmdb" }
                 Text(tr(R.string.tmdb_api_key_note, "Optional. Your own free key keeps titles loading when the shared key is busy."), color = TextTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }

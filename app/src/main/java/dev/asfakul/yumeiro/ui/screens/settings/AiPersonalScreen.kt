@@ -73,7 +73,7 @@ fun AiPersonalScreen(onBack: () -> Unit) {
     var saved by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().testTag("ai_personal")) {
-        SubPageHeader(title = tr(R.string.personalization, "Personalization"), onBack = onBack, subtitle = tr(R.string.yumeiro_ai_this_profile, "Yumeiro AI · this profile"))
+        SubPageHeader(title = tr(R.string.personalization, "Personalization"), onBack = onBack, subtitle = tr(R.string.yumeiro_ai_this_profile, "YumePlus AI · this profile"))
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.tell_yumeiro_ai_how_to_talk),
                 color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
@@ -92,7 +92,7 @@ fun AiPersonalScreen(onBack: () -> Unit) {
 
             GroupLabel(tr(R.string.use_them_for, "Use them for"))
             SettingsCard {
-                SettingsToggleRow(tr(R.string.chat, "Chat"), tr(R.string.conversations_with_yumeiro_ai, "Conversations with Yumeiro AI"), p.forChat, { AiPersonal.setUse(context, chat = it) }, "ai_personal_chat")
+                SettingsToggleRow(tr(R.string.chat, "Chat"), tr(R.string.conversations_with_yumeiro_ai, "Conversations with YumePlus AI"), p.forChat, { AiPersonal.setUse(context, chat = it) }, "ai_personal_chat")
                 SettingsToggleRow(tr(R.string.recommendations, "Recommendations"), tr(R.string.researched_picks_recom_and_suggest, "Researched picks (/recom and \"suggest …\")"), p.forRecommendations, { AiPersonal.setUse(context, recs = it) }, "ai_personal_recs")
                 SettingsToggleRow(tr(R.string.subtitle_translation, "Subtitle translation"), tr(R.string.style_and_glossary_for_ai_translated, "Style and glossary for AI-translated subtitles"), p.forSubtitles, { AiPersonal.setUse(context, subs = it) }, "ai_personal_subs")
             }

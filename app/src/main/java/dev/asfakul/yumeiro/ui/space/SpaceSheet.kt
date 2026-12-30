@@ -96,7 +96,7 @@ fun SpaceSheet(onDismiss: () -> Unit, onOpen: (Shortcut) -> Unit, onOpenRoute: (
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                tr(R.string.yumeiro_space, "Yumeiro Space"), color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                tr(R.string.yumeiro_space, "YumePlus Space"), color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 18.dp).testTag("space_title"),
             )
             BoxWithConstraints(Modifier.fillMaxWidth().widthIn(max = 560.dp), contentAlignment = Alignment.TopCenter) {

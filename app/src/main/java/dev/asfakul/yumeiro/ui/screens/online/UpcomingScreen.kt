@@ -166,7 +166,7 @@ fun UpcomingScreen(onBack: () -> Unit, onSearch: (String) -> Unit) {
                 val allowed = dev.asfakul.yumeiro.notify.AppNotifier.systemAllowed(context)
                 dev.asfakul.yumeiro.ui.components.AppMessages.show(context,
                     if (allowed) tr(R.string.rr_added, "You'll get a notification when %1\$s is out", e.title)
-                    else tr(R.string.rr_notifications_off, "Reminder saved, but notifications are off for Yumeiro. Turn them on in Settings → Notifications."))
+                    else tr(R.string.rr_notifications_off, "Reminder saved, but notifications are off for YumePlus. Turn them on in Settings → Notifications."))
             }
         }
     }
@@ -530,7 +530,7 @@ fun UpcomingScreen(onBack: () -> Unit, onSearch: (String) -> Unit) {
                 }
                 item("credit") {
                     Text(when (from) {
-                        dev.asfakul.yumeiro.online.upcoming.UpcomingHub.From.HUB -> tr(R.string.release_data_tmdb_themoviedb_org_through, "Release data: TMDB (themoviedb.org) through Yumeiro Cloud. This product uses the TMDB API but is not endorsed or certified by TMDB. Tap a title to look for it in your sources.")
+                        dev.asfakul.yumeiro.online.upcoming.UpcomingHub.From.HUB -> tr(R.string.release_data_tmdb_themoviedb_org_through, "Release data: TMDB (themoviedb.org) through YumePlus Cloud. This product uses the TMDB API but is not endorsed or certified by TMDB. Tap a title to look for it in your sources.")
                         dev.asfakul.yumeiro.online.upcoming.UpcomingHub.From.WIKIDATA -> tr(R.string.release_data_wikidata_wikidata_org_cc0, "Release data: Wikidata (wikidata.org), CC0. Tap a title to look for it in your sources.")
                         dev.asfakul.yumeiro.online.upcoming.UpcomingHub.From.TVMAZE -> tr(R.string.schedule_data_tvmaze_tvmaze_com_cc, "Schedule data: TVmaze (tvmaze.com), CC BY-SA. Tap a title to look for it in your sources.")
                         else -> tr(R.string.calendar_data_simkl_simkl_com_tap, "Calendar data: Simkl (simkl.com). Tap a title to look for it in your sources.")

@@ -1107,7 +1107,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             val ep = state.episode
             dev.asfakul.yumeiro.ui.screens.watch.WatchServerBox(
                 watching = if (ep != null) "Episode ${ep.episode ?: state.index + 1}" + (ep.name?.takeIf { it.isNotBlank() && !it.equals("Episode ${ep.episode}", true) }?.let { " · $it" } ?: "") else d.name,
-                hint = tr(R.string.stuck_on_black_tap_another_source, "Stuck on black? Tap another source. Yumeiro already retries refused ones with fresh links and headers."),
+                hint = tr(R.string.stuck_on_black_tap_another_source, "Stuck on black? Tap another source. YumePlus already retries refused ones with fresh links and headers."),
                 rows = rows,
                 sourceStatus = {
                     SourceTracePanel(state.trace, !state.linksDone || state.ownSearching, dev.asfakul.yumeiro.ui.theme.TextSecondary)
@@ -1808,7 +1808,7 @@ internal fun askDownloadCurrent(context: android.content.Context, state: OnlineS
     if (external && !cloudReady) {
         val err = dev.asfakul.yumeiro.online.download.OnlineDownloads.sendCurrentToExternal(context)
         if (err == null) { dev.asfakul.yumeiro.ui.components.AppMessages.success(context, tr(R.string.sent_to, "Sent to %1\$s", dev.asfakul.yumeiro.online.download.ExternalDownloader.label(choice))); return }
-        dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.using_yumeiros_downloader_instead, "%1\$s. Using Yumeiro's downloader instead", err))
+        dev.asfakul.yumeiro.ui.components.AppMessages.show(context, tr(R.string.using_yumeiros_downloader_instead, "%1\$s. Using YumePlus's downloader instead", err))
     }
     dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.ask(context, dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.Request(
         type = dev.asfakul.yumeiro.ui.screens.downloads.DownloadPrompt.Type.CURRENT,

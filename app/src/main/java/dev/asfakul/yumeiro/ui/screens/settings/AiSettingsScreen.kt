@@ -147,7 +147,7 @@ fun AiSettingsScreen(onBack: () -> Unit, onPersonal: () -> Unit = {}) {
     LaunchedEffect(cfg.preset, cfg.hasKey, cfg.extra) { if (cfg.preset != null && (cfg.hasKey || cfg.preset == AiPreset.CUSTOM && cfg.extra.isNotBlank()) && models == null) loadModels() }
 
     Column(Modifier.fillMaxSize().testTag("ai_settings")) {
-        SubPageHeader(title = tr(R.string.yumeiro_ai, "Yumeiro AI"), onBack = onBack, subtitle = tr(R.string.optional_your_own_key, "Optional · your own key")) {
+        SubPageHeader(title = tr(R.string.yumeiro_ai, "YumePlus AI"), onBack = onBack, subtitle = tr(R.string.optional_your_own_key, "Optional · your own key")) {
             GuideHelpButton(SetupGuides.aiKeys, tag = "ai_help")
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -293,9 +293,9 @@ fun AiSettingsScreen(onBack: () -> Unit, onPersonal: () -> Unit = {}) {
 private fun StatusCard(cfg: AiSettings.Config, models: List<AiModel>?, status: Map<String, AiModelStatus>) {
     val name = models?.firstOrNull { it.id == cfg.model }?.name ?: cfg.model
     val (ok, title, line) = when {
-        cfg.preset == null -> Triple(null, tr(R.string.not_set_up, "Not set up"), tr(R.string.choose_a_provider_and_paste_a, "Choose a provider and paste a key. Everything else in Yumeiro works without AI."))
+        cfg.preset == null -> Triple(null, tr(R.string.not_set_up, "Not set up"), tr(R.string.choose_a_provider_and_paste_a, "Choose a provider and paste a key. Everything else in YumePlus works without AI."))
         !cfg.hasKey && cfg.preset != AiPreset.CUSTOM -> Triple(null, tr(R.string.add_a_key, "Add a key"), "${cfg.preset.label} is chosen; paste its key below.")
-        cfg.model.isBlank() -> Triple(null, tr(R.string.choose_a_model, "Choose a model"), tr(R.string.the_key_is_saved_pick_a, "The key is saved. Pick a model or let Yumeiro pick one."))
+        cfg.model.isBlank() -> Triple(null, tr(R.string.choose_a_model, "Choose a model"), tr(R.string.the_key_is_saved_pick_a, "The key is saved. Pick a model or let YumePlus pick one."))
         status[cfg.model]?.ok == false -> Triple(false, tr(R.string.model_didnt_answer, "Model didn't answer"), "${cfg.preset.label} · $name: ${status[cfg.model]?.reason}")
         else -> Triple(true, tr(R.string.ready, "Ready"), "${cfg.preset.label} · $name")
     }

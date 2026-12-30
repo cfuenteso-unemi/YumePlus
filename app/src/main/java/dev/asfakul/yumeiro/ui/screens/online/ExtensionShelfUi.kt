@@ -91,9 +91,9 @@ data class ProviderHelp(val id: String, val title: String, val text: String, val
 
 object ProviderHelps {
     fun all(): List<ProviderHelp> = listOf(
-        ProviderHelp("cloudstream", "CloudStream", tr(R.string.cloudstream_extensions_cs3_come_from_community, "CloudStream extensions (.cs3) come from community repositories. Yumeiro doesn't ship or recommend any."),
+        ProviderHelp("cloudstream", "CloudStream", tr(R.string.cloudstream_extensions_cs3_come_from_community, "CloudStream extensions (.cs3) come from community repositories. YumePlus doesn't ship or recommend any."),
             listOf(Provider.CLOUDSTREAM), SetupGuides.cloudstream),
-        ProviderHelp("aniyomi", "Aniyomi", tr(R.string.aniyomi_anime_extensions_lib_12_16, "Aniyomi anime extensions (lib 12–16) run inside Yumeiro. Their titles appear in Videos → Online like any other source."),
+        ProviderHelp("aniyomi", "Aniyomi", tr(R.string.aniyomi_anime_extensions_lib_12_16, "Aniyomi anime extensions (lib 12–16) run inside YumePlus. Their titles appear in Videos → Online like any other source."),
             listOf(Provider.ANIYOMI), SetupGuides.aniyomi),
         ProviderHelp("mihon", "Mihon", tr(R.string.mihon_tachiyomi_manga_extensions_lib_1, "Mihon / Tachiyomi manga extensions (lib 1.2–1.5). Their titles appear in the Manga section."),
             listOf(Provider.MIHON), SetupGuides.mihon),
@@ -106,11 +106,11 @@ object ProviderHelps {
             listOf(Provider.SORA, Provider.VEGA, Provider.NUVIO, Provider.SKYSTREAM, Provider.ZANGETSU, Provider.HIKARI)),
         ProviderHelp("mirutime", "MiruTime", tr(R.string.mirutime_help, "MiruTime plugins are Lua files listed in an index.yaml (or shared as one .lua link). They run in a sandboxed Lua engine: no access to your files, your apps or your home network, and each call is time-limited. Novel plugins open in Novels, manga plugins in the Manga reader and video plugins in Home, search and the player. Plugin filters and plugin settings are not offered yet."),
             listOf(Provider.MIRUTIME)),
-        ProviderHelp("seanime", "Seanime", tr(R.string.seanime_help, "Seanime extensions come from a marketplace list (a raw JSON link) or one extension's manifest link. Streaming extensions join Home, search and Show Videos From, manga extensions open in the Manga reader, torrent extensions add torrents to a title's sources (played through TorrServer) and custom sources add their own catalogue. They run in a sandboxed JavaScript engine: no access to your files, your apps or your home network, and each call is time-limited. Seanime plugins change Seanime's own desktop screens, so Yumeiro lists them but does not install them."),
+        ProviderHelp("seanime", "Seanime", tr(R.string.seanime_help, "Seanime extensions come from a marketplace list (a raw JSON link) or one extension's manifest link. Streaming extensions join Home, search and Show Videos From, manga extensions open in the Manga reader, torrent extensions add torrents to a title's sources (played through TorrServer) and custom sources add their own catalogue. They run in a sandboxed JavaScript engine: no access to your files, your apps or your home network, and each call is time-limited. Seanime plugins change Seanime's own desktop screens, so YumePlus lists them but does not install them."),
             listOf(Provider.SEANIME)),
-        ProviderHelp("novels", "LNReader, Legado", tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json), Legado book sources (JSON) or a Tsundoku novel extension repository (NovelSourcery). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; Yumeiro only runs them."),
+        ProviderHelp("novels", "LNReader, Legado", tr(R.string.novel_sources_help_formats, "Novel sources come from an LNReader plugin list (plugins.min.json), Legado book sources (JSON) or a Tsundoku novel extension repository (NovelSourcery). Add a list with +, then install the sources you want. Sora and Mangayomi novel sources installed in Sources show here too. Sources are made by others; YumePlus only runs them."),
             listOf(Provider.LNREADER, Provider.LEGADO)),
-        ProviderHelp("websites", tr(R.string.ws_title, "Website sources"), tr(R.string.ws_help_any, "Add a movie, show, manga or novel website by its address. Yumeiro reads its pages (titles, search, episodes or chapters) and opens them in its own player and readers. Sites behind a browser check, a sign-in, scripts Yumeiro can't run or copy protection (DRM) may not work."), listOf(Provider.WEBSITE)),
+        ProviderHelp("websites", tr(R.string.ws_title, "Website sources"), tr(R.string.ws_help_any, "Add a movie, show, manga or novel website by its address. YumePlus reads its pages (titles, search, episodes or chapters) and opens them in its own player and readers. Sites behind a browser check, a sign-in, scripts YumePlus can't run or copy protection (DRM) may not work."), listOf(Provider.WEBSITE)),
     )
 }
 

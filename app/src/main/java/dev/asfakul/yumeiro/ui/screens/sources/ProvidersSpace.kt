@@ -84,7 +84,7 @@ internal fun ProvidersBody(rows: List<ProvidersPage.Row>, focus: Map<SourcePage,
     ) {
         item("prov_hero") {
             SpaceHero(
-                SpaceLook("源", tr(R.string.ext_providers, "Providers"), tr(R.string.prov_space_summary, "Every kind of source Yumeiro plays from, grouped by what it plays."), SpotifyGreen),
+                SpaceLook("源", tr(R.string.ext_providers, "Providers"), tr(R.string.prov_space_summary, "Every kind of source YumePlus plays from, grouped by what it plays."), SpotifyGreen),
                 listOf(
                     SpaceStat("$setUp", tr(R.string.prov_stat_set_up, "Set up"), SpotifyGreen, "prov_stat_setup"),
                     SpaceStat("$attention", tr(R.string.prov_stat_attention, "To check"), dev.asfakul.yumeiro.ui.theme.WarnTone, "prov_stat_attention"),

@@ -152,6 +152,7 @@ fun TitleHeader(
     toolbar: (@Composable RowScope.() -> Unit)? = null,
     backdrop: (@Composable () -> Unit)? = null,
     banner: String? = null,
+    bannerOverlay: (@Composable () -> Unit)? = null,
     backdropHeight: androidx.compose.ui.unit.Dp = when {
         banner != null -> 112.dp
         cover != null -> 64.dp
@@ -175,6 +176,7 @@ fun TitleHeader(
                 onDrawBehind { drawRect(fade) }
             } else Modifier.background(scrim)
         ))
+        bannerOverlay?.invoke()
         Column(Modifier.fillMaxWidth().padding(top = backdropHeight).padding(if (toolbar == null) 14.dp else 8.dp)) {
             if (toolbar != null) {
                 Row(

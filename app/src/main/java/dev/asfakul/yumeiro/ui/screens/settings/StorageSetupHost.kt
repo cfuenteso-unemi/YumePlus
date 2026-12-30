@@ -146,9 +146,9 @@ fun StorageSetupHost(blocked: Boolean) {
             text = {
                 Text(
                     if (needsPermission) {
-                        "Para usar la carpeta elegida como destino de descargas, permite el acceso a todos los archivos en Ajustes. Yumeiro creará autobackup, downloads, local, localanime, localnovel, logs y cache."
+                        "Para usar la carpeta elegida como destino de descargas, permite el acceso a todos los archivos en Ajustes. YumePlus creará autobackup, downloads, local, localanime, localnovel, logs y cache."
                     } else {
-                        "Yumeiro ${BuildConfig.VERSION_NAME} guarda sus archivos locales y descargas en una carpeta persistente. Elige la carpeta raíz; se crearán autobackup, downloads, local, localanime, localnovel, logs y cache. Si actualizaste, tus archivos existentes no se borrarán."
+                        "YumePlus ${BuildConfig.VERSION_NAME} guarda sus archivos locales y descargas en una carpeta persistente. Elige la carpeta raíz; se crearán autobackup, downloads, local, localanime, localnovel, logs y cache. Si actualizaste, tus archivos existentes no se borrarán."
                     },
                 )
             },

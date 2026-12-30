@@ -82,7 +82,7 @@ private fun TvSide() {
     val qr = remember(code) { code?.let { TgQr.syncBitmap(it, 600) } }
     SettingsCard {
         Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr(R.string.sync_tv_help, "On your phone open Yumeiro › Settings › Sync and take a photo of this code. The phone's extensions and their settings then come to this TV, and stay the same when you add or remove them on the phone. Both need the same Wi-Fi."),
+            Text(tr(R.string.sync_tv_help, "On your phone open YumePlus › Settings › Sync and take a photo of this code. The phone's extensions and their settings then come to this TV, and stay the same when you add or remove them on the phone. Both need the same Wi-Fi."),
                 style = MaterialTheme.typography.bodyMedium)
             if (qr != null) {
                 Image(qr.asImageBitmap(), contentDescription = tr(R.string.sync_tv_qr, "Pairing code"),
@@ -119,7 +119,7 @@ private fun PhoneSide() {
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     fun pair(text: String?) {
-        if (text.isNullOrBlank()) { message = tr(R.string.sync_no_code_found, "No Yumeiro code found in that picture. Try again closer, or paste the code"); return }
+        if (text.isNullOrBlank()) { message = tr(R.string.sync_no_code_found, "No YumePlus code found in that picture. Try again closer, or paste the code"); return }
         busy = true
         scope.launch {
             val err = TvSyncLink.Phone.pair(context, text.trim())
@@ -140,7 +140,7 @@ private fun PhoneSide() {
     }
     SettingsCard {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(tr(R.string.sync_phone_help, "Keep a TV's extensions the same as this phone's. On the TV open Yumeiro › Settings › Sync, then read the code it shows. Both need the same Wi-Fi; nothing goes through the internet."),
+            Text(tr(R.string.sync_phone_help, "Keep a TV's extensions the same as this phone's. On the TV open YumePlus › Settings › Sync, then read the code it shows. Both need the same Wi-Fi; nothing goes through the internet."),
                 style = MaterialTheme.typography.bodyMedium)
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("sync_message")) }
         }

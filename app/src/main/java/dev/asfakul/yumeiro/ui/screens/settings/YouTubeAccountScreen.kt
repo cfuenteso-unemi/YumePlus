@@ -231,7 +231,7 @@ private fun GoogleSignInPage(onDone: (Boolean) -> Unit) {
     BackHandler { if (web?.canGoBack() == true) web?.goBack() else onDone(false) }
 
     Column(Modifier.fillMaxSize().testTag("yt_login_page")) {
-        SubPageHeader(title = tr(R.string.sign_in_with_google, "Sign in with Google"), onBack = { onDone(false) }, subtitle = tr(R.string.googles_own_page_yumeiro_never_sees, "Google's own page · Yumeiro never sees your password"), handleBack = false)
+        SubPageHeader(title = tr(R.string.sign_in_with_google, "Sign in with Google"), onBack = { onDone(false) }, subtitle = tr(R.string.googles_own_page_yumeiro_never_sees, "Google's own page · YumePlus never sees your password"), handleBack = false)
         if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())
         webFailure?.let { androidx.compose.material3.Text(it) }
         if (gone) {

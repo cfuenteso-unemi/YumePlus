@@ -358,7 +358,7 @@ fun StreamWatchPanel(currentUrl: String, title: String, modifier: Modifier = Mod
                 }
                 WatchServerBox(
                     watching = title,
-                    hint = tr(R.string.stuck_on_black_tap_another_source_3, "Stuck on black? Tap another source. Yumeiro already retries each one on its own and remembers what works."),
+                    hint = tr(R.string.stuck_on_black_tap_another_source_3, "Stuck on black? Tap another source. YumePlus already retries each one on its own and remembers what works."),
                     rows = rows,
                 )
             }

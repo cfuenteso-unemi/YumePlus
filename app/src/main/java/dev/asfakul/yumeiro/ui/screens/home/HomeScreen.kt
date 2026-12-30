@@ -422,7 +422,7 @@ fun HomeScreen(
         val stats = dev.asfakul.yumeiro.FeatureFlags.isOn(dev.asfakul.yumeiro.FeatureFlags.Flag.PROFILE_STATS)
         listOfNotNull(
             // B21: the assistant space (works per profile; explains setup when there is no key).
-            Feature("quick_card_assistant", tr(R.string.yumeiro_ai, "Yumeiro AI"), tr(R.string.ask_whats_next, "Ask what's next"), Icons.Default.AutoAwesome, "知", SpaceHues.Fuji, onClick = { onOpenShortcut(HomeShortcut.ASSISTANT) }),
+            Feature("quick_card_assistant", tr(R.string.yumeiro_ai, "YumePlus AI"), tr(R.string.ask_whats_next, "Ask what's next"), Icons.Default.AutoAwesome, "知", SpaceHues.Fuji, onClick = { onOpenShortcut(HomeShortcut.ASSISTANT) }),
             if (newer) Feature("quick_card_telegram", tr(R.string.telegram, "Telegram"), tr(R.string.public_channels, "Public channels"), Icons.AutoMirrored.Filled.Send, "電", SpaceHues.Sora, onClick = { onOpenShortcut(HomeShortcut.TELEGRAM) }) else null,
             if (newer) Feature("quick_card_profiles", tr(R.string.profiles, "Profiles"), tr(R.string.whos_watching_2, "Who's watching"), Icons.Default.AccountCircle, "人", SpaceHues.Kobai, onClick = { onOpenShortcut(HomeShortcut.PROFILES) }) else null,
             if (newer && stats) Feature("quick_card_stats", tr(R.string.your_stats, "Your stats"), tr(R.string.streaks_totals, "Streaks · totals"), Icons.Default.Insights, "績", SpaceHues.Wakatake, onClick = { onOpenShortcut(HomeShortcut.STATS) }) else null,
@@ -500,7 +500,7 @@ fun HomeScreen(
             // ---- 空間 Spaces: every feature in one grid ---------------------------------------------
             if ("spaces" !in hidden) {
                 item(key = "spaces_header", contentType = "header") {
-                    YuSection("空間", tr(R.string.spaces, "Spaces"), tr(R.string.everything_in_yumeiro, "Everything in Yumeiro"))
+                    YuSection("空間", tr(R.string.spaces, "Spaces"), tr(R.string.everything_in_yumeiro, "Everything in YumePlus"))
                 }
                 // One item for the whole grid, so the tour's spotlight frames every tile (not just row 1).
                 item(key = "spaces_grid", contentType = "spaces_grid") {

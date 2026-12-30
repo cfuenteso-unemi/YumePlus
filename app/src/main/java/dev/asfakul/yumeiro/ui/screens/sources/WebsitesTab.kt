@@ -99,7 +99,7 @@ internal fun WebsitesTab(nav: SourcesPageNav) {
         nav.Header(tr(R.string.ws_title, "Website sources"), tr(R.string.ws_about, "Movie, show, manga and novel websites added as sources")) {
             dev.asfakul.yumeiro.ui.components.AddIconButton(tr(R.string.ws_add, "Add a website"), "hub_websites_add_plus", { addOpen = true })
             dev.asfakul.yumeiro.ui.components.HelpIconButton(tr(R.string.ws_help_title, "About website sources"),
-                tr(R.string.ws_help_any, "Add a movie, show, manga or novel website by its address. Yumeiro reads its pages (titles, search, episodes or chapters) and opens them in its own player and readers. Sites behind a browser check, a sign-in, scripts Yumeiro can't run or copy protection (DRM) may not work."),
+                tr(R.string.ws_help_any, "Add a movie, show, manga or novel website by its address. YumePlus reads its pages (titles, search, episodes or chapters) and opens them in its own player and readers. Sites behind a browser check, a sign-in, scripts YumePlus can't run or copy protection (DRM) may not work."),
                 "hub_websites_help")
         }
         if (busy) LinearProgressIndicator(color = SpotifyGreen, trackColor = GlassFill, modifier = Modifier.fillMaxWidth())

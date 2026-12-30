@@ -27,7 +27,7 @@ object DataCache {
     internal const val DIR = "data_cache"
     @Volatile private var root: File? = null
     @Volatile private var fastRoot: File? = null
-    private val fastNamespaces = setOf("detail", "facts", "facts_id", "facts_studios", "ratings")
+    private val fastNamespaces = setOf("detail", "facts", "facts_v2", "age", "facts_id", "facts_studios", "ratings")
 
     private fun fastFile(ns: String, file: File): File? =
         if (ns in fastNamespaces) fastRoot?.let { File(File(it, ns), file.name) } else null
@@ -161,7 +161,7 @@ object DataCache {
     }
 
     private fun isManagedCacheFolder(file: File): Boolean =
-        file.name == "trailers" || file.name == StorageRoot.CACHE_ASSETS || file.name == StorageRoot.CACHE_VIDEO
+        file.name == ".nomedia" || file.name == "trailers" || file.name == StorageRoot.CACHE_ASSETS || file.name == StorageRoot.CACHE_VIDEO
 
     private fun copyMissing(source: File, target: File) {
         if (!source.exists() || source.canonicalFile == target.canonicalFile) return
@@ -332,7 +332,7 @@ object DataCache {
 
     private fun dataFiles(root: File) = root.walkTopDown()
         .onEnter { it == root || !isManagedCacheFolder(it) }
-        .filter { it.isFile }
+        .filter { it.isFile && it.name != ".nomedia" }
 
     fun bytesUsed(): Long = root?.let { dataFiles(it).sumOf(File::length) } ?: 0
 
@@ -363,6 +363,7 @@ object DataCache {
 
     /** Runs the time limits: old pages and (when due) website cookies. Called at app start. */
     fun runJanitor(context: Context, now: Long = System.currentTimeMillis()) {
+        StorageRoot.ensureCacheMarker(context)
         init(context)
         if (now - Settings.lastJanitor > 3 * 3_600_000L) {
             runCatching { purge(now = now) }

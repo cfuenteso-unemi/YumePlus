@@ -83,7 +83,7 @@ fun NetworkSettingsCard() {
             SettingsDivider()
             SettingsToggleRow(
                 title = tr(R.string.get_around_blocked_sites_automatically, "Get around blocked sites automatically"),
-                subtitle = tr(R.string.if_your_network_blocks_a_sites, "If your network blocks a site's name (no answer, a block page or a reset connection), Yumeiro looks it up over encrypted DNS instead — Cloudflare, then Quad9, then Google — and remembers it. Sites that work are untouched"),
+                subtitle = tr(R.string.if_your_network_blocks_a_sites, "If your network blocks a site's name (no answer, a block page or a reset connection), YumePlus looks it up over encrypted DNS instead — Cloudflare, then Quad9, then Google — and remembers it. Sites that work are untouched"),
                 checked = config.auto,
                 onCheckedChange = { NetworkSettings.setDns(context, config.copy(auto = it)) },
                 testTag = "toggle_dns_auto",
@@ -93,7 +93,7 @@ fun NetworkSettingsCard() {
                 SettingsDivider()
                 SettingsToggleRow(
                     title = tr(R.string.automatic_dns_fallback, "Automatic DNS fallback"),
-                    subtitle = tr(R.string.if_your_networks_dns_stops_answering, "If your network's DNS stops answering, Yumeiro asks Cloudflare (1.1.1.1), then Quad9 (9.9.9.9), one at a time, and keeps the one that works until the network changes. Off: system DNS only"),
+                    subtitle = tr(R.string.if_your_networks_dns_stops_answering, "If your network's DNS stops answering, YumePlus asks Cloudflare (1.1.1.1), then Quad9 (9.9.9.9), one at a time, and keeps the one that works until the network changes. Off: system DNS only"),
                     checked = config.fallback,
                     onCheckedChange = { NetworkSettings.setDns(context, config.copy(fallback = it)) },
                     testTag = "toggle_dns_fallback_auto",

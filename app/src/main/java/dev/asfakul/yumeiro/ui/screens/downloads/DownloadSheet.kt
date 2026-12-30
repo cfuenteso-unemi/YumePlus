@@ -288,7 +288,7 @@ internal fun DownloadSheetContent(
                     DetailLine(Icons.Default.Folder, tr(R.string.downloads_2, "Downloads → %1\$s", req.folder))
                     DetailLine(Icons.Default.PhoneAndroid,
                         if (yt && toPhone) tr(R.string.phone_yumeiro_your_gallery_sees_it, "Phone: %1\$s/Yumeiro (your gallery sees it)", if (req.type == DownloadPrompt.Type.YT_AUDIO) "Music" else "Movies")
-                        else tr(R.string.phone_private_to_yumeiro, "Phone: %1\$s (private to Yumeiro)", phonePath ?: "app storage"))
+                        else tr(R.string.phone_private_to_yumeiro, "Phone: %1\$s (private to YumePlus)", phonePath ?: "app storage"))
                     tipsFor(req.type).forEach { Text("• $it", color = p.textTertiary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 3.dp)) }
                 }
             }

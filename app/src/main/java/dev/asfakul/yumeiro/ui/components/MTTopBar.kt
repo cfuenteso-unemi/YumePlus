@@ -349,7 +349,7 @@ fun MTTopBar(
                     )
                     if (onAssistantClick != null && picked(TopNavAction.ASSISTANT)) TopAction(
                         icon = dev.asfakul.yumeiro.ui.icons.HugeIcons.AiMagic,
-                        contentDescription = tr(R.string.ask_yumeiro_ai, "Ask Yumeiro AI"),
+                        contentDescription = tr(R.string.ask_yumeiro_ai, "Ask YumePlus AI"),
                         onClick = onAssistantClick,
                         modifier = Modifier.testTag("topbar_assistant_action")
                     )
@@ -438,13 +438,13 @@ private fun LogoTitle(title: String, style: androidx.compose.ui.text.TextStyle, 
         Modifier.clip(yuRound(14))
             .tourTarget("topbar_yumix_logo")
             .then(
-                if (onLongClick == null) Modifier.clickable(role = Role.Button, onClickLabel = tr(R.string.open_yumeiro_space, "Open Yumeiro Space"), onClick = onClick)
+                if (onLongClick == null) Modifier.clickable(role = Role.Button, onClickLabel = tr(R.string.open_yumeiro_space, "Open YumePlus Space"), onClick = onClick)
                 else Modifier.onPreviewKeyEvent { e ->
                     // TV: the Menu key on the focused logo is its long press.
                     if (e.key == androidx.compose.ui.input.key.Key.Menu && e.type == androidx.compose.ui.input.key.KeyEventType.KeyUp) { onLongClick(); true }
                     else e.key == androidx.compose.ui.input.key.Key.Menu
                 }.combinedClickable(
-                    role = Role.Button, onClickLabel = tr(R.string.open_yumeiro_space, "Open Yumeiro Space"), onClick = onClick,
+                    role = Role.Button, onClickLabel = tr(R.string.open_yumeiro_space, "Open YumePlus Space"), onClick = onClick,
                     onLongClickLabel = tr(R.string.customize_home, "Customize home"), onLongClick = onLongClick,
                 )
             )

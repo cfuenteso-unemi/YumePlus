@@ -97,7 +97,7 @@ fun SupportScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     Box(Modifier.fillMaxSize().pageBackground().testTag("support_screen")) {
         Column(Modifier.fillMaxSize()) {
-            SubPageHeader(title = tr(R.string.buy_me_a_coffee, "Buy me a coffee"), subtitle = tr(R.string.support_yumeiro, "Support Yumeiro"), onBack = onBack)
+            SubPageHeader(title = tr(R.string.buy_me_a_coffee, "Buy me a coffee"), subtitle = tr(R.string.support_yumeiro, "Support YumePlus"), onBack = onBack)
             Column(
                 Modifier.fillMaxSize().verticalScroll(dev.asfakul.yumeiro.ui.components.ScrollMemory.scroll("support")).padding(horizontal = 16.dp).padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

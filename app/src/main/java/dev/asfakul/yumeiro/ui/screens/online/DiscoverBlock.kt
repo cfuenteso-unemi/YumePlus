@@ -294,7 +294,7 @@ private fun DiscoverRow(row: Discover.Row, onOpen: (OnlineItem) -> Unit, onGrid:
     if (page != null && page !== Failed && items.isEmpty()) return
     Column(Modifier.testTag("discover_row_${row.key}")) {
         // Group W (B12): See all is laid out while loading too (invisible, not focusable), so the header keeps its height.
-        val sub = if (mixed > 0) tr(R.string.r72_shelf_mixed, "Yumeiro Cloud and %1\$s of your extensions", mixed) else tr(R.string.dw_subtitle_shelf, "Yumeiro Cloud · TMDB")
+        val sub = if (mixed > 0) tr(R.string.r72_shelf_mixed, "YumePlus Cloud and %1\$s of your extensions", mixed) else tr(R.string.dw_subtitle_shelf, "YumePlus Cloud · TMDB")
         SectionHeader(row.title, subtitle = sub) {
             val ready = catalog.isNotEmpty()
             Box(if (ready) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}.focusProperties { canFocus = false }) { SeeAllButton { if (ready) onGrid(row) } }

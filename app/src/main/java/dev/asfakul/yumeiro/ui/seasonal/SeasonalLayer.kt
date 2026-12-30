@@ -261,9 +261,9 @@ fun SeasonalGreetingHost(bottomInset: Dp, paused: Boolean) {
 }
 
 fun greetingText(g: SeasonGreeting): String = when (g) {
-    SeasonGreeting.CHRISTMAS -> tr(R.string.greet_christmas, "Merry Christmas from Yumeiro")
-    SeasonGreeting.NEW_YEAR -> tr(R.string.greet_new_year, "Happy New Year from Yumeiro")
-    SeasonGreeting.HOLIDAYS -> tr(R.string.greet_holidays, "Happy Holidays from Yumeiro")
+    SeasonGreeting.CHRISTMAS -> tr(R.string.greet_christmas, "Merry Christmas from YumePlus")
+    SeasonGreeting.NEW_YEAR -> tr(R.string.greet_new_year, "Happy New Year from YumePlus")
+    SeasonGreeting.HOLIDAYS -> tr(R.string.greet_holidays, "Happy Holidays from YumePlus")
 }
 
 @Composable

@@ -202,7 +202,7 @@ fun WebSitesScreen(onBack: () -> Unit, only: SavedSites.Kind? = null) {
     tab?.takeIf { tabs && it.visible }?.let { t -> androidx.compose.runtime.key(t.id) {
         PageStreamFinderDialog(
             pageUrl = t.keep.pageUrl,
-            reason = tr(R.string.browsing_press_play_on_any_video, "Browsing %1\$s. Press play on any video; Yumeiro plays the stream in its own player.", t.name),
+            reason = tr(R.string.browsing_press_play_on_any_video, "Browsing %1\$s. Press play on any video; YumePlus plays the stream in its own player.", t.name),
             base = null,
             keep = t.keep,
             onMinimize = { WebsiteTab.minimize(byPlay = false) },
@@ -222,7 +222,7 @@ fun WebSitesScreen(onBack: () -> Unit, only: SavedSites.Kind? = null) {
     open?.let { site ->
         PageStreamFinderDialog(
             pageUrl = site.url,
-            reason = tr(R.string.browsing_press_play_on_any_video, "Browsing %1\$s. Press play on any video; Yumeiro plays the stream in its own player.", site.name),
+            reason = tr(R.string.browsing_press_play_on_any_video, "Browsing %1\$s. Press play on any video; YumePlus plays the stream in its own player.", site.name),
             base = null,
             onPlay = { req -> open = null; IncomingMedia.open(context, req.copy(title = req.title.ifBlank { site.name })) },
             onDismiss = { open = null },
@@ -414,7 +414,7 @@ fun WebSitesScreen(onBack: () -> Unit, only: SavedSites.Kind? = null) {
                         Text(if (signedIn) me?.name ?: tr(R.string.your_telegram_account, "Your Telegram account") else tr(R.string.sign_in_to_telegram, "Sign in to Telegram"), color = p.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (signedIn) tr(R.string.signed_in_videos_and_audio_from, "Signed in. Videos and audio from your chats, groups and channels, including private ones you have joined")
-                            else tr(R.string.watch_videos_from_your_chats_groups, "Watch videos from your chats, groups and the private channels you have joined. Telegram sends the code; Yumeiro never sees your password"),
+                            else tr(R.string.watch_videos_from_your_chats_groups, "Watch videos from your chats, groups and the private channels you have joined. Telegram sends the code; YumePlus never sees your password"),
                             color = p.textSecondary, fontSize = 12.sp,
                         )
                     }
@@ -486,7 +486,7 @@ fun WebSitesScreen(onBack: () -> Unit, only: SavedSites.Kind? = null) {
                     ) { Icon(Icons.Default.Language, null, tint = p.accentBright, modifier = Modifier.size(30.dp)) }
                     Spacer(Modifier.height(12.dp))
                     Text(if (telegramPage) tr(R.string.no_channels_yet, "No channels yet") else tr(R.string.no_websites_yet, "No websites yet"), color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(if (telegramPage) tr(R.string.add_a_public_channel_with_name, "Add a public channel with @name or a t.me link. Its video posts play in Yumeiro.") else tr(R.string.add_a_site_you_watch_on, "Add a site you watch on. Its videos play in Yumeiro."), color = p.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text(if (telegramPage) tr(R.string.add_a_public_channel_with_name, "Add a public channel with @name or a t.me link. Its video posts play in YumePlus.") else tr(R.string.add_a_site_you_watch_on, "Add a site you watch on. Its videos play in YumePlus."), color = p.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             } else items(shown, key = { it.url }) { site ->
                 SiteRow(

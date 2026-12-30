@@ -86,7 +86,7 @@ object PermissionCenter {
         when (denial(c, permission)) {
             Denial.ONCE -> dev.asfakul.yumeiro.ui.components.AppMessages.info(c, tr(R.string.not_allowed_tap_again_when_you, "%1\$s not allowed. Tap again when you want to allow it", what))
             Denial.BLOCKED -> dev.asfakul.yumeiro.ui.components.AppMessages.error(
-                c, tr(R.string.blocked_for_yumeiro_android_wont_ask, "%1\$s blocked for Yumeiro. Android won't ask again; allow it in Android settings", what), tr(R.string.open_settings, "Open settings"), openSettings,
+                c, tr(R.string.blocked_for_yumeiro_android_wont_ask, "%1\$s blocked for YumePlus. Android won't ask again; allow it in Android settings", what), tr(R.string.open_settings, "Open settings"), openSettings,
             )
         }
     }

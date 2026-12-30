@@ -8,6 +8,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitleRefreshTest {
+    @Test fun resolvesDecoratedAnimeTitlesWithoutChoosingAnAmbiguousYear() {
+        val name = TitleFacts.cleanTitle("Dan Da Dan (Latino) [Sub] Temporada 1 HD")
+        assertEquals("Dan Da Dan", name)
+        val hits = listOf(TitleFacts.Hit("tt1234567", "Dandadan", 2024))
+        assertEquals("tt1234567", TitleFacts.pickImdb(hits, name, 2024))
+        assertEquals(null, TitleFacts.pickImdb(hits + hits.first().copy(id = "tt9876543"), name, 2024))
+    }
+
+    @Test fun readsLogoVotesAndAgeFromCatalogData() {
+        val facts = requireNotNull(TitleFacts.parseCinemeta(
+            """{"meta":{"logo":"https://example.org/logo.png","imdbVotes":"12,345","certification":"U/A 13+"}}"""
+        ))
+        assertEquals("https://example.org/logo.png", facts.logoUrl)
+        assertEquals(12345L, facts.votes)
+        assertEquals("U/A 13+", dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)?.label)
+    }
+
     @Test fun preservesZeroAndCombinesVotesWithoutDuplicateSources() {
         val facts = TitleFacts.Facts(
             rating = 8.0, votes = 36L,
