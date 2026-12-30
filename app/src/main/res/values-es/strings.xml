@@ -30,6 +30,8 @@
     <string name="later">Más tarde</string>
     <string name="update_didnt_finish">La actualización no ha finalizado</string>
     <string name="close">Cerrar</string>
+    <string name="refresh_source_now">Actualizando fuente...</string>
+    <string name="source_unavailable">Fuente inválida o no disponible</string>
     <string name="retry">Reintentar</string>
     <string name="bug_fixes_and_improvements">Corrección de errores y mejoras.</string>
     <string name="downloaded">descargado</string>
@@ -6474,4 +6476,6 @@
     <string name="shorts_turn_on">Activar</string>
     <string name="detail_vote_label">votos</string>
     <string name="episode_content_advisory">Aviso sobre contenido</string>
+    <string name="metadata_updating">Actualizando metadatos...</string>
+    <string name="metadata_loaded">Metadatos nuevos cargados</string>
 </resources>

@@ -5,6 +5,10 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## 2.14.6
+
+- Actualización progresiva de fichas, respaldo de clasificación por edad y aviso al reanudar episodios.
+
 ## 2.14.5
 
 - Mejora la búsqueda de metadatos y el aviso de edad al reproducir. Corrige la apertura de WebView en Android 17.

@@ -257,10 +257,10 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
                     preview?.name?.let { n -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.asfakul.yumeiro.online.meta.RawTitles.remember(context, "$api|$url", n) } }
                 }
                 DetailContent(
-                    revision = revision, refresh = { refreshing = true; attempt++ },
+                    revision = revision, refreshingSource = refreshing, refresh = { refreshing = true; attempt++ },
                     d = s.detail, shownName = dev.asfakul.yumeiro.online.meta.RawTitles.shown(titlePrefs.rawTitles, rawName, s.detail.name),
                     sourceApi = provider, onBack = onBack, onOpenTitle = onOpenTitle,
-                    onPlay = { version, index -> playOrSaved(context, scope, s.detail, version, index, onPlayVideo) },
+                    onPlay = { detail, version, index -> playOrSaved(context, scope, detail, version, index, onPlayVideo) },
                     onOpenSearch = onOpenSearch,
                 )
             }
@@ -296,7 +296,7 @@ internal fun savedCopy(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, sourceApi: com.lagradost.cloudstream3.MainAPI?, shownName: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (version: String, index: Int) -> Unit, onOpenSearch: (() -> Unit)? = null) {
+private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () -> Unit, d: OnlineDetail, sourceApi: com.lagradost.cloudstream3.MainAPI?, shownName: String, onBack: () -> Unit, onOpenTitle: (OnlineItem) -> Unit, onPlay: (OnlineDetail, String, Int) -> Unit, onOpenSearch: (() -> Unit)? = null) {
     val versions = remember(d) { d.versions }
     val sourceMetadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
         sourceApi?.let { dev.asfakul.yumeiro.sources.SourceHub.ecosystemOf(it).label },
@@ -396,8 +396,27 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
 
     // META-1 (owner list 13): release date, IMDb rating and votes, country, language, director, writers, companies,
     // cast and trailers; the extension's own answer at once, the free sources (TitleFacts) when they arrive.
-    val facts by androidx.compose.runtime.produceState(dev.asfakul.yumeiro.online.meta.TitleFacts.fromDetail(d), d, revision) {
-        value = dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, d, force = revision > 0)
+    var facts by remember(d.api, d.url) { mutableStateOf(dev.asfakul.yumeiro.online.meta.TitleFacts.peek(d)) }
+    var updatingMetadata by remember(d.api, d.url) { mutableStateOf(false) }
+    val updatedMessage = androidx.compose.ui.res.stringResource(R.string.metadata_loaded)
+    LaunchedEffect(d, revision) {
+        val previous = facts
+        updatingMetadata = true
+        try {
+            val loaded = dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, d, force = revision > 0) { partial ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { facts = partial }
+            }
+            if (!loaded.isEmpty && loaded != previous) dev.asfakul.yumeiro.ui.components.AppMessages.success(ctx, updatedMessage)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            android.util.Log.w("OnlineDetail", "metadata", failure)
+        } finally {
+            updatingMetadata = false
+        }
+    }
+    val playbackDetail = remember(d, facts.certification, facts.descriptors) {
+        d.copy(contentRating = facts.certification ?: d.contentRating, playbackDescriptors = facts.descriptors.ifEmpty { d.playbackDescriptors })
     }
     // 22-Dec item 5: a saved title keeps its first community score for its Library poster.
     LaunchedEffect(facts, d.score) {
@@ -494,14 +513,16 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
     val canPlay = (d.playData != null || targetEp != null) && d.unsupportedReason == null
     // R28-12: sources for the Play button's episode are found while the page is read, so Play is instant.
     if (canPlay && targetEp != null) LaunchedEffect(d.api, d.url, version, targetEp.data) {
-        dev.asfakul.yumeiro.online.anticipation.Anticipator.warmForDetail(ctx, d, version, targetEp)
+        if (!dev.asfakul.yumeiro.online.OnlineSession.hasSource(ctx, d, targetEp.data, version)) {
+            dev.asfakul.yumeiro.online.anticipation.Anticipator.warmForDetail(ctx, d, version, targetEp)
+        }
     }
     val canDownload = d.unsupportedReason == null && (d.playData != null || ordered.isNotEmpty()) && d.kind != OnlineKind.LIVE
     val playNow: () -> Unit = {
         // r50 item 46/47: continued from the other version or another source: same episode, same spot.
         val at = dev.asfakul.yumeiro.online.DetailProgress.crossResumeMs(newestHistory, targetEp, target == resumeIndex)
-        if (targetEp != null && at != null && dev.asfakul.yumeiro.network.Connectivity.isOnline(ctx)) OnlineSession.play(ctx, d, version, target!!, resumeMs = at)
-        else if (targetEp != null) onPlay(version, target!!) else onPlay(version, -1)
+        if (targetEp != null && at != null && dev.asfakul.yumeiro.network.Connectivity.isOnline(ctx)) OnlineSession.play(ctx, playbackDetail, version, target!!, resumeMs = at)
+        else if (targetEp != null) onPlay(playbackDetail, version, target!!) else onPlay(playbackDetail, version, -1)
     }
     val epLabel = targetEp?.let { e -> listOfNotNull(e.season?.let { "S$it" }, e.episode?.let { "E$it" }).joinToString("").ifBlank { "episodio ${target + 1}" } }
     val playLabel = when {
@@ -513,7 +534,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
     }
     Column(Modifier.fillMaxSize()) {
         // forkbycarl: the manga page's top bar: artwork · download · menu (tracking and My List moved to the row below).
-        SubPageHeader(title = d.name, onBack = onBack, subtitle = d.api) {
+        SubPageHeader(title = d.name, onBack = onBack, subtitle = if (updatingMetadata || refreshingSource) androidx.compose.ui.res.stringResource(R.string.metadata_updating) else d.api) {
             IconButton(onClick = refresh) { Icon(Icons.Default.Refresh, "Actualizar") }
             dev.asfakul.yumeiro.ui.components.TitleArtButton { artSheet = true }
             dev.asfakul.yumeiro.fork.VideoTitleMenu(
@@ -671,7 +692,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 line.forEach { (i, e) ->
                                     val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloads = downloads, detail = d, version = version, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
+                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloads = downloads, detail = d, version = version, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(playbackDetail, version, i) }
                                 }
                                 repeat(tileCols - line.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -679,7 +700,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
                     } else {
                         items(shownEpisodes, key = { "ep_" + it.index + it.value.data }, contentType = { "episode" }) { (i, e) ->
                             val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e, downloads) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(version, i) }
+                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e, downloads) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(playbackDetail, version, i) }
                         }
                     }
                     if (EpisodeWindow.hasMore(epLimit, episodes.size)) item("ep_more") {
@@ -1020,7 +1041,7 @@ private fun RatingChips(list: List<dev.asfakul.yumeiro.online.meta.TitleFacts.Ra
                     Text(" $name", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
                 }
                 Text(String.format(java.util.Locale.US, " %.1f", r.value) + if (r.max == 10) "" else "/${r.max}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                r.votes?.let { Text(" · " + dev.asfakul.yumeiro.online.meta.TitleFacts.votesText(it) + " " + androidx.compose.ui.res.stringResource(R.string.detail_vote_label), color = TextTertiary, fontSize = 11.sp) }
+                r.votes?.let { Text(" · " + dev.asfakul.yumeiro.online.meta.TitleFacts.voteCountText(it) + " " + androidx.compose.ui.res.stringResource(R.string.detail_vote_label), color = TextTertiary, fontSize = 11.sp) }
             }
         }
     }

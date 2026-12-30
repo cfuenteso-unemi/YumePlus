@@ -605,11 +605,9 @@ private fun VideoPlayerModalContent(
                 // R29: a device file made skippable in an earlier session plays from its indexed copy.
                 if (!isNetworkStream) dev.asfakul.yumeiro.player.SeekRepair.restore(context, video.uri)
                 // Same media as every other path: the source's subtitles and separate audio come along.
-                StreamMediaFactory.setMedia(this, video.uri, externalSubs, video.title)
+                StreamMediaFactory.setMedia(this, video.uri, externalSubs, video.title,
+                    startPositionMs = video.playbackPositionMs.takeIf { it > 0L } ?: C.TIME_UNSET)
                 prepare()
-                if (video.playbackPositionMs > 0L) {
-                    seekTo(video.playbackPositionMs)
-                }
             }
             playWhenReady = autoPlayStart
           }
@@ -1779,7 +1777,7 @@ private fun VideoPlayerModalContent(
                 dev.asfakul.yumeiro.player.StartTimeline.mark("first frame")
                 // H-3: a frame after a recovered error (Auto switched decoder, a retry worked) means that error is over.
                 dev.asfakul.yumeiro.player.PlaybackDiagnostics.update { it.copy(firstFrame = true, error = null) }
-                if (isNetworkStream) dev.asfakul.yumeiro.online.OnlineSession.firstFrame(context) // R28-26
+                if (isNetworkStream) dev.asfakul.yumeiro.online.OnlineSession.firstFrame(context, video.id) // R28-26
             }
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -1844,6 +1842,9 @@ private fun VideoPlayerModalContent(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing && isNetworkStream && exoPlayer.playbackState == androidx.media3.common.Player.STATE_READY) {
+                    dev.asfakul.yumeiro.online.OnlineSession.firstFrame(context, video.id)
+                }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -2520,6 +2521,7 @@ private fun VideoPlayerModalContent(
             PlaybackAgeNotice(
                 video = video,
                 episodeKey = ageNoticeKey,
+                sessionNoticeStarted = onlineState?.takeIf { it.videoId == video.id }?.ageNoticeStarted,
                 detail = title,
                 playbackReady = (firstFrameNow.firstFrame || exoPlayer.isPlaying) && isPlaying && !isBuffering && !resolving,
                 visible = !hideChrome && !subtitleInUpperArea && playerError == null &&
@@ -3528,6 +3530,7 @@ private fun cueInUpperArea(cue: Cue): Boolean = when {
 private fun PlaybackAgeNotice(
     video: VideoItem,
     episodeKey: String,
+    sessionNoticeStarted: java.util.concurrent.atomic.AtomicLong?,
     detail: OnlineDetail?,
     playbackReady: Boolean,
     visible: Boolean,
@@ -3558,11 +3561,13 @@ private fun PlaybackAgeNotice(
     val opacity = remember(episodeKey) { Animatable(0f) }
     var active by remember(episodeKey) { mutableStateOf(false) }
     var started by rememberSaveable(episodeKey) { mutableLongStateOf(0L) }
-    LaunchedEffect(episodeKey, playbackReady, visible) {
+    LaunchedEffect(episodeKey, sessionNoticeStarted, playbackReady, visible) {
         active = false
         if (!visible || !playbackReady) return@LaunchedEffect
-        if (started == 0L) started = android.os.SystemClock.elapsedRealtime()
-        val end = started + AGE_NOTICE_MS
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (sessionNoticeStarted != null) sessionNoticeStarted.compareAndSet(0L, now)
+        else if (started == 0L) started = now
+        val end = (sessionNoticeStarted?.get() ?: started) + AGE_NOTICE_MS
         if (end - android.os.SystemClock.elapsedRealtime() <= 2 * AGE_NOTICE_FADE_MS) return@LaunchedEffect
         active = true
         opacity.animateTo(1f, tween(AGE_NOTICE_FADE_MS))
@@ -3595,11 +3600,14 @@ internal fun EpisodeAgeBadge(rating: AgeRating) {
 @Composable
 internal fun rememberEpisodeAdvisory(title: OnlineDetail?): TitleFacts.Advisory {
     val context = LocalContext.current
-    val initial = remember(title?.contentRating) { TitleFacts.Advisory(AgeRating.from(title?.contentRating)) }
+    val initial = remember(title) {
+        title?.let(TitleFacts::memoryAdvisory) ?: TitleFacts.Advisory(null)
+    }
     val advisory by produceState(initial, title) {
         value = initial
         if (title != null && title.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE)) {
-            value = TitleFacts.loadAdvisory(context, title)
+            val resolved = TitleFacts.loadAdvisory(context, title)
+            value = TitleFacts.Advisory(initial.rating ?: resolved.rating, initial.descriptors.ifEmpty { resolved.descriptors })
         }
     }
     return advisory

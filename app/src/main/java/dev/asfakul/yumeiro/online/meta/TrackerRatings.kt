@@ -47,20 +47,26 @@ object TrackerRatings {
         Ids(imdb, tmdb, tv, d.aniListId, d.malId, d.kind == OnlineKind.ANIME || d.aniListId != null || d.malId != null)
 
     /** Every score found for [ids], in a fixed order (TMDB, AniList, MyAnimeList, Trakt, Refract). [have]: sources already shown. */
-    suspend fun load(ids: Ids, have: Set<String>): List<Rating> = withContext(Dispatchers.IO) {
+    suspend fun load(ids: Ids, have: Set<String>, onRating: suspend (Rating) -> Unit = {}): List<Rating> = withContext(Dispatchers.IO) {
         coroutineScope {
-            val tmdb = async { if ("TMDB" in have) null else safe { tmdb(ids) } }
-            val al = async { if (ids.anime) safe { aniList(ids) } else null }
+            suspend fun report(rating: Rating?): Rating? {
+                if (rating != null) onRating(rating)
+                return rating
+            }
+            val tmdb = async { report(if ("TMDB" in have) null else safe { tmdb(ids) }) }
+            val trakt = async { report(safe { trakt(ids) }) }
+            val own = async { report(safe { refract(ids) }) }
+            val al = async {
+                (if (ids.anime) safe { aniList(ids) } else null).also { report(it?.first) }
+            }
             val alHit = al.await()
             val mal = async {
                 val malId = ids.mal ?: alHit?.second
-                if ("MyAnimeList" in have || malId == null) null else safe { jikan(malId) }
+                report(if ("MyAnimeList" in have || malId == null) null else safe { jikan(malId) })
             }
             // 22-Dec item 29: Kitsu's community score too (keyless, found by the MAL id). Every score is loaded (kept a
             // day); Settings → Title pages & ratings only chooses which are shown, so turning one on shows it at once.
-            val kitsu = async { (ids.mal ?: alHit?.second)?.let { malId -> safe { kitsu(malId) } } }
-            val trakt = async { safe { trakt(ids) } }
-            val own = async { safe { refract(ids) } }
+            val kitsu = async { report((ids.mal ?: alHit?.second)?.let { malId -> safe { kitsu(malId) } }) }
             listOfNotNull(tmdb.await(), alHit?.first, mal.await(), kitsu.await(), trakt.await(), own.await())
         }
     }
@@ -103,6 +109,25 @@ object TrackerRatings {
             )?.optJSONObject("Media")?.optJSONObject("title")?.optString("english")
                 ?.takeIf { it.isNotBlank() && it != "null" }
         }
+    }.getOrNull()
+
+    internal suspend fun kitsuCertificate(mal: Int?): String? = runCatching {
+        if (mal == null) return null
+        val path = "/mappings?filter%5BexternalSite%5D=myanimelist/anime&filter%5BexternalId%5D=$mal&include=item&fields%5Banime%5D=ageRating,ageRatingGuide"
+        val body = cached("kitsu-age|$mal") { http(hosts.kitsu + path, mapOf("Accept" to "application/vnd.api+json")) }
+            ?: return null
+        val items = JSONObject(body).optJSONArray("included") ?: return null
+        (0 until items.length()).asSequence().mapNotNull { items.optJSONObject(it)?.optJSONObject("attributes") }
+            .flatMap { sequenceOf(it.optString("ageRating"), it.optString("ageRatingGuide")) }
+            .firstOrNull { AgeRating.from(it) != null }
+    }.getOrNull()
+
+    internal suspend fun traktCertificate(ids: Ids): String? = runCatching {
+        val imdb = ids.imdb ?: return null
+        val client = dev.asfakul.yumeiro.tracking.Trakt.clientId().takeIf { it.isNotBlank() } ?: return null
+        val path = "/"+ (if (ids.tv) "shows" else "movies") + "/$imdb?extended=full"
+        val body = cached("tr-age|$path") { http(hosts.trakt + path, mapOf("trakt-api-version" to "2", "trakt-api-key" to client)) }
+        body?.let { JSONObject(it).optString("certification") }?.takeIf { AgeRating.from(it) != null }
     }.getOrNull()
 
     internal suspend fun malCertificate(mal: Int?): String? = runCatching {

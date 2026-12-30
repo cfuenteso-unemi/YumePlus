@@ -141,6 +141,7 @@ data class OnlineDetail(
     val altTitles: List<String> = emptyList(),
     val logoUrl: String? = null,
     val syncIds: Map<String, String> = emptyMap(),
+    val playbackDescriptors: List<String> = emptyList(),
 ) {
     val versions: List<String> get() = episodes.keys.toList()
     fun seasons(version: String): List<OnlineSeason> =
@@ -258,6 +259,30 @@ sealed interface LinkEvent {
  * results to the app's models. One slow or broken provider never blocks the others.
  */
 object OnlineRepository {
+    /** A provider interceptor is executable state, not a serializable request header. */
+    internal fun canRestore(api: MainAPI?, link: OnlineLink): Boolean {
+        val raw = link.raw ?: return true
+        return api != null && runCatching { api.getVideoInterceptor(raw) == null }.getOrDefault(false)
+    }
+
+    internal suspend fun renew(api: MainAPI, data: String, old: OnlineLink): Pair<OnlineLink, List<OnlineSubtitle>>? {
+        val candidates = mutableListOf<OnlineLink>()
+        val subtitles = mutableListOf<OnlineSubtitle>()
+        links(api, data, reportHosters = true).collect { event ->
+            when (event) {
+                is LinkEvent.Link -> event.link.takeIf {
+                    !it.audioOnly && it.name == old.name && it.source == old.source &&
+                        it.quality == old.quality && it.url.isNotBlank()
+                }?.let { candidates.add(it) }
+                is LinkEvent.Subtitle -> subtitles.add(event.subtitle)
+                else -> Unit
+            }
+        }
+        val fresh = candidates.firstOrNull { it.url != old.url || it.headers != old.headers }
+            ?: candidates.firstOrNull() ?: return null
+        return fresh to subtitles
+    }
+
     private const val TAG = "Online"
     private const val HOME_TIMEOUT_MS = 25_000L
     /** One home row call's limit; also the budget for asking more batches (FE-2b). Changed only by tests. */

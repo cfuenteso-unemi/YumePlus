@@ -29,6 +29,8 @@
     <string name="later">Later</string>
     <string name="update_didnt_finish">Update didn\'t finish</string>
     <string name="close">Close</string>
+    <string name="refresh_source_now">Refreshing source...</string>
+    <string name="source_unavailable">Source invalid or unavailable</string>
     <string name="retry">Retry</string>
     <string name="bug_fixes_and_improvements">Bug fixes and improvements.</string>
     <string name="downloaded">downloaded</string>
@@ -6495,4 +6497,6 @@
     <string name="shorts_turn_on">Turn on</string>
     <string name="detail_vote_label">votes</string>
     <string name="episode_content_advisory">Content advisory</string>
+    <string name="metadata_updating">Updating metadata...</string>
+    <string name="metadata_loaded">New metadata loaded</string>
 </resources>

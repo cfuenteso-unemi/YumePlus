@@ -559,6 +559,8 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     var pulling by remember { mutableStateOf(false) }
     val library by MangaLibrary.entries.collectAsState()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaLibrary.load(context) } }
+    var updatingMetadata by remember(providerId, url) { mutableStateOf(false) }
+    val metadataLoaded = stringResource(R.string.metadata_loaded)
     LaunchedEffect(providerId, url, attempt) {
         // forkbycarl REFRESH-2: the pull-to-refresh circle always stops when this load ends (with the same chapters
         // as before the state did not change, so it spun until its 20 s limit and the refresh looked stuck).
@@ -593,6 +595,9 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         // G7-MB1: the chapter list is keyed by URL; a chapter listed twice is shown once.
         try {
             // forkbycarl REFRESH-2: never waits for ever on a source that hangs (the page said nothing for minutes).
+            updatingMetadata = true
+            val previousDetails = details
+            val previousChapters = chapters
             val got = kotlinx.coroutines.withTimeoutOrNull(60_000) { provider.details(url) to provider.chapters(url).distinctBy { it.url } }
                 ?: throw java.io.IOException("La fuente no respondió en 60 segundos")
             val d = got.first; val ch = got.second
@@ -601,8 +606,9 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             chapters = if (ch.isEmpty() && kept != null) kept.chapters else ch
             MangaDetailMemory.put(providerId, url, details, chapters)
             // forkbycarl REFRESH-1: a refresh says it worked (the page stays on screen while it runs, no skeleton).
-            if (attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.success(context,
-                if (ch.isEmpty()) "La fuente no devolvió capítulos; se mantiene la lista guardada" else "Actualizado · ${ch.size} capítulos")
+            if (previousDetails != details || previousChapters != chapters) {
+                dev.asfakul.yumeiro.ui.components.AppMessages.success(context, metadataLoaded)
+            }
             // forkbycarl NEWS-NOW: a saved title refreshed here sends its new chapters to Novedades right away (Chimahon).
             MangaLibrary.get(providerId, url)?.takeIf { it.saved && ch.isNotEmpty() }?.let { saved ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -624,6 +630,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             if (book != null && attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.error(context, "No se pudo actualizar: " + OnlineErrors.friendly(e))
         }
         } finally {
+            updatingMetadata = false
             pulling = false
             // forkbycarl COVER-3: a refresh also asks again for a cover that failed before.
             if (attempt > 0) dev.asfakul.yumeiro.ui.image.CoverRetry.bump()
@@ -779,7 +786,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         dev.asfakul.yumeiro.fork.SourceMigrationSheet(e, onDismiss = { migrateOpen = false }, onDone = onBack)
     }
     Column(Modifier.fillMaxSize().testTag("manga_detail")) {
-        SubPageHeader(title = item.title, onBack = onBack, subtitle = provider?.name) {
+        SubPageHeader(title = item.title, onBack = onBack, subtitle = if (updatingMetadata) stringResource(R.string.metadata_updating) else provider?.name) {
             IconButton(onClick = { artSheet = true }, modifier = Modifier.testTag("title_art_button")) {
                 Icon(Icons.Default.Wallpaper, tr(R.string.title_art_edit, "Poster & banner"), tint = TextPrimary)
             }
@@ -2013,7 +2020,10 @@ private fun PageImage(onHold: (MangaPageRef, PageBitmap) -> Unit, provider: Mang
     val bubbles = (tlState as? TlPage.Done)?.bubbles?.takeIf { !view.original }
     when {
         r == null -> Box(Modifier.fillMaxWidth().aspectRatio(0.7f), contentAlignment = Alignment.Center) {
-            Text("${page.index + 1}", color = Color.White.copy(alpha = 0.4f), fontSize = 28.sp)
+            // MangaPageBytes returns a completed byte array, without byte progress.
+            CircularProgressIndicator(modifier = Modifier.size(46.dp), color = SpotifyGreen,
+                strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = 0.16f))
+            Text((page.index + 1).toString(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
         }
         r.isFailure -> Box(Modifier.fillMaxWidth().aspectRatio(0.7f).clickable { attempt++ }, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.page_failed_tap_to_retry, page.index + 1), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)

@@ -668,6 +668,8 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     var onlySaved by rememberSaveable { mutableStateOf(false) }
     val library by NovelLibrary.entries.collectAsState()
     val entry = library[NovelLibrary.key(pluginId, path)]
+    var updatingMetadata by remember(pluginId, path) { mutableStateOf(false) }
+    val metadataLoaded = stringResource(R.string.metadata_loaded)
     LaunchedEffect(pluginId, path, attempt) {
         // forkbycarl REFRESH-2: the pull-to-refresh circle always stops when this load ends.
         try {
@@ -684,11 +686,13 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
         }
         try {
             // forkbycarl REFRESH-2: a plugin that hangs no longer keeps the page waiting for ever.
+            updatingMetadata = true
+            val previousDetails = details
             val online = kotlinx.coroutines.withTimeoutOrNull(60_000) { NovelSources.details(context, pluginId, path) }
                 ?: throw java.io.IOException("La fuente no respondió en 60 segundos")
             details = withContext(Dispatchers.IO) { NovelOffline.merge(online, NovelOffline.details(context, pluginId, path)) }; morePage = 1
             details?.let { dd -> withContext(Dispatchers.IO) { NovelOffline.keepPage(context, dd) } }
-            if (attempt > 0) dev.asfakul.yumeiro.ui.components.AppMessages.success(context, "Actualizado · ${online.chapters.size} capítulos")
+            if (previousDetails != details) dev.asfakul.yumeiro.ui.components.AppMessages.success(context, metadataLoaded)
             // forkbycarl NEWS-NOW: a saved novel refreshed here sends its new chapters to Novedades now (Chimahon-like).
             NovelLibrary.get(pluginId, path)?.takeIf { it.saved }?.let { saved ->
                 withContext(Dispatchers.IO) {
@@ -707,7 +711,10 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
             else error = e.message ?: tr(R.string.couldnt_load_this_novel, "Couldn't load this novel")
             if (attempt > 0 && details != null) dev.asfakul.yumeiro.ui.components.AppMessages.error(context, "No se pudo actualizar: " + (e.message ?: e.javaClass.simpleName))
         }
-        } finally { pulling = false }
+        } finally {
+            updatingMetadata = false
+            pulling = false
+        }
     }
     val d = details
     dev.asfakul.yumeiro.ui.theme.PosterTheme.Report(d?.cover ?: cover)
@@ -788,7 +795,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
     Column(Modifier.fillMaxSize().testTag("novel_detail")) {
         // forkbycarl: the manga page's top bar (artwork · download · menu); tracking and Save are in the row below.
         val webUrl = remember(sourcePlugin?.site, path) { dev.asfakul.yumeiro.fork.novelWebUrl(sourcePlugin?.site, path) }
-        SubPageHeader(title = d?.name ?: name, onBack = onBack, subtitle = sourcePlugin?.name) {
+        SubPageHeader(title = d?.name ?: name, onBack = onBack, subtitle = if (updatingMetadata) stringResource(R.string.metadata_updating) else sourcePlugin?.name) {
             IconButton(onClick = { artSheet = true }, modifier = Modifier.testTag("title_art_button")) {
                 Icon(Icons.Default.Wallpaper, tr(R.string.title_art_edit, "Poster & banner"), tint = TextPrimary)
             }

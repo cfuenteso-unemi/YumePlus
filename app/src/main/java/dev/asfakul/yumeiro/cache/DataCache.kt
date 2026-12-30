@@ -6,6 +6,11 @@
 package dev.asfakul.yumeiro.cache
 
 import android.content.Context
+import dev.asfakul.yumeiro.online.OnlineLink
+import dev.asfakul.yumeiro.online.OnlineSubtitle
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
 import android.util.Log
 import dev.asfakul.yumeiro.storage.StorageRoot
 import java.io.File
@@ -26,8 +31,9 @@ object DataCache {
     private const val TAG = "YuCache"
     internal const val DIR = "data_cache"
     @Volatile private var root: File? = null
+    @Volatile private var sourceApp: Context? = null
     @Volatile private var fastRoot: File? = null
-    private val fastNamespaces = setOf("detail", "facts", "facts_v2", "facts_v3", "reading_facts", "age", "facts_id", "facts_studios", "ratings")
+    private val fastNamespaces = setOf("detail", "facts", "facts_v2", "facts_v3", "facts_v4", "reading_facts", "age", "advisory", "title_snapshot", "facts_id", "facts_studios", "ratings")
 
     private fun fastFile(ns: String, file: File): File? =
         if (ns in fastNamespaces) fastRoot?.let { File(File(it, ns), file.name) } else null
@@ -131,6 +137,7 @@ object DataCache {
         val app = context.applicationContext
         if (logger == null) logger = { step, detail -> AppLog.cache(app, step, detail) }
         Settings.init(app)
+        sourceApp = app
         fastRoot = File(app.cacheDir, "metadata")
         if (clearedAt == 0L) clearedAt = Settings.clearedAt
         if (root == null) {
@@ -299,6 +306,7 @@ object DataCache {
     /** Deletes everything now, on the calling thread. For background callers and tests; the UI uses [invalidateAll]. */
     fun clearAll() {
         clearMemory()
+        sourceApp?.let { EpisodeSources.clear(it, Long.MAX_VALUE) }
         fastRoot?.deleteRecursively()
         root?.listFiles()?.filterNot(::isManagedCacheFolder)?.forEach { it.deleteRecursively() }
         log("limpieza", "$root")
@@ -320,6 +328,7 @@ object DataCache {
         log("invalidación global", "$root stamp=$stamp")
         clearer.execute {
             runCatching {
+                sourceApp?.let { EpisodeSources.clear(it, stamp) }
                 listOfNotNull(root, fastRoot).forEach { dataFiles(it).forEach { f ->
                     synchronized(lockFor(f)) { if (f.lastModified() <= stamp) f.delete() }
                 } }
@@ -376,6 +385,107 @@ object DataCache {
             else if (now - last > days * 86_400_000L) {
                 runCatching { dev.asfakul.yumeiro.backup.ResetCenter.clearCookies() }
                 Settings.lastCookieClear = now
+            }
+        }
+    }
+}
+
+/** Bearer URLs and request headers must never enter SAF, logs or Android backups.
+ * All access (including removal) runs on the same serial IO dispatcher. */
+internal object EpisodeSources {
+    val io = Dispatchers.IO.limitedParallelism(1)
+    const val TTL = 30 * 60_000L
+    private const val MAX_ENTRY = 256 * 1024
+    private val memory = LinkedHashMap<String, Entry>(32, 0.75f, true)
+    data class Entry(val link: OnlineLink, val subs: List<OnlineSubtitle>, val saved: Long, val expires: Long) {
+        fun valid(now: Long) = now >= saved && now < expires && expires - saved in 1..TTL
+        fun stale(now: Long) = expires - now <= (expires - saved) / 5
+    }
+
+    fun key(vararg parts: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(parts.joinToString("") { it.length.toString() + ":" + it }.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+
+    private fun file(app: Context, key: String) = File(File(app.noBackupFilesDir, "episode_sources"), key)
+    private fun remember(key: String, entry: Entry) {
+        memory[key] = entry
+        if (memory.size > 32) memory.remove(memory.keys.first())
+    }
+    @Synchronized
+    fun remove(app: Context, key: String) {
+        memory.remove(key)
+        runCatching { file(app, key).delete() }
+    }
+
+    private fun JSONObject.headers(): Map<String, String> = getJSONObject("headers").let { obj ->
+        obj.keys().asSequence().associateWith { obj.getString(it) }
+    }
+
+    @Synchronized
+    fun clear(app: Context, stamp: Long) {
+        memory.entries.removeAll { it.value.saved <= stamp }
+        file(app, "pending").parentFile?.listFiles()?.forEach { if (it.lastModified() <= stamp) it.delete() }
+    }
+
+    @Synchronized
+    fun get(app: Context, key: String): Entry? {
+        if (!DataCache.Settings.enabled) return null
+        val cutoff = DataCache.Settings.clearedAt
+        val now = System.currentTimeMillis()
+        memory[key]?.let { if (it.saved > cutoff && it.valid(now)) return it }
+        return runCatching {
+            val path = file(app, key)
+            require(path.length() in 1L..MAX_ENTRY.toLong())
+            val obj = JSONObject(path.readText())
+            val link = with(obj) {
+                OnlineLink(getString("name"), getString("source"), getString("url"),
+                    optString("referer").ifBlank { null }, getInt("quality"), getBoolean("hls"),
+                    getBoolean("dash"), headers(), audioUnknown = optBoolean("unknown"),
+                    providerVersion = optString("version").ifBlank { null })
+            }
+            require(link.url.startsWith("https://") || link.url.startsWith("http://"))
+            val subs = obj.getJSONArray("subs")
+            Entry(link, List(subs.length()) { i ->
+                with(subs.getJSONObject(i)) { OnlineSubtitle(getString("language"), getString("url"), headers()) }
+            }, obj.getLong("saved"), obj.getLong("expires")).also {
+                require(it.saved > cutoff && it.valid(now))
+                remember(key, it)
+                path.setLastModified(now)
+            }
+        }.onFailure { remove(app, key) }.getOrNull()
+    }
+
+    private val expiry = Regex("""[?&](?:expire|expires|exp)=(\d{10})(?:&|$)""", RegexOption.IGNORE_CASE)
+    @Synchronized
+    fun put(app: Context, key: String, link: OnlineLink, subs: List<OnlineSubtitle>, diskSafe: Boolean) {
+        if (!DataCache.Settings.enabled || link.drm != null || link.via != null || link.audioTracks.isNotEmpty() || link.audioOnly ||
+            !(link.url.startsWith("https://") || link.url.startsWith("http://"))) return
+        val now = System.currentTimeMillis()
+        val until = expiry.find(link.url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000L)
+        val entry = Entry(link, subs.filterNot { it.auto }, now, minOf(now + TTL, until ?: Long.MAX_VALUE))
+        if (!entry.valid(now)) return
+        remember(key, entry)
+        runCatching {
+            val path = file(app, key)
+            if (!diskSafe) { path.delete(); return }
+            val json = JSONObject().put("saved", now).put("expires", entry.expires)
+                .put("url", link.url).put("headers", JSONObject(link.headers)).put("referer", link.referer)
+                .put("source", link.source).put("name", link.name).put("quality", link.quality)
+                .put("hls", link.isHls).put("dash", link.isDash).put("unknown", link.audioUnknown)
+                .put("version", link.providerVersion).put("subs", JSONArray().apply {
+                    entry.subs.forEach { put(JSONObject().put("language", it.language).put("url", it.url)
+                        .put("headers", JSONObject(it.headers))) }
+                }).toString().toByteArray()
+            if (json.size > MAX_ENTRY) { path.delete(); return }
+            val dir = requireNotNull(path.parentFile)
+            dir.mkdirs()
+            val tmp = File(dir, "pending")
+            tmp.writeBytes(json)
+            check(tmp.renameTo(path))
+            var bytes = 0L
+            dir.listFiles()?.sortedByDescending { it.lastModified() }?.forEach {
+                bytes += it.length()
+                if (bytes > 8L * 1024 * 1024 || now - it.lastModified() > TTL) it.delete()
             }
         }
     }

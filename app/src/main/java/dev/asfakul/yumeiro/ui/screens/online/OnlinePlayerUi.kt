@@ -701,13 +701,13 @@ internal fun ResolveCard(state: OnlineSession.State, onClose: () -> Unit, inPlay
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onClose) { Text(if (inPlayer) tr(R.string.back, "Back") else tr(R.string.close, "Close"), color = Color.White) }
-                    Button(onClick = { onRetry?.invoke() ?: OnlineSession.retry(context) }, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent)) { Text(stringResource(R.string.try_again)) }
+                    Button(onClick = { onRetry?.invoke() ?: OnlineSession.retry(context) }, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent)) { Text(stringResource(R.string.retry)) }
                 }
             } else {
                 dev.asfakul.yumeiro.ui.components.YuLoader(size = 52.dp, color = SpotifyGreen)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (state.links.isEmpty()) tr(R.string.finding_the_best_source, "Finding the best source…") else "Found ${state.links.size} source${if (state.links.size == 1) "" else "s"} — starting…",
+                    if (state.refreshed) stringResource(R.string.refresh_source_now) else if (state.links.isEmpty()) tr(R.string.finding_the_best_source, "Finding the best source…") else "Found ${state.links.size} source${if (state.links.size == 1) "" else "s"} — starting…",
                     color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp,
                 )
                 if (!inPlayer) {
@@ -810,7 +810,7 @@ private fun BoxScope.CompactResolve(state: OnlineSession.State, onClose: () -> U
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onClose) { Text(stringResource(R.string.close), color = Color.White) }
-                Button(onClick = { OnlineSession.retry(context) }, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent)) { Text(stringResource(R.string.try_again)) }
+                Button(onClick = { OnlineSession.retry(context) }, colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = OnAccent)) { Text(stringResource(R.string.retry)) }
             }
         } else {
             dev.asfakul.yumeiro.ui.components.YuLoader(size = 48.dp, color = SpotifyGreen)
@@ -823,7 +823,7 @@ private fun BoxScope.CompactResolve(state: OnlineSession.State, onClose: () -> U
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                if (state.links.isEmpty()) tr(R.string.finding_the_best_source, "Finding the best source…") else "Found ${state.links.size} source${if (state.links.size == 1) "" else "s"} — starting…",
+                if (state.refreshed) stringResource(R.string.refresh_source_now) else if (state.links.isEmpty()) tr(R.string.finding_the_best_source, "Finding the best source…") else "Found ${state.links.size} source${if (state.links.size == 1) "" else "s"} — starting…",
                 color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(state.title, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
