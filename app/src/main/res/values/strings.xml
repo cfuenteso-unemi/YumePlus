@@ -6494,4 +6494,5 @@
     <string name="shorts_swipe">Swipe to change Shorts</string>
     <string name="shorts_turn_on">Turn on</string>
     <string name="detail_vote_label">votes</string>
+    <string name="episode_content_advisory">Content advisory</string>
 </resources>

@@ -7,6 +7,9 @@
 
 package dev.asfakul.yumeiro.ui.screens.video
 
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.statusBars
 import dev.asfakul.yumeiro.ui.theme.pageBackground
@@ -1752,12 +1755,6 @@ private fun VideoPlayerModalContent(
         video.id.startsWith("download:") -> video.id
         else -> null
     }
-    var ageNoticeFirstFrameMs by rememberSaveable(ageNoticeKey) { mutableLongStateOf(0L) }
-    LaunchedEffect(lease, ageNoticeKey, isPlaying) {
-        if (ageNoticeKey != null && ageNoticeFirstFrameMs == 0L && exoPlayer.isPlaying) {
-            ageNoticeFirstFrameMs = android.os.SystemClock.elapsedRealtime()
-        }
-    }
     var subtitleInUpperArea by remember(lease) { mutableStateOf(false) }
 
     // ExoPlayer listener lifecycle
@@ -1779,9 +1776,6 @@ private fun VideoPlayerModalContent(
             }
 
             override fun onRenderedFirstFrame() {
-                if (ageNoticeKey != null && ageNoticeFirstFrameMs == 0L) {
-                    ageNoticeFirstFrameMs = android.os.SystemClock.elapsedRealtime()
-                }
                 dev.asfakul.yumeiro.player.StartTimeline.mark("first frame")
                 // H-3: a frame after a recovered error (Auto switched decoder, a retry worked) means that error is over.
                 dev.asfakul.yumeiro.player.PlaybackDiagnostics.update { it.copy(firstFrame = true, error = null) }
@@ -2525,12 +2519,14 @@ private fun VideoPlayerModalContent(
             val top = with(LocalDensity.current) { if (controlsUp) maxOf(52.dp, topControlsHeight.toDp()) else 0.dp }
             PlaybackAgeNotice(
                 video = video,
+                episodeKey = ageNoticeKey,
                 detail = title,
-                firstFrameMs = ageNoticeFirstFrameMs,
+                playbackReady = (firstFrameNow.firstFrame || exoPlayer.isPlaying) && isPlaying && !isBuffering && !resolving,
                 visible = !hideChrome && !subtitleInUpperArea && playerError == null &&
                     !isAnyDialogOpen && !(isScreenLocked && chrome.isLockedUnlockPillVisible),
                 modifier = Modifier.align(Alignment.TopStart).zIndex(1f)
-                    .then(if (isFullscreen) Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout) else Modifier)
+                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout.union(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(start = 12.dp, top = top + 8.dp, end = 12.dp),
             )
         }
@@ -2836,7 +2832,7 @@ private fun VideoPlayerModalContent(
                     // bottom controls, the middle of the picture stays clear (the glass circles carry their own wash).
                     .background(PlayerScrim.brush)
                     // r48 items 6/13: in full screen the picture reaches into the notch; the controls stay clear of it.
-                    .then(if (isFullscreen) Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout) else Modifier)
+                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout.union(androidx.compose.foundation.layout.WindowInsets.statusBars))
             ) {
                 // r73 item 51 (StreamLah #36): Settings › Player controls › Size of the controls (100/115/130 %). Every
                 // button, label and gap of the overlay grows together; the picture and the gestures are not scaled.
@@ -3518,7 +3514,7 @@ internal fun onlineRefusedDetail(title: String): String =
 /** True while the player is docked at the top of a watch page (not fullscreen / landscape / PiP). */
 val LocalPlayerDocked = androidx.compose.runtime.staticCompositionLocalOf { false }
 
-private const val AGE_NOTICE_MS = 4_000L
+private const val AGE_NOTICE_MS = 5_000L
 private const val AGE_NOTICE_FADE_MS = 250
 
 @OptIn(UnstableApi::class)
@@ -3531,8 +3527,9 @@ private fun cueInUpperArea(cue: Cue): Boolean = when {
 @Composable
 private fun PlaybackAgeNotice(
     video: VideoItem,
+    episodeKey: String,
     detail: OnlineDetail?,
-    firstFrameMs: Long,
+    playbackReady: Boolean,
     visible: Boolean,
     modifier: Modifier,
 ) {
@@ -3547,31 +3544,25 @@ private fun PlaybackAgeNotice(
     if (!prefsReady || !page.ageRating) return
 
     val title = detail?.takeIf { it.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE) }
-    val own = remember(title?.contentRating) { AgeRating.from(title?.contentRating) }
-    val rating = own ?: androidx.compose.runtime.key(profileId, title?.api, title?.url, video.id.takeIf { it.startsWith("download:") }) {
-        val fallback by produceState<AgeRating?>(null, title) {
-            value = if (title != null) {
-                TitleFacts.loadAgeRating(context, title)
-            } else if (video.id.startsWith("download:")) {
-                withContext(Dispatchers.IO) {
-                    OnlineDownloads.ensureLoaded(context)
-                    val saved = OnlineDownloads.items.value.firstOrNull { it.id == video.id.removePrefix("download:") }
-                    saved?.let { AgeRating.from(OfflineMeta.get(context, it.api, it.titleUrl)?.contentRating) }
-                }
-            } else null
-        }
-        fallback
-    } ?: return
+    val advisory = rememberEpisodeAdvisory(title)
+    val downloaded by produceState<AgeRating?>(null, video.id) {
+        value = if (video.id.startsWith("download:")) withContext(Dispatchers.IO) {
+            OnlineDownloads.ensureLoaded(context)
+            val saved = OnlineDownloads.items.value.firstOrNull { it.id == video.id.removePrefix("download:") }
+            AgeRating.from(saved?.let { OfflineMeta.get(context, it.api, it.titleUrl)?.contentRating })
+        } else null
+    }
+    val rating = advisory.rating ?: downloaded ?: return
+    val description = remember(advisory.descriptors) { advisory.descriptors.joinToString(", ") }
 
-    if (firstFrameMs == 0L) return
-    val opacity = remember(firstFrameMs) { Animatable(0f) }
-    var active by remember(firstFrameMs) { mutableStateOf(false) }
-    var started by rememberSaveable(firstFrameMs) { mutableLongStateOf(0L) }
-    LaunchedEffect(firstFrameMs, visible) {
-        if (!visible) return@LaunchedEffect
+    val opacity = remember(episodeKey) { Animatable(0f) }
+    var active by remember(episodeKey) { mutableStateOf(false) }
+    var started by rememberSaveable(episodeKey) { mutableLongStateOf(0L) }
+    LaunchedEffect(episodeKey, playbackReady, visible) {
+        active = false
+        if (!visible || !playbackReady) return@LaunchedEffect
         if (started == 0L) started = android.os.SystemClock.elapsedRealtime()
         val end = started + AGE_NOTICE_MS
-        active = false
         if (end - android.os.SystemClock.elapsedRealtime() <= 2 * AGE_NOTICE_FADE_MS) return@LaunchedEffect
         active = true
         opacity.animateTo(1f, tween(AGE_NOTICE_FADE_MS))
@@ -3582,28 +3573,36 @@ private fun PlaybackAgeNotice(
 
     if (active && visible) {
         Row(
-            modifier = modifier.widthIn(max = 310.dp)
-                .graphicsLayer { alpha = opacity.value }
-                .background(Color(0xDB151515))
-                .drawBehind { drawRect(Color(0xFFFF8736), size = Size(3.dp.toPx(), size.height)) }
-                .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
-                .testTag("video_age_notice"),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = modifier.graphicsLayer { alpha = opacity.value }.testTag("video_age_notice"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(rating.label, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Column {
-                Text(
-                    stringResource(rating.audience), color = Color.White, fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    stringResource(rating.guidance), color = Color(0xFFF0F0F0), fontSize = 12.sp,
-                    lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
+            EpisodeAgeBadge(rating)
+            if (description.isNotEmpty()) Text(description, color = Color.White, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+@Composable
+internal fun EpisodeAgeBadge(rating: AgeRating) {
+    Text(rating.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+        modifier = Modifier.background(Color(0xB04C4F55), androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp))
+}
+
+@Composable
+internal fun rememberEpisodeAdvisory(title: OnlineDetail?): TitleFacts.Advisory {
+    val context = LocalContext.current
+    val initial = remember(title?.contentRating) { TitleFacts.Advisory(AgeRating.from(title?.contentRating)) }
+    val advisory by produceState(initial, title) {
+        value = initial
+        if (title != null && title.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE)) {
+            value = TitleFacts.loadAdvisory(context, title)
+        }
+    }
+    return advisory
 }
 
 /** What overlays (online controls, skip buttons) may read from / do to the player. */

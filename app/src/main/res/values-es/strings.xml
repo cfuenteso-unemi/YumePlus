@@ -6473,4 +6473,5 @@
     <string name="shorts_swipe">Desliza para cambiar de Short</string>
     <string name="shorts_turn_on">Activar</string>
     <string name="detail_vote_label">votos</string>
+    <string name="episode_content_advisory">Aviso sobre contenido</string>
 </resources>

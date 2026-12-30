@@ -78,7 +78,7 @@ object TrackerRatings {
         val name = TitleFacts.cleanTitle(d.name)
         return runCatching {
             val text = cached("anime|$name|" + d.year) {
-                val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format startDate{year} title{english romaji native}}}}"
+                val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format startDate{year} synonyms title{english romaji native}}}}"
                 TitleFacts.aniList(query, JSONObject().put("q", name))?.optJSONObject("Page")?.optJSONArray("media")?.toString()
             } ?: return original
             val rows = org.json.JSONArray(text)
@@ -86,11 +86,24 @@ object TrackerRatings {
                 val titles = row.optJSONObject("title") ?: return@filter false
                 row.optString("format") != "MOVIE" &&
                     (d.year == null || row.optJSONObject("startDate")?.optInt("year") == d.year) &&
-                    listOf("english", "romaji", "native").any { TitleFacts.matchesTitle(titles.optString(it), name) }
+                    (listOf("english", "romaji", "native").map(titles::optString) +
+                        row.optJSONArray("synonyms")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty())
+                        .any { TitleFacts.matchesTitle(it, name) }
             }.singleOrNull() ?: return original
             hit.optInt("id").takeIf { it > 0 } to hit.optInt("idMal").takeIf { it > 0 }
         }.getOrDefault(original)
     }
+
+    internal suspend fun animeEnglishTitle(id: Int?): String? = runCatching {
+        if (id == null) return null
+        cached("al-title|$id") {
+            TitleFacts.aniList(
+                "query(\$id:Int){Media(id:\$id,type:ANIME){title{english}}}",
+                JSONObject().put("id", id),
+            )?.optJSONObject("Media")?.optJSONObject("title")?.optString("english")
+                ?.takeIf { it.isNotBlank() && it != "null" }
+        }
+    }.getOrNull()
 
     internal suspend fun malCertificate(mal: Int?): String? = runCatching {
         if (mal == null) return null

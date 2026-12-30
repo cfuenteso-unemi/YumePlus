@@ -27,7 +27,7 @@ object DataCache {
     internal const val DIR = "data_cache"
     @Volatile private var root: File? = null
     @Volatile private var fastRoot: File? = null
-    private val fastNamespaces = setOf("detail", "facts", "facts_v2", "age", "facts_id", "facts_studios", "ratings")
+    private val fastNamespaces = setOf("detail", "facts", "facts_v2", "facts_v3", "reading_facts", "age", "facts_id", "facts_studios", "ratings")
 
     private fun fastFile(ns: String, file: File): File? =
         if (ns in fastNamespaces) fastRoot?.let { File(File(it, ns), file.name) } else null

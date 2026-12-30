@@ -17,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -40,6 +43,9 @@ internal enum class AgeRating(val label: String, val audience: Int, val guidance
     companion object {
         private val separator = Regex("[\\s_\\p{Pd}]+")
         private val description = Regex("\\s+-\\s+|\\s*[(:]")
+
+        fun normalized(certificate: String?): String? =
+            from(certificate)?.let { if (it == UA_13) AGE_12.label else it.label }
 
         fun from(certificate: String?): AgeRating? = when (
             certificate?.trim()?.split(description, limit = 2)?.first()
@@ -105,6 +111,7 @@ object TitleFacts {
         /** R28-47: TMDB id Cinemeta gives (`moviedb_id`), so companies can be read for titles the extension gave none for. */
         val tmdbId: Int? = null,
         val logoUrl: String? = null,
+        val descriptors: List<String> = emptyList(),
     ) {
         /** [this] first, [other] for anything [this] lacks. */
         fun or(other: Facts) = Facts(
@@ -115,13 +122,13 @@ object TitleFacts {
             directors.ifEmpty { other.directors }, writers.ifEmpty { other.writers }, companies.ifEmpty { other.companies },
             network ?: other.network, cast.ifEmpty { other.cast }, trailers.ifEmpty { other.trailers },
             (ratings + other.ratings).distinctBy { it.source },
-            mergeStudios(studios, other.studios), tmdbId ?: other.tmdbId, logoUrl ?: other.logoUrl,
+            mergeStudios(studios, other.studios), tmdbId ?: other.tmdbId, logoUrl ?: other.logoUrl, descriptors.ifEmpty { other.descriptors },
         )
         val isEmpty get() = this == Facts()
     }
 
     private val json = Json { ignoreUnknownKeys = true }
-    private const val CACHE_NS = "facts_v2"
+    private const val CACHE_NS = "facts_v3"
     private const val CACHE_MS = 7L * 24 * 60 * 60 * 1000
     private val UA = "Yumeiro/" + BuildConfig.VERSION_NAME + " (https://yumeiro.click; title facts)"
 
@@ -180,13 +187,16 @@ object TitleFacts {
                         d.tmdbId ?: ref?.id?.toInt() ?: searchHub(d) else null
                 }
                 val resolved = async { resolveImdb(client, d) }
-                val hubId = fallback.await()
+                val (al, mal) = anime.await()
+                val alias = TrackerRatings.animeEnglishTitle(al)?.takeUnless { matchesTitle(it, cleanTitle(d.name)) }
+                val lookup = if (alias.isNullOrBlank()) d else d.copy(name = alias)
+                val hubId = fallback.await() ?: if (lookup !== d) searchHub(lookup) else null
                 val hub = hubId?.let { runCatching { hubTitle(it, tv) }.getOrNull() }
                 val data = hub?.let(::root)
                 val id = resolved.await() ?: data?.s("imdb")?.takeIf(IMDB::matches)
-                    ?: TrackerRatings.searchImdb(d)
+                    ?: if (lookup !== d) resolveImdb(client, lookup) ?: TrackerRatings.searchImdb(lookup)
+                    else TrackerRatings.searchImdb(d)
                 val remote = async { remoteFacts(client, d, id) }
-                val (al, mal) = anime.await()
                 val studios = async {
                     if (al != null || mal != null) runCatching { aniListStudios(al, mal) }.getOrNull().orEmpty()
                     else emptyList()
@@ -199,21 +209,29 @@ object TitleFacts {
                 }
                 val tmdbRating = (hub ?: tmdb?.let { runCatching { hubTitle(it, tv) }.getOrNull() })
                     ?.let(TrackerRatings::parseHub)
-                val certificate = listOfNotNull(d.contentRating, base.certification, data?.s("certification"), data?.s("contentRating"))
+                val certificate = listOfNotNull(d.contentRating, base.certification, data?.s("certification"), data?.s("contentRating"), data?.s("ageRating"))
                     .firstOrNull { AgeRating.from(it) != null } ?: TrackerRatings.malCertificate(mal)
-                certificate?.let { dev.asfakul.yumeiro.cache.DataCache.write("age", d.api + "|" + d.url, it) }
+                AgeRating.normalized(certificate)?.let {
+                    publishAge(d.api, d.url, it)
+                    dev.asfakul.yumeiro.cache.DataCache.write("age", d.api + "|" + d.url, it)
+                }
                 val result = base.copy(
                     logoUrl = data?.s("logo")?.takeIf { it.startsWith("https://") } ?: base.logoUrl,
                     certification = certificate ?: base.certification,
+                    descriptors = base.descriptors.ifEmpty { data?.let(::descriptors).orEmpty() },
                     studios = mergeStudios(hub?.let(::parseHubStudios).orEmpty() + studios.await(), base.studios),
                     ratings = (base.ratings + listOfNotNull(tmdbRating) + more.await()).distinctBy { it.source },
                 )
+                if (certificate != null || result.descriptors.isNotEmpty()) {
+                    dev.asfakul.yumeiro.cache.DataCache.write("advisory", d.api + "|" + d.url,
+                        (listOf(certificate.orEmpty()) + result.descriptors).joinToString("\n"))
+                }
                 runCatching {
                     if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) == null) return@runCatching
                     // Keep private tracker scores, signed URLs and extension headers out of exported summaries.
                     val scores = ratingChips(d.score, d.api, result).filterNot { it.source == TrackerRatings.REFRACT_OWN }
                     val summary = org.json.JSONObject().put("title", d.name).put("synopsis", d.plot)
-                        .put("genres", org.json.JSONArray(d.tags)).put("age", d.contentRating ?: result.certification)
+                        .put("genres", org.json.JSONArray(d.tags)).put("age", AgeRating.normalized(result.certification))
                         .put("ratings", org.json.JSONArray().apply {
                             scores.forEach { score ->
                                 put(org.json.JSONObject().put("source", score.source).put("value", score.value)
@@ -226,6 +244,55 @@ object TitleFacts {
                 result
             }
         }
+
+    internal suspend fun readingScore(title: String, novel: Boolean, force: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            val name = cleanTitle(title)
+            val key = "$novel|" + norm(name)
+            val cache = dev.asfakul.yumeiro.cache.DataCache
+            if (!force) cache.read("reading_facts", key, CACHE_MS)?.let { return@withContext it }
+            val rows = runCatching {
+                aniList(
+                    "query(\$q:String){Page(perPage:10){media(search:\$q,type:MANGA){format averageScore title{english romaji native}}}}",
+                    org.json.JSONObject().put("q", name),
+                )?.optJSONObject("Page")?.optJSONArray("media")
+            }.getOrNull() ?: return@withContext null
+            val hit = List(rows.length()) { rows.optJSONObject(it) }.filterNotNull().singleOrNull { row ->
+                val titles = row.optJSONObject("title") ?: return@singleOrNull false
+                (row.optString("format") == "NOVEL") == novel &&
+                    listOf("english", "romaji", "native").any { matchesTitle(titles.optString(it), name) }
+            }
+            hit?.optInt("averageScore")?.takeIf { it in 1..100 }?.let {
+                ("AniList " + it / 10.0 + "/10").also { score -> cache.write("reading_facts", key, score) }
+            }
+        }
+
+    private val cardAges = kotlinx.coroutines.flow.MutableStateFlow<Map<Pair<String, String>, String>>(emptyMap())
+
+    @Synchronized
+    internal fun publishAge(api: String, url: String, age: String) {
+        val key = api to url
+        val current = cardAges.value
+        if (current[key] == age) return
+        cardAges.value = (if (current.size >= 512 && key !in current) current - current.keys.first() else current) + (key to age)
+    }
+
+    internal fun observeAge(api: String, url: String) = kotlinx.coroutines.flow.flow {
+        val cached = withContext(Dispatchers.IO) { readFact("age", api + "|" + url, CACHE_MS) }
+        cardAges.map { it[api to url] ?: cached }.distinctUntilChanged().collect { emit(it) }
+    }
+
+    internal data class Advisory(val rating: AgeRating?, val descriptors: List<String> = emptyList())
+
+    internal suspend fun loadAdvisory(context: Context, detail: OnlineDetail): Advisory = withContext(Dispatchers.IO) {
+        val key = detail.api + "|" + detail.url
+        readFact("advisory", key, CACHE_MS)?.let { saved ->
+            val parts = saved.lines()
+            return@withContext Advisory(AgeRating.from(parts.first()), parts.drop(1))
+        }
+        val facts = load(context, detail)
+        Advisory(AgeRating.from(detail.contentRating) ?: AgeRating.from(facts.certification), facts.descriptors)
+    }
 
     internal suspend fun loadAgeRating(context: Context, detail: OnlineDetail): AgeRating? =
         AgeRating.from(detail.contentRating) ?: withContext(Dispatchers.IO) {
@@ -388,7 +455,12 @@ object TitleFacts {
         """(?i)(?<![\p{L}\d])(?:[\[(]\s*)?(?:latino|castellano|sub(?:titulado|s)?(?:\s+español)?|dub(?:lado)?|multi[- ]?audio|full\s*hd|hd|fhd|4k|(?:720|1080|2160)p|(?:temporada|season)\s*\d+|\d+(?:st|nd|rd|th|ª)?\s*(?:season|temporada))(?![\p{L}\d])(?:\s*[\])])?"""
     )
 
-    internal fun cleanTitle(title: String): String = sourceLabels.replace(title, " ")
+    private val seasonSuffix = Regex("""(?i)(?:temporada|season|parte|part)\s*\d+\s*$""")
+    private val editionLabel = Regex("""(?i)(?:\s|[\[(])(?:OVA|ONA|special)(?:[\])])?\s*$""")
+
+    internal fun cleanTitle(title: String): String = seasonSuffix.replace(
+        editionLabel.replace(sourceLabels.replace(title, " ").trim(), ""), ""
+    )
         .replace(Regex("""\s+"""), " ").trim(' ', '-', '|', ':').ifBlank { title }
 
     internal fun matchesTitle(a: String, b: String): Boolean =
@@ -451,6 +523,11 @@ object TitleFacts {
     }
     private fun root(text: String): JsonObject? = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
 
+    private fun descriptors(data: JsonObject): List<String> =
+        (data.list("contentDescriptors") + data.list("contentWarnings"))
+            .flatMap { it.split(',', '\n') }.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 80 }
+            .distinct().take(8)
+
     fun parseCinemeta(text: String): Facts? {
         val m = (root(text)?.get("meta") as? JsonObject) ?: return null
         val trailers = (m["trailerStreams"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.s("ytId") }
@@ -461,6 +538,7 @@ object TitleFacts {
             runtimeMin = m.s("runtime")?.let(::minutes),
             rating = m.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
             votes = (m.s("imdbVotes") ?: m.s("votes"))?.replace(",", "")?.toLongOrNull()?.takeIf { it > 0 },
+            descriptors = descriptors(m),
             certification = m.s("certification") ?: m.s("mpaaRating") ?: m.s("rated"),
             logoUrl = m.s("logo")?.takeIf { it.startsWith("https://") },
             countries = m.list("country"),
@@ -483,6 +561,7 @@ object TitleFacts {
             rating = imdb?.s("rating")?.toDoubleOrNull()?.takeIf { it > 0 },
             votes = imdb?.s("votes")?.toLongOrNull()?.takeIf { it > 0 },
             certification = o.s("certification"),
+            descriptors = descriptors(o),
             countries = o.list("country").map(::countryName),
             languages = (o.s("original_language") ?: o.s("language"))?.let { listOf(languageName(it)) }.orEmpty(),
             directors = o.list("director"),

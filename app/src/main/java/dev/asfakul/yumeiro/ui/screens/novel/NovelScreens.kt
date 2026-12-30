@@ -857,6 +857,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                         )
                     },
                     details = {
+                        dev.asfakul.yumeiro.fork.ReadingCatalogueScore(d.name, novel = true, revision = attempt)
                         val count = d.chapters.size.takeIf { it > 0 }?.let {
                             stringResource(R.string.chapters_2, it) + if (d.totalPages > morePage) "+" else ""
                         }

@@ -554,7 +554,7 @@ private fun DetailContent(revision: Int, refresh: () -> Unit, d: OnlineDetail, s
                     if (page.ageRating) {
                         val age = dev.asfakul.yumeiro.online.meta.AgeRating.from(d.contentRating)
                             ?: dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)
-                        if (age != null) AgeBadge(age.label)
+                        if (age != null) AgeBadge(dev.asfakul.yumeiro.online.meta.AgeRating.normalized(age.label) ?: age.label)
                     }
                 },
             ) {

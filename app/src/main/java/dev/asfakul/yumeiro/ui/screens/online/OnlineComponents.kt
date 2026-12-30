@@ -303,6 +303,12 @@ internal fun PosterCard(item: OnlineItem, onClick: () -> Unit, width: Dp = 116.d
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)))))
             PosterTags(item, compact = true, onVersion = { want -> dev.asfakul.yumeiro.online.VersionHint.set(item.url, want); onClick() })
             dev.asfakul.yumeiro.ui.components.ScoreBadge(item.score, Modifier.align(Alignment.TopEnd))
+            val ageFlow = remember(item.api, item.url) { dev.asfakul.yumeiro.online.meta.TitleFacts.observeAge(item.api, item.url) }
+            val age by ageFlow.collectAsState(initial = null)
+            val titlePrefs by dev.asfakul.yumeiro.online.meta.TitlePagePrefs.state.collectAsState()
+            if (titlePrefs.ageRating) age?.let {
+                Box(Modifier.align(Alignment.BottomStart).padding(4.dp)) { AgeBadge(it) }
+            }
             PosterMark(mark, Modifier.align(Alignment.BottomEnd).padding(bottom = if (progress != null && progress > 0f) 3.dp else 0.dp), interested = actions && item.isInterested())
             if (actions && LocalQuickHide.current && !dev.asfakul.yumeiro.ui.tv.LocalTvMode.current) QuickHideX(item, Modifier.align(Alignment.BottomStart))
             if (progress != null && progress > 0f) {

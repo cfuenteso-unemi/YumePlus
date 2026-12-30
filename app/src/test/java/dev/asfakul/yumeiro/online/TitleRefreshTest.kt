@@ -8,6 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitleRefreshTest {
+    @Test fun cleansExtensionTitlesAndNormalizesCertificates() {
+        val tonikawa = TitleFacts.cleanTitle("TONIKAWA: Over the Moon for You [Sub] HD")
+        assertEquals("TONIKAWA: Over the Moon for You", tonikawa)
+        assertEquals("Tantei wa Mou, Shindeiru", TitleFacts.cleanTitle("Tantei wa Mou, ShindeiruTemporada 2"))
+        assertEquals("12+", dev.asfakul.yumeiro.online.meta.AgeRating.normalized("PG-13"))
+        assertEquals("14+", dev.asfakul.yumeiro.online.meta.AgeRating.normalized("TV-14"))
+    }
+
     @Test fun resolvesDecoratedAnimeTitlesWithoutChoosingAnAmbiguousYear() {
         val name = TitleFacts.cleanTitle("Dan Da Dan (Latino) [Sub] Temporada 1 HD")
         assertEquals("Dan Da Dan", name)

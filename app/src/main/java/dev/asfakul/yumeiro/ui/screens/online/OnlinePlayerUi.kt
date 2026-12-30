@@ -889,6 +889,8 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
     val s by OnlineSession.state.collectAsState()
     val state = s ?: return
     val d = state.detail
+    val advisory = dev.asfakul.yumeiro.ui.screens.video.rememberEpisodeAdvisory(d)
+    val agePrefs by dev.asfakul.yumeiro.online.meta.TitlePagePrefs.state.collectAsState()
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     val seasons = remember(state.episodes) { state.episodes.map { it.season }.distinct() }
     var season by remember(state.version, state.index) { mutableStateOf(state.episode?.season) }
@@ -1028,7 +1030,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
         item(key = "meta") {
             val chips = listOfNotNull(
                 d.type.takeIf { it.isNotBlank() }, d.year?.toString(), d.score?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) },
-                d.contentRating, d.durationMin?.let { "${it}m" }, if (state.episodes.size > 1) "${state.episodes.size} episodes" else null,
+                d.durationMin?.let { "${it}m" }, if (state.episodes.size > 1) "${state.episodes.size} episodes" else null,
             )
             if (chips.isNotEmpty()) FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 chips.forEach { c ->
@@ -1041,7 +1043,12 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
         item(key = "facts") {
             val al = dev.asfakul.yumeiro.online.AudioLanguages
             val srcAudio = state.link?.let { l -> al.filterKey(al.ofLink(l, state.version)).takeIf { it.isNotEmpty() }?.let { al.keyLabel(it) } }
-            dev.asfakul.yumeiro.ui.screens.watch.PlaybackFactsRow(sourceAudio = srcAudio, failed = state.phase == OnlineSession.Phase.FAILED)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (agePrefs.ageRating) advisory.rating?.let {
+                    Box(Modifier.padding(start = 16.dp)) { dev.asfakul.yumeiro.ui.screens.video.EpisodeAgeBadge(it) }
+                }
+                dev.asfakul.yumeiro.ui.screens.watch.PlaybackFactsRow(sourceAudio = srcAudio, failed = state.phase == OnlineSession.Phase.FAILED)
+            }
         }
         item(key = "servers") {
             val versions = d.versions.filter { it.isNotBlank() }.ifEmpty { listOf(state.version.ifBlank { tr(R.string.as_sources, "Sources") }) }
@@ -1129,8 +1136,9 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                 similarSources = if (state.canShowSimilar) state.held.count { !it.audioOnly } else 0, onShowSimilar = { OnlineSession.showSimilar() },
             )
         }
+        val episodeSynopsis = state.episode?.description?.takeIf { it.isNotBlank() } ?: d.plot
         if (!animePlayerLayout(state)) item(key = "plot") {
-            dev.asfakul.yumeiro.ui.screens.watch.WatchDescription(d.plot.orEmpty(), header = d.tags.takeIf { it.isNotEmpty() }?.take(8)?.joinToString(" · "))
+            dev.asfakul.yumeiro.ui.screens.watch.WatchDescription(episodeSynopsis.orEmpty(), header = d.tags.takeIf { it.isNotEmpty() }?.take(8)?.joinToString(" · "))
         }
         // Group Y (B7): the page under the player is for watching: controls, sources, synopsis, episodes, more like this.
         // Cast, the About rows (release, director, writers, companies) and trailers live on the title page only, and the
@@ -1207,8 +1215,15 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
             }
         }
 
-        if (animePlayerLayout(state) && !d.plot.isNullOrBlank()) item(key = "anime_watch_plot") {
-            dev.asfakul.yumeiro.fork.TitleSynopsis("${d.api}|${d.url}", d.plot, Modifier.padding(horizontal = 16.dp))
+        if (animePlayerLayout(state) && !episodeSynopsis.isNullOrBlank()) item(key = "anime_watch_plot") {
+            dev.asfakul.yumeiro.fork.TitleSynopsis("${d.api}|${d.url}|" + state.index, episodeSynopsis, Modifier.padding(horizontal = 16.dp))
+        }
+        if (agePrefs.ageRating && advisory.descriptors.isNotEmpty()) item(key = "episode_content_advisory") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(tr(R.string.episode_content_advisory, "Content advisory"), fontWeight = FontWeight.SemiBold)
+                Text(remember(advisory.descriptors) { advisory.descriptors.joinToString(", ") },
+                    color = dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.8f))
+            }
         }
         if (d.recommendations.isNotEmpty()) {
             item(key = "recs_header") { dev.asfakul.yumeiro.ui.screens.watch.WatchSectionLabel(tr(R.string.more_like_this, "More like this")) }

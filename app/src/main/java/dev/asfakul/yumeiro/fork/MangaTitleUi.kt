@@ -95,6 +95,7 @@ fun MangaTitleHeader(
    metadata: List<String> = emptyList(),
    banner: String? = null,
    titleKey: String? = null,
+   revision: Int = 0,
 ) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
@@ -107,7 +108,10 @@ fun MangaTitleHeader(
                 MangaCoverImage(providerId, cover, Modifier.fillMaxSize(), titleKey = titleKey)
             }
         },
-        details = { TitleMetadataChips(metadata) },
+        details = {
+            TitleMetadataChips(metadata)
+            ReadingCatalogueScore(title, novel = false, revision = revision)
+        },
     )
 }
 
@@ -435,4 +439,12 @@ fun MangaChapterLine(
         }
         trailing()
     }
+}
+
+@Composable
+internal fun ReadingCatalogueScore(title: String, novel: Boolean, revision: Int) {
+    val score by androidx.compose.runtime.produceState<String?>(null, title, novel, revision) {
+        value = dev.asfakul.yumeiro.online.meta.TitleFacts.readingScore(title, novel, revision > 0)
+    }
+    score?.let { TitleMetadataChips(listOf(it)) }
 }

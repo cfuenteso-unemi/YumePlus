@@ -811,7 +811,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                 }
                 dev.asfakul.yumeiro.fork.MangaTitleHeader(
                     providerId, myCover, item.title, details?.author, details?.status, provider?.name,
-                    banner = myBanner, titleKey = artKey,
+                    banner = myBanner, titleKey = artKey, revision = attempt,
                     onCoverClick = { coverPreview = true },
                     metadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
                         provider?.ecosystem,
