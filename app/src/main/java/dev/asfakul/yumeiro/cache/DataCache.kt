@@ -33,7 +33,7 @@ object DataCache {
     @Volatile private var root: File? = null
     @Volatile private var sourceApp: Context? = null
     @Volatile private var fastRoot: File? = null
-    private val fastNamespaces = setOf("detail", "facts", "facts_v2", "facts_v3", "facts_v4", "reading_facts", "age", "advisory", "title_snapshot", "facts_id", "facts_studios", "ratings")
+    private val fastNamespaces = setOf("manga_advisory", "detail", "facts", "facts_v2", "facts_v3", "facts_v4", "reading_facts", "age", "advisory", "title_snapshot", "facts_id", "facts_studios", "ratings")
 
     private fun fastFile(ns: String, file: File): File? =
         if (ns in fastNamespaces) fastRoot?.let { File(File(it, ns), file.name) } else null

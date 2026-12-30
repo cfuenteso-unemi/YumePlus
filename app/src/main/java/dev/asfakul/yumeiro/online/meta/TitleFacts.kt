@@ -34,23 +34,26 @@ import okhttp3.Request
 import java.util.Locale
 
 internal enum class AgeRating(val label: String, val audience: Int, val guidance: Int) {
-    ALL("ALL", R.string.age_all_audience, R.string.age_all_guidance),
-    PG("PG", R.string.age_pg_audience, R.string.age_pg_guidance),
-    AGE_12("12+", R.string.age_12_audience, R.string.age_12_guidance),
-    UA_13("U/A 13+", R.string.age_12_audience, R.string.age_12_guidance),
-    AGE_14("14+", R.string.age_14_audience, R.string.age_14_guidance),
-    AGE_16("16+", R.string.age_16_audience, R.string.age_16_guidance),
-    AGE_18("18+", R.string.age_18_audience, R.string.age_18_guidance);
+    ALL("ALL", R.string.viewer_age_all_audience, R.string.viewer_age_all_guidance),
+    PG("PG", R.string.viewer_age_pg_audience, R.string.viewer_age_pg_guidance),
+    AGE_12("12+", R.string.viewer_age_12_audience, R.string.viewer_age_12_guidance),
+    AGE_14("14+", R.string.viewer_age_14_audience, R.string.viewer_age_14_guidance),
+    AGE_16("16+", R.string.viewer_age_16_audience, R.string.viewer_age_16_guidance),
+    AGE_18("18+", R.string.viewer_age_18_audience, R.string.viewer_age_18_guidance);
+
+    fun descriptionText(descriptors: List<String>, fallback: String): String =
+        descriptors.map { it.trim() }.filter { it.isNotEmpty() && !it.equals("null", true) }
+            .distinctBy { it.lowercase(Locale.ROOT) }.joinToString(", ").ifBlank { fallback }
 
     companion object {
         private val separator = Regex("[\\s_\\p{Pd}]+")
         private val description = Regex("\\s+-\\s+|\\s*[(:]")
 
         fun normalized(certificate: String?): String? =
-            from(certificate)?.let { if (it == UA_13) AGE_12.label else it.label }
+            from(certificate)?.label
 
         private val numericAge = Regex("""(?i)(\d{1,2})\s*(?:\+|A|or older)?""")
-        private val ageInText = Regex("""(?i)\b(?:teens?|ages?|aged|FSK|mayores de|edad|U/A|UA)\s*(\d{1,2})(?!\d)(?:\+|\s+or\s+older|\b)""")
+        private val ageInText = Regex("""(?i)\b(?:teens?|ages?|aged|FSK|PEGI|BBFC|mayores de|edad|U/A|UA)\s*(\d{1,2})(?!\d)(?:\+|\s+or\s+older|\b)""")
 
         private val explicitAge = Regex("""(?i)(?<![\d.])(\d{1,2})\s*(?:\+|años\b|years? and over\b|or older\b)""")
 
@@ -58,13 +61,13 @@ internal enum class AgeRating(val label: String, val audience: Int, val guidance
             val raw = certificate?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             val code = raw.split(description, limit = 2).first().uppercase(Locale.ROOT).replace(separator, "")
             when (code) {
-                "ALL", "G", "TVG", "TVY", "U" -> return ALL
+                "ALL", "G", "TVG", "TVY", "U", "TP", "ATP", "AL", "AA", "L" -> return ALL
                 "PG", "TVPG", "TVY7", "TVY7FV" -> return PG
-                "PG13" -> return AGE_12
-                "U/A13+", "UA13+" -> return UA_13
-                "TV14" -> return AGE_14
-                "R", "R17", "R+" -> return AGE_16
-                "TVMA", "NC17", "R18", "R18+", "RX", "AO" -> return AGE_18
+                "PG13", "B" -> return AGE_12
+                "U/A13+", "UA13+" -> return AGE_12
+                "TV14", "B15" -> return AGE_14
+                "R", "R17", "R+", "R17+" -> return AGE_16
+                "TVMA", "NC17", "R18", "R18+", "RX", "AO", "X", "R18A" -> return AGE_18
             }
             val age = (numericAge.matchEntire(raw) ?: ageInText.find(raw) ?: explicitAge.find(raw))?.groupValues?.get(1)?.toIntOrNull() ?: return null
             return when (age) {

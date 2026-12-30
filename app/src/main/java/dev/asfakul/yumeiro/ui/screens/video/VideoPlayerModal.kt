@@ -3556,7 +3556,6 @@ private fun PlaybackAgeNotice(
         } else null
     }
     val rating = advisory.rating ?: downloaded ?: return
-    val description = remember(advisory.descriptors) { advisory.descriptors.joinToString(", ") }
 
     val opacity = remember(episodeKey) { Animatable(0f) }
     var active by remember(episodeKey) { mutableStateOf(false) }
@@ -3577,16 +3576,49 @@ private fun PlaybackAgeNotice(
     }
 
     if (active && visible) {
-        Row(
-            modifier = modifier.graphicsLayer { alpha = opacity.value }.testTag("video_age_notice"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            EpisodeAgeBadge(rating)
-            if (description.isNotEmpty()) Text(description, color = Color.White, fontSize = 13.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ViewerAdvisory(rating, advisory.descriptors,
+            modifier.graphicsLayer { alpha = opacity.value }.testTag("video_age_notice"), overlay = true)
+    }
+}
+
+@Composable
+internal fun ViewerAdvisory(
+    rating: AgeRating,
+    descriptors: List<String>,
+    modifier: Modifier = Modifier,
+    overlay: Boolean = false,
+    workType: String? = null,
+) {
+    val audience = listOfNotNull(workType, stringResource(rating.audience)).joinToString(" · ")
+    val fallback = stringResource(rating.guidance)
+    val guidance = remember(rating, descriptors, fallback) { rating.descriptionText(descriptors, fallback) }
+    var expanded by remember(rating, guidance) { mutableStateOf(false) }
+    val textStyle = androidx.compose.ui.text.TextStyle(
+        shadow = if (overlay) androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 5f) else null,
+    )
+    Row(
+        modifier = modifier.then(if (overlay) Modifier else Modifier.clickable { expanded = true }.padding(vertical = 6.dp)),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        EpisodeAgeBadge(rating)
+        Column {
+            Text(audience, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                style = textStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(guidance, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, style = textStyle,
+                maxLines = if (overlay) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
+    if (expanded) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { expanded = false },
+        title = { Text(rating.label + " · " + audience) },
+        text = { Text(guidance) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { expanded = false }) {
+                Text(stringResource(android.R.string.ok))
+            }
+        },
+    )
 }
 
 @Composable

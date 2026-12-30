@@ -119,7 +119,7 @@ object TrackerRatings {
         val items = JSONObject(body).optJSONArray("included") ?: return null
         (0 until items.length()).asSequence().mapNotNull { items.optJSONObject(it)?.optJSONObject("attributes") }
             .flatMap { sequenceOf(it.optString("ageRating"), it.optString("ageRatingGuide")) }
-            .firstOrNull { AgeRating.from(it) != null }
+            .mapNotNull { AgeRating.normalized(it) }.firstOrNull()
     }.getOrNull()
 
     internal suspend fun traktCertificate(ids: Ids): String? = runCatching {
@@ -127,14 +127,14 @@ object TrackerRatings {
         val client = dev.asfakul.yumeiro.tracking.Trakt.clientId().takeIf { it.isNotBlank() } ?: return null
         val path = "/"+ (if (ids.tv) "shows" else "movies") + "/$imdb?extended=full"
         val body = cached("tr-age|$path") { http(hosts.trakt + path, mapOf("trakt-api-version" to "2", "trakt-api-key" to client)) }
-        body?.let { JSONObject(it).optString("certification") }?.takeIf { AgeRating.from(it) != null }
+        body?.let { JSONObject(it).optString("certification") }?.let { AgeRating.normalized(it) }
     }.getOrNull()
 
     internal suspend fun malCertificate(mal: Int?): String? = runCatching {
         if (mal == null) return null
         val body = cached("mal$mal") { http(hosts.jikan + "/v4/anime/$mal", emptyMap()) } ?: return null
         JSONObject(body).optJSONObject("data")?.optString("rating")?.substringBefore(" - ")
-            ?.takeIf { AgeRating.from(it) != null }
+            ?.let { AgeRating.normalized(it) }
     }.getOrNull()
 
     internal suspend fun searchImdb(d: dev.asfakul.yumeiro.online.OnlineDetail): String? = runCatching {

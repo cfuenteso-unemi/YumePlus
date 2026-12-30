@@ -1043,9 +1043,11 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
         item(key = "facts") {
             val al = dev.asfakul.yumeiro.online.AudioLanguages
             val srcAudio = state.link?.let { l -> al.filterKey(al.ofLink(l, state.version)).takeIf { it.isNotEmpty() }?.let { al.keyLabel(it) } }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Column {
                 if (agePrefs.ageRating) advisory.rating?.let {
-                    Box(Modifier.padding(start = 16.dp)) { dev.asfakul.yumeiro.ui.screens.video.EpisodeAgeBadge(it) }
+                    dev.asfakul.yumeiro.ui.screens.video.ViewerAdvisory(
+                        it, advisory.descriptors, Modifier.padding(horizontal = 16.dp),
+                    )
                 }
                 dev.asfakul.yumeiro.ui.screens.watch.PlaybackFactsRow(sourceAudio = srcAudio, failed = state.phase == OnlineSession.Phase.FAILED)
             }

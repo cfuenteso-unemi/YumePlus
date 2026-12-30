@@ -5,6 +5,14 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.14.8
+
+- Detección de formato y clasificación por edad en fichas de manga y en el lector, con respaldo local de Mihon y caché por obra.
+
+## v2.14.7
+
+- Seis categorías de edad con público recomendado y avisos de contenido en el reproductor y las fichas, en español e inglés.
+
 ## 2.14.6
 
 - Actualización progresiva de fichas, respaldo de clasificación por edad y aviso al reanudar episodios.

@@ -3,6 +3,7 @@ package dev.asfakul.yumeiro.online
 import dev.asfakul.yumeiro.cache.EpisodeSources
 import dev.asfakul.yumeiro.online.meta.AgeRating
 import dev.asfakul.yumeiro.online.meta.TitleFacts
+import dev.asfakul.yumeiro.online.meta.MangaFacts
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import dev.asfakul.yumeiro.ui.screens.online.extensionDiagnostic
@@ -12,6 +13,71 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitleRefreshTest {
+    @Test fun mihonAndExternalMangaClassifications() {
+        val local = MangaFacts.local(listOf("Manhwa", "Smut"), "", "Mihon")
+        assertEquals("Manhwa", local.type)
+        assertEquals("18+", local.age)
+        assertEquals(null, MangaFacts.local(listOf("Adult Cast"), "", "").age)
+        listOf(
+            """{"data":[{"attributes":{"title":{"en":"Moon"},"altTitles":[{"ko":"달"}],"originalLanguage":"ko","contentRating":"erotica"}}]}""",
+            """{"data":[{"attributes":{"titles":{"ko":"달"},"subtype":"manhwa","ageRating":"R18"}}]}""",
+            """{"Page":{"media":[{"title":{"native":"달"},"countryOfOrigin":"KR","format":"MANGA","isAdult":true}]}}""",
+            """{"data":[{"title":"달","type":"Manhwa","explicit_genres":[{"name":"Hentai"}]}]}""",
+            """{"results":[{"record":{"title":"Moon","associated":[{"title":"달"}],"type":"Manhwa","genres":[{"genre":"Adult"}]}}]}""",
+        ).forEach { body ->
+            val info = requireNotNull(MangaFacts.match(body, listOf("달 [RAW]"))).first
+            assertEquals("Manhwa", info.type)
+            assertEquals("18+", info.age)
+            assertEquals(null, MangaFacts.match(body, listOf("달빛")))
+        }
+    }
+
+    @Test fun mangaAliasesAndPersistentSnapshotAvoidRepeatRequests() = kotlinx.coroutines.runBlocking {
+        val title = "달 [RAW] [Español] (Uncensored) (Official) (Full Color) Temporada 2"
+        assertEquals("달", MangaFacts.clean(title))
+        val key = MangaFacts.key("source", "url", title)
+        assertEquals(MangaFacts.key("source", "url", "달"), key)
+        assertFalse(key == "source|url")
+        var disk: String? = null
+        var calls = 0
+        var restored = MangaFacts.Info()
+        suspend fun open() = MangaFacts.resolve(key, title, "Alias: Moon", "es", MangaFacts.Info(),
+            read = { disk }, save = { disk = it }, fetch = { _, query ->
+                calls++
+                if (query == "Moon") """{"data":[{"attributes":{"canonicalTitle":"Moon","subtype":"manhwa","nsfw":true,"ageRatingGuide":"Violence"}}]}"""
+                else null
+            }) { restored = it }
+        open()
+        assertEquals(2, calls)
+        assertTrue(restored.complete)
+        restored = MangaFacts.Info()
+        open()
+        assertEquals(2, calls)
+        assertEquals("Manhwa", restored.type)
+        assertEquals("18+", restored.age)
+        assertEquals(listOf("Violence"), restored.warnings)
+    }
+
+    @Test fun sixViewerCategoriesPreferRealDescriptorsAndFallbackForEmptyOnes() {
+        val cases = mapOf(
+            "ALL" to listOf("G", "TV-G", "TV-Y", "PEGI 3", "TP"),
+            "PG" to listOf("PG", "TV-PG", "TV-Y7", "PEGI 7"),
+            "12+" to listOf("PG-13", "U/A 13+", "PEGI 12", "12A"),
+            "14+" to listOf("TV-14", "15", "B15"),
+            "16+" to listOf("R", "R - 17+", "PEGI 16"),
+            "18+" to listOf("Rx", "NC-17", "TV-MA", "PEGI 18"),
+        )
+        assertEquals(cases.keys.toList(), AgeRating.values().map { it.label })
+        cases.forEach { (label, codes) ->
+            codes.forEach { assertEquals(it, label, AgeRating.from(it)?.label) }
+            val category = requireNotNull(AgeRating.from(label))
+            val fallback = "Guidance for " + label
+            assertEquals(fallback, category.descriptionText(emptyList(), fallback))
+            assertEquals(fallback, category.descriptionText(listOf(" ", "null"), fallback))
+            assertEquals("Violencia, Lenguaje", category.descriptionText(listOf(" Violencia ", "Lenguaje"), fallback))
+        }
+    }
+
     private val link = OnlineLink("Server", "Extension", "https://example.org/index.m3u8",
         null, 720, true, false, mapOf("Cookie" to "test"))
 
@@ -106,7 +172,7 @@ class TitleRefreshTest {
         ))
         assertEquals("https://example.org/logo.png", facts.logoUrl)
         assertEquals(12345L, facts.votes)
-        assertEquals("U/A 13+", dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)?.label)
+        assertEquals("12+", dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)?.label)
     }
 
     @Test fun preservesZeroAndCombinesVotesWithoutDuplicateSources() {

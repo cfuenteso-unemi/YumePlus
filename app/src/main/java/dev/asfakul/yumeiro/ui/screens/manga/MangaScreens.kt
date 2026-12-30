@@ -158,6 +158,9 @@ import dev.asfakul.yumeiro.online.OnlineSettings
 import dev.asfakul.yumeiro.sources.SourceHub
 import dev.asfakul.yumeiro.sources.manga.MangaChapter
 import dev.asfakul.yumeiro.sources.manga.MangaDetails
+import dev.asfakul.yumeiro.online.meta.MangaFacts
+import dev.asfakul.yumeiro.online.meta.AgeRating
+import dev.asfakul.yumeiro.ui.screens.video.ViewerAdvisory
 import dev.asfakul.yumeiro.sources.manga.MangaItem
 import dev.asfakul.yumeiro.sources.manga.MangaLibrary
 import dev.asfakul.yumeiro.sources.manga.MangaOffline
@@ -665,6 +668,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     var dlSheet by remember { mutableStateOf(false) }
     val item = MangaItem(providerId, url, details?.title?.takeIf { it.isNotBlank() } ?: title,
         details?.cover?.takeIf { it.isNotBlank() } ?: entry?.cover ?: cover?.takeIf { it.isNotBlank() })
+    val advisory = rememberMangaInfo(providerId, url, item.title, details, provider?.name, provider?.lang, cacheOnly = details == null)
     // r53 item 18: progress on the user's trackers marks the chapters up to it read here (only adds).
     LaunchedEffect(providerId, url, chapters?.size) {
         val ch = chapters
@@ -820,12 +824,17 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
                     providerId, myCover, item.title, details?.author, details?.status, provider?.name,
                     banner = myBanner, titleKey = artKey, revision = attempt,
                     onCoverClick = { coverPreview = true },
-                    metadata = dev.asfakul.yumeiro.fork.titleSourceMetadata(
+                    metadata = listOfNotNull(advisory.type.takeIf { it.isNotBlank() }) + dev.asfakul.yumeiro.fork.titleSourceMetadata(
                         provider?.ecosystem,
                         provider?.lang,
                         chapters?.size?.takeIf { it > 0 }?.let { stringResource(R.string.chapters_2, it) },
                     ),
                 )
+            }
+            AgeRating.from(advisory.age)?.let { rating ->
+                item("manga_advisory") {
+                    ViewerAdvisory(rating, advisory.warnings, Modifier.padding(horizontal = 16.dp))
+                }
             }
             item("actions") {
                 dev.asfakul.yumeiro.fork.MangaActionRow(
@@ -1541,6 +1550,25 @@ private fun MangaReaderChapter(
             }
         }
         val total = pages?.size ?: 0
+        val detailsForNotice = remember(providerId, mangaUrl) { MangaDetailMemory.get(providerId, mangaUrl)?.details }
+        val notice = rememberMangaInfo(providerId, mangaUrl, detailsForNotice?.title ?: mangaTitle,
+            detailsForNotice, online?.name, online?.lang, cacheOnly = provider?.ecosystem == "offline")
+        val noticeRating = AgeRating.from(notice.age)
+        var showNotice by remember(chapterUrl) { mutableStateOf(false) }
+        LaunchedEffect(chapterUrl, total > 0, noticeRating != null) {
+            if (total > 0 && noticeRating != null) {
+                showNotice = true
+                kotlinx.coroutines.delay(4000L)
+                showNotice = false
+            }
+        }
+        if (showNotice && noticeRating != null) {
+            ViewerAdvisory(noticeRating, notice.warnings, Modifier.align(Alignment.TopStart)
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                .padding(horizontal = 12.dp, vertical = if (chrome) 68.dp else 12.dp)
+                .background(Color.Black.copy(alpha = 0.58f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                .padding(8.dp), overlay = true, workType = notice.type.ifBlank { "Manga" })
+        }
         // r48 item 26: the chapter's actions sit at the bottom, just above the page slider, where a thumb reaches
         // them (the top bar keeps only Back and the titles). Bars and the notch: the panel stays clear of both.
         val chapterWeb = remember(online, chapterUrl) { online?.let { p -> runCatching { p.chapterWebUrl(chapterUrl) }.getOrNull() } }
@@ -2112,4 +2140,27 @@ internal fun openMangaInBrowser(context: android.content.Context, url: String) {
     runCatching { context.startActivity(i) }.onFailure {
         dev.asfakul.yumeiro.ui.components.AppMessages.error(context, context.getString(R.string.r44_no_browser))
     }
+}
+
+@Composable
+private fun rememberMangaInfo(
+    id: String, url: String, title: String, details: MangaDetails?, source: String?, language: String?,
+    cacheOnly: Boolean = false,
+): MangaFacts.Info {
+    val context = LocalContext.current
+    var info by remember(id, url) { mutableStateOf(MangaFacts.Info()) }
+    LaunchedEffect(id, url, title, details, source, language, cacheOnly) {
+        if (title.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val book = details ?: MangaOfflineBook.get(context, id, url)?.details
+            val name = book?.title?.takeIf { it.isNotBlank() } ?: title
+            val description = book?.description.orEmpty()
+            val local = MangaFacts.local(book?.genres.orEmpty(), description, source.orEmpty())
+            val key = MangaFacts.key(id, url, name)
+            MangaFacts.resolve(key, name, description, language.orEmpty(), local, cacheOnly = cacheOnly) {
+                info = it
+            }
+        }
+    }
+    return info
 }

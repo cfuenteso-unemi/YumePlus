@@ -6499,4 +6499,16 @@
     <string name="episode_content_advisory">Content advisory</string>
     <string name="metadata_updating">Updating metadata...</string>
     <string name="metadata_loaded">New metadata loaded</string>
+    <string name="viewer_age_all_audience">All ages</string>
+    <string name="viewer_age_all_guidance">Family-friendly content without violence or sensitive themes.</string>
+    <string name="viewer_age_pg_audience">Young viewers (parental guidance)</string>
+    <string name="viewer_age_pg_guidance">Crude humor, mild violence or themes of loss.</string>
+    <string name="viewer_age_12_audience">Older children and teens</string>
+    <string name="viewer_age_12_guidance">Occasional profanity, mild violence or bullying.</string>
+    <string name="viewer_age_14_audience">Teens</string>
+    <string name="viewer_age_14_guidance">Strong violence with some blood and suggestive themes.</string>
+    <string name="viewer_age_16_audience">Older teens</string>
+    <string name="viewer_age_16_guidance">Graphic violence, strong language and non-explicit nudity.</string>
+    <string name="viewer_age_18_audience">Adults only</string>
+    <string name="viewer_age_18_guidance">Extreme violence, nudity and explicit sexual content.</string>
 </resources>

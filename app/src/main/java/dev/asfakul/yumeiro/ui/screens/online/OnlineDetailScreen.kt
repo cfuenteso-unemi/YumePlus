@@ -572,13 +572,14 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
                     Pill(dev.asfakul.yumeiro.online.OnlineRepository.typeLabel(d.type))
                     year?.let { Pill(it.toString()) }
                     runtime?.let { Pill(if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m") }
-                    if (page.ageRating) {
-                        val age = dev.asfakul.yumeiro.online.meta.AgeRating.from(d.contentRating)
-                            ?: dev.asfakul.yumeiro.online.meta.AgeRating.from(facts.certification)
-                        if (age != null) AgeBadge(dev.asfakul.yumeiro.online.meta.AgeRating.normalized(age.label) ?: age.label)
-                    }
                 },
             ) {
+                if (page.ageRating) {
+                    val age = dev.asfakul.yumeiro.online.meta.AgeRating.from(playbackDetail.contentRating)
+                    if (age != null) dev.asfakul.yumeiro.ui.screens.video.ViewerAdvisory(
+                        age, playbackDetail.playbackDescriptors, Modifier.testTag("online_detail_age"),
+                    )
+                }
                 val episodeCount = ordered.size.takeIf { it > 1 }?.let { "$it episodios" }
                 dev.asfakul.yumeiro.fork.TitleMetadataChips(
                     sourceMetadata + listOfNotNull(episodeCount),
