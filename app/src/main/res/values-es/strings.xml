@@ -6496,4 +6496,6 @@
     <string name="plus_metadata_interval">Actualizar metadatos cada</string>
     <string name="plus_pending">Sin ver</string>
     <string name="plus_edit">Editar</string>
+    <string name="plus_metadata_title">Clasificación y metadatos</string>
+    <string name="plus_metadata_summary">Duración del aviso en anime y manga, y frecuencia de actualización</string>
 </resources>

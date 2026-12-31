@@ -216,8 +216,11 @@ object TitleFacts {
             ?.let { runCatching { json.decodeFromString(Facts.serializer(), it) }.getOrNull() }
 
     internal suspend fun freshSnapshot(d: OnlineDetail): Facts? = withContext(Dispatchers.IO) {
-        snapshot(d, dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs - 1)
-            ?.takeUnless { it.isEmpty }?.let { saved ->
+        val freshMs = dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs - 1
+        val saved = snapshot(d, freshMs)
+        val eligible = if (saved?.certification == null && AgeRating.from(d.contentRating) == null)
+            snapshot(d, minOf(freshMs, 15 * 60_000L)) else saved
+        eligible?.takeUnless { it.isEmpty }?.let { saved ->
                 synchronized(recentFacts) { recentFacts[d.api to d.url] = saved }
                 saved.certification?.let { publishAge(d.api, d.url, it) }
                 fromDetail(d).or(saved)
@@ -286,14 +289,18 @@ object TitleFacts {
                 val (al, mal) = anime.await()
                 val kitsu = async { TrackerRatings.kitsuCertificate(mal) }
                 val jikan = async { TrackerRatings.malCertificate(mal) }
-                val alias = TrackerRatings.animeEnglishTitle(al)?.takeUnless { matchesTitle(it, cleanTitle(d.name)) }
-                val lookup = if (alias.isNullOrBlank()) d else d.copy(name = alias)
-                val hubId = initialHubId ?: if (lookup !== d) searchHub(lookup) else null
+                val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url)
+                val catalogAliases = if (initialHubId == null || d.imdbId == null)
+                    TrackerRatings.animeTitles(al) else emptyList()
+                val aliases = (catalogAliases + names.drop(1)).distinct()
+                    .filterNot { matchesTitle(it, cleanTitle(d.name)) }.take(5)
+                val hubId = initialHubId ?: if (d.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE))
+                    aliases.firstNotNullOfOrNull { searchHub(d.copy(name = it)) } else null
                 val hub = initialHub ?: hubId?.let { hubTitle(it, tv) }
                 val data = hub?.let(::root)
                 val id = resolved.await() ?: data?.s("imdb")?.takeIf(IMDB::matches)
-                    ?: if (lookup !== d) resolveImdb(client, lookup) ?: TrackerRatings.searchImdb(lookup)
-                    else TrackerRatings.searchImdb(d)
+                    ?: aliases.firstNotNullOfOrNull { resolveImdb(client, d.copy(name = it)) }
+                    ?: (listOf(d.name) + aliases).firstNotNullOfOrNull { TrackerRatings.searchImdb(d.copy(name = it)) }
                 val remote = async { remoteFacts(client, d, id) }
                 val studios = async {
                     if (al != null || mal != null) runCatching { aniListStudios(al, mal) }.getOrNull().orEmpty()

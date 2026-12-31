@@ -5,6 +5,10 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.14.10
+
+- Agrupa los avisos de edad en Ajustes, conserva la clasificación al abrir el lector y amplía la búsqueda de metadatos por alias.
+
 ## v2.14.9
 
 - Categorías predeterminadas y edición desde las fichas, pendientes en biblioteca, avisos de edad configurables y reutilización de metadatos y tráilers.

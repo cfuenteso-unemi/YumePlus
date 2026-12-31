@@ -6517,4 +6517,6 @@
     <string name="plus_metadata_interval">Refresh metadata every</string>
     <string name="plus_pending">Unwatched</string>
     <string name="plus_edit">Edit</string>
+    <string name="plus_metadata_title">Age ratings and metadata</string>
+    <string name="plus_metadata_summary">Notice duration in anime and manga, and refresh frequency</string>
 </resources>

@@ -76,7 +76,7 @@ class MangaBrowseDuplicateTest {
 
     @Test fun chapterRepeatedInTheListShowsOnce() {
         SourceHub.publishManga("yu_test_mb1_bridge", listOf(fake))
-        rule.setContent { dev.asfakul.yumeiro.ui.screens.manga.MangaDetailScreen(providerId = fake.id, url = "yumb://t/1", title = "YuMb", onBack = {}, onRead = { _, _ -> }) }
+        rule.setContent { dev.asfakul.yumeiro.ui.screens.manga.MangaDetailScreen(providerId = fake.id, url = "yumb://t/1", title = "YuMb", onBack = {}, onRead = { _, _, _ -> }) }
         rule.waitUntil(10_000) { rule.mainClock.advanceTimeBy(100); count("YuMb Chapter 2") > 0 }
         rule.mainClock.advanceTimeBy(1_000); rule.waitForIdle()
         assertEquals("YuMb Chapter 1 shown once", 1, count("YuMb Chapter 1"))

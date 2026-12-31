@@ -81,35 +81,56 @@ object TrackerRatings {
     internal suspend fun animeIds(d: dev.asfakul.yumeiro.online.OnlineDetail): Pair<Int?, Int?> {
         val original = d.aniListId to d.malId
         if ((d.kind != OnlineKind.ANIME && !d.type.contains("anime", true)) || d.aniListId != null || d.malId != null) return original
-        val name = TitleFacts.cleanTitle(d.name)
-        return runCatching {
-            val text = cached("anime|$name|" + d.year) {
-                val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format startDate{year} synonyms title{english romaji native}}}}"
-                TitleFacts.aniList(query, JSONObject().put("q", name))?.optJSONObject("Page")?.optJSONArray("media")?.toString()
-            } ?: return original
-            val rows = org.json.JSONArray(text)
-            val hit = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { row ->
-                val titles = row.optJSONObject("title") ?: return@filter false
-                row.optString("format") != "MOVIE" &&
-                    (d.year == null || row.optJSONObject("startDate")?.optInt("year") == d.year) &&
-                    (listOf("english", "romaji", "native").map(titles::optString) +
-                        row.optJSONArray("synonyms")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty())
-                        .any { TitleFacts.matchesTitle(it, name) }
-            }.singleOrNull() ?: return original
-            hit.optInt("id").takeIf { it > 0 } to hit.optInt("idMal").takeIf { it > 0 }
-        }.getOrDefault(original)
+        val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url)
+        for (name in names) {
+            val text = try {
+                cached("anime|$name|" + d.year) {
+                    val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format startDate{year} synonyms title{english romaji native}}}}"
+                    TitleFacts.aniList(query, JSONObject().put("q", name))?.optJSONObject("Page")?.optJSONArray("media")?.toString()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val hit = runCatching {
+                val rows = org.json.JSONArray(text)
+                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { row ->
+                    row.optString("format") != "MOVIE" &&
+                        (d.year == null || row.optJSONObject("startDate")?.optInt("year") == d.year) &&
+                        animeNames(row).any { candidate -> names.any { TitleFacts.matchesTitle(candidate, it) } }
+                }.singleOrNull()
+            }.getOrNull() ?: continue
+            return hit.optInt("id").takeIf { it > 0 } to hit.optInt("idMal").takeIf { it > 0 }
+        }
+        return original
     }
 
-    internal suspend fun animeEnglishTitle(id: Int?): String? = runCatching {
-        if (id == null) return null
-        cached("al-title|$id") {
-            TitleFacts.aniList(
-                "query(\$id:Int){Media(id:\$id,type:ANIME){title{english}}}",
-                JSONObject().put("id", id),
-            )?.optJSONObject("Media")?.optJSONObject("title")?.optString("english")
-                ?.takeIf { it.isNotBlank() && it != "null" }
-        }
-    }.getOrNull()
+    private fun animeNames(row: JSONObject): List<String> {
+        val titles = row.optJSONObject("title")
+        val main = listOf("english", "romaji", "native").mapNotNull { titles?.optString(it) }
+        val synonyms = row.optJSONArray("synonyms")?.let { List(it.length()) { index -> it.optString(index) } }.orEmpty()
+        return (main + synonyms).filter { it.isNotBlank() && it != "null" }.distinct()
+    }
+
+    internal suspend fun animeTitles(id: Int?): List<String> {
+        if (id == null) return emptyList()
+        val row = try {
+            cached("al-title-aliases|$id") {
+                TitleFacts.aniList(
+                    "query(\$id:Int){Media(id:\$id,type:ANIME){title{english romaji native} synonyms}}",
+                    JSONObject().put("id", id),
+                )?.optJSONObject("Media")?.toString()
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        return runCatching { animeNames(JSONObject(row)) }.getOrDefault(emptyList())
+    }
+
+    internal suspend fun animeEnglishTitle(id: Int?): String? = animeTitles(id).firstOrNull()
 
     internal suspend fun kitsuCertificate(mal: Int?): String? = runCatching {
         if (mal == null) return null

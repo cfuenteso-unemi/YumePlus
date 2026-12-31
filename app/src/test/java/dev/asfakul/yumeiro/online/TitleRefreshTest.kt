@@ -16,6 +16,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitleRefreshTest {
+    @Test fun tonikakuAllSurvivesReaderHandoffAndChapterChange() = kotlinx.coroutines.runBlocking {
+        val incoming = MangaFacts.Info("Manga", "ALL", complete = true)
+        val stale = MangaFacts.Info("Manga", "PG", complete = true)
+        var disk: String? = Json.encodeToString(MangaFacts.Info.serializer(), stale)
+        val key = MangaFacts.stableKey("mihon", "/manga/tonikaku-kawaii", "Tonikaku Kawaii")
+        val chapters = mutableListOf<AgeRating?>()
+        repeat(2) {
+            MangaFacts.resolve(key, "Tonikaku Kawaii", "", "ja", MangaFacts.Info(),
+                cacheOnly = true, received = incoming, read = { disk }, save = { disk = it },
+                fetch = { _, _ -> error("Reading must not request a rating already received") }) { info ->
+                assertEquals(null, MangaFacts.noticeRating(info, pageVisible = false, finished = false))
+                assertEquals(null, MangaFacts.noticeRating(info, pageVisible = true, finished = true))
+                chapters += MangaFacts.noticeRating(info, pageVisible = true, finished = false)
+            }
+        }
+        assertEquals(listOf(AgeRating.ALL, AgeRating.ALL), chapters)
+    }
+
+    @Test fun retriesEmptyMangaCacheUsingExtensionAliasesAndSlug() = kotlinx.coroutines.runBlocking {
+        val url = "https://example.org/series/love-for-sale"
+        val description = "(Love for Sale) Una sinopsis"
+        val names = MangaFacts.searchNames("Amor en Venta", description, url)
+        assertTrue("Love for Sale" in names)
+        assertTrue(MangaFacts.searchNames("Amor en Venta", "", url).any { it.equals("love for sale", true) })
+        assertTrue("Isekai Ojisan" in MangaFacts.searchNames("Mi tío es de otro mundo", "Romaji: Isekai Ojisan", ""))
+        assertEquals("18+", MangaFacts.local(listOf("MANHWA", "Solo ADULTOS", "Erótico"), "", "SubManhwa").age)
+        assertEquals("18+", MangaFacts.local(emptyList(), "Contenido adulto", "SubManhwa", "Amor en Venta [R18]").age)
+        assertEquals(null, MangaFacts.local(listOf("Adult Cast"), "", "SubManhwa").age)
+        var disk: String? = Json.encodeToString(MangaFacts.Info.serializer(), MangaFacts.Info("Manhwa", complete = true))
+        var rating: String? = null
+        val attempted = mutableListOf<String>()
+        MangaFacts.resolve("test-alias", "Amor en Venta", description, "es", MangaFacts.Info(), url = url,
+            read = { disk }, save = { disk = it }, fetch = { _, name ->
+                attempted += name
+                if (name.equals("Love for Sale", true)) {
+                    """{"data":[{"attributes":{"title":{"en":"Love for Sale"},"altTitles":[{"ko":"러브 포 세일"}],"originalLanguage":"ko","contentRating":"erotica","tags":[{"attributes":{"name":{"en":"Gore"}}}]}}]}"""
+                } else null
+            }) { rating = it.age }
+        assertEquals(listOf("Amor en Venta", "Love for Sale"), attempted)
+        assertEquals("18+", rating)
+        assertEquals("18+", Json.decodeFromString(MangaFacts.Info.serializer(), requireNotNull(disk)).age)
+    }
+
     @Test fun independentNoticeSettingsAndFreshnessBoundary() {
         val prefs = mutableMapOf<String, Int>()
         fun get(key: String, fallback: Int) = prefs[key] ?: fallback

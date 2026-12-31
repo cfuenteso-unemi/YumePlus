@@ -135,6 +135,7 @@ fun MTPlayerApp(
     viewModel: MainViewModel,
     navController: NavHostController = rememberNavController()
 ) {
+    val mangaAdvisoryHandoff = remember { mutableStateOf<Pair<String, dev.asfakul.yumeiro.online.meta.MangaFacts.Info>?>(null) }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val navRoute = navBackStackEntry?.destination?.route ?: Screen.Home.route
     // Bottom-bar tabs are pages of one pager on the Home destination (finger-following swipe).
@@ -1830,7 +1831,11 @@ fun MTPlayerApp(
                                 providerId = a?.getString("p").orEmpty(), url = a?.getString("u").orEmpty(), title = a?.getString("t").orEmpty(),
                                 cover = a?.getString("i")?.takeIf { it.isNotBlank() },
                                 onBack = popSub,
-                                onRead = { m, ch -> navigateSub(Screen.MangaReader.route(m.providerId, m.url, m.title, ch.url, ch.name)) },
+                                onRead = { m, ch, advisory ->
+                                    val key = dev.asfakul.yumeiro.online.meta.MangaFacts.stableKey(m.providerId, m.url, m.title)
+                                    mangaAdvisoryHandoff.value = key to advisory
+                                    navigateSub(Screen.MangaReader.route(m.providerId, m.url, m.title, ch.url, ch.name))
+                                },
                                 onOpenTitle = { m -> navigateSub(Screen.MangaTitle.route(m.providerId, m.url, m.title, m.cover)) },
                                 onSearchGenre = { genre ->
                                     // The manga home reads both when it opens: this title's source, searching the genre.
@@ -1846,10 +1851,18 @@ fun MTPlayerApp(
                     }
                     page(subPad, Screen.MangaReader.route, arguments = listOf("p", "u", "t", "c", "n").map { a -> navArgument(a) { type = NavType.StringType; defaultValue = "" } }) { entry ->
                         val a = entry.arguments
+                        val delivered = remember(entry) { mangaAdvisoryHandoff.value }
+                        val key = dev.asfakul.yumeiro.online.meta.MangaFacts.stableKey(
+                            a?.getString("p").orEmpty(), a?.getString("u").orEmpty(), a?.getString("t").orEmpty(),
+                        )
+                        LaunchedEffect(entry) {
+                            if (mangaAdvisoryHandoff.value === delivered) mangaAdvisoryHandoff.value = null
+                        }
                         OpaquePage {
                             dev.asfakul.yumeiro.ui.screens.manga.MangaReaderScreen(
                                 providerId = a?.getString("p").orEmpty(), mangaUrl = a?.getString("u").orEmpty(), mangaTitle = a?.getString("t").orEmpty(),
                                 chapterUrl = a?.getString("c").orEmpty(), chapterName = a?.getString("n").orEmpty(), onBack = popSub,
+                                initialAdvisory = delivered?.takeIf { it.first == key }?.second,
                             )
                         }
                     }
