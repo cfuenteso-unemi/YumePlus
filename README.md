@@ -11,7 +11,7 @@ Fork personal de **Yumeiro** enfocado en mejorar la detección de clasificacione
 
 ## Cambios y funciones principales
 
-- **Clasificación por edad estilo Crunchyroll (`ALL`, `PG`, `12+`, `14+`, `16+`, `18+`):**
+- **Clasificación por edad moderna (`ALL`, `PG`, `12+`, `14+`, `16+`, `18+`):**
   - Detección automática para **anime** y **manga/manhwa/manhua/webtoon/comic/novel**.
   - Cadena de respaldo con búsqueda por alias de sinopsis, títulos alternativos y slug de URL (`Mihon → Kitsu → MangaDex → AniList → Jikan/MAL → MangaUpdates`), además de detección local ampliada en Mihon.
   - Aviso visual en el reproductor de anime y en el lector de manga (conservando la clasificación desde la ficha al cambiar de capítulo, incluyendo `ALL`).
