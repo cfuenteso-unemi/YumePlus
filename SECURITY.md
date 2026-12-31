@@ -26,3 +26,5 @@ Puedes comprobar el hash SHA-256 del APK descargado de **`v2.14.10`** con PowerS
 
 ```powershell
 Get-FileHash "app-mobile-release.apk" -Algorithm SHA256
+
+- (Los builds de YumePlus son propios de este fork y no usan la clave de firma oficial de Yumeiro.)
