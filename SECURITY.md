@@ -4,7 +4,7 @@ Este es un fork personal de **Yumeiro**. Las correcciones se aplican sobre la ve
 
 ## Versiones soportadas
 
-Solo la última release publicada (`v2.14.10` / `Latest`) recibe cambios o correcciones. La app se puede actualizar instalando el APK más reciente desde Releases.
+Solo la última release publicada (`v2.14.10` / `Latest`) recibe cambios o correcciones. La app se actualiza instalando el APK más reciente desde Releases.
 
 ## Cómo reportar un problema
 
@@ -22,7 +22,7 @@ Incluye, en lo posible:
 
 ## Cómo verificar una descarga
 
-Los APKs publicados en este repositorio se firman con una sola clave. Puedes comprobar el certificado del archivo descargado con:
+Puedes comprobar el hash SHA-256 del APK descargado de **`v2.14.10`** con PowerShell:
 
-```bash
-apksigner verify --print-certs app-mobile-release.apk
+```powershell
+Get-FileHash "app-mobile-release.apk" -Algorithm SHA256
