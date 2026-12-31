@@ -121,11 +121,27 @@ object HeroTrailers {
     /** item 43 D: YouTube, the official trailer in each wanted language, then a dubbed clip (remembered per title). */
     private suspend fun searched(context: Context, ask: Ask, targets: List<String>): Choice? {
         val key = "${ask.title}|${ask.year}|${targets.joinToString(",")}"
-        chosen.get(key)?.let { return it }
+        val cache = dev.asfakul.yumeiro.cache.DataCache
+        if (searchForTest == null) {
+            cache.read("hero_choice", key)?.let { body ->
+                if (body == "-") return null
+                runCatching {
+                    val json = org.json.JSONObject(body)
+                    Choice(TitleFacts.Trailer(json.getString("name"), json.getString("url")), json.getString("lang"))
+                }.getOrNull()?.let { return it }
+            }
+        } else chosen.get(key)?.let { return it }
         val hit = targets.take(MAX_SEARCH_LANGS).asSequence().flatMap { lang ->
             dev.asfakul.yumeiro.online.meta.TrailerLanguage.queries(ask.title, ask.year, lang).take(MAX_QUERIES).asSequence().map { lang to it }
         }.firstNotNullOfOrNull { (lang, q) ->
             search(context, q).firstOrNull { dev.asfakul.yumeiro.online.meta.TrailerLanguage.accept(it.name, ask.title, lang) }?.let { Choice(it, lang) }
+        }
+        if (searchForTest == null) {
+            val body = hit?.let {
+                org.json.JSONObject().put("name", it.trailer.name).put("url", it.trailer.url)
+                    .put("lang", it.lang).toString()
+            }
+            cache.write("hero_choice", key, body ?: "-")
         }
         return hit?.also { chosen.put(key, it) }
     }
@@ -151,13 +167,65 @@ object HeroTrailers {
         cm?.activeNetwork != null && cm?.isActiveNetworkMetered == false
     }
 
+    // Only the request is private here. Media3 owns the bounded cache of video bytes.
+    private val recent = android.util.LruCache<String, Pair<Long, StreamRequest>>(16)
+
+    private fun requestFile(context: Context, id: String) =
+        java.io.File(context.cacheDir, "hero_requests/" + dev.asfakul.yumeiro.cache.EpisodeSources.key(id))
+
+    private fun usable(at: Long, request: StreamRequest): Boolean {
+        val now = System.currentTimeMillis()
+        val expiry = runCatching { android.net.Uri.parse(request.url).getQueryParameter("expire")?.toLongOrNull() }.getOrNull()
+        return at > dev.asfakul.yumeiro.cache.DataCache.Settings.clearedAt &&
+            now - at in 0L until minOf(3_600_000L, dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs) &&
+            (expiry == null || expiry > now / 1000L + 60)
+    }
+
+    internal fun cached(context: Context, trailer: TitleFacts.Trailer): StreamRequest? {
+        if (resolveForTest != null || !dev.asfakul.yumeiro.cache.DataCache.Settings.enabled) return null
+        val id = TitleFacts.youTubeId(trailer.url) ?: return null
+        recent.get(id)?.let { if (usable(it.first, it.second)) return it.second }
+        return runCatching {
+            val file = requestFile(context, id)
+            if (!file.isFile || file.length() > 65536) return null
+            val at = file.lastModified()
+            val req = StreamRequest.fromJson(org.json.JSONObject(file.readText()))
+            if (!usable(at, req)) { file.delete(); return null }
+            recent.put(id, at to req)
+            req
+        }.getOrNull()
+    }
+
+    internal fun forget(context: Context, trailer: TitleFacts.Trailer) {
+        val id = TitleFacts.youTubeId(trailer.url) ?: return
+        recent.remove(id)
+        requestFile(context, id).delete()
+    }
+
+    private fun store(context: Context, id: String, req: StreamRequest) {
+        if (!dev.asfakul.yumeiro.cache.DataCache.Settings.enabled) return
+        recent.put(id, System.currentTimeMillis() to req)
+        if (req.audioTracks.isNotEmpty() || req.cookie != null || req.headers.isNotEmpty() || req.clearKeys != null) return
+        runCatching {
+            val file = requestFile(context, id)
+            val dir = requireNotNull(file.parentFile)
+            dir.mkdirs()
+            val bytes = req.toJson().toString().toByteArray()
+            if (bytes.size > 65536) return
+            val tmp = java.io.File.createTempFile("hero", ".tmp", dir)
+            try { tmp.writeBytes(bytes); tmp.renameTo(file) } finally { tmp.delete() }
+            dir.listFiles()?.filterNot { it.extension == "tmp" }?.sortedByDescending { it.lastModified() }
+                ?.drop(32)?.forEach { it.delete() }
+        }
+    }
+
     internal suspend fun resolve(context: Context, t: TitleFacts.Trailer): StreamRequest? {
         val test = resolveForTest
         val id = TitleFacts.youTubeId(t.url)
         return when {
             test != null -> test(t)
             id == null -> null
-            else -> runCatching { dev.asfakul.yumeiro.youtube.YouTubeStreams.videoRequest(context, id, MAX_HEIGHT) }.getOrNull()
+            else -> runCatching { dev.asfakul.yumeiro.youtube.YouTubeStreams.videoRequest(context, id, MAX_HEIGHT) }.getOrNull()?.also { store(context, id, it) }
         }
     }
 
@@ -210,18 +278,27 @@ internal fun HeroTrailer(
     var muted by remember { mutableStateOf(true) }
     var full by remember { mutableStateOf(false) }
     val shownAt = remember { android.os.SystemClock.elapsedRealtime() }
-    LaunchedEffect(trailers, ask, dub, targets, mode) {
+    var retryUrl by remember(ask) { mutableStateOf<String?>(null) }
+    LaunchedEffect(trailers, ask, dub, targets, mode, retryUrl) {
         // The real poster / backdrop first; a wall-clock second (not the frame clock, which a test may fast-forward).
-        withContext(Dispatchers.Default) { delay(HeroTrailers.DELAY_MS) }
         if (!HeroTrailers.allowed(mode, HeroTrailers.unmetered(context))) return@LaunchedEffect
-        HeroTrailers.lastStartAfterMs = android.os.SystemClock.elapsedRealtime() - shownAt
         val c = withContext(Dispatchers.IO) { HeroTrailers.choose(context, trailers, ask, targets, dub) } ?: return@LaunchedEffect
-        if (c.trailer.url == choice?.trailer?.url && player != null) { choice = c; return@LaunchedEffect }
-        val req = withContext(Dispatchers.IO) { HeroTrailers.resolve(context, c.trailer) } ?: return@LaunchedEffect
+        val retry = retryUrl == c.trailer.url
+        if (!retry && c.trailer.url == choice?.trailer?.url && player != null) { choice = c; return@LaunchedEffect }
+        val cached = withContext(Dispatchers.IO) {
+            if (retry) { HeroTrailers.forget(context, c.trailer); null }
+            else HeroTrailers.cached(context, c.trailer)
+        }
+        if (cached == null && !retry) delay(HeroTrailers.DELAY_MS)
+        HeroTrailers.lastStartAfterMs = android.os.SystemClock.elapsedRealtime() - shownAt
+        val req = cached ?: withContext(Dispatchers.IO) { HeroTrailers.resolve(context, c.trailer) } ?: return@LaunchedEffect
         // ExoPlayer lives on the main thread; never build it on whatever thread the effect resumed on.
         withContext(Dispatchers.Main.immediate) {
             player?.release(); framed = false; muted = true; choice = c
-            player = HeroTrailers.player(context, req, c.trailer.name) { framed = it }
+            player = HeroTrailers.player(context, req, c.trailer.name) {
+                framed = it
+                if (!it && cached != null) retryUrl = c.trailer.url
+            }
             tellMissingDub(context, c)
         }
     }

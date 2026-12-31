@@ -350,7 +350,6 @@ fun BackupScreen(onBack: () -> Unit) {
 
             // Storage and cache
             var cacheOn by remember { mutableStateOf(DataCache.Settings.enabled) }
-            var fresh by remember { mutableIntStateOf(DataCache.Settings.freshHours) }
             var keep by remember { mutableIntStateOf(DataCache.Settings.keepDays) }
             var maxMb by remember { mutableIntStateOf((DataCache.Settings.maxBytes / (1024 * 1024)).toInt()) }
             var cookieDays by remember { mutableIntStateOf(DataCache.Settings.cookieDays) }
@@ -358,9 +357,6 @@ fun BackupScreen(onBack: () -> Unit) {
                 SettingsToggleRow(tr(R.string.save_loaded_pages_on_the_phone, "Save loaded pages on the phone"), tr(R.string.opens_yumix_pages_instantly_refreshes_them, "Opens Yumix pages instantly, refreshes them when they're old"), cacheOn, {
                     cacheOn = it; DataCache.Settings.set(enabled = it)
                 }, "cache_enabled")
-                ChoiceRow(tr(R.string.refresh_after, "Refresh after"), listOf(1 to "1 h", 6 to "6 h", 12 to "12 h", 24 to "1 day"), fresh, "cache_fresh", cacheOn) {
-                    fresh = it; DataCache.Settings.set(freshHours = it)
-                }
                 ChoiceRow(tr(R.string.delete_after, "Delete after"), listOf(3 to "3 days", 7 to "7 days", 14 to "14 days", 30 to "30 days"), keep, "cache_keep", cacheOn) {
                     keep = it; DataCache.Settings.set(keepDays = it)
                 }

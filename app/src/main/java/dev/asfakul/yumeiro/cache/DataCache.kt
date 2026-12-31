@@ -92,6 +92,19 @@ object DataCache {
         private const val PREFS = "data_cache"
         @Volatile private var p: android.content.SharedPreferences? = null
         fun init(c: Context) { if (p == null) p = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+        enum class Notice(val key: String, val seconds: Int) {
+            ANIME("anime_notice_seconds", 5), MANGA("manga_notice_seconds", 4);
+
+            fun read(get: (String, Int) -> Int) = get(key, seconds).coerceIn(1, 60)
+            fun write(value: Int, put: (String, Int) -> Unit) = put(key, value.coerceIn(1, 60))
+        }
+        fun duration(notice: Notice) = notice.read { key, fallback -> p?.getInt(key, fallback) ?: fallback }
+        fun duration(notice: Notice, seconds: Int) = notice.write(seconds) { key, value ->
+            p?.edit()?.putInt(key, value)?.apply()
+        }
+        fun fresh(age: Long?, force: Boolean, interval: Long = freshMs) =
+            !force && age != null && age >= 0L && age < interval
+
         val enabled: Boolean get() = p?.getBoolean("enabled", true) ?: true
         /** How long a saved page counts as fresh (default 6 hours). */
         val freshHours: Int get() = p?.getInt("fresh_hours", 6) ?: 6

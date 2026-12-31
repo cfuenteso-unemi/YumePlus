@@ -244,8 +244,12 @@ internal fun CategoryEditSheet(domain: Domain, onDismiss: () -> Unit) {
                     Text(tr(R.string.all, "All"), color = TextPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     RemoveTabButton(data.canRemove(LibraryCategories.ALL), "all") { removing = LibraryCategories.ALL }
                 }
+                Text(tr(R.string.plus_default_category, "Check a custom category to use it by default"), color = TextSecondary, fontSize = 12.sp)
                 data.visible.forEachIndexed { i, c ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("lib_cat_row_${c.id}"), verticalAlignment = Alignment.CenterVertically) {
+                        if (c.builtin == null) Checkbox(data.defaultId == c.id, { checked ->
+                            LibraryCategories.Store.update(context, domain) { it.copy(defaultId = if (checked) c.id else null) }
+                        })
                         Text(label(c), color = TextPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         IconButton(onClick = { naming = c }, modifier = Modifier.testTag("lib_cat_rename_${c.id}")) { Icon(Icons.Default.Edit, tr(R.string.rename, "Rename"), tint = TextSecondary) }
                         IconButton(onClick = { LibraryCategories.Store.update(context, domain) { it.move(c.id, -1) } }, enabled = i > 0, modifier = Modifier.testTag("lib_cat_up_${c.id}")) {
@@ -309,7 +313,12 @@ internal fun CategoryPickSheet(
     onSave: (List<String>) -> Unit,
 ) {
     val data by LibraryCategories.Store.state(domain).collectAsState()
-    val picked = remember(data.categories, initial) { mutableStateListOf<String>().apply { addAll(data.categories.map { it.id }.filter { it in initial }) } }
+    var editing by remember { mutableStateOf(false) }
+    val picked = remember(domain, title) { mutableStateListOf<String>().apply { addAll(data.categories.map { it.id }.filter { it in initial }) } }
+    if (editing) {
+        CategoryEditSheet(domain) { editing = false }
+        return
+    }
     fun toggle(id: String) {
         if (id in picked) { picked.remove(id); return }
         // Video: one status (Watching, Completed, ...) at a time; Favorites and own categories add up.
@@ -337,11 +346,15 @@ internal fun CategoryPickSheet(
                 if (onRemove != null) TextButton(onClick = { onRemove(); onDismiss() }, modifier = Modifier.testTag("lib_cat_pick_remove")) {
                     Text(tr(R.string.lc_remove, "Remove from library"), color = TextSecondary)
                 }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { editing = true }) { Text(tr(R.string.plus_edit, "Edit")) }
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(tr(R.string.cancel, "Cancel")) }
                 // Video: an empty pick would leave the title nowhere; Remove from library says that plainly.
-                val ok = allowEmpty || domain != Domain.VIDEO || picked.isNotEmpty()
-                TextButton(onClick = { onSave(picked.toList()); onDismiss() }, enabled = ok, modifier = Modifier.testTag("lib_cat_pick_save")) {
-                    Text(tr(R.string.save, "Save"), color = if (ok) SpotifyGreen else TextTertiary, fontWeight = FontWeight.Bold)
+                val ok = allowEmpty || domain != Domain.VIDEO || picked.any { id -> data.categories.any { it.id == id } }
+                TextButton(onClick = { onSave(picked.filter { id -> data.categories.any { it.id == id } }); onDismiss() }, enabled = ok, modifier = Modifier.testTag("lib_cat_pick_save")) {
+                    Text(androidx.compose.ui.res.stringResource(android.R.string.ok), color = if (ok) SpotifyGreen else TextTertiary, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -390,7 +403,7 @@ internal fun novelCategoryKey(e: dev.asfakul.yumeiro.sources.novel.NovelLibrary.
  * are read (off the main thread), so it never opens empty.
  */
 @Composable
-internal fun SaveCategoryPrompt(domain: Domain, title: String, key: String, onDone: () -> Unit) {
+internal fun SaveCategoryPrompt(domain: Domain, title: String, key: String, onRemove: (() -> Unit)? = null, newlySaved: Boolean = true, onDone: () -> Unit) {
     val context = LocalContext.current
     var ready by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(domain) {
@@ -399,14 +412,18 @@ internal fun SaveCategoryPrompt(domain: Domain, title: String, key: String, onDo
     }
     if (!ready) return
     val data = LibraryCategories.Store.state(domain).collectAsState().value
+    val defaults = remember(key) { setOfNotNull(data.defaultId?.takeIf { newlySaved && data.of(key).isEmpty() }) }
+    androidx.compose.runtime.LaunchedEffect(key) {
+        if (defaults.isNotEmpty()) LibraryCategories.Store.update(context, domain) { it.assign(key, it.of(key) + defaults) }
+    }
     if (domain == Domain.VIDEO) {
         val saved = dev.asfakul.yumeiro.online.OnlineBookmarks.items.collectAsState().value
         val b = saved.firstOrNull { it.key == key } ?: return onDone()
-        CategoryPickSheet(domain, title, LibraryCategories.videoIds(data, b), onDismiss = onDone, onRemove = null) { picked ->
+        CategoryPickSheet(domain, title, LibraryCategories.videoIds(data, b) + defaults, onDismiss = onDone, onRemove = onRemove) { picked ->
             LibraryCategories.Store.applyVideo(context, b, picked)
         }
     } else {
-        CategoryPickSheet(domain, title, data.of(key), onDismiss = onDone, onRemove = null) { picked ->
+        CategoryPickSheet(domain, title, data.of(key) + defaults, onDismiss = onDone, onRemove = onRemove) { picked ->
             LibraryCategories.Store.update(context, domain) { it.assign(key, picked.toSet()) }
         }
     }

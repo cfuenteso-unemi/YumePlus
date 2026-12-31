@@ -247,6 +247,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.videoCategorySection
     spec: ShelfLayout.Spec, available: androidx.compose.ui.unit.Dp,
     /** r39 item 37: downloaded episodes per title key; those titles carry a download mark and open offline too. */
     downloadedBy: Map<String, Int> = emptyMap(),
+    pending: Map<String, Int> = emptyMap(),
 ) {
     if (saved.isEmpty()) return
     val cats = dev.asfakul.yumeiro.library.LibraryCategories
@@ -268,7 +269,16 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.videoCategorySection
         ShelfCard(
             b.name, note, spec.card, if (dl > 0) "lib_shelf_title_dl" else "lib_shelf_title", width = w,
             onLongClick = { onSetCategories(b) }, onClick = { onOpenTitle(b) },
-        ) { dev.asfakul.yumeiro.ui.components.ScoredCover(b.score) { TitlePoster(b.api, b.url, b.posterUrl, b.posterHeaders, local = dl > 0) } }
+        ) {
+            Box {
+                dev.asfakul.yumeiro.ui.components.ScoredCover(b.score) { TitlePoster(b.api, b.url, b.posterUrl, b.posterHeaders, local = dl > 0) }
+                val count = pending[b.key] ?: b.newEpisodes
+                if (count > 0) Text(count.toString(), color = dev.asfakul.yumeiro.ui.theme.OnAccent,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                        .background(dev.asfakul.yumeiro.ui.theme.SpotifyGreen, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+        }
     }
 }
 

@@ -36,6 +36,9 @@ internal object MangaFacts {
         }
     }
 
+    fun stableKey(source: String, url: String, title: String) =
+        if (url.isBlank()) key(source, url, title) else "manga-v2|$source|$url"
+
     private fun origin(code: String) = when (code.lowercase().substringBefore('-')) {
         "jp", "ja" -> "Manga"
         "kr", "ko" -> "Manhwa"
@@ -146,7 +149,10 @@ internal object MangaFacts {
     suspend fun resolve(
         key: String, title: String, description: String, language: String, local: Info,
         cacheOnly: Boolean = false,
-        read: () -> String? = { DataCache.read("manga_advisory", key, 604800000L) },
+        force: Boolean = false,
+        legacyKey: String? = null,
+        fresh: Boolean = true,
+        read: () -> String? = { DataCache.read("manga_advisory", key, Long.MAX_VALUE) ?: legacyKey?.let { DataCache.read("manga_advisory", it, Long.MAX_VALUE) } },
         save: (String) -> Unit = { DataCache.write("manga_advisory", key, it) },
         fetch: suspend (Int, String) -> String? = ::request,
         emit: (Info) -> Unit,
@@ -154,19 +160,26 @@ internal object MangaFacts {
         locks[key.hashCode() and 31].withLock {
             val cached = read()?.let { runCatching { Json.decodeFromString(Info.serializer(), it) }.getOrNull() }
             var result = local.merge(cached ?: Info())
+            if (cached != null && legacyKey != null && key != legacyKey && !fresh && cacheOnly) {
+                // A reader must not renew the age of an expired snapshot.
+                emit(result)
+                return@withLock
+            }
             fun publish(next: Info) {
                 result = next
-                if (next != cached) save(Json.encodeToString(Info.serializer(), next))
+                if (next != cached && (next.age != null || next.type.isNotBlank() || next.warnings.isNotEmpty())) save(Json.encodeToString(Info.serializer(), next))
                 emit(next)
             }
             publish(result)
-            if (cacheOnly || result.complete) return@withLock
+            if (cacheOnly || (!force && fresh && cached != null && (result.complete || result.age != null))) return@withLock
+            val refresh = force || (!fresh && cached != null)
+            result = result.copy(complete = false)
             val names = linkedSetOf(clean(title))
             alias.findAll(description).forEach { hit ->
                 hit.groupValues[1].split(';', '|', '/', '、').mapTo(names, ::clean)
             }
             for (index in 0..4) {
-                if (result.age != null && result.type.isNotBlank() && result.warnings.isNotEmpty()) break
+                if ((!refresh || index > 0 && result != cached?.copy(complete = false)) && result.age != null && result.type.isNotBlank() && result.warnings.isNotEmpty()) break
                 for (name in names.filter { it.length in 1..180 }.take(3)) {
                     currentCoroutineContext().ensureActive()
                     val hit = runCatching { fetch(index, name)?.let { match(it, names.toList()) } }.getOrNull()
@@ -179,7 +192,9 @@ internal object MangaFacts {
                 }
             }
             val kind = result.type.ifBlank { origin(language).ifBlank { "Manga" } }
-            publish(result.copy(type = kind, complete = result.age != null))
+            val final = result.copy(type = kind, complete = result.age != null)
+            if (refresh && final == cached) save(Json.encodeToString(Info.serializer(), final))
+            publish(final)
         }
     }
 }

@@ -3516,7 +3516,6 @@ internal fun onlineRefusedDetail(title: String): String =
 /** True while the player is docked at the top of a watch page (not fullscreen / landscape / PiP). */
 val LocalPlayerDocked = androidx.compose.runtime.staticCompositionLocalOf { false }
 
-private const val AGE_NOTICE_MS = 5_000L
 private const val AGE_NOTICE_FADE_MS = 250
 
 @OptIn(UnstableApi::class)
@@ -3566,7 +3565,8 @@ private fun PlaybackAgeNotice(
         val now = android.os.SystemClock.elapsedRealtime()
         if (sessionNoticeStarted != null) sessionNoticeStarted.compareAndSet(0L, now)
         else if (started == 0L) started = now
-        val end = (sessionNoticeStarted?.get() ?: started) + AGE_NOTICE_MS
+        val end = (sessionNoticeStarted?.get() ?: started) +
+            dev.asfakul.yumeiro.cache.DataCache.Settings.duration(dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.ANIME) * 1000L
         if (end - android.os.SystemClock.elapsedRealtime() <= 2 * AGE_NOTICE_FADE_MS) return@LaunchedEffect
         active = true
         opacity.animateTo(1f, tween(AGE_NOTICE_FADE_MS))

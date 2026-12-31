@@ -211,9 +211,18 @@ object TitleFacts {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 96
     }
 
-    private fun snapshot(d: OnlineDetail): Facts? =
-        dev.asfakul.yumeiro.cache.DataCache.read("title_snapshot", titleKey(d), CACHE_MS)
+    private fun snapshot(d: OnlineDetail, maxAge: Long = CACHE_MS): Facts? =
+        dev.asfakul.yumeiro.cache.DataCache.read("title_snapshot", titleKey(d), maxAge)
             ?.let { runCatching { json.decodeFromString(Facts.serializer(), it) }.getOrNull() }
+
+    internal suspend fun freshSnapshot(d: OnlineDetail): Facts? = withContext(Dispatchers.IO) {
+        snapshot(d, dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs - 1)
+            ?.takeUnless { it.isEmpty }?.let { saved ->
+                synchronized(recentFacts) { recentFacts[d.api to d.url] = saved }
+                saved.certification?.let { publishAge(d.api, d.url, it) }
+                fromDetail(d).or(saved)
+            }
+    }
 
     internal fun peek(d: OnlineDetail): Facts = fromDetail(d).or(synchronized(recentFacts) { recentFacts[d.api to d.url] } ?: Facts())
 
@@ -333,6 +342,9 @@ object TitleFacts {
                 earlyCinemeta.await()
                 publish(finalPart)
                 val result = current
+                if (!result.isEmpty) cache.write("title_snapshot", diskKey, json.encodeToString(
+                    Facts.serializer(), result.copy(ratings = result.ratings.filterNot { it.source == TrackerRatings.REFRACT_OWN }),
+                ))
                 runCatching {
                     if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) == null) return@runCatching
                     // Keep private tracker scores, signed URLs and extension headers out of exported summaries.
@@ -354,10 +366,10 @@ object TitleFacts {
 
     internal suspend fun readingScore(title: String, novel: Boolean, force: Boolean): String? =
         withContext(Dispatchers.IO) {
-            val name = cleanTitle(title)
+            val name = if (novel) cleanTitle(title) else MangaFacts.clean(title)
             val key = "$novel|" + norm(name)
             val cache = dev.asfakul.yumeiro.cache.DataCache
-            if (!force) cache.read("reading_facts", key, CACHE_MS)?.let { return@withContext it }
+            if (!force) cache.read("reading_facts", key, dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs)?.let { return@withContext it }
             val rows = runCatching {
                 aniList(
                     "query(\$q:String){Page(perPage:10){media(search:\$q,type:MANGA){format averageScore title{english romaji native}}}}",

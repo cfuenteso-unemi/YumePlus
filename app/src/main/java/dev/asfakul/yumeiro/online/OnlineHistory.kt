@@ -71,6 +71,19 @@ object OnlineHistory {
     @Volatile private var loaded = false
     private var file: File? = null
 
+    /** Count stable season/episode marks once per library refresh, across audio variants. */
+    internal fun pendingByTitle(items: List<OnlineBookmarks.Bookmark>): Map<String, Int> {
+        val keys = synchronized(this) { progress.filterValues { it.finished }.keys.toList() }
+        val counts = keys.asSequence().filter { it.startsWith("#e|") }
+            .groupingBy { it.substringBeforeLast('|').substringBeforeLast('|') }.eachCount()
+        return items.associate { b ->
+            val prefix = "#e|" + b.api + "|" + hostFree(b.url)
+            val remaining = if (b.status == OnlineBookmarks.Status.COMPLETED) 0
+                else (b.episodes - (counts[prefix] ?: 0)).coerceAtLeast(0)
+            b.key to maxOf(remaining, b.newEpisodes)
+        }
+    }
+
     fun progressKey(api: String, data: String) = "$api|$data"
 
     @Synchronized

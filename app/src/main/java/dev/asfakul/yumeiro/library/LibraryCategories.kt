@@ -66,6 +66,7 @@ object LibraryCategories {
         val nextId: Int = 1,
         /** r44 #85: the defaults (and [ALL]) the person removed from the tabs; their titles stay in the library. */
         val hidden: Set<String> = emptySet(),
+        val defaultId: String? = null,
     ) {
         private fun ids() = categories.map { it.id }.toSet()
 
@@ -109,7 +110,7 @@ object LibraryCategories {
             val shown = hidden.filterTo(LinkedHashSet()) { it == ALL || it in known }
             // never no tab at all: a broken file that hides everything shows All again
             val keep = if (shown.contains(ALL) && all.all { it.id in shown }) shown - ALL else shown
-            return copy(categories = all, members = members.mapValues { (_, v) -> v.filterTo(LinkedHashSet()) { it in known } }.filterValues { it.isNotEmpty() }, hidden = keep)
+            return copy(defaultId = defaultId?.takeIf { it in known && it !in keep }, categories = all, members = members.mapValues { (_, v) -> v.filterTo(LinkedHashSet()) { it in known } }.filterValues { it.isNotEmpty() }, hidden = keep)
         }
 
         /** Why [name] can't be used for a category ([except]: the one being renamed), or null when it can. */
@@ -152,7 +153,7 @@ object LibraryCategories {
         fun delete(id: String): Data {
             val c = categories.firstOrNull { it.id == id } ?: return this
             if (c.builtin != null) return this
-            return copy(categories = categories - c, members = members.mapValues { (_, v) -> v - id }.filterValues { it.isNotEmpty() })
+            return copy(defaultId = defaultId?.takeUnless { it == id }, categories = categories - c, members = members.mapValues { (_, v) -> v - id }.filterValues { it.isNotEmpty() })
         }
 
         fun of(item: String): Set<String> = members[item].orEmpty()
@@ -203,7 +204,7 @@ object LibraryCategories {
     // region files
 
     fun encode(d: Data): String = JSONObject()
-        .put("v", 1).put("next", d.nextId)
+        .put("v", 1).put("next", d.nextId).put("default", d.defaultId)
         .put("cats", JSONArray().apply { d.categories.forEach { c -> put(JSONObject().put("id", c.id).apply { c.name?.let { put("name", it) } }) } })
         .put("members", JSONObject().apply { d.members.forEach { (k, v) -> put(k, JSONArray(v.toList())) } })
         .put("hidden", JSONArray(d.hidden.toList()))
@@ -218,7 +219,7 @@ object LibraryCategories {
         val members = HashMap<String, Set<String>>()
         m?.keys()?.forEach { k -> m.optJSONArray(k)?.let { a -> members[k] = (0 until a.length()).map { a.optString(it) }.filterTo(LinkedHashSet()) { it.isNotBlank() } } }
         val hidden = o.optJSONArray("hidden")?.let { a -> (0 until a.length()).map { a.optString(it) }.filterTo(LinkedHashSet()) { it.isNotBlank() } }.orEmpty()
-        return Data(cats, members, o.optInt("next", 1).coerceAtLeast(1), hidden).repaired()
+        return Data(cats, members, o.optInt("next", 1).coerceAtLeast(1), hidden, o.optString("default").ifBlank { null }).repaired()
     }
 
     fun decode(t: String): Data = runCatching { decodeStrict(t) }.getOrDefault(Data())

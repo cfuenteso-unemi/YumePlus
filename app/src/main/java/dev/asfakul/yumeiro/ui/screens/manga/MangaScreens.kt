@@ -135,6 +135,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -551,6 +552,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     var categoriesOpen by remember { mutableStateOf(false) }
     // Q4 (r52): saving asks for the title's categories right away.
     var askCategories by remember { mutableStateOf(false) }
+    var newCategorySave by remember { mutableStateOf(false) }
     var migrateOpen by remember { mutableStateOf(false) }
     var relatedAsked by rememberSaveable(url) { mutableStateOf(false) }
     var related by remember(url) { mutableStateOf<List<MangaItem>?>(null) }
@@ -570,16 +572,20 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
         try {
         // CACH-1: show the kept page immediately and only ask the source when it is absent or the person pressed
         // Refresh. This avoids a network reload and skeleton every time the reader returns to the title.
+        val pageKey = providerId + "|" + url
+        val freshPage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.asfakul.yumeiro.cache.DataCache.read("manga_page_age", pageKey) != null
+        }
         val memory = if (attempt == 0) MangaDetailMemory.get(providerId, url) else null
         if (memory != null) {
             if (details == null) details = memory.details
             if (chapters == null) chapters = memory.chapters
-            if (!memory.chapters.isNullOrEmpty()) return@LaunchedEffect
+            if (freshPage && !memory.chapters.isNullOrEmpty()) return@LaunchedEffect
         }
         val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MangaOfflineBook.get(context, providerId, url) }
         if (kept != null && chapters == null) { details = kept.details; chapters = kept.chapters }
-        if (attempt == 0 && kept != null) { error = null; return@LaunchedEffect }
-        if (attempt == 0 && chapters != null) { error = null; return@LaunchedEffect }
+        if (attempt == 0 && freshPage && kept != null) { error = null; return@LaunchedEffect }
+        if (attempt == 0 && (freshPage || provider == null) && chapters != null) { error = null; return@LaunchedEffect }
         if (kept != null && provider != null && !dev.asfakul.yumeiro.network.Connectivity.isOnline(context)) { error = null; return@LaunchedEffect }
         if (provider == null) {
             error = tr(R.string.this_source_isnt_installed_any_more, "This source isn't installed any more")
@@ -608,6 +614,9 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             details = MangaOfflineBook.merge(d, kept?.details)
             chapters = if (ch.isEmpty() && kept != null) kept.chapters else ch
             MangaDetailMemory.put(providerId, url, details, chapters)
+            if (ch.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.asfakul.yumeiro.cache.DataCache.write("manga_page_age", pageKey, "1")
+            }
             // forkbycarl REFRESH-1: a refresh says it worked (the page stays on screen while it runs, no skeleton).
             if (previousDetails != details || previousChapters != chapters) {
                 dev.asfakul.yumeiro.ui.components.AppMessages.success(context, metadataLoaded)
@@ -668,7 +677,7 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     var dlSheet by remember { mutableStateOf(false) }
     val item = MangaItem(providerId, url, details?.title?.takeIf { it.isNotBlank() } ?: title,
         details?.cover?.takeIf { it.isNotBlank() } ?: entry?.cover ?: cover?.takeIf { it.isNotBlank() })
-    val advisory = rememberMangaInfo(providerId, url, item.title, details, provider?.name, provider?.lang, cacheOnly = details == null)
+    val advisory = rememberMangaInfo(providerId, url, item.title, details, provider?.name, provider?.lang, cacheOnly = details == null, revision = attempt)
     // r53 item 18: progress on the user's trackers marks the chapters up to it read here (only adds).
     LaunchedEffect(providerId, url, chapters?.size) {
         val ch = chapters
@@ -785,6 +794,8 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
     if (askCategories) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
         dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, item.title,
         dev.asfakul.yumeiro.ui.screens.library.mangaCategoryKey(item.providerId, item.url),
+        newlySaved = newCategorySave,
+        onRemove = { if (entry?.saved == true) MangaLibrary.toggleSaved(context, item) },
     ) { askCategories = false }
     if (migrateOpen) entry?.let { e ->
         dev.asfakul.yumeiro.fork.SourceMigrationSheet(e, onDismiss = { migrateOpen = false }, onDone = onBack)
@@ -839,8 +850,13 @@ fun MangaDetailScreen(providerId: String, url: String, title: String, cover: Str
             item("actions") {
                 dev.asfakul.yumeiro.fork.MangaActionRow(
                     saved = entry?.saved == true,
+                    onCategories = {
+                        newCategorySave = entry?.saved != true
+                        if (newCategorySave) MangaLibrary.toggleSaved(context, item)
+                        askCategories = true
+                    },
                     onToggleSaved = {
-                        val adding = entry?.saved != true; MangaLibrary.toggleSaved(context, item); askCategories = adding
+                        val adding = entry?.saved != true; MangaLibrary.toggleSaved(context, item); newCategorySave = adding; askCategories = adding
                         // forkbycarl: the chapters on screen are the starting point of the next update (Mihon / Chimahon).
                         val known = chapters.orEmpty()
                         if (adding && known.isNotEmpty()) kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
@@ -1558,12 +1574,12 @@ private fun MangaReaderChapter(
         LaunchedEffect(chapterUrl, total > 0, noticeRating != null) {
             if (total > 0 && noticeRating != null) {
                 showNotice = true
-                kotlinx.coroutines.delay(4000L)
+                kotlinx.coroutines.delay(dev.asfakul.yumeiro.cache.DataCache.Settings.duration(dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.MANGA) * 1000L)
                 showNotice = false
             }
         }
         if (showNotice && noticeRating != null) {
-            ViewerAdvisory(noticeRating, notice.warnings, Modifier.align(Alignment.TopStart)
+            ViewerAdvisory(noticeRating, notice.warnings, Modifier.align(Alignment.TopStart).zIndex(2f)
                 .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
                 .padding(horizontal = 12.dp, vertical = if (chrome) 68.dp else 12.dp)
                 .background(Color.Black.copy(alpha = 0.58f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
@@ -2145,20 +2161,31 @@ internal fun openMangaInBrowser(context: android.content.Context, url: String) {
 @Composable
 private fun rememberMangaInfo(
     id: String, url: String, title: String, details: MangaDetails?, source: String?, language: String?,
-    cacheOnly: Boolean = false,
+    cacheOnly: Boolean = false, revision: Int = 0,
 ): MangaFacts.Info {
     val context = LocalContext.current
     var info by remember(id, url) { mutableStateOf(MangaFacts.Info()) }
-    LaunchedEffect(id, url, title, details, source, language, cacheOnly) {
+    LaunchedEffect(id, url, title, details, source, language, cacheOnly, revision) {
         if (title.isBlank()) return@LaunchedEffect
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val book = details ?: MangaOfflineBook.get(context, id, url)?.details
+            val cache = dev.asfakul.yumeiro.cache.DataCache
+            val key = MangaFacts.stableKey(id, url, title)
+            val snapshot = cache.read("manga_advisory", key, Long.MAX_VALUE)
+            if (snapshot != null) {
+                runCatching { kotlinx.serialization.json.Json.decodeFromString(MangaFacts.Info.serializer(), snapshot) }
+                    .getOrNull()?.let { info = info.merge(it) }
+            }
+            val book = details ?: runCatching { MangaOfflineBook.get(context, id, url)?.details }.getOrNull()
             val name = book?.title?.takeIf { it.isNotBlank() } ?: title
             val description = book?.description.orEmpty()
             val local = MangaFacts.local(book?.genres.orEmpty(), description, source.orEmpty())
-            val key = MangaFacts.key(id, url, name)
-            MangaFacts.resolve(key, name, description, language.orEmpty(), local, cacheOnly = cacheOnly) {
-                info = it
+            val fresh = dev.asfakul.yumeiro.cache.DataCache.Settings.fresh(
+                cache.ageOf("manga_advisory", key) ?: cache.ageOf("manga_advisory", MangaFacts.key(id, url, name)),
+                revision > 0,
+            )
+            MangaFacts.resolve(key, name, description, language.orEmpty(), local, cacheOnly = cacheOnly,
+                legacyKey = MangaFacts.key(id, url, name), fresh = fresh, force = revision > 0) {
+                info = info.merge(it)
             }
         }
     }

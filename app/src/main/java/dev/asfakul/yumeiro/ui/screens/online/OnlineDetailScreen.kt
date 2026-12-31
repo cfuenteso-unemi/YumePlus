@@ -400,6 +400,10 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
     var updatingMetadata by remember(d.api, d.url) { mutableStateOf(false) }
     val updatedMessage = androidx.compose.ui.res.stringResource(R.string.metadata_loaded)
     LaunchedEffect(d, revision) {
+        if (revision == 0) dev.asfakul.yumeiro.online.meta.TitleFacts.freshSnapshot(d)?.let {
+            facts = it
+            return@LaunchedEffect
+        }
         val previous = facts
         updatingMetadata = true
         try {
@@ -967,15 +971,27 @@ private fun FavoriteButton(d: OnlineDetail) {
     val context = LocalContext.current
     val saved by dev.asfakul.yumeiro.online.OnlineBookmarks.items.collectAsState()
     val fav = saved.firstOrNull { it.api == d.api && it.url == d.url }?.favorite == true
-    dev.asfakul.yumeiro.ui.components.GlassOutlinedButton(
+    var pick by remember(d.url) { mutableStateOf(false) }
+    var adding by remember(d.url) { mutableStateOf(false) }
+    if (pick) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
+        dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
+        newlySaved = adding, onRemove = { dev.asfakul.yumeiro.online.OnlineBookmarks.remove(context, d.api, d.url) },
+    ) { pick = false }
+    Box(Modifier.size(50.dp).clip(yuRound(24)).border(1.dp, TextSecondary, yuRound(24))
+        .testTag("online_detail_favorite").combinedClickable(
+            onLongClick = {
+                adding = saved.none { it.api == d.api && it.url == d.url && it.listed }
+                if (adding) dev.asfakul.yumeiro.online.OnlineBookmarks.save(context,
+                    OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type))
+                pick = true
+            },
         onClick = {
             val item = OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type)
             val c = dev.asfakul.yumeiro.online.OnlineBookmarks.toggleFavorite(context, item)
             dev.asfakul.yumeiro.ui.components.AppMessages.show(context, if (c == dev.asfakul.yumeiro.online.OnlineBookmarks.Change.ADDED) tr(R.string.added_to_favorites, "Added to Favorites") else tr(R.string.removed_from_favorites, "Removed from Favorites"))
         },
-        shape = yuRound(24), contentPadding = PaddingValues(horizontal = 14.dp),
-        modifier = Modifier.height(50.dp).testTag("online_detail_favorite").semantics { contentDescription = if (fav) "Remove from Favorites" else "Add to Favorites" },
-    ) {
+        ).semantics { contentDescription = if (fav) "Remove from Favorites" else "Add to Favorites" },
+        contentAlignment = Alignment.Center) {
         Icon(if (fav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (fav) dev.asfakul.yumeiro.ui.theme.FavoriteTone else TextPrimary)
     }
 }

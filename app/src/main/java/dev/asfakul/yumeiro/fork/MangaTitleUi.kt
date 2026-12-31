@@ -134,7 +134,16 @@ fun TitleMetadataChips(labels: List<String>) {
     ) {
         visible.forEach { label ->
             Surface(color = GlassFill, shape = yuRound(8)) {
-                Text(label, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    val brand = dev.asfakul.yumeiro.ui.components.BrandMarks
+                    if (label.contains("/10")) brand.ratingKey(label.substringBeforeLast(" ").let {
+                        if (it == "MAL") "MyAnimeList" else it
+                    })?.let { key ->
+                        dev.asfakul.yumeiro.ui.components.BrandMark(key, "", brand.ratingTint(key), size = 16.dp, modifier = Modifier)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(label, color = TextSecondary, fontSize = 11.sp)
+                }
             }
         }
     }
@@ -235,10 +244,11 @@ fun nextChapterText(chapters: List<MangaChapter>?, now: Long = System.currentTim
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun RowScope.TitleAction(label: String, tag: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+internal fun RowScope.TitleAction(label: String, tag: String, onClick: () -> Unit, onLong: (() -> Unit)? = null, icon: @Composable () -> Unit) {
     Column(
-        Modifier.weight(1f).clip(yuRound(12)).clickable(onClick = onClick).padding(vertical = 4.dp).testTag(tag),
+        Modifier.weight(1f).clip(yuRound(12)).combinedClickable(onClick = onClick, onLongClick = onLong).padding(vertical = 4.dp).testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { icon() }
@@ -251,13 +261,14 @@ internal fun RowScope.TitleAction(label: String, tag: String, onClick: () -> Uni
 fun MangaActionRow(
     saved: Boolean,
     onToggleSaved: () -> Unit,
+    onCategories: (() -> Unit)? = null,
     nextText: String,
     onNext: () -> Unit,
     onWeb: (() -> Unit)?,
     tracking: @Composable () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
-        TitleAction(if (saved) "En biblioteca" else "Añadir", "manga_save", onToggleSaved) {
+        TitleAction(if (saved) "En biblioteca" else "Añadir", "manga_save", onToggleSaved, onCategories) {
             Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (saved) SpotifyGreen else TextPrimary)
         }
         TitleAction(nextText, "manga_next_chapter", onNext) { Icon(Icons.Default.HourglassEmpty, null, tint = TextPrimary) }

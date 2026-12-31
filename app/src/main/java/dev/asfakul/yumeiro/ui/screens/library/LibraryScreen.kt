@@ -638,7 +638,24 @@ fun LibraryScreen(
         var libTab by androidx.compose.runtime.saveable.rememberSaveable(catProfile) { mutableStateOf(LibraryTab.VIDEO) }
         // r53 item 22: the Video tab's search over the saved / downloaded titles (same rule as Reading's shelves).
         val videoQuery = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-        val shelfShown = remember(shelfUnified, videoQuery.value) { LibrarySearch.filter(shelfUnified, videoQuery.value) { it.name } }
+        val history = dev.asfakul.yumeiro.online.OnlineHistory
+        val progressVersion by history.version.collectAsState()
+        val recent by history.entries.collectAsState()
+        val pending by androidx.compose.runtime.produceState(emptyMap<String, Int>(), shelfUnified, progressVersion) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { history.pendingByTitle(shelfUnified) }
+        }
+        remember(catProfile) { MyListOrderPrefs.init(shelfContext); true }
+        val order by MyListOrderPrefs.choice.collectAsState()
+        val ordered by androidx.compose.runtime.produceState(shelfUnified, shelfUnified, recent, pending, order) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val watched = recent.groupBy { it.key }.mapValues { it.value.maxOf { row -> row.updatedAt } }
+                if (order.sort == MyListOrder.Sort.NEW_EPISODES) {
+                    val sorted = shelfUnified.sortedBy { pending[it.key] ?: 0 }
+                    if (order.descending) sorted.reversed() else sorted
+                } else MyListOrder.apply(shelfUnified, "", null, false, order.sort, order.descending, watched, emptyMap())
+            }
+        }
+        val shelfShown = remember(ordered, videoQuery.value) { LibrarySearch.filter(ordered, videoQuery.value) { it.name } }
         val layoutSpec = rememberShelfLayout(ShelfLayout.Page.LIBRARY)
         Column(modifier.fillMaxSize().testTag("library_screen_root")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -668,6 +685,24 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         shelfSearch(shelfUnified.size, shelfUnified.size, shelfShown.size, videoQuery, "library_video")
+                        item("video_sort") {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MyListOrder.Sort.entries.forEach { sort ->
+                                    item(key = sort.tag) {
+                                        val label = when (sort) {
+                                            MyListOrder.Sort.ADDED -> R.string.lib_sort_added
+                                            MyListOrder.Sort.TITLE -> R.string.lib_sort_title
+                                            MyListOrder.Sort.WATCHED -> R.string.lib_sort_watched
+                                            MyListOrder.Sort.NEW_EPISODES -> R.string.plus_pending
+                                        }
+                                        androidx.compose.material3.FilterChip(selected = order.sort == sort, onClick = {
+                                            MyListOrderPrefs.set(shelfContext, if (sort == order.sort) order.copy(descending = !order.descending)
+                                                else MyListOrderPrefs.Choice(sort, MyListOrder.defaultDescending(sort)))
+                                        }, label = { Text(stringResource(label) + if (sort != order.sort) "" else if (order.descending) " ↓" else " ↑") })
+                                    }
+                                }
+                            }
+                        }
                         // While searching only the matching titles show (no liked videos / own titles rows).
                         val extras = LibrarySearch.words(videoQuery.value).isEmpty() && catData.tabFor(catSelected) == null
                         // r50 item 48 (owner: "Library must show all liked items"): favourite titles and liked videos.
@@ -682,7 +717,7 @@ fun LibraryScreen(
                         videoCategorySection(
                             catData, shelfShown, catSelected, { catSelected = it }, { catEditing = true },
                             onOpenTitle = { onOpenOnlineTitle(it.toItem()) }, onSetCategories = { catPicking = it },
-                            spec = layoutSpec, available = available, downloadedBy = shelfDownloadedBy,
+                            spec = layoutSpec, available = available, downloadedBy = shelfDownloadedBy, pending = pending,
                         )
                         if (shelfSavedAll.isEmpty() && shelfDownloadedAll.isEmpty()) item(key = "video_empty") {
                             Column(Modifier.fillMaxWidth().clip(yuRound(20)).background(GlassFill).padding(18.dp).testTag("library_video_empty")) {

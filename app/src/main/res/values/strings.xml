@@ -6511,4 +6511,10 @@
     <string name="viewer_age_16_guidance">Graphic violence, strong language and non-explicit nudity.</string>
     <string name="viewer_age_18_audience">Adults only</string>
     <string name="viewer_age_18_guidance">Extreme violence, nudity and explicit sexual content.</string>
+    <string name="plus_default_category">Check a custom category to use it by default</string>
+    <string name="plus_anime_notice">Anime age notice</string>
+    <string name="plus_manga_notice">Manga age notice</string>
+    <string name="plus_metadata_interval">Refresh metadata every</string>
+    <string name="plus_pending">Unwatched</string>
+    <string name="plus_edit">Edit</string>
 </resources>

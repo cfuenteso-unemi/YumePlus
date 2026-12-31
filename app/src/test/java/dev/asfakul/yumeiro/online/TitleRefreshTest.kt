@@ -1,6 +1,9 @@
 package dev.asfakul.yumeiro.online
 
 import dev.asfakul.yumeiro.cache.EpisodeSources
+import dev.asfakul.yumeiro.cache.DataCache
+import dev.asfakul.yumeiro.cache.DataCache.Settings.Notice
+import dev.asfakul.yumeiro.library.LibraryCategories
 import dev.asfakul.yumeiro.online.meta.AgeRating
 import dev.asfakul.yumeiro.online.meta.TitleFacts
 import dev.asfakul.yumeiro.online.meta.MangaFacts
@@ -13,6 +16,71 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitleRefreshTest {
+    @Test fun independentNoticeSettingsAndFreshnessBoundary() {
+        val prefs = mutableMapOf<String, Int>()
+        fun get(key: String, fallback: Int) = prefs[key] ?: fallback
+        assertEquals(5, Notice.ANIME.read(::get))
+        assertEquals(4, Notice.MANGA.read(::get))
+        Notice.ANIME.write(10) { k, v -> prefs[k] = v }
+        Notice.MANGA.write(3) { k, v -> prefs[k] = v }
+        assertEquals(10, Notice.ANIME.read(::get))
+        assertEquals(3, Notice.MANGA.read(::get))
+        val interval = 3 * 3600000L
+        assertTrue(DataCache.Settings.fresh(interval - 1, false, interval))
+        assertFalse(DataCache.Settings.fresh(interval, false, interval))
+        assertFalse(DataCache.Settings.fresh(1, true, interval))
+        assertFalse(DataCache.Settings.fresh(null, false, interval))
+    }
+
+    @Test fun categoryEditingRetainsOtherMembershipsForBothShelves() {
+        for (domain in listOf(LibraryCategories.Domain.MANGA, LibraryCategories.Domain.VIDEO)) {
+            val key = domain.name + "|book"
+            val labels: (LibraryCategories.Category) -> String = { it.name ?: it.id }
+            val (one, first) = LibraryCategories.Data().create("Personal 1", labels)
+            val (both, second) = one.create("Personal 2", labels)
+            val a = requireNotNull(first).id
+            val b = requireNotNull(second).id
+            val edited = both.copy(defaultId = a).assign(key, setOf(a, b)).rename(a, "New", labels).move(a, -1)
+            assertEquals(setOf(a, b), edited.of(key))
+            assertEquals(setOf(b), edited.delete(a).of(key))
+            assertEquals(null, edited.delete(a).defaultId)
+            assertEquals(setOf(a, b), LibraryCategories.videoPick(listOf("watching", a, b)).custom)
+        }
+    }
+
+    @Test fun mangaReaderRoundTripAndRefreshPolicy() = kotlinx.coroutines.runBlocking {
+        val key = MangaFacts.stableKey("mihon", "book", "Moon [RAW]")
+        assertEquals(key, MangaFacts.stableKey("mihon", "book", "달"))
+        val disk = java.io.File.createTempFile("advisory", ".json")
+        try {
+            var calls = 0
+            var shown = MangaFacts.Info()
+            suspend fun visit(reader: Boolean, fresh: Boolean, force: Boolean = false) {
+                MangaFacts.resolve(key, "Moon", "", "ko", MangaFacts.Info(), cacheOnly = reader,
+                    force = force, fresh = fresh, read = { disk.readText() }, save = { disk.writeText(it) },
+                    fetch = { _, _ ->
+                        calls++
+                        """{"data":[{"attributes":{"canonicalTitle":"Moon","subtype":"manhwa","ageRating":"PG","ageRatingGuide":"Violence"}}]}"""
+                    }) { shown = it }
+            }
+            visit(false, false)
+            val initial = calls
+            assertTrue(initial > 0)
+            visit(true, true)
+            assertEquals("PG", shown.age)
+            visit(false, true)
+            assertEquals(listOf("Violence"), shown.warnings)
+            assertEquals(initial, calls)
+            visit(false, false)
+            assertTrue(calls > initial)
+            val expired = calls
+            visit(false, true, true)
+            assertTrue(calls > expired)
+        } finally {
+            disk.delete()
+        }
+    }
+
     @Test fun mihonAndExternalMangaClassifications() {
         val local = MangaFacts.local(listOf("Manhwa", "Smut"), "", "Mihon")
         assertEquals("Manhwa", local.type)

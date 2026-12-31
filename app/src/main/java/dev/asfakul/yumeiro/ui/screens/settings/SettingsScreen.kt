@@ -348,7 +348,7 @@ private fun SettingsHome(
             item("hero") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsHero()
-                    if (query.isBlank() || "Almacenamiento y caché Storage and cache".contains(query.trim(), ignoreCase = true)) {
+                    if (query.isNotBlank() && "Almacenamiento y caché Storage and cache".contains(query.trim(), ignoreCase = true)) {
                         SettingsCard { StorageCacheAction() }
                     }
                 }
@@ -373,6 +373,10 @@ private fun SettingsHome(
                 item("g_${group.name}") {
                     Column {
                         GroupLabel(group.label)
+                        if (group == SettingsCatalog.Group.FORK) {
+                            SettingsCard { StorageCacheAction() }
+                            SettingsCard { PlusMetadataSettings() }
+                        }
                         GlassGroup(Modifier.testTag("settings_group_${group.name.lowercase()}")) { CategoryList(cats, statuses, onOpen) }
                     }
                 }
@@ -826,5 +830,38 @@ private fun DownloadFolderRepairSettings() {
             text = { Text(detail, modifier = Modifier.heightIn(max = 320.dp).verticalScroll(scroll)) },
             confirmButton = { androidx.compose.material3.TextButton(onClick = { report = null }) { Text(stringResource(R.string.done)) } },
         )
+    }
+}
+
+@Composable
+private fun PlusMetadataSettings() {
+    val settings = dev.asfakul.yumeiro.cache.DataCache.Settings
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(context) { settings.init(context) }
+    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+        dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.entries.forEach { notice ->
+            val label = if (notice == dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.ANIME)
+                R.string.plus_anime_notice else R.string.plus_manga_notice
+            PlusChoices(label, settings.duration(notice), listOf(3, 4, 5, 8, 10), "s") { settings.duration(notice, it) }
+        }
+        PlusChoices(R.string.plus_metadata_interval, settings.freshHours, listOf(1, 3, 6, 12, 24), "h") {
+            settings.set(freshHours = it)
+        }
+    }
+}
+
+@Composable
+private fun PlusChoices(label: Int, initial: Int, values: List<Int>, unit: String, save: (Int) -> Unit) {
+    val selected = remember(label) { androidx.compose.runtime.mutableIntStateOf(initial) }
+    Text(androidx.compose.ui.res.stringResource(label), color = TextPrimary)
+    androidx.compose.foundation.lazy.LazyRow {
+        items(values.size, key = { values[it] }) { i ->
+            val value = values[i]
+            androidx.compose.material3.FilterChip(
+                selected = selected.intValue == value,
+                onClick = { save(value); selected.intValue = value },
+                label = { Text("$value $unit") }, modifier = Modifier.padding(end = 6.dp),
+            )
+        }
     }
 }

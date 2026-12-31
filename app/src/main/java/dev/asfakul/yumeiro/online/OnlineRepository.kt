@@ -796,8 +796,8 @@ object OnlineRepository {
         detailCache[key]?.takeIf { !force && System.currentTimeMillis() - it.at < CACHE_MS }?.let { return@withContext it.value }
         val dk = diskKey(api, "detail", url)
         // Q6 (r52): a saved copy with no episodes (written by an older build) is not served; the site is asked again.
-        if (!force) dev.asfakul.yumeiro.cache.DataCache.read("detail", dk, maxAgeMs = Long.MAX_VALUE)?.let(dev.asfakul.yumeiro.cache.OnlineCodec::detail)?.takeUnless(::isHollow)?.let { saved ->
-            detailCache[key] = Timed(System.currentTimeMillis(), saved)
+        if (!force) dev.asfakul.yumeiro.cache.DataCache.read("detail", dk, maxAgeMs = dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs)?.let(dev.asfakul.yumeiro.cache.OnlineCodec::detail)?.takeUnless(::isHollow)?.let { saved ->
+            detailCache[key] = Timed(System.currentTimeMillis() - (dev.asfakul.yumeiro.cache.DataCache.ageOf("detail", dk) ?: 0L), saved)
             return@withContext saved
         }
         val resp = try {

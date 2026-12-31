@@ -6490,4 +6490,10 @@
     <string name="viewer_age_16_guidance">Violencia gráfica, lenguaje fuerte y desnudos no explícitos.</string>
     <string name="viewer_age_18_audience">Solo adultos</string>
     <string name="viewer_age_18_guidance">Violencia extrema, desnudez y contenido sexual explícito.</string>
+    <string name="plus_default_category">Marca una categoría personalizada como predeterminada</string>
+    <string name="plus_anime_notice">Aviso de edad en anime</string>
+    <string name="plus_manga_notice">Aviso de edad en manga</string>
+    <string name="plus_metadata_interval">Actualizar metadatos cada</string>
+    <string name="plus_pending">Sin ver</string>
+    <string name="plus_edit">Editar</string>
 </resources>

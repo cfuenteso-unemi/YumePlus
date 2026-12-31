@@ -120,16 +120,23 @@ fun VideoActionRow(d: OnlineDetail, tracking: @Composable () -> Unit) {
     val b = items.firstOrNull { it.api == d.api && it.url == d.url }?.takeIf { it.listed }
     // 2.6.4: saving a title asks which categories it goes in.
     var ask by remember { mutableStateOf(false) }
+    var newSave by remember { mutableStateOf(false) }
     var statusMenu by remember { mutableStateOf(false) }
     if (ask) dev.asfakul.yumeiro.ui.screens.library.SaveCategoryPrompt(
         dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, d.name, d.api + "|" + d.url,
+        newlySaved = newSave, onRemove = { OnlineBookmarks.remove(context, d.api, d.url) },
     ) { ask = false }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth()) {
                 TitleAction(b?.let { listStatusLabel(it.status) } ?: "Añadir", "video_save", {
+                    newSave = b == null
                     if (b == null) ask = OnlineBookmarks.toggle(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type), NewEpisodesWorker.episodeCount(d))
                     else statusMenu = true
+                }, onLong = {
+                    newSave = b == null
+                    if (newSave) OnlineBookmarks.save(context, OnlineItem(d.name, d.url, d.api, d.posterUrl, d.posterHeaders, d.type))
+                    ask = true
                 }) {
                     Icon(if (b != null) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (b != null) SpotifyGreen else TextPrimary)
                 }
