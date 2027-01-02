@@ -181,12 +181,16 @@ object MangaReaderPrefs {
     /** True when this title has its own mode (picked in the reader's settings). */
     fun hasOwnMode(c: Context, providerId: String, mangaUrl: String): Boolean = prefs(c).contains(titleKey(providerId, mangaUrl))
 
-    /** Saves [mode] as the default for every title without its own; [providerId]/[mangaUrl] given: for this title too. */
+    /** A title override never changes the default used by other works. */
     fun setMode(c: Context, mode: MangaReaderControls.Mode, providerId: String? = null, mangaUrl: String? = null) {
-        val e = prefs(c).edit().putBoolean("vertical", mode == MangaReaderControls.Mode.WEBTOON)
-        if (mode.paged) e.putString("paged", mode.key)
-        if (providerId != null && mangaUrl != null) e.putString(titleKey(providerId, mangaUrl), mode.key)
-        e.apply()
+        val editor = prefs(c).edit()
+        if (providerId != null && mangaUrl != null) {
+            editor.putString(titleKey(providerId, mangaUrl), mode.key)
+        } else {
+            editor.putBoolean("vertical", mode == MangaReaderControls.Mode.WEBTOON)
+            if (mode.paged) editor.putString("paged", mode.key)
+        }
+        editor.apply()
     }
 
     /** Forgets this title's own mode (it follows the default again). */

@@ -59,6 +59,8 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Notifications
@@ -239,6 +241,8 @@ internal fun Category.look(): CategoryLook = when (this) {
     Category.SYNC -> CategoryLook(Icons.Default.Sync, Teal)
     Category.NOTIFICATIONS -> CategoryLook(Icons.Default.Notifications, BrandGold)
     Category.BACKGROUND -> CategoryLook(Icons.Default.BatteryChargingFull, Mint)
+    Category.FORK_STORAGE -> CategoryLook(Icons.Default.Storage, Teal)
+    Category.FORK_HOME -> CategoryLook(Icons.Default.Dashboard, Mint)
     Category.FORK_METADATA -> CategoryLook(Icons.Default.Info, Teal)
     Category.FORK_UPDATES -> CategoryLook(Icons.Default.Notifications, Mint)
     Category.FORK_LOGS -> CategoryLook(Icons.Default.Notifications, Sky)
@@ -258,6 +262,8 @@ internal fun Category.kana(): String = when (this) {
     Category.APPEARANCE -> "彩"; Category.LANGUAGE -> "言葉"; Category.NAVIGATION -> "道"; Category.PROFILES -> "人"; Category.WHOS_WATCHING -> "誰"; Category.STATS -> "数"; Category.TELEGRAM -> "電報"; Category.WEBSITES -> "網"; Category.MANGA_READER -> "読"; Category.PLAYER -> "映"; Category.VIDEO_QUALITY -> "画"; Category.SUBTITLES -> "字幕"; Category.MUSIC -> "音"
     Category.DOWNLOADS -> "保存"; Category.LIBRARY -> "蔵"; Category.YTG_CLOUD -> "雲"; Category.SOURCES -> "源"; Category.ADDONS -> "拡張"; Category.EXTENSIONS -> "拡張機能"; Category.EXTENSION_MARKET -> "市場"
     Category.SOURCE_STATUS -> "診"; Category.TRACKING -> "記録"; Category.AI -> "知"; Category.YOUTUBE -> "動画"; Category.TOGETHER -> "共"
+    Category.FORK_STORAGE -> "容"
+    Category.FORK_HOME -> "家"
     Category.FORK_METADATA -> "齢"
     Category.FORK_LOGS -> "記"
     Category.NOTIFICATIONS -> "通知"; Category.BACKGROUND -> "電池"; Category.FORK_UPDATES -> "更新"; Category.FORK_BACKUP -> "控"; Category.NETWORK -> "接続"; Category.PRIVACY -> "鍵"
@@ -350,9 +356,6 @@ private fun SettingsHome(
             item("hero") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsHero()
-                    if (query.isNotBlank() && "Almacenamiento y caché Storage and cache".contains(query.trim(), ignoreCase = true)) {
-                        SettingsCard { StorageCacheAction() }
-                    }
                 }
             }
 
@@ -375,9 +378,6 @@ private fun SettingsHome(
                 item("g_${group.name}") {
                     Column {
                         GroupLabel(group.label)
-                        if (group == SettingsCatalog.Group.FORK) {
-                            SettingsCard { StorageCacheAction() }
-                        }
                         GlassGroup(Modifier.testTag("settings_group_${group.name.lowercase()}")) { CategoryList(cats, statuses, onOpen) }
                     }
                 }
@@ -508,7 +508,8 @@ private fun CategoryList(cats: List<Category>, statuses: Map<Category, Status>, 
             Category.APPEARANCE -> listOf(FeatureNovelty.POSTER_THEME)
             else -> emptyList()
         }
-        CategoryRow(look.icon, look.tint.legibleOnTheme(), c.title, c.summary, "settings_cat_${c.name.lowercase()}",
+        val summary = if (c == Category.FORK_STORAGE) storageSummary() else c.summary
+        CategoryRow(look.icon, look.tint.legibleOnTheme(), c.title, summary, "settings_cat_${c.name.lowercase()}",
             s?.text, s?.ok, showNew = FeatureNovelties.hasUnseen(features)) { onOpen(c) }
     }
 }
@@ -603,10 +604,19 @@ private fun CategoryPage(
                 }
                 Category.BACKGROUND -> item("c") { BackgroundActivityCard(onOpenPage) }
                 Category.CRASHES -> item("c") { CrashReportsCard() }
+                Category.FORK_STORAGE -> item("storage") { SettingsCard { MediaStorage() } }
+                Category.FORK_HOME -> item("shelf") { SettingsCard {
+                    MediaOption("shelf", "Seguir viendo y leyendo", "Reúne vídeos y lecturas, con las novedades de hoy primero", Icons.Default.Dashboard)
+                } }
                 Category.MANGA_READER -> item("reader") {
+                    SettingsCard {
+                        MediaOption("autoMode", "Modo automático por formato", "Tira vertical para manhwa, manhua y webtoon. Respeta tu elección por obra.", Icons.AutoMirrored.Filled.MenuBook)
+                        MediaOption("continuous", "Transición continua en webtoon", "Precarga el capítulo siguiente y sigue leyendo sin salir de la tira.", Icons.AutoMirrored.Filled.MenuBook)
+                    }
                     SettingsCard { dev.asfakul.yumeiro.ui.screens.manga.MangaReaderDefaults() }
                 }
                 Category.PLAYER -> {
+                    item("next") { SettingsCard { NextOptions() } }
                     item("c") { VideoPlayerSettingsCard() }
                 item("seek_preview") { SettingsCard { DownloadSwitch("Vista previa al arrastrar", "preview") } }
                     // PC-1 (owner list 11): the player's buttons are set where the player is (was under Video quality).
@@ -647,6 +657,11 @@ private fun CategoryPage(
                     }
                 }
                 Category.DOWNLOADS -> {
+                    item("storage_link") { SettingsCard {
+                        SettingsActionRow("Almacenamiento", "Ver desglose y limpiar en YumePlus", "download_storage") {
+                            onOpenCategory(Category.FORK_STORAGE)
+                        }
+                    } }
                     item("c") { DownloadSettingsCard() }
                     // r62 item 11: the same auto-download card as Downloads -> settings, so settings search finds it.
                     item("a") { dev.asfakul.yumeiro.ui.screens.downloads.AutoDownloadSection() }
@@ -662,10 +677,6 @@ private fun CategoryPage(
                         }
                     }
                     item("hub") { SettingsHub("library", libraryGroups(), onOpenCategory) } // 22-Dec item 66 C
-                }
-                Category.DOWNLOADS -> {
-                    item("c") { DownloadSettingsCard() }
-                    item("v") { GroupLabel(tr(R.string.private_downloads, "Private downloads")); SettingsCard { PrivateDownloadsRows() } }
                 }
                 Category.NETWORK -> {
                     item("c") { NetworkSettingsCard() }
@@ -865,6 +876,41 @@ private fun PlusChoices(label: Int, initial: Int, values: List<Int>, unit: Strin
                 onClick = { save(value); selected.intValue = value },
                 label = { Text("$value $unit") }, modifier = Modifier.padding(end = 6.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun MediaOption(key: String, title: String, hint: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("plus_media", 0) }
+    var enabled by remember(key) { mutableStateOf(prefs.getBoolean(key, true)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = TextSecondary, modifier = Modifier.padding(end = 12.dp))
+        SettingsToggleRow(title, hint, enabled, {
+            enabled = it
+            prefs.edit().putBoolean(key, it).apply()
+        }, "plus_$key")
+    }
+}
+
+@Composable
+private fun NextOptions() {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("plus_media", 0) }
+    val auto by dev.asfakul.yumeiro.ui.screens.watch.WatchPrefs.autoNext.collectAsState()
+    var seconds by remember { mutableStateOf(prefs.getInt("seconds", 10)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.PlayCircle, null, tint = TextSecondary, modifier = Modifier.padding(end = 12.dp))
+        SettingsToggleRow("Reproducción automática", "Continúa con el siguiente vídeo de la cola", auto,
+            { dev.asfakul.yumeiro.ui.screens.watch.WatchPrefs.setAutoNext(context, it) }, "plus_auto")
+    }
+    MediaOption("next", "Siguiente episodio", "Anticipa la reproducción automática durante el ending o al final del episodio", Icons.Default.PlayCircle)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.PlayCircle, null, tint = TextSecondary, modifier = Modifier.padding(end = 12.dp))
+        SettingsActionRow("Cuenta regresiva · $seconds s", "Toca para alternar entre 5, 10, 15, 20, 30 y 60 segundos", "plus_seconds") {
+            seconds = listOf(5, 10, 15, 20, 30, 60).firstOrNull { it > seconds } ?: 5
+            prefs.edit().putInt("seconds", seconds).apply()
         }
     }
 }

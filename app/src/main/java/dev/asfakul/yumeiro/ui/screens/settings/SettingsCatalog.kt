@@ -96,9 +96,11 @@ object SettingsCatalog {
         CRASHES(Group.ABOUT, tr(R.string.crash_reports, "Crash reports"), tr(R.string.saved_on_this_phone_read_copy, "Saved on this phone. Read, copy or share one with the developer"),
             listOf("crash", "log", "logs", "bug", "error", "freeze", "anr", "report", "diagnostics")),
 
-        MANGA_READER(Group.MEDIA, "Lector de manga", "Modo de lectura, controles, desplazamiento y color",
+        FORK_STORAGE(Group.FORK, "Almacenamiento", "Uso por categoría y limpieza selectiva", listOf("cbz", "caché", "descargas")),
+        FORK_HOME(Group.FORK, "Inicio / Biblioteca", "Seguir viendo y leyendo", listOf("estantería", "continuar")),
+        MANGA_READER(Group.FORK, "Lector", "Modo automático, transición continua y controles",
             listOf("manga", "lector", "lectura", "páginas", "webtoon", "color", "reader", "volume keys")),
-        PLAYER(Group.MEDIA, tr(R.string.video_player, "Video player"), tr(R.string.background_play_picture_in_picture_volume, "Background play, picture-in-picture, volume boost, compressor, Back button, info overlay"),
+        PLAYER(Group.FORK, "Reproductor", "Siguiente episodio, reproducción automática y controles",
             listOf("video", "pip", "floating", "minimize", "background", "volume", "boost", "louder", "compressor", "drc", "night mode", "dynamic range", "dialogue", "stats for nerds", "controls", "buttons", "customize", "landscape", "full screen", "device videos", "hide videos", "clock", "time", "battery", "read-ahead", "buffer", "preload"),
             settings = listOf(tr(R.string.background_play, "Background play"), tr(R.string.picture_in_picture_2, "Picture-in-picture"), tr(R.string.volume_boost_up_to_200, "Volume boost up to 200 %"), tr(R.string.dynamic_range_compressor, "Dynamic range compressor"), tr(R.string.back_button_while_a_video_plays, "Back button while a video plays"), tr(R.string.player_info_overlay, "Player info overlay"),
                 tr(R.string.player_controls, "Player controls"), tr(R.string.buttons_on_the_bar, "Buttons on the bar"), tr(R.string.previous_and_next_video, "Previous and next video"), tr(R.string.rewind_and_forward_buttons, "Rewind and forward buttons"), tr(R.string.seek_step, "Seek step"), tr(R.string.fullscreen_button, "Fullscreen button"),

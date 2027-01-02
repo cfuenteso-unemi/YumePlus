@@ -177,7 +177,7 @@ internal object MangaFacts {
     fun prefer(received: Info?, fallback: Info): Info {
         val rating = AgeRating.from(received?.age) ?: return fallback
         requireNotNull(received)
-        return received.copy(age = rating.label, type = received.type.ifBlank { fallback.type },
+        return received.copy(age = rating.label, type = received.merge(fallback).type,
             warnings = received.warnings.ifEmpty { fallback.warnings }, audienceKey = rating.name)
     }
 
@@ -228,7 +228,7 @@ internal object MangaFacts {
                     }
                 }
             }
-            val kind = result.type.ifBlank { origin(language).ifBlank { "Manga" } }
+            val kind = result.type.ifBlank { origin(language) }
             val final = result.copy(type = kind, complete = result.age != null)
             if (refresh && final == cached && final.age != null) save(Json.encodeToString(Info.serializer(), final))
             publish(final)

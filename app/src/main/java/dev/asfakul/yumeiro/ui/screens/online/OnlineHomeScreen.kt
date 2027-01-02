@@ -209,6 +209,7 @@ fun OnlineHomeScreen(
     onPlayYouTube: ((dev.asfakul.yumeiro.youtube.YtItem, List<dev.asfakul.yumeiro.youtube.YtItem>) -> Unit)? = null,
     onOpenYouTube: (() -> Unit)? = null,
     onOpenYtMusic: (() -> Unit)? = null,
+    onReadShelf: (dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry) -> Unit = {},
 ) {
     androidx.compose.runtime.SideEffect { dev.asfakul.yumeiro.diagnostics.DrawCounter.hit("yumix") } // FREEZE-4
     val context = LocalContext.current
@@ -859,8 +860,11 @@ fun OnlineHomeScreen(
                             }
                         }
                         if (deckFaces.isNotEmpty() && yx("deck")) st.item("yumix_deck") { YumixDeckRow(deckFaces, onDeck) }
-                        if (continueItems.isNotEmpty() && yx("continue")) st.item("continue") {
-                            ContinueRow(continueItems, onClick = { onOpenTitle(it) }, onSeeAll = onOpenHistory)
+                        if (yx("continue")) st.item("continue") {
+                            if (context.getSharedPreferences("plus_media", 0).getBoolean("shelf", true))
+                                dev.asfakul.yumeiro.ui.screens.library.UnifiedShelf(continueItems, onReadShelf, onOpenTitle)
+                            else if (continueItems.isNotEmpty())
+                                ContinueRow(continueItems, onClick = { onOpenTitle(it) }, onSeeAll = onOpenHistory)
                         }
                         // r31 §3 order: resume, latest, coming up, picks, genres and services, source rows, YouTube, YT Music.
                         if (latest.isNotEmpty() && yx("latest")) st.item("latest") {

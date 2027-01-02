@@ -49,6 +49,7 @@ object OnlineHistory {
          * this list is also the History page, so finished movies vanished from History. Now it stays, marked.
          */
         val finished: Boolean = false,
+        val ageLabel: String? = null,
     ) {
         val key: String get() = "$api|$url"
         val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -203,6 +204,7 @@ object OnlineHistory {
         val entry = Entry(
             detail.api, detail.url, detail.name, detail.posterUrl, detail.posterHeaders, detail.type, version,
             episode?.data, episode?.label, positionMs, durationMs, now,
+            ageLabel = dev.asfakul.yumeiro.online.meta.AgeRating.from(detail.contentRating)?.label,
             adult = AdultContent.isAdult(detail.api, detail.type), season = episode?.season, number = episode?.episode,
         )
         _entries.value = listOf(entry.copy(finished = finishedMovie)) + _entries.value.filterNot { it.key == entry.key }.take(MAX_TITLES - 1)
@@ -413,7 +415,7 @@ object OnlineHistory {
         .put("api", e.api).put("url", e.url).put("name", e.name).put("poster", e.posterUrl)
         .put("posterHeaders", JSONObject(e.posterHeaders)).put("type", e.type).put("version", e.version)
         .put("episodeData", e.episodeData).put("episodeLabel", e.episodeLabel)
-        .put("position", e.positionMs).put("duration", e.durationMs).put("at", e.updatedAt).put("adult", e.adult)
+        .put("ageLabel", e.ageLabel).put("position", e.positionMs).put("duration", e.durationMs).put("at", e.updatedAt).put("adult", e.adult)
         .apply { e.season?.let { put("season", it) }; e.number?.let { put("epNo", it) }; if (e.finished) put("finished", true) }
 
     internal fun entryFrom(o: JSONObject): Entry? {
@@ -427,6 +429,7 @@ object OnlineHistory {
             adult = o.optBoolean("adult", false),
             season = if (o.has("season")) o.optInt("season") else null, number = if (o.has("epNo")) o.optInt("epNo") else null,
             finished = o.optBoolean("finished", false),
+            ageLabel = o.optString("ageLabel").ifBlank { null },
         )
     }
 

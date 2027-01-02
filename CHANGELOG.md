@@ -5,6 +5,10 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.14.13
+
+- YumePlus agrupa el almacenamiento con limpieza selectiva, el siguiente episodio, la lectura automática y continua, y la estantería «Seguir viendo y leyendo». Las fichas muestran iconos de emisión y publicación.
+
 ## v2.14.12
 
 - El lector y el reproductor muestran la clasificación por edad en una franja de ancho completo bajo los controles superiores.

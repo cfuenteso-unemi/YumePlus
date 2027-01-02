@@ -36,6 +36,8 @@ object MangaLibrary {
         val addedAt: Long = 0,
         /** 22-Dec item 5: the title's score out of 10 (AniList / MangaDex / MangaBaka, from its page), for the Reading poster. */
         val score: Double? = null,
+        val pageCount: Int = 0,
+        val ageLabel: String? = null,
     ) { val key get() = "$providerId|$url" }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -163,7 +165,7 @@ object MangaLibrary {
         save(context)
     }
 
-    fun progress(context: Context, item: MangaItem, chapter: MangaChapter, page: Int, finished: Boolean, offset: Float = 0f, isLast: Boolean = false) {
+    fun progress(context: Context, item: MangaItem, chapter: MangaChapter, page: Int, finished: Boolean, offset: Float = 0f, isLast: Boolean = false, pageCount: Int = 0, ageLabel: String? = null) {
         if (dev.asfakul.yumeiro.security.Privacy.incognito.value) return
         // B20: a chapter counts as started past page 3 and as read at its last page; the last chapter completes it.
         runCatching {
@@ -174,6 +176,7 @@ object MangaLibrary {
         }
         upsert(context, Entry(item.providerId, item.url, item.title, item.cover)) {
             it.copy(
+                pageCount = pageCount, ageLabel = ageLabel ?: it.ageLabel,
                 lastChapterUrl = chapter.url, lastChapterName = chapter.name, lastPage = page, lastOffset = offset.coerceIn(0f, 0.999f),
                 readAt = System.currentTimeMillis(),
                 readChapters = if (finished && chapter.url !in it.readChapters) (it.readChapters + chapter.url).takeLast(5000) else it.readChapters,

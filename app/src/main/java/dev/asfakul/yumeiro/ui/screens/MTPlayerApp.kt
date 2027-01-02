@@ -1247,6 +1247,7 @@ fun MTPlayerApp(
                                 )
                             } else if (vs == dev.asfakul.yumeiro.ui.screens.online.VideoSource.ONLINE) {
                                 OnlineHomeScreen(
+                                onReadShelf = { e -> navigateSub(Screen.MangaReader.route(e.providerId, e.url, e.title, e.lastChapterUrl.orEmpty(), e.lastChapterName.orEmpty())) },
                                     onOpenSearch = { navigateSub(Screen.OnlineSearch.route) },
                                     onOpenTitle = openOnline,
                                     onOpenExtensions = { navigateSub(Screen.Extensions.route) },
@@ -1312,6 +1313,7 @@ fun MTPlayerApp(
                         Screen.Library.route -> {
                             OpaquePage {
                             LibraryScreen(
+                                onReadShelf = { e -> navigateSub(Screen.MangaReader.route(e.providerId, e.url, e.title, e.lastChapterUrl.orEmpty(), e.lastChapterName.orEmpty())) },
                                 outsideFavorites = viewModel.favoriteOutsideTracks.collectAsState().value,
                                 playlistOutside = viewModel.playlistOutsideTracks.collectAsState().value,
                                 likedVideos = favoriteVideos,

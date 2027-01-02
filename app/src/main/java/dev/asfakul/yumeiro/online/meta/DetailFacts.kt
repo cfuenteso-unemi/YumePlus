@@ -25,7 +25,7 @@ object DetailFacts {
         d.comingSoon -> tr(R.string.dt_coming_soon, "Coming soon")
         d.status.equals("Ongoing", ignoreCase = true) -> tr(R.string.dt_ongoing, "Ongoing")
         d.status.equals("Completed", ignoreCase = true) -> tr(R.string.dt_completed, "Completed")
-        else -> null
+        else -> d.status?.takeIf { it.isNotBlank() }
     }
 
     /** "Episode 5 · Tue, 3 Dec, 18:00 · in 2 days" (local time), or null when it already aired. */

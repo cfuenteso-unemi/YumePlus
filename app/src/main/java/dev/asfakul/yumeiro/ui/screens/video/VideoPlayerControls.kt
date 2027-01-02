@@ -799,62 +799,65 @@ fun UpNextCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // r31c item 7: the card is the theme's tone, so its text is the theme's ink (white text was unreadable on light themes).
     androidx.compose.material3.Surface(
         shape = dev.asfakul.yumeiro.ui.theme.yuRound(24),
-        color = dev.asfakul.yumeiro.ui.theme.PlayerCardTone,
+        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.86f),
         shadowElevation = 10.dp,
-        modifier = modifier.widthIn(max = 440.dp).fillMaxWidth().testTag("video_up_next_card")
+        modifier = modifier.widthIn(max = 350.dp).fillMaxWidth().testTag("video_up_next_card")
     ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // r48 item 9: the next episode's artwork (episode still, else the show's poster; local files their frame),
-            // with the countdown on top. Without artwork the plain countdown circle stays.
-            val art: Any? = upNextArtwork(next)
-            Box(contentAlignment = Alignment.Center) {
-                if (art != null) {
-                    // r50 item 9: a source's artwork often needs its Referer / cookies (the same headers its posters use).
-                    val ctx = androidx.compose.ui.platform.LocalContext.current
-                    val model = remember(art, next.id) {
-                        val h = if (next.id.startsWith("online-next:")) dev.asfakul.yumeiro.online.OnlineSession.upNextHeaders() else emptyMap()
-                        if (h.isEmpty()) art else coil.request.ImageRequest.Builder(ctx).data(art).apply { h.forEach { (k, v) -> runCatching { addHeader(k, v) } } }.build()
+        Column {
+            Row(
+                modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // r48 item 9: the next episode's artwork (episode still, else the show's poster; local files their frame),
+                // with the countdown on top. Without artwork the plain countdown circle stays.
+                val art: Any? = upNextArtwork(next)
+                Box(contentAlignment = Alignment.Center) {
+                    if (art != null) {
+                        // r50 item 9: a source's artwork often needs its Referer / cookies (the same headers its posters use).
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val model = remember(art, next.id) {
+                            val h = if (next.id.startsWith("online-next:")) dev.asfakul.yumeiro.online.OnlineSession.upNextHeaders() else emptyMap()
+                            if (h.isEmpty()) art else coil.request.ImageRequest.Builder(ctx).data(art).apply { h.forEach { (k, v) -> runCatching { addHeader(k, v) } } }.build()
+                        }
+                        coil.compose.AsyncImage(
+                            model = model, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.width(96.dp).height(54.dp).clip(dev.asfakul.yumeiro.ui.theme.yuRound(12))
+                                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f)).testTag("video_up_next_art"),
+                        )
                     }
-                    coil.compose.AsyncImage(
-                        model = model, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.width(96.dp).height(54.dp).clip(dev.asfakul.yumeiro.ui.theme.yuRound(12))
-                            .background(dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.textPrimary.copy(alpha = 0.12f)).testTag("video_up_next_art"),
-                    )
+                    Box(
+                        Modifier.size(if (art != null) 34.dp else 44.dp).clip(CircleShape)
+                            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = if (art != null) 0.85f else 1f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${secondsLeft}s",
+                            // Theme ink on the theme's ink circle (the card follows the theme; r31c item 7).
+                            color = androidx.compose.ui.graphics.Color.Black,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = if (art != null) 13.sp else 20.sp,
+                            modifier = Modifier.testTag("video_up_next_countdown")
+                        )
+                    }
                 }
-                Box(
-                    Modifier.size(if (art != null) 34.dp else 44.dp).clip(CircleShape)
-                        .background(dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.textPrimary.copy(alpha = if (art != null) 0.85f else 1f)),
-                    contentAlignment = Alignment.Center
-                ) {
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.up_next), color = androidx.compose.ui.graphics.Color.LightGray, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = secondsLeft.toString(),
-                        // Theme ink on the theme's ink circle (the card follows the theme; r31c item 7).
-                        color = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.background,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = if (art != null) 16.sp else 20.sp,
-                        modifier = Modifier.testTag("video_up_next_countdown")
+                        if (next.id.startsWith("online-next:")) next.title.substringAfter(" · ") else next.title, color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.up_next), color = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    next.title, color = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
-            androidx.compose.material3.TextButton(onClick = onCancel, modifier = Modifier.testTag("video_up_next_cancel")) {
-                Text(stringResource(R.string.cancel), color = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.textSecondary, fontWeight = FontWeight.SemiBold)
-            }
-            androidx.compose.material3.TextButton(onClick = onPlayNow, modifier = Modifier.testTag("video_up_next_play_now")) {
-                Text(stringResource(R.string.play_now), color = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.let { if (it.isDark) it.accentBright else it.accent }, fontWeight = FontWeight.Bold)
+            Row(Modifier.align(Alignment.End)) {
+                androidx.compose.material3.TextButton(onClick = onCancel, modifier = Modifier.testTag("video_up_next_cancel")) {
+                    Text(stringResource(R.string.cancel), color = androidx.compose.ui.graphics.Color.LightGray, fontWeight = FontWeight.SemiBold)
+                }
+                androidx.compose.material3.TextButton(onClick = onPlayNow, modifier = Modifier.testTag("video_up_next_play_now")) {
+                    Text(stringResource(R.string.play_now), color = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.let { if (it.isDark) it.accentBright else it.accent }, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

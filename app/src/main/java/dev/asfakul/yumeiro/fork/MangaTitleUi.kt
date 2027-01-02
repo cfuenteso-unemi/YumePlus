@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.HourglassEmpty
@@ -224,8 +225,14 @@ fun TitleHeader(
                             Text(it, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    val line = listOfNotNull(status?.takeIf { it.isNotBlank() }, source).joinToString(" • ")
-                    if (line.isNotEmpty()) Text(line, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                    val icon = remember(status) { statusIconFor(status) }
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, modifier = Modifier.size(16.dp),
+                            tint = if (icon == Icons.Rounded.Upcoming) dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current.accentBright else TextSecondary)
+                        val label = status?.replace('_', ' ')?.takeIf { it.isNotBlank() } ?: "Desconocido"
+                        Text(listOfNotNull(label, source).joinToString(" • "), color = TextSecondary,
+                            fontSize = 12.sp, modifier = Modifier.padding(start = 5.dp))
+                    }
                     details()
                 }
             }
@@ -464,4 +471,17 @@ internal fun ReadingCatalogueScore(title: String, novel: Boolean, revision: Int,
         }
     }
     score?.let { TitleMetadataChips(listOf(it)) }
+}
+
+internal fun statusIconFor(status: String?): androidx.compose.ui.graphics.vector.ImageVector {
+    val key = java.text.Normalizer.normalize(status.orEmpty(), java.text.Normalizer.Form.NFD)
+        .lowercase().filter(Char::isLetter)
+    return when (key) {
+        "enemision", "enpublicacion", "airing", "currentlyairing", "publishing", "ongoing", "releasing", "encurso" -> Icons.Rounded.Schedule
+        "finalizado", "finalizados", "finalizada", "completado", "completados", "completada", "finished", "completed", "finishedairing", "ended" -> Icons.Rounded.DoneAll
+        "enpausa", "hiatus", "onhiatus", "pausado", "pausada", "paused" -> Icons.Rounded.PauseCircleOutline
+        "cancelado", "cancelada", "cancelled", "canceled", "discontinued", "dropped" -> Icons.Rounded.Cancel
+        "proximamente", "notyetreleased", "notyetaired", "upcoming", "tba", "anunciado", "comingsoon", "porestrenar" -> Icons.Rounded.Upcoming
+        else -> Icons.Rounded.HelpOutline
+    }
 }

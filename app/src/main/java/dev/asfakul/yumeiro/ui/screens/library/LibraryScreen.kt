@@ -137,6 +137,7 @@ fun LibraryScreen(
     onConnectTracker: () -> Unit = {},
     onOpenStats: (() -> Unit)? = null,
     onOpenOnlineTitle: (dev.asfakul.yumeiro.online.OnlineItem) -> Unit = {},
+    onReadShelf: (dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry) -> Unit = {},
     onOpenManga: (dev.asfakul.yumeiro.sources.manga.MangaItem) -> Unit = {},
     onOpenNovel: (dev.asfakul.yumeiro.sources.novel.NovelItem) -> Unit = {},
     outsideFavorites: List<AudioTrack> = emptyList(),
@@ -708,6 +709,10 @@ fun LibraryScreen(
                         // r50 item 48 (owner: "Library must show all liked items"): favourite titles and liked videos.
                         // It belongs to the All tab: a picked category (Dropped, Planning…) shows only that category.
                         // 22-Dec item 13: the tracking lists first, right on the Library (no trip through Tools).
+                        if (extras) item("unified_shelf") {
+                            if (shelfContext.getSharedPreferences("plus_media", 0).getBoolean("shelf", true))
+                                UnifiedShelf(recent, onReadShelf, onOpenOnlineTitle)
+                        }
                         if (extras && onOpenTrackedTitle != null) trackingSection(onOpenTrackedTitle, onOpenTracking, onConnectTracker)
                         if (extras) likedVideoSection(likedVideos, onPlayVideo, onOpenTitle = { onOpenOnlineTitle(it) })
                         // Q7 (issue #97): the person's own titles sit in the Library itself (All tab), not only in Tools.
@@ -857,5 +862,96 @@ fun MetricRow(
             fontWeight = FontWeight.Bold,
             color = TextPrimary
         )
+    }
+}
+
+private data class ResumeCard(
+    val id: String, val title: String, val cover: String?, val age: String?,
+    val progress: Float?, val caption: String, val time: Long, val action: String, val open: () -> Unit,
+)
+
+@Composable
+internal fun UnifiedShelf(
+    videos: List<dev.asfakul.yumeiro.online.OnlineHistory.Entry>,
+    read: (dev.asfakul.yumeiro.sources.manga.MangaLibrary.Entry) -> Unit,
+    show: (dev.asfakul.yumeiro.online.OnlineItem) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val library = dev.asfakul.yumeiro.sources.manga.MangaLibrary
+    val books by library.entries.collectAsState()
+    val news = dev.asfakul.yumeiro.fork.NewsHistory
+    val version by news.changes.collectAsState()
+    val profile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
+    val adult by dev.asfakul.yumeiro.online.OnlineSettings.adult.collectAsState()
+    val privateMode by dev.asfakul.yumeiro.online.OnlineSettings.adultPrivate.collectAsState()
+    val today by androidx.compose.runtime.produceState(0L) {
+        while (true) {
+            val midnight = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            value = midnight.timeInMillis
+            midnight.add(java.util.Calendar.DATE, 1)
+            kotlinx.coroutines.delay((midnight.timeInMillis - System.currentTimeMillis()).coerceAtLeast(1000L))
+        }
+    }
+    val fresh by androidx.compose.runtime.produceState(emptySet<String>(), version, profile, today) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            library.load(context)
+            dev.asfakul.yumeiro.online.OnlineHistory.ensureLoaded(context)
+            news.read(context).entries.filter { !it.novel && android.text.format.DateUtils.isToday(it.at) }
+                .mapTo(mutableSetOf()) { (if (it.anime) "v:" else "m:") + it.sourceId + "|" + it.url }
+        }
+    }
+    val cards = remember(videos, books, fresh, adult, privateMode, read, show) {
+        val watch = dev.asfakul.yumeiro.online.OnlineHistory.forFeed(videos, adult, privateMode).map { e ->
+            val left = (e.durationMs - e.positionMs).coerceAtLeast(0L)
+            val caption = if (e.durationMs > 0L) "Quedan ${(left + 59999) / 60000} min" else e.episodeLabel.orEmpty()
+            ResumeCard("v:" + e.key, e.name, e.posterUrl, e.ageLabel, e.fraction, caption, e.updatedAt, "▶ Reanudar") {
+                dev.asfakul.yumeiro.online.OnlineSession.resume(context, e, show)
+            }
+        }
+        val reading = books.filter { !it.lastChapterUrl.isNullOrBlank() &&
+            ((adult && !privateMode) || (it.ageLabel != "18+" && dev.asfakul.yumeiro.sources.SourceHub.manga(it.providerId)?.nsfw != true))
+        }.map { e ->
+            val count = e.pageCount.takeIf { it > 0 }
+            val caption = "Pág. ${e.lastPage + 1}" + (count?.let { "/$it" } ?: "")
+            ResumeCard("m:" + e.key, e.title, e.cover, e.ageLabel, count?.let { (e.lastPage + 1f) / it },
+                caption, e.readAt, "Leer") { read(e) }
+        }
+        (watch + reading).distinctBy { it.id }.sortedWith(compareByDescending<ResumeCard> { it.id in fresh }
+            .thenByDescending { it.time }).take(24)
+    }
+    if (cards.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Seguir viendo y leyendo", color = TextPrimary, fontWeight = FontWeight.Bold)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(cards, key = { it.id }) { card ->
+                val palette = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
+                val tint by androidx.compose.runtime.produceState(palette.accent, card.cover, palette.accent) {
+                    value = dev.asfakul.yumeiro.ui.theme.AmbientColor.extract(context, card.cover) ?: palette.accent
+                }
+                Column(Modifier.width(164.dp).clip(yuRound(16)).background(tint.copy(alpha = 0.16f)).clickable(onClick = card.open)) {
+                    Box {
+                        coil.compose.AsyncImage(card.cover, null, Modifier.fillMaxWidth().height(128.dp),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        card.age?.let {
+                            Text(it, color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp,
+                                modifier = Modifier.padding(8.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.76f), CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp))
+                        }
+                        if (card.id in fresh) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(10.dp).background(palette.accentBright, CircleShape))
+                    }
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(GlassFill)) {
+                        card.progress?.let { Box(Modifier.fillMaxWidth(it.coerceIn(0f, 1f)).height(3.dp).background(tint)) }
+                    }
+                    Text(card.title, Modifier.padding(10.dp, 6.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = TextPrimary)
+                    Text(card.caption, Modifier.padding(horizontal = 10.dp), maxLines = 1, fontSize = 12.sp, color = TextSecondary)
+                    TextButton(onClick = card.open) { Text(card.action) }
+                }
+            }
+        }
     }
 }

@@ -2191,12 +2191,24 @@ private fun VideoPlayerModalContent(
     // Video finished: keep the controls visible and count down to the next video of the queue.
     val currentOnNextVideo by rememberUpdatedState(onNextVideo)
     LaunchedEffect(isEnded) { if (isEnded) { isControlsVisible = true; showResumePill = false; ResumeNotice.dismiss(resumeKey) } }
-    LaunchedEffect(isEnded, nextVideo?.id, autoNextCancelled, autoNextOn, autoNextAdvanced) {
-        if (dev.asfakul.yumeiro.player.AutoNextGate.mayCount(isEnded, nextVideo != null, autoNextCancelled, autoNextOn, autoNextAdvanced)) {
-            for (sec in 3 downTo 1) {
+    val marks by dev.asfakul.yumeiro.player.SeekMarks.marks.collectAsState()
+    val plus = remember(context) { context.getSharedPreferences("plus_media", 0) }
+    val preview = video.id.startsWith("online:") && plus.getBoolean("next", true)
+    val seconds = plus.getInt("seconds", 10).coerceIn(5, 60)
+    val remaining = durationMs - currentPositionMs
+    val nearEnd = preview && !hideChrome && !isScreenLocked && !isUserSeeking && durationMs > 1000L && (remaining in 0L..seconds * 1000L ||
+        marks.any { it.kind == dev.asfakul.yumeiro.player.SeekMarks.Kind.OUTRO &&
+            currentPositionMs in it.startMs until it.endMs })
+    val counting = (isEnded && (!video.id.startsWith("online:") || preview)) || nearEnd
+    LaunchedEffect(video.id, counting, nextVideo?.id, autoNextCancelled, autoNextOn, autoNextAdvanced) {
+        if (dev.asfakul.yumeiro.player.AutoNextGate.mayCount(counting, nextVideo != null, autoNextCancelled, autoNextOn, autoNextAdvanced)) {
+            val initial = if (preview && !isEnded) minOf(seconds, ((remaining + 999) / 1000).toInt().coerceAtLeast(1)) else 3
+            for (sec in initial downTo 1) {
+                while (!isEnded && !isPlaying) delay(150)
                 autoNextCountdown = sec
                 delay(1000L)
             }
+            while (!isEnded && !isPlaying) delay(150)
             autoNextCountdown = -1
             if (dev.asfakul.yumeiro.player.AutoNextGate.tryAdvance(autoNextAdvanced)) {
                 autoNextAdvanced = true
@@ -2343,7 +2355,7 @@ private fun VideoPlayerModalContent(
             K.MediaPause -> { exoPlayer.pause(); return@handler true }
             K.MediaFastForward -> { keyForward(); return@handler true }
             K.MediaRewind -> { keyRewind(); return@handler true }
-            K.MediaNext -> { if (nextVideo != null) onNextVideo() else showToast(tr(R.string.no_next_video, "No next video")); return@handler true }
+            K.MediaNext -> { if (nextVideo != null) { autoNextAdvanced = true; onNextVideo() } else showToast(tr(R.string.no_next_video, "No next video")); return@handler true }
             K.MediaPrevious -> { if (hasPreviousVideo) onPreviousVideo() else { exoPlayer.seekTo(0L); currentPositionMs = 0L }; return@handler true }
         }
         if (isAnyDialogOpen) return@handler false
@@ -2925,7 +2937,7 @@ private fun VideoPlayerModalContent(
                         when {
                             nextVideo == null -> showToast(tr(R.string.no_next_video, "No next video"))
                             // r53 items 5 + 12: after the end, Next is the same single move as Play now / the countdown.
-                            isEnded -> if (dev.asfakul.yumeiro.player.AutoNextGate.tryAdvance(autoNextAdvanced)) { autoNextAdvanced = true; autoNextCountdown = -1; onNextVideo() }
+                            counting -> if (dev.asfakul.yumeiro.player.AutoNextGate.tryAdvance(autoNextAdvanced)) { autoNextAdvanced = true; autoNextCountdown = -1; onNextVideo() }
                             else -> onNextVideo()
                         }
                     },
@@ -3063,8 +3075,8 @@ private fun VideoPlayerModalContent(
             )
         }
 
-        // Up next countdown after the video finishes
-        if (isEnded && nextVideo != null && autoNextCountdown > 0 && !isScreenLocked && !hideChrome) {
+        // Keep the preview above the transport controls.
+        if (counting && nextVideo != null && autoNextCountdown > 0 && !isScreenLocked && !hideChrome) {
             UpNextCard(
                 next = nextVideo,
                 secondsLeft = autoNextCountdown,
@@ -3074,9 +3086,9 @@ private fun VideoPlayerModalContent(
                 },
                 onCancel = { autoNextCancelled = true },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(bottom = 132.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = if (isControlsVisible) 132.dp else 16.dp, start = 16.dp, end = 16.dp)
             )
         }
 
