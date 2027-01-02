@@ -1865,6 +1865,20 @@ fun MTPlayerApp(
                                 providerId = a?.getString("p").orEmpty(), mangaUrl = a?.getString("u").orEmpty(), mangaTitle = a?.getString("t").orEmpty(),
                                 chapterUrl = a?.getString("c").orEmpty(), chapterName = a?.getString("n").orEmpty(), onBack = popSub,
                                 initialAdvisory = delivered?.takeIf { it.first == key }?.second,
+                                onTitle = {
+                                    val id = a?.getString("p").orEmpty()
+                                    val url = a?.getString("u").orEmpty()
+                                    val previous = navController.previousBackStackEntry
+                                    if (previous?.destination?.route == Screen.MangaTitle.route &&
+                                        previous?.arguments?.getString("p") == id && previous?.arguments?.getString("u") == url) {
+                                        popSub()
+                                    } else {
+                                        navController.navigate(Screen.MangaTitle.route(id, url, a?.getString("t").orEmpty(), null)) {
+                                            popUpTo(entry.destination.id) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
                             )
                         }
                     }

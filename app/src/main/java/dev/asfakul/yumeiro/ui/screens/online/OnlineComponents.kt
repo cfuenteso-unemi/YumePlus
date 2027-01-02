@@ -68,6 +68,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -139,7 +140,7 @@ internal fun PosterImage(
             listener(onSuccess = { _, result ->
                 preview?.value = result.drawable
                 if (titleKey != null) mirrorScope?.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    mirrorArtwork(context, "images", titleKey, result.drawable)
+                    mirrorArtwork(context, if (titleKey.startsWith("thumb|")) "thumbnails" else "images", titleKey, result.drawable)
                 }
             }, onError = { _, r ->
                 if (via != null) dev.asfakul.yumeiro.ui.image.CoverRetry.report(context, via.url, r.throwable)
@@ -361,7 +362,8 @@ internal fun PosterCard(item: OnlineItem, onClick: () -> Unit, width: Dp = 116.d
             PosterImage(item.posterUrl, item.posterHeaders, Modifier.fillMaxSize())
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)))))
             PosterTags(item, compact = true, onVersion = { want -> dev.asfakul.yumeiro.online.VersionHint.set(item.url, want); onClick() })
-            dev.asfakul.yumeiro.ui.components.ScoreBadge(item.score, Modifier.align(Alignment.TopEnd))
+            dev.asfakul.yumeiro.ui.screens.library.SourceMark(item.api)
+            dev.asfakul.yumeiro.ui.components.ScoreBadge(item.score, Modifier.align(Alignment.TopEnd).padding(top = 24.dp))
             val ageFlow = remember(item.api, item.url) { dev.asfakul.yumeiro.online.meta.TitleFacts.observeAge(item.api, item.url) }
             val age by ageFlow.collectAsState(initial = null)
             val titlePrefs by dev.asfakul.yumeiro.online.meta.TitlePagePrefs.state.collectAsState()
@@ -576,7 +578,19 @@ internal val ErrorColor: Color @androidx.compose.runtime.Composable @androidx.co
 internal fun EpisodeThumb(d: dev.asfakul.yumeiro.online.OnlineDetail, e: dev.asfakul.yumeiro.online.OnlineEpisode, stills: Map<String, String>?, modifier: Modifier = Modifier) {
     val own = dev.asfakul.yumeiro.online.EpisodeStills.imageFor(d, e, stills)
     androidx.compose.foundation.layout.Box(modifier) {
-        if (own != null) PosterImage(own, emptyMap(), Modifier.matchParentSize())
+        if (own != null) {
+            val context = LocalContext.current
+            val key = "thumb|${d.api}|${d.url}|${e.season}|${e.episode}|$own"
+            val cached by androidx.compose.runtime.produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, key) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = dev.asfakul.yumeiro.storage.StorageRoot.readMirror(context, "thumbnails", key, image = true)
+                    true to bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                }
+            }
+            val bitmap = cached.second
+            if (bitmap != null) androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            else if (cached.first) PosterImage(own, emptyMap(), Modifier.matchParentSize(), titleKey = key)
+        }
         else {
             PosterImage(d.backgroundUrl ?: d.posterUrl, d.posterHeaders, Modifier.matchParentSize())
             androidx.compose.foundation.layout.Box(

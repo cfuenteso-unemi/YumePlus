@@ -192,6 +192,15 @@ class NewEpisodesWorker(context: Context, params: WorkerParameters) : CoroutineW
                                 ) {
                                     autoDownload(ctx, b, detail, added)
                                 }
+                        kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                            try {
+                                dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, detail)
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (error: Exception) {
+                                log("Metadatos · ${b.name} · ${error.javaClass.simpleName}")
+                            }
+                        }
                             }
                             if (added > 0) b to added else null
                         } finally {

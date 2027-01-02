@@ -5,6 +5,8 @@
  * Licensed under the GNU General Public License v3.0 or later.
  */
 package dev.asfakul.yumeiro.fork
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.draw.drawWithContent
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,12 +57,18 @@ internal fun TitleSynopsis(
     modifier: Modifier = Modifier,
 ) {
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(titleKey) { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().animateContentSize()) {
         Text("Sinopsis", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         Text(
-            text, color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp,
+            text, color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp,
             maxLines = if (expanded) Int.MAX_VALUE else 3,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = if (expanded) Modifier else Modifier.drawWithContent {
+                drawContent()
+                if (size.height > 45.dp.toPx()) drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Black.copy(alpha = .15f)),
+                    startY = size.height * .7f, endY = size.height))
+            },
         )
         androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
             Text(if (expanded) "Ver menos" else "Ver más", color = SpotifyGreen, fontSize = 12.sp)

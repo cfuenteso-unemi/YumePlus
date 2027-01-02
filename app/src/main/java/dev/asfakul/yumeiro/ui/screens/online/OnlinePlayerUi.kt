@@ -924,7 +924,36 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
     LaunchedEffect(d.api, d.url) { dev.asfakul.yumeiro.online.EpisodeStills.ensure(context, d) }
     val stillsMap by dev.asfakul.yumeiro.online.EpisodeStills.stills.collectAsState()
     val stills = stillsMap[dev.asfakul.yumeiro.online.EpisodeStills.keyOf(d)]
-    val hasThumbs = remember(state.episodes, stills) { state.episodes.count { dev.asfakul.yumeiro.online.EpisodeStills.imageFor(d, it, stills) != null } > state.episodes.size / 2 }
+    val enricher = dev.asfakul.yumeiro.online.meta.EpisodeMetadataEnricher
+    val enabled = enricher.preferences(context).getBoolean(enricher.ENABLED, true)
+    var enriched by remember(d.api, d.url, state.version, enabled) {
+        mutableStateOf(if (enabled) enricher.peek(d, state.version) else emptyMap())
+    }
+    LaunchedEffect(d, state.version, state.episodes, enabled) {
+        if (!enabled || state.episodes.isEmpty()) return@LaunchedEffect
+        val days = dev.asfakul.yumeiro.online.meta.MetadataPolicy.days(context)
+        val facts = dev.asfakul.yumeiro.online.meta.TitleFacts
+        try {
+            suspend fun display(snapshot: dev.asfakul.yumeiro.online.meta.TitleFacts.Facts, interval: Int) {
+                enricher.enrich(d, state.episodes, snapshot, false, context, state.version, interval) { rows ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { enriched = enriched + rows }
+                }
+            }
+            val saved = facts.freshSnapshot(d, 0) ?: facts.peek(d)
+            display(saved, 0)
+            if (days > 0) {
+                val snapshot = if (saved.tmdbId == null && saved.aniListId == null && saved.malId == null &&
+                    saved.kitsuId == null && d.tmdbId == null && d.aniListId == null && d.malId == null) {
+                    facts.load(context, d)
+                } else saved
+                display(snapshot, days)
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            dev.asfakul.yumeiro.storage.AppLog.extension(context, "episodes", failure.javaClass.simpleName)
+        }
+    }
     val listState = rememberLazyListState()
     // r72 item 47: a live channel whose source has its own guide (Jellyfin / Emby Live TV).
     val liveSource = remember(d.api, d.kind) {
@@ -947,7 +976,6 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
     // R28 item 1: the switch reads on only when intros really are skipped (times loaded and skipped by themselves).
     val autoSkip = autoSkipOn && skipTimes
     // Long series get the numbered episode board; short ones (or ones with stills) keep the list.
-    val useGrid = state.episodes.size > 24 && !hasThumbs
     val rateRef = remember(d) { if (d.kind == dev.asfakul.yumeiro.online.OnlineKind.LIVE) null else dev.asfakul.yumeiro.intel.TasteRefs.online(d)?.takeIf { !it.adult } }
     var tabId by androidx.compose.runtime.saveable.rememberSaveable(d.api, d.url) { mutableStateOf(WatchTab.DETAILS.id) }
     val tab = WatchTab.pick(tabId, rateRef != null)
@@ -1185,52 +1213,14 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
                     ) { k -> season = seasons[k] }
                 }
             }
-            if (useGrid) item(key = "ep_grid") {
-                dev.asfakul.yumeiro.ui.screens.watch.WatchNumberGrid(
-                    title = tr(R.string.list_of_episodes, "List of episodes"),
-                    count = visibleCount,
-                    current = playingAt,
-                    numberOf = { k -> shown[k].value.episode ?: (shown[k].index + 1) },
-                    onPick = { k -> OnlineSession.playEpisode(context, shown[k].index) },
-                    watched = { k -> OnlineHistory.progressOf(state.api, shown[k].value.data)?.finished == true },
-                )
-            }
-            if (!useGrid) items(visibleCount, key = { "we_" + shown[it].index }) { k ->
+            items(visibleCount, key = { "we_" + shown[it].index }) { k ->
                 val (i, e) = shown[k]
                 val current = i == state.index
                 val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(state.api, e.data) }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(yuRound(14))
-                        .background(if (current) SpotifyGreen.copy(alpha = 0.18f) else Color.Transparent)
-                        .clickable(enabled = !current) { OnlineSession.playEpisode(context, i) }
-                        .padding(horizontal = 4.dp, vertical = 6.dp).testTag("online_watch_episode"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (hasThumbs) {
-                        Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(yuRound(10)).background(dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.06f))) {
-                            EpisodeThumb(d, e, stills, Modifier.fillMaxSize())
-                            if (current) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) { Icon(Icons.Default.PlayArrow, stringResource(R.string.now_playing), tint = Color.White) }
-                            if (p != null && p.fraction > 0.01f) LinearProgressIndicator(progress = { p.fraction }, color = SpotifyGreen, trackColor = Color.Black.copy(alpha = 0.4f), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp))
-                        }
-                    } else {
-                        Box(Modifier.size(44.dp).clip(yuRound(12)).background(if (current) SpotifyGreen else dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-                            if (current) Icon(Icons.Default.PlayArrow, stringResource(R.string.now_playing), tint = OnAccent)
-                            else Text("${e.episode ?: i + 1}", color = dev.asfakul.yumeiro.ui.theme.PageInk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
+                    EpisodeRow(enriched[e] ?: e, d, stills, progress = p?.fraction ?: 0f,
+                        watched = p?.finished == true, playing = current) {
+                        if (!current) OnlineSession.playEpisode(context, i)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(e.label, color = if (current) SpotifyGreen else dev.asfakul.yumeiro.ui.theme.PageInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val sub = listOfNotNull(if (current) tr(R.string.now_playing, "Now playing") else null, e.runtimeMin?.let { "${it}m" }, if (p?.finished == true) tr(R.string.watched, "Watched") else null).joinToString(" · ")
-                        if (sub.isNotBlank()) Text(sub, color = dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1)
-                        e.description?.takeIf { it.isNotBlank() && hasThumbs }?.let { Text(it, color = dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.45f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        if (!hasThumbs && p != null && p.fraction > 0.01f) {
-                            Spacer(Modifier.height(4.dp))
-                            LinearProgressIndicator(progress = { p.fraction }, color = SpotifyGreen, trackColor = dev.asfakul.yumeiro.ui.theme.PageInk.copy(alpha = 0.15f), modifier = Modifier.fillMaxWidth().height(3.dp))
-                        }
-                    }
-                    if (p?.finished == true) Icon(Icons.Default.CheckCircle, stringResource(R.string.watched), tint = SpotifyGreen.copy(alpha = 0.8f), modifier = Modifier.padding(start = 6.dp).size(18.dp))
-                }
             }
 
             if (WatchEpisodeWindow.hasMore(visibleCount, shown.size)) item(key = "ep_more") {
@@ -1268,7 +1258,7 @@ fun OnlineWatchPanel(player: dev.asfakul.yumeiro.ui.screens.video.PlayerHandle?,
     }
     // Scroll so the playing episode is visible when the page opens / the episode changes.
     LaunchedEffect(state.index, season) {
-        if (useGrid || tab != WatchTab.DETAILS) return@LaunchedEffect
+        if (tab != WatchTab.DETAILS) return@LaunchedEffect
         val k = shown.indexOfFirst { it.index == state.index }
         // tabs, title, meta, facts, servers, plot, episode label, [season], then the episodes.
         if (k > 0) listState.scrollToItem((4 + (if (seasons.size > 1) 1 else 0) + k).coerceAtLeast(0))

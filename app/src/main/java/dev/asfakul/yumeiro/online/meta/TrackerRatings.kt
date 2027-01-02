@@ -35,7 +35,7 @@ object TrackerRatings {
             runCatching {
                 val b = Request.Builder().url(url).header("Accept", "application/json")
                 headers.forEach { (k, v) -> b.header(k, v) }
-                NetworkClient.get().newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body.string() else null }
+                MetadataPolicy.request(NetworkClient.get(), b.build())
             }.getOrNull()
         }
     }
@@ -59,7 +59,7 @@ object TrackerRatings {
             val al = async {
                 (if (ids.anime && ("AniList" !in have || ids.mal == null)) safe { aniList(ids) } else null).also { report(it?.first) }
             }
-            val alHit = al.await()
+            val alHit = if (ids.mal == null) al.await() else null
             val mal = async {
                 val malId = ids.mal ?: alHit?.second
                 report(if ("MyAnimeList" in have || malId == null) null else safe { jikan(malId) })
@@ -67,16 +67,19 @@ object TrackerRatings {
             // 22-Dec item 29: Kitsu's community score too (keyless, found by the MAL id). Every score is loaded (kept a
             // day); Settings → Title pages & ratings only chooses which are shown, so turning one on shows it at once.
             val kitsu = async { report(if (KITSU in have) null else (ids.mal ?: alHit?.second)?.let { malId -> safe { kitsu(malId) } }) }
-            listOfNotNull(tmdb.await(), alHit?.first, mal.await(), kitsu.await(), trakt.await(), own.await())
+            listOfNotNull(tmdb.await(), al.await()?.first, mal.await(), kitsu.await(), trakt.await(), own.await())
         }
     }
 
-    private inline fun <T> safe(f: () -> T?): T? = runCatching(f).getOrNull()
+    private inline fun <T> safe(f: () -> T?): T? = try { f() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
 
     /** A cached GET: the body is kept a day so the page does not ask every tracker each time it opens. */
     private suspend fun cached(key: String, fetch: suspend () -> String?): String? =
-        TitleFacts.readFact(NS, key, CACHE_MS)
-            ?: fetch()?.also { dev.asfakul.yumeiro.cache.DataCache.write(NS, key, it) }
+        TitleFacts.readFact(NS, key, CACHE_MS) ?: fetch()?.takeIf {
+            runCatching { JSONObject(it).let { row -> row.length() > 0 && !row.has("error") && !row.has("errors") } }.getOrDefault(false)
+        }?.also { dev.asfakul.yumeiro.cache.DataCache.write(NS, key, it) }
 
     internal fun acceptsFormat(format: String, episodes: Int) =
         episodes <= 6 || format != "MOVIE"

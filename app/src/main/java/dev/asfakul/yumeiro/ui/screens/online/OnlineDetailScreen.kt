@@ -156,7 +156,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         mutableStateOf<DetailState>(playing?.let { DetailState.Ready(it) } ?: DetailState.Loading)
     }
     var attempt by remember(api, url) { mutableIntStateOf(0) }
-    var revision by remember(api, url) { mutableIntStateOf(0) }
+    val revision = attempt
     var refreshing by remember(api, url) { mutableStateOf(false) }
     // B4 (Group M): the title page failed on the site's check; once the check is passed it loads again by itself.
     LaunchedEffect(api) {
@@ -183,7 +183,7 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         }
         val shown = state as? DetailState.Ready
         state = result.fold(
-            { revision = attempt; DetailState.Ready(it) },
+            { DetailState.Ready(it) },
             { e ->
                 if (shown != null) { dev.asfakul.yumeiro.ui.components.AppMessages.show(context, OnlineErrors.friendly(e, tr(R.string.couldnt_refresh, "Couldn't refresh")), dev.asfakul.yumeiro.ui.components.AppMessages.Kind.INFO); shown }
                 else DetailState.Failed(extensionDiagnostic(e))
@@ -404,37 +404,57 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
     // META-1 (owner list 13): release date, IMDb rating and votes, country, language, director, writers, companies,
     // cast and trailers; the extension's own answer at once, the free sources (TitleFacts) when they arrive.
     var facts by remember(d.api, d.url) { mutableStateOf(dev.asfakul.yumeiro.online.meta.TitleFacts.peek(d)) }
-    var updatingMetadata by remember(d, revision) { mutableStateOf(true) }
-    val updatedMessage = androidx.compose.ui.res.stringResource(R.string.metadata_loaded)
-    LaunchedEffect(d, revision) {
-        if (revision == 0) dev.asfakul.yumeiro.online.meta.TitleFacts.freshSnapshot(d)?.let {
-            facts = it
-            updatingMetadata = false
-            return@LaunchedEffect
+    var updatingMetadata by remember(d.api, d.url, revision) { mutableStateOf(true) }
+    val requestedAt = remember(d.api, d.url, revision) { System.currentTimeMillis() }
+    val events = remember(d.api, d.url, revision) { kotlinx.coroutines.flow.MutableStateFlow<List<dev.asfakul.yumeiro.online.meta.MetadataEvent>>(emptyList()) }
+    val logRows by events.collectAsState()
+    var showLog by remember(d.api, d.url) { mutableStateOf(false) }
+    val active = remember(d.api, d.url, revision) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    androidx.compose.runtime.DisposableEffect(active) { onDispose { active.set(false) } }
+    fun record(row: dev.asfakul.yumeiro.online.meta.MetadataEvent) {
+        if (active.get()) synchronized(events) {
+            events.value = events.value.filterNot { it.provider == row.provider } + row
         }
+    }
+    val updatedMessage = androidx.compose.ui.res.stringResource(R.string.metadata_loaded)
+    LaunchedEffect(d) {
+        facts = dev.asfakul.yumeiro.online.meta.TitleFacts.peek(d).or(facts)
+    }
+    LaunchedEffect(d.api, d.url, revision) {
         val previous = facts
         updatingMetadata = true
         try {
-            val loaded = dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, d, force = revision > 0) { partial ->
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { facts = partial }
+            val loaded = dev.asfakul.yumeiro.online.meta.TitleFacts.refresh(ctx, d, revision > 0, ::record) { partial ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { if (active.get()) facts = partial.or(facts) }
             }
             val local = dev.asfakul.yumeiro.online.meta.TitleFacts.fromDetail(d).copy(released = d.year?.toString())
-            if (loaded != previous && loaded != local && !loaded.isEmpty) dev.asfakul.yumeiro.ui.components.AppMessages.success(ctx, updatedMessage)
+            if (revision > 0 && loaded != previous && loaded != local && !loaded.isEmpty) dev.asfakul.yumeiro.ui.components.AppMessages.success(ctx, updatedMessage)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             android.util.Log.w("OnlineDetail", "metadata", failure)
+            record(dev.asfakul.yumeiro.online.meta.MetadataEvent("Ficha", "EXCEPTION", 0, failure.javaClass.simpleName))
         } finally {
-            updatingMetadata = false
+            if (active.get()) updatingMetadata = false
         }
     }
-    var enriched by remember(d, version, revision, enrich) {
+    var enriched by remember(d, version, enrich) {
         mutableStateOf<Map<OnlineEpisode, OnlineEpisode>>(emptyMap())
     }
-    LaunchedEffect(d, ordered, revision, enrich, updatingMetadata) {
-        if (!updatingMetadata && enrich && ordered.isNotEmpty()) {
-            enricher.enrich(d, ordered, facts, revision > 0) { rows ->
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { enriched = rows }
+    LaunchedEffect(d, ordered, revision, enrich, facts.tmdbId, facts.aniListId, facts.malId, facts.kitsuId) {
+        if (enrich && ordered.isNotEmpty()) {
+            try {
+            enricher.enrich(d, ordered, facts, revision > 0, ctx, version, dev.asfakul.yumeiro.online.meta.MetadataPolicy.days(ctx), requestedAt, ::record) { rows ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    if (active.get()) {
+                        enriched = enriched + rows
+                    }
+                }
+            }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                record(dev.asfakul.yumeiro.online.meta.MetadataEvent("Episodios", "EXCEPTION", 0, failure.javaClass.simpleName))
             }
         }
     }
@@ -565,6 +585,16 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
                 onMarkAll = ordered.takeIf { it.isNotEmpty() }?.let { all -> { on: Boolean -> OnlineHistory.markWatched(ctx, d.api, all.map { it.data }, on) } },
             )
         }
+        val summary = dev.asfakul.yumeiro.online.meta.metadataSummary(logRows, updatingMetadata)
+        if (summary.isNotEmpty()) Text(summary, color = TextSecondary, fontSize = 12.sp,
+            modifier = Modifier.fillMaxWidth().clickable { showLog = true }.padding(horizontal = 16.dp, vertical = 6.dp))
+        if (showLog) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showLog = false },
+            title = { Text("Metadatos") },
+            text = { Text(logRows.joinToString("\n") + "\nDatos disponibles: " +
+                dev.asfakul.yumeiro.online.meta.TitleFacts.ratingChips(d.score, d.api, facts).joinToString { it.source }) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showLog = false }) { Text("Cerrar") } },
+        )
         Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxSize().testTag("online_detail_list")
         // r33 item 28: swipe left / right on the page moves to the next / previous detail tab.
@@ -610,9 +640,9 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
                 )
                 // F8 (Group O): every real score, each named by who gives it.
                 val ownSource = if (dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url) != null) "TMDB" else d.api
-                // 22-Dec item 29: in the person's order, without the services they turned off.
-                val ratings = remember(d.score, ownSource, facts, page) {
-                    dev.asfakul.yumeiro.online.meta.TitlePagePrefs.arrange(dev.asfakul.yumeiro.online.meta.TitleFacts.ratingChips(d.score, ownSource, facts), page)
+                    val ratings = remember(d.score, ownSource, facts, page) {
+                        dev.asfakul.yumeiro.online.meta.TitleFacts.ratingChips(d.score, ownSource, facts)
+                            .filter { dev.asfakul.yumeiro.online.meta.TitlePagePrefs.serviceOf(it.source) !in page.off }.sortedBy { dev.asfakul.yumeiro.online.meta.TitleFacts.providerOrder(it.source) }
                 }
                 if (ratings.isNotEmpty()) RatingChips(ratings)
                 val now = remember { System.currentTimeMillis() }
@@ -658,7 +688,7 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
                 // or an old address), with a way to carry on from there on this page's source.
                 if (canPlay) LastActivity(d, version, resume, historyVersion)
                 // r31 §10: Rate moved to the Rate tab under the player.
-                d.plot?.takeIf { it.isNotBlank() }?.let {
+                (facts.synopsis ?: d.plot)?.takeIf { it.isNotBlank() }?.let {
                     dev.asfakul.yumeiro.fork.TitleSynopsis("${d.api}|${d.url}", it, Modifier.padding(top = 10.dp).testTag("online_detail_plot"))
                 }
                 val cleanTags = dev.asfakul.yumeiro.ui.components.rememberCleanGenres(d.tags)
@@ -768,12 +798,16 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
 }
 
 @Composable
-private fun EpisodeRow(e: OnlineEpisode, d: OnlineDetail, stills: Map<String, String>?, progress: Float = 0f, watched: Boolean = false, status: dev.asfakul.yumeiro.online.EpisodeStatus? = null, trailing: @Composable () -> Unit = {}, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    Surface(shape = yuRound(16), color = GlassFill, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(yuRound(16)).combinedClickable(onLongClick = onLongClick, onClick = onClick).semantics { if (watched) stateDescription = "Watched" }.testTag("online_episode")) {
+internal fun EpisodeRow(e: OnlineEpisode, d: OnlineDetail, stills: Map<String, String>?, progress: Float = 0f, watched: Boolean = false, playing: Boolean = false, status: dev.asfakul.yumeiro.online.EpisodeStatus? = null, trailing: @Composable () -> Unit = {}, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    Surface(shape = yuRound(16), color = if (playing) SpotifyGreen.copy(alpha = 0.13f) else GlassFill, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(yuRound(16)).combinedClickable(onLongClick = onLongClick, onClick = onClick).semantics { if (watched) stateDescription = "Watched" }.testTag("online_episode")) {
+        Column {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(yuRound(10))) {
-                EpisodeThumb(d, e, stills, Modifier.fillMaxSize())
-                Icon(if (watched) Icons.Default.CheckCircle else Icons.Default.PlayArrow, null, tint = if (watched) SpotifyGreen else Color.White, modifier = Modifier.align(Alignment.Center).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f)).padding(3.dp))
+                if (dev.asfakul.yumeiro.online.EpisodeStills.imageFor(d, e, stills) != null) {
+                    EpisodeThumb(d, e, stills, Modifier.fillMaxSize())
+                } else Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                    Text(e.episode?.let { "E$it" } ?: "▶", color = TextSecondary)
+                }
                 if (progress > 0.01f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.2f))) {
                     Box(Modifier.fillMaxWidth(progress).height(3.dp).background(SpotifyGreen))
                 }
@@ -781,9 +815,9 @@ private fun EpisodeRow(e: OnlineEpisode, d: OnlineDetail, stills: Map<String, St
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(e.label, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                e.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = TextTertiary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 14.sp) }
                 // R28-47: the air date and the episode's own score next to the length, when the source sends them.
                 val runtime = listOfNotNull(
+                    if (playing) "Reproduciendo" else if (watched && status == null) "Visto" else null,
                     e.runtimeMin?.takeIf { it > 0 }?.let { "$it min" },
                     e.date?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it)) },
                     e.score?.let { "★ " + String.format(java.util.Locale.ROOT, "%.1f", it) },
@@ -794,6 +828,13 @@ private fun EpisodeRow(e: OnlineEpisode, d: OnlineDetail, stills: Map<String, St
                 } else runtime?.let { Text(it, color = TextTertiary, fontSize = 11.sp) }
             }
             trailing()
+        }
+            e.description?.takeIf { it.isNotBlank() }?.let { description ->
+                var expanded by remember(e.data) { mutableStateOf(false) }
+                Text(description, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(10.dp))
+            }
         }
     }
 }

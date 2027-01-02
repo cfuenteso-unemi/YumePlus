@@ -594,14 +594,14 @@ object OnlineSession {
         // Let it retry once within the session budget before reporting an empty result.
         val retry = provider is AniyomiProvider ||
             System.currentTimeMillis() - begun <= OWN_RETRY_WITHIN_MS
-        if (got || !retry) {
+        if (got || !retry || firstDone?.error?.contains("429") == true) {
             firstDone?.let { emit(it) }
             return@flow
         }
         Log.i(TAG, "${provider.name}: no video on the first answer; asking once more")
         delay(OWN_RETRY_DELAY_MS)
         var done = false
-        OnlineRepository.links(provider, data, reportHosters = true).collect { ev -> if (ev is LinkEvent.Done) done = true; emit(ev) }
+        OnlineRepository.links(provider, data, reportHosters = true, force = true).collect { ev -> if (ev is LinkEvent.Done) done = true; emit(ev) }
         if (!done) firstDone?.let { emit(it) }
     }
     private const val OWN_RETRY_WITHIN_MS = 20_000L
@@ -875,7 +875,7 @@ object OnlineSession {
             // F-05-N (ADR-057): stream-only add-ons (Nuvio scrapers) join with their own links when on.
             val ownFlow = if (provider == null || keepPlaying) emptyFlow() else channelFlow<OtherSources.Hit> {
                 val lookup = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                    StreamAddons.withAddons(context, start.detail, start.episode, if (start.refreshed) OnlineRepository.links(provider, data, reportHosters = true) else ownLinks(provider, data))
+                    StreamAddons.withAddons(context, start.detail, start.episode, if (start.refreshed) OnlineRepository.links(provider, data, reportHosters = true, force = true) else ownLinks(provider, data))
                         .catch { emit(LinkEvent.Done(false, it.javaClass.simpleName)) }
                         .collect { send(OtherSources.Hit.Event("", it)) }
                 }
@@ -907,7 +907,7 @@ object OnlineSession {
                     if (others.isEmpty()) continue
                     launch {
                         OtherSources.sweep(start.detail, start.version, start.episode, others, need,
-                            trace = trace, sharedSlots = slots).collect { send(it) }
+                            trace = trace, sharedSlots = slots, force = start.refreshed).collect { send(it) }
                     }
                 }
                 mayHaveOtherCandidates = asked.isNotEmpty()

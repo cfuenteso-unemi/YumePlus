@@ -5,6 +5,7 @@
  */
 package dev.asfakul.yumeiro.ui.screens.library
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
@@ -116,13 +117,14 @@ internal fun CategoryTabsRow(
         }
         if (!visible) tabScroll.animateScrollToItem(selectedIndex)
     }
+    val motion = onSelect as? CategorySelection
     Row(modifier.fillMaxWidth().testTag(tag), verticalAlignment = Alignment.CenterVertically) {
         LazyRow(Modifier.weight(1f).selectableGroup().testTag("${tag}_tabs"), state = tabScroll, contentPadding = PaddingValues(end = 4.dp)) {
             if (data.showAll) item("all") {
-                LibraryCategoryTab(tr(R.string.all, "All"), total, selected == null, "${tag}_all") { onSelect(null) }
+                LibraryCategoryTab(tr(R.string.all, "All"), total, selected == null, "${tag}_all", motion, -selectedIndex) { onSelect(null) }
             }
             items(data.visible, key = { it.id }) { c ->
-                LibraryCategoryTab(categoryLabel(domain, c), counts[c.id] ?: 0, selected == c.id, "${tag}_${c.id}") { onSelect(c.id) }
+                LibraryCategoryTab(categoryLabel(domain, c), counts[c.id] ?: 0, selected == c.id, "${tag}_${c.id}", motion, data.visible.indexOf(c) + (if (data.showAll) 1 else 0) - selectedIndex) { onSelect(c.id) }
             }
         }
         IconButton(onClick = onEdit, modifier = Modifier.testTag("${tag}_edit")) {
@@ -132,7 +134,7 @@ internal fun CategoryTabsRow(
 }
 
 @Composable
-private fun LibraryCategoryTab(label: String, count: Int, selected: Boolean, tag: String, onClick: () -> Unit) {
+private fun LibraryCategoryTab(label: String, count: Int, selected: Boolean, tag: String, motion: CategorySelection?, distance: Int, onClick: () -> Unit) {
     Column(
         Modifier.selectable(selected, role = Role.Tab, onClick = onClick).testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -145,7 +147,10 @@ private fun LibraryCategoryTab(label: String, count: Int, selected: Boolean, tag
             Text(label, color = if (selected) SpotifyGreen else TextPrimary, maxLines = 1)
             Text(count.toString(), color = TextSecondary, fontSize = 11.sp)
         }
-        Spacer(Modifier.width(24.dp).height(3.dp).background(if (selected) SpotifyGreen else androidx.compose.ui.graphics.Color.Transparent))
+        val accent = SpotifyGreen
+        Spacer(Modifier.width(24.dp).height(3.dp).graphicsLayer {
+            alpha = (1f - kotlin.math.abs(distance - (motion?.progress ?: 0f))).coerceIn(0f, 1f)
+        }.background(accent))
     }
 }
 
@@ -157,12 +162,31 @@ internal fun Modifier.categorySwipe(data: LibraryCategories.Data, selected: Stri
     val index = tabs.indexOf(data.tabFor(selected))
     val pick by rememberUpdatedState(onSelect)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    if (!enabled || tabs.size < 2 || index < 0) this else pointerInput(tabs, index, rtl) {
+    val slide = remember { androidx.compose.animation.core.Animatable(0f) }
+    var last by remember { mutableStateOf(index) }
+    var drag by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(index) {
+        val direction = index.compareTo(last) * if (rtl) -1 else 1
+        last = index
+        if (direction != 0) {
+            slide.snapTo(direction * .32f)
+            slide.animateTo(0f, androidx.compose.animation.core.tween(220))
+        }
+    }
+    if (!enabled || tabs.size < 2 || index < 0) this else graphicsLayer { translationX = drag + slide.value * size.width }.pointerInput(tabs, index, rtl) {
         var distance = 0f
         detectHorizontalDragGestures(
             onDragStart = { distance = 0f },
-            onHorizontalDrag = { _, amount -> distance += amount },
+            onHorizontalDrag = { change, amount ->
+                change.consume()
+                distance += amount
+                drag = distance.coerceIn(-size.width * .35f, size.width * .35f)
+                (pick as? CategorySelection)?.progress = ((if (rtl) distance else -distance) / 96.dp.toPx()).coerceIn(-1f, 1f)
+            },
+            onDragCancel = { drag = 0f; (pick as? CategorySelection)?.progress = 0f },
             onDragEnd = {
+                drag = 0f
+                (pick as? CategorySelection)?.progress = 0f
                 if (kotlin.math.abs(distance) >= 48.dp.toPx()) {
                     val forward = (distance < 0f) != rtl
                     val next = index + if (forward) 1 else -1

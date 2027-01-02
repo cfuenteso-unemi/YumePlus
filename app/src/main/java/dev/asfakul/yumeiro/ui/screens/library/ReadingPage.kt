@@ -167,11 +167,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     // r37 item 7: novel categories are independent from Manga.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL)
     val categoryProfile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
-    var catPick by rememberSaveable(categoryProfile) { mutableStateOf<String?>(null) }
-    val catSel = validCategory(cats, catPick)
-    androidx.compose.runtime.LaunchedEffect(cats, catPick) {
-        if (catPick != null && catSel != catPick) catPick = null
-    }
+    val (catSel, selectCategory) = categoryChoice(categoryProfile.toString(), "novel", cats)
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<NovelLibrary.Entry?>(null) }
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::novelCategoryKey, catSel) }
@@ -204,11 +200,11 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
     val available = maxWidth - 32.dp
     LazyColumn(
-        Modifier.fillMaxSize().categorySwipe(cats, catSel, tools.query.isBlank()) { catPick = it }.testTag("reading_novels"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_novels"),
+        Modifier.fillMaxSize().categorySwipe(cats, catSel, tools.query.isBlank(), selectCategory).testTag("reading_novels"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_novels:$categoryProfile:$catSel"),
         contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // r31c item 14: no "Your shelf · Browse" card; the page is the shelf itself.
-        if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, cats, savedAll, ::novelCategoryKey, catSel, { catPick = it }, { catEditing = true })
+        if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.NOVEL, cats, savedAll, ::novelCategoryKey, catSel, selectCategory, { catEditing = true })
         if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
         else if (saved.isEmpty()) {
             item("sv_empty") {
@@ -243,6 +239,7 @@ fun NovelShelfContent(onOpenNovel: (NovelItem) -> Unit, onOpenSources: () -> Uni
                         }
                     },
                 )
+                SourceMark(e.pluginId, "novel")
             }
         }
     }

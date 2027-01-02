@@ -533,6 +533,7 @@ private fun Cover(m: MangaItem, subtitle: String?, width: androidx.compose.ui.un
     Column((if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()).combinedClickable(onLongClick = onLongClick) { onClick(m) }.then(if (tag != null) Modifier.testTag(tag) else Modifier)) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
             MangaCoverImage(m.providerId, m.cover, Modifier.fillMaxSize())
+        dev.asfakul.yumeiro.ui.screens.library.SourceMark(m.providerId, "manga")
         }
         Spacer(Modifier.height(6.dp))
         Text(m.title, color = TextPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
@@ -1165,6 +1166,7 @@ private suspend fun decodeStrips(bytes: ByteArray, width: Int, plan: dev.asfakul
 internal fun MangaReaderScreen(
     providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String,
     onBack: () -> Unit, initialAdvisory: MangaFacts.Info? = null,
+    onTitle: () -> Unit = onBack,
 ) {
     val source = remember(providerId) { SourceHub.manga(providerId) }
     val known = remember(providerId, mangaUrl) { MangaDetailMemory.get(providerId, mangaUrl)?.details }
@@ -1263,6 +1265,7 @@ internal fun MangaReaderScreen(
             MangaReaderChapter(
                 providerId, mangaUrl, mangaTitle, cur.first, cur.second, onBack,
                 pageListCache = pageListCache, advisory = advisory,
+                onTitle = onTitle,
                 prev = prev, next = next, onGo = { c -> session++; cur = c.url to c.name },
                 continuous = continuous, onStrip = { stripActive = it },
                 onCross = { cur = it.url to it.name },
@@ -1276,6 +1279,7 @@ internal fun MangaReaderScreen(
 @Composable
 private fun MangaReaderChapter(
     providerId: String, mangaUrl: String, mangaTitle: String, chapterUrl: String, chapterName: String, onBack: () -> Unit,
+    onTitle: () -> Unit,
     pageListCache: dev.asfakul.yumeiro.sources.manga.MangaChapterPageCache,
     continuous: Boolean, onStrip: (Boolean) -> Unit, onCross: (MangaChapter) -> Unit,
     advisory: MangaFacts.Info,
@@ -1371,8 +1375,9 @@ private fun MangaReaderChapter(
     // Group X (B5): the exact spot: the page at the top and how far into it (a webtoon page is often several screens
     // tall; before, only the page was kept and a chapter re-opened at that page's top). [anchor] is where a new list
     // or pager opens: the saved spot first, then (after a switch between vertical and paged) where the reader was.
+    var crossing by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var anchor by remember(chapterUrl, pages) {
-        mutableStateOf(MangaLibrary.get(providerId, mangaUrl)?.takeIf { it.lastChapterUrl == chapterUrl }?.let { it.lastPage to it.lastOffset } ?: (0 to 0f))
+        mutableStateOf(crossing?.takeIf { it.first == chapterUrl }?.let { it.second to 0f } ?: MangaLibrary.get(providerId, mangaUrl)?.takeIf { it.lastChapterUrl == chapterUrl }?.let { it.lastPage to it.lastOffset } ?: (0 to 0f))
     }
     var within by remember { mutableFloatStateOf(0f) }
     // Nothing is saved until the saved spot is back on screen (it used to write page 0 first, then the real page).
@@ -1531,6 +1536,25 @@ private fun MangaReaderChapter(
                 val state = rememberLazyListState(initialFirstVisibleItemIndex = startPage)
                 // Stable keys keep the visible page anchored as the oldest chapter leaves the window.
                 var previous by remember { mutableStateOf<StripChapter?>(null) }
+            var previousFailed by remember(prev?.url) { mutableStateOf(false) }
+            val nearStart = current <= 2
+            LaunchedEffect(continuous, prev?.url, nearStart, restored, previousFailed) {
+                if (!continuous || !restored || prev == null || !nearStart || previousFailed || previous?.chapter?.url == prev.url) return@LaunchedEffect
+                try {
+                    previous = withContext(Dispatchers.IO) {
+                        val src = MangaOffline.provider(context, providerId, prev.url, online?.name ?: "Saved")
+                            ?: requireNotNull(online)
+                        val refs = pageListCache.get(providerId, prev.url) {
+                            src.pages(prev.url).also { check(it.isNotEmpty()) }
+                        }
+                        StripChapter(prev, src, refs)
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    previousFailed = true
+                }
+            }
                 var upcoming by remember(next?.url) {
                     mutableStateOf(next?.let { adjacent ->
                         pageListCache.peek(providerId, adjacent.url)?.takeIf { it.isNotEmpty() }?.let { refs ->
@@ -1575,8 +1599,9 @@ private fun MangaReaderChapter(
                     nav.jump = { i -> state.scrollToItem(base + i.coerceIn(0, (list.size - 1).coerceAtLeast(0))) }
                     if (!restored) {
                         current = startPage; within = anchor.second
-                        MangaSpot.restore(state, startPage, anchor.second)
+                        MangaSpot.restore(state, base + startPage, anchor.second)
                         restored = true
+                    crossing = null
                     }
                     var crossed = false
                     snapshotFlow {
@@ -1604,6 +1629,7 @@ private fun MangaReaderChapter(
                             }
                             current = if (forward != null) 0 else target.refs.lastIndex
                             within = 0f
+                        crossing = target.chapter.url to current
                             onCross(target.chapter)
                         }
                     }
@@ -1644,8 +1670,11 @@ private fun MangaReaderChapter(
                             }
                             if (continuous && part !== upcoming) item("end:" + part.chapter.url) {
                                 val following = if (part === active) next else chapter
-                                Column(Modifier.fillMaxWidth().background(Color(0xFF121214)).padding(24.dp)) {
-                                    Text("Finalizado:", color = Color.Gray)
+                            Column(Modifier.fillMaxWidth().background(Color(0xFF121214)).clickable(enabled = following != null) {
+                                if (part === active) following?.let(onGo)
+                                else scope.launch { state.scrollToItem((base - 2).coerceAtLeast(0)) }
+                            }.padding(24.dp)) {
+                                    Text(if (part === active) "Finalizado:" else "Anterior:", color = Color.Gray)
                                     Text(part.chapter.name, color = Color.White)
                                     Spacer(Modifier.height(16.dp))
                                     if (following == null) {
@@ -1655,7 +1684,7 @@ private fun MangaReaderChapter(
                                             Text("  No hay ningún capítulo más", color = Color.LightGray)
                                         }
                                     } else {
-                                        Text("Siguiente:", color = Color.Gray)
+                                        Text(if (part === active) "Siguiente:" else "Actual:", color = Color.Gray)
                                         Text(following.name, color = Color.White)
                                         if (part === active && upcoming == null) {
                                             if (failed) androidx.compose.material3.TextButton(onClick = { retry++ }) { Text("Reintentar") }
@@ -1664,6 +1693,9 @@ private fun MangaReaderChapter(
                                     }
                                 }
                             }
+                        }
+                        if (continuous && previousFailed && prev != null) item("retry_previous") {
+                            androidx.compose.material3.TextButton(onClick = { previousFailed = false }) { Text("Reintentar anterior · ${prev.name}") }
                         }
                         if (!continuous && next != null) item(key = "next_chapter") { NextChapterCard(next) { onGo(next) } }
                         else if (!continuous && provider?.ecosystem == "offline") item(key = "saved_end") { SavedEndCard() }
@@ -1713,21 +1745,20 @@ private fun MangaReaderChapter(
         if (rs.dim > 0) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = rs.dim / 100f)).testTag("reader_dim"))
         val bars = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
         val total = pages?.size ?: 0
-        var noticePlaced by remember(chapterUrl) { mutableStateOf(false) }
         var noticeFinished by rememberSaveable(chapterUrl) { mutableStateOf(false) }
-        LaunchedEffect(chapterUrl, noticePlaced) {
-            if (!noticePlaced || noticeFinished) return@LaunchedEffect
-            androidx.compose.runtime.withFrameNanos { }
+        LaunchedEffect(chapterUrl, chrome, advisory.age) {
+            if (!chrome || noticeFinished || AgeRating.from(advisory.age) == null) return@LaunchedEffect
             val settings = dev.asfakul.yumeiro.cache.DataCache.Settings
             kotlinx.coroutines.delay(settings.duration(dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.MANGA) * 1000L)
             noticeFinished = true
         }
-        val noticeRating = MangaFacts.noticeRating(advisory, pageVisible, noticeFinished)
+        val noticeRating = MangaFacts.noticeRating(advisory, true, noticeFinished)
         Column(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().zIndex(2f)
                 .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)),
         ) {
             AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut()) {
+                Column {
                 Row(Modifier.fillMaxWidth().background(bars.surfaceContainerHigh)
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(4.dp).testTag("reader_top_bar"), verticalAlignment = Alignment.CenterVertically) {
@@ -1736,13 +1767,16 @@ private fun MangaReaderChapter(
                         Text(mangaTitle, color = bars.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(chapterName, color = bars.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    IconButton(onClick = onTitle, modifier = Modifier.testTag("reader_title")) {
+                        Icon(Icons.Default.Info, "Ficha del manga", tint = bars.textPrimary)
+                    }
                 }
-            }
             if (noticeRating != null) {
                 ViewerAdvisory(noticeRating, advisory.warnings, Modifier
-                    .onGloballyPositioned { if (it.size.height > 0) noticePlaced = true }
                     .testTag("manga_age_notice"),
                     overlay = true, workType = advisory.type.ifBlank { "Manga" })
+            }
+                }
             }
         }
         // r48 item 26: the chapter's actions sit at the bottom, just above the page slider, where a thumb reaches
@@ -2347,11 +2381,10 @@ private fun rememberMangaInfo(
                 val name = book?.title?.takeIf { it.isNotBlank() } ?: title
                 val description = book?.description.orEmpty()
                 val local = MangaFacts.local(book?.genres.orEmpty(), description, source.orEmpty(), name)
-                val fresh = dev.asfakul.yumeiro.cache.DataCache.Settings.fresh(
-                    cache.ageOf("manga_advisory", key) ?: cache.ageOf("manga_advisory", MangaFacts.key(id, url, name)),
-                    revision > 0,
-                )
-                MangaFacts.resolve(key, name, description, language.orEmpty(), local, cacheOnly = cacheOnly, url = url, received = initial,
+            val days = dev.asfakul.yumeiro.online.meta.MetadataPolicy.days(context)
+            val fresh = dev.asfakul.yumeiro.online.meta.MetadataPolicy.fresh(
+                cache.ageOf("manga_advisory", key) ?: cache.ageOf("manga_advisory", MangaFacts.key(id, url, name)), days, revision > 0)
+                MangaFacts.resolve(key, name, description, language.orEmpty(), local, cacheOnly = cacheOnly || (days == 0 && revision == 0), url = url, received = initial,
                     legacyKey = MangaFacts.key(id, url, name), alternateLegacyKey = MangaFacts.key(id, url, title),
                     fresh = fresh, force = revision > 0, shared = true) {
                     info = it

@@ -5,6 +5,16 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.14.17
+
+- Manga vuelve a buscar por título, alias y slug cuando la caché indica el formato pero carece de una clasificación de edad válida.
+
+## v2.14.16
+
+- Actualización progresiva de metadatos con respaldo, mini-log e intervalos en días. Ficha y reproductor comparten episodios enriquecidos.
+- Biblioteca con categoría recordada e insignias opcionales. Lector con acceso a la ficha, navegación en cascada y avisos de edad junto a los controles.
+- Límites de concurrencia y tiempos de espera para servidores APK y fuentes alternativas de streaming.
+
 ## v2.14.15
 
 - MangaUpdates vuelve a reconocer los géneros exactos «Adult» y «Adulto» como 18+ sin incluir etiquetas de reparto adulto.

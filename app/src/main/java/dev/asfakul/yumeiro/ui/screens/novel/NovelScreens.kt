@@ -499,6 +499,7 @@ private fun NovelCover(n: NovelItem, subtitle: String?, width: androidx.compose.
     Column((if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()).combinedClickable(onClickLabel = "Open ${n.name}", onLongClick = onLongClick) { onClick(n) }.testTag("novel_cover")) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.7f).clip(yuRound(12)).background(GlassFill), contentAlignment = Alignment.Center) {
             dev.asfakul.yumeiro.ui.screens.online.PosterImage(n.cover, dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(n.pluginId), Modifier.fillMaxSize(), fallbackIcon = Icons.AutoMirrored.Filled.MenuBook)
+        dev.asfakul.yumeiro.ui.screens.library.SourceMark(n.pluginId, "novel")
         }
         Spacer(Modifier.height(6.dp))
         Text(n.name, color = TextPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
@@ -1284,6 +1285,20 @@ fun NovelReaderScreen(pluginId: String, path: String, name: String, chapterPath:
                         onClick = { menu = false; openWeb() }, modifier = Modifier.testTag("novel_menu_browser"))
                 }
             }
+        }
+        val advisory = remember(details, name) {
+            dev.asfakul.yumeiro.online.meta.MangaFacts.local(details?.genres.orEmpty(), details?.summary.orEmpty(), "Novel", details?.name ?: name)
+        }
+        val rating = dev.asfakul.yumeiro.online.meta.AgeRating.from(advisory.age)
+        var noticeFinished by rememberSaveable(current) { mutableStateOf(false) }
+        LaunchedEffect(current, rating) {
+            if (rating == null || noticeFinished) return@LaunchedEffect
+            kotlinx.coroutines.delay(dev.asfakul.yumeiro.cache.DataCache.Settings.duration(
+                dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.MANGA) * 1000L)
+            noticeFinished = true
+        }
+        if (!noticeFinished && rating != null) {
+            dev.asfakul.yumeiro.ui.screens.video.ViewerAdvisory(rating, advisory.warnings)
         }
         if (showSize) NovelReaderPanel(st, tlDst, tlEngine,
             onSize = { relayout(st.copy(size = it.coerceIn(NovelReaderPrefs.MIN_SIZE, NovelReaderPrefs.MAX_SIZE))) },

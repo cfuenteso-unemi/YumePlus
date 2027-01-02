@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import dev.asfakul.yumeiro.cache.DataCache
 import dev.asfakul.yumeiro.online.ExtensionCall
 import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
@@ -185,6 +186,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
         var any = false
         val preferences = kotlinx.coroutines.currentCoroutineContext()[AniyomiPlaybackPreferences]
         channelFlow {
+            val slots = kotlinx.coroutines.sync.Semaphore(4)
             val delivered = java.util.concurrent.atomic.AtomicBoolean()
             suspend fun emitVideo(raw: Video, hoster: String?) {
                 val api = http
@@ -210,7 +212,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                 pending.forEach { video ->
                     launch {
                         try {
-                            emitVideo(video, hoster)
+                            slots.withPermit { emitVideo(video, hoster) }
                         } finally {
                             if (video.preferred) preferences?.finishPending(sourceName)
                         }
@@ -228,7 +230,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
                     hosters.forEachIndexed { index, hoster ->
                         launch {
                             try {
-                                val videos = hoster.videoList ?: tryServer { source.getVideoList(hoster) }.orEmpty()
+                                val videos = hoster.videoList ?: slots.withPermit { tryServer { source.getVideoList(hoster) } }.orEmpty()
                                 emitVideos(videos, hoster.hosterName)
                             } finally {
                                 onHoster(index, hoster.hosterName, false)
@@ -267,7 +269,7 @@ class AniyomiProvider(val source: AnimeCatalogueSource, displayName: String) : M
     private fun hasVideoUrl(url: String): Boolean = url.isNotBlank() && !url.equals("null", ignoreCase = true)
 
     private suspend fun <T> tryServer(call: suspend () -> T): T? = try {
-        ExtensionCall.bounded(25_000L, call)
+        ExtensionCall.bounded(12_000L, call)
     } catch (timeout: TimeoutCancellationException) {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         android.util.Log.w("AniyomiProvider", "$name: tiempo de espera del servidor agotado")

@@ -465,10 +465,11 @@ fun MangaChapterLine(
 
 @Composable
 internal fun ReadingCatalogueScore(title: String, novel: Boolean, revision: Int, description: String = "", url: String = "") {
+    val days = dev.asfakul.yumeiro.online.meta.MetadataPolicy.days(androidx.compose.ui.platform.LocalContext.current)
     val score by androidx.compose.runtime.produceState<String?>(null, title, novel, revision, description, url) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             dev.asfakul.yumeiro.online.meta.MangaFacts.searchNames(title, description, url).firstNotNullOfOrNull {
-                dev.asfakul.yumeiro.online.meta.TitleFacts.readingScore(it, novel, revision > 0)
+                dev.asfakul.yumeiro.online.meta.TitleFacts.readingScore(it, novel, revision > 0, days)
             }
         }
     }

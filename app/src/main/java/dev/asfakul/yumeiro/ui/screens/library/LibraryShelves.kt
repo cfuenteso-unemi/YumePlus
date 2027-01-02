@@ -272,9 +272,10 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.videoCategorySection
         ) {
             Box {
                 dev.asfakul.yumeiro.ui.components.ScoredCover(b.score) { TitlePoster(b.api, b.url, b.posterUrl, b.posterHeaders, local = dl > 0) }
+            SourceMark(b.api)
                 val count = pending[b.key] ?: b.newEpisodes
                 if (count > 0) Text(count.toString(), color = dev.asfakul.yumeiro.ui.theme.OnAccent,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
                         .background(dev.asfakul.yumeiro.ui.theme.SpotifyGreen, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp))
             }

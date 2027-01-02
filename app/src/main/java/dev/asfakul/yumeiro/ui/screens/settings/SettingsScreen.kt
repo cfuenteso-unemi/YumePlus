@@ -872,9 +872,42 @@ private fun PlusMetadataSettings() {
                 R.string.plus_anime_notice else R.string.plus_manga_notice
             PlusChoices(label, settings.duration(notice), listOf(3, 4, 5, 8, 10), "s") { settings.duration(notice, it) }
         }
-        PlusChoices(R.string.plus_metadata_interval, settings.freshHours, listOf(1, 3, 6, 12, 24), "h") {
-            settings.set(freshHours = it)
+        val policy = dev.asfakul.yumeiro.online.meta.MetadataPolicy
+        PlusChoices(R.string.plus_metadata_interval, policy.days(context), policy.intervals, "días") {
+            prefs.edit().putInt("days", it).apply()
         }
+        for ((key, label) in listOf("remember_category" to "Recordar última categoría", "source_badge" to "Mostrar insignia de fuente")) {
+            var selected by remember(key) { mutableStateOf(prefs.getBoolean(key, key == "source_badge")) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f))
+                Switch(checked = selected, onCheckedChange = {
+                    selected = it
+                    prefs.edit().putBoolean(key, it).apply()
+                })
+            }
+        }
+        var confirm by remember { mutableStateOf(false) }
+        var usage by remember { mutableStateOf("Calculando…") }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            usage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val sizes = dev.asfakul.yumeiro.cache.DataCache.namespaceSizes().orEmpty()
+                val bytes = policy.namespaces.sumOf { sizes[it] ?: 0L }
+                "Metadatos y episodios · ${bytes / 1024} KiB"
+            }
+        }
+        Text(usage)
+        androidx.compose.material3.TextButton(onClick = { confirm = true }) { Text("Limpiar caché de metadatos") }
+        if (confirm) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("¿Limpiar los metadatos locales?") },
+            text = { Text("Se conservan las descargas y las copias exportadas a la carpeta seleccionada.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                confirm = false
+                policy.clear()
+                usage = "Caché local limpiada"
+            }) { Text("Limpiar") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
     }
 }
 
@@ -888,7 +921,7 @@ private fun PlusChoices(label: Int, initial: Int, values: List<Int>, unit: Strin
             androidx.compose.material3.FilterChip(
                 selected = selected.intValue == value,
                 onClick = { save(value); selected.intValue = value },
-                label = { Text("$value $unit") }, modifier = Modifier.padding(end = 6.dp),
+                label = { Text(if (value == 0) "Solo manual" else "$value $unit") }, modifier = Modifier.padding(end = 6.dp),
             )
         }
     }

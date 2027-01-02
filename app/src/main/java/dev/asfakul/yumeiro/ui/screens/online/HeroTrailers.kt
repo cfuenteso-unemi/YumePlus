@@ -123,16 +123,18 @@ object HeroTrailers {
     private suspend fun searched(context: Context, ask: Ask, targets: List<String>): Choice? {
         val key = "${ask.title}|${ask.year}|${targets.joinToString(",")}"
         val cache = dev.asfakul.yumeiro.cache.DataCache
-        if (ask.revision > 0) cache.remove("hero_choice", key)
-        else if (searchForTest == null) {
-            cache.read("hero_choice", key)?.let { body ->
-                if (body == "-") return@let
+        val days = if (searchForTest == null) dev.asfakul.yumeiro.online.meta.MetadataPolicy.days(context) else 7
+        val previous = if (searchForTest == null) {
+            cache.read("hero_choice", key, Long.MAX_VALUE)?.let { body ->
+                if (body == "-") return@let null
                 runCatching {
                     val json = org.json.JSONObject(body)
                     Choice(TitleFacts.Trailer(json.getString("name"), json.getString("url")), json.getString("lang"))
-                }.getOrNull()?.let { return it }
+                }.getOrNull()
             }
-        } else chosen.get(key)?.let { return it }
+        } else chosen.get(key)
+        if (ask.revision == 0 && (days == 0 || previous != null && (searchForTest != null ||
+                dev.asfakul.yumeiro.online.meta.MetadataPolicy.fresh(cache.ageOf("hero_choice", key), days, false)))) return previous
         val hit = targets.take(MAX_SEARCH_LANGS).asSequence().flatMap { lang ->
             dev.asfakul.yumeiro.online.meta.TrailerLanguage.queries(ask.title, ask.year, lang).take(MAX_QUERIES).asSequence().map { lang to it }
         }.firstNotNullOfOrNull { (lang, q) ->
@@ -145,7 +147,7 @@ object HeroTrailers {
             }
             if (body != null) cache.write("hero_choice", key, body)
         }
-        return hit?.also { chosen.put(key, it) }
+        return hit?.also { chosen.put(key, it) } ?: previous
     }
 
     /** Tests: YouTube search results for a query (name, watch url). */
@@ -293,7 +295,7 @@ internal fun HeroTrailer(
         val retry = retryUrl == c.trailer.url
         if (!retry && c.trailer.url == choice?.trailer?.url && player != null) { choice = c; return@LaunchedEffect }
         val cached = withContext(Dispatchers.IO) {
-            if (retry || ask.revision > 0) { HeroTrailers.forget(context, c.trailer); null }
+            if (retry || ask.revision > 0) null
             else HeroTrailers.cached(context, c.trailer)
         }
         if (cached == null && !retry) delay(HeroTrailers.DELAY_MS)

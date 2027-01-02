@@ -346,10 +346,10 @@ object StorageRoot {
     }
 
     /** Only derived data. A missing or revoked tree must never interrupt a title load. */
-    internal fun mirrorTitle(context: Context, folder: String, identity: String, mime: String, bytes: ByteArray) {
-        if (!dev.asfakul.yumeiro.cache.DataCache.Settings.enabled || bytes.size > 2 * 1024 * 1024) return
-        runCatching {
-            val tree = storedTree(context) ?: return
+    internal fun mirrorTitle(context: Context, folder: String, identity: String, mime: String, bytes: ByteArray): Boolean {
+        if (!dev.asfakul.yumeiro.cache.DataCache.Settings.enabled || bytes.size > 2 * 1024 * 1024) return false
+        return runCatching {
+            val tree = storedTree(context) ?: return false
             val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(context)
             val name = dev.asfakul.yumeiro.library.TitleArt.hash("$profile|$identity") +
                 if (mime == "application/json") ".json" else ".png"
@@ -363,8 +363,33 @@ object StorageRoot {
                 }
             }
         }.onFailure { Log.w("StorageRoot", "cache/$folder", it) }
+            .isSuccess
     }
 
+    internal fun readMirror(context: Context, folder: String, identity: String, image: Boolean = false): ByteArray? {
+        if (!dev.asfakul.yumeiro.cache.DataCache.Settings.enabled) return null
+        return runCatching {
+            val tree = storedTree(context) ?: return null
+            val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(context)
+            val name = dev.asfakul.yumeiro.library.TitleArt.hash("$profile|$identity") + if (image) ".png" else ".json"
+            withDownloadGrant(context, tree) {
+                val parent = synchronized(safDirectoryLock) { ensureSafDirectory(context, tree, "cache/$folder") }
+                synchronized(safWriteLocks[(name.hashCode() and Int.MAX_VALUE) % safWriteLocks.size]) {
+                    val uri = findDirectory(context, tree, parent, name, directory = false) ?: return@synchronized null
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (output.size() <= 2097152) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                        }
+                        output.toByteArray().takeIf { it.size in 1..2097152 }
+                    }
+                }
+            }
+        }.getOrNull()
+    }
     private fun findDirectory(context: Context, tree: Uri, parent: Uri, name: String, directory: Boolean = true): Uri? {
         val parentId = if (parent == tree || parent == rootDocumentUri(tree)) {
             DocumentsContract.getTreeDocumentId(tree)

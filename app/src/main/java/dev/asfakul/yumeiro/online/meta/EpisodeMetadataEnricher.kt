@@ -9,9 +9,25 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlinx.coroutines.sync.withLock
 
 internal object EpisodeMetadataEnricher {
-    private const val TTL = 14L * 86400000
+    private val locks = Array(32) { kotlinx.coroutines.sync.Mutex() }
+    private val recent = object : LinkedHashMap<String, Map<OnlineEpisode, OnlineEpisode>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<OnlineEpisode, OnlineEpisode>>?) = size > 6
+    }
+    fun peek(d: OnlineDetail, version: String) = synchronized(recent) {
+        recent["${d.api}|${d.url}|$version"].orEmpty()
+    }
+    fun clear() = synchronized(recent) { recent.clear() }
+
+    @kotlinx.serialization.Serializable
+    internal data class Row(val season: Int?, val number: Int, val fields: Fields, val source: String, val timestamp: Long)
+
+    internal fun encode(rows: List<Row>) = kotlinx.serialization.json.Json.encodeToString(
+        kotlinx.serialization.builtins.ListSerializer(Row.serializer()), rows)
+    internal fun decode(raw: String) = runCatching { kotlinx.serialization.json.Json.decodeFromString(
+        kotlinx.serialization.builtins.ListSerializer(Row.serializer()), raw) }.getOrDefault(emptyList())
     private const val NS = "episode_metadata"
     const val ENABLED = "enrich_episodes"
     fun preferences(context: Context) = context.getSharedPreferences("title_metadata", Context.MODE_PRIVATE)
@@ -20,7 +36,7 @@ internal object EpisodeMetadataEnricher {
     private val numbered = Regex("""(?i)^\s*(?:T(\d+)x|S(\d+)E)(\d+)\b""")
     private val special = Regex("""(?i)\b(?:ova|oad|special|especial|extra)\b""")
 
-    data class Fields(val title: String?, val description: String?, val image: String?, val date: Long?)
+    @kotlinx.serialization.Serializable data class Fields(val title: String?, val description: String?, val image: String?, val date: Long?)
 
     fun merge(e: OnlineEpisode, fields: Fields, repeated: Set<String>): OnlineEpisode {
         val prefix = generic.matchEntire(e.name.orEmpty())?.groupValues?.get(1)
@@ -57,12 +73,63 @@ internal object EpisodeMetadataEnricher {
     }
 
     suspend fun enrich(d: OnlineDetail, episodes: List<OnlineEpisode>, facts: TitleFacts.Facts, force: Boolean,
+        context: Context? = null, version: String = "", days: Int = 7,
+        manualSince: Long = 0L, report: (MetadataEvent) -> Unit = {},
         update: suspend (Map<OnlineEpisode, OnlineEpisode>) -> Unit) = withContext(Dispatchers.IO) {
+        val identity = "${d.api}|${d.url}|$version"
+        val ttl = if (days == 0) Long.MAX_VALUE else days * 86400000L
+        val started = System.nanoTime()
+        val storage = dev.asfakul.yumeiro.storage.StorageRoot
         val repeated = episodes.mapNotNull { it.posterUrl }.groupingBy { it }.eachCount()
             .filterValues { it > 1 }.keys + listOfNotNull(d.posterUrl, d.backgroundUrl)
         val keys = episodes.mapNotNull { e -> number(e)?.let { it to e } }.groupBy({ it.first }, { it.second })
             .mapNotNull { (key, values) -> values.singleOrNull()?.let { key to it } }.toMap()
         val result = mutableMapOf<OnlineEpisode, OnlineEpisode>()
+        val saved = DataCache.read("episode_rows", identity, Long.MAX_VALUE)?.let(::decode)
+            ?.takeIf { it.isNotEmpty() } ?: context?.let {
+                storage.readMirror(it, "episodes", identity)?.decodeToString()?.let(::decode)
+            }.orEmpty()
+        val records = saved.associateBy { it.season to it.number }.toMutableMap()
+        records.forEach { (key, row) ->
+            keys[key]?.let { e -> result[e] = merge(e, row.fields, repeated) }
+        }
+        suspend fun emitRows(source: String?) {
+            if (result.isEmpty()) return
+            val snapshot = result.toMap()
+            synchronized(recent) { recent[identity] = snapshot }
+            update(snapshot)
+            report(MetadataEvent("Episodios", "OK", (System.nanoTime() - started) / 1000000,
+                "${snapshot.size} enriquecidos · ${source ?: "caché"}"))
+            if (source == null) return
+            val now = System.currentTimeMillis()
+            var changed = false
+            keys.forEach { (key, episode) ->
+                val e = result[episode] ?: return@forEach
+                val fields = Fields(e.name, e.description, e.posterUrl, e.date)
+                if (records[key]?.fields != fields) {
+                    records[key] = Row(key.first, key.second, fields, source, now)
+                    changed = true
+                }
+            }
+            if (changed) {
+                val raw = encode(records.values.toList())
+                DataCache.write("episode_rows", identity, raw)
+                context?.let {
+                    if (storage.rootUri(it) != null) {
+                        val publicRows = records.values.map { row ->
+                            row.copy(fields = row.fields.copy(image = row.fields.image?.takeUnless { url -> '?' in url }))
+                        }
+                        val ok = storage.mirrorTitle(it, "episodes", identity, "application/json", encode(publicRows).toByteArray())
+                        report(MetadataEvent("SAF episodios", if (ok) "OK" else "ERROR", 0, if (ok) "guardado" else "caché interna"))
+                    }
+                    dev.asfakul.yumeiro.storage.AppLog.extension(it, "episodes", "$source · ${snapshot.size}")
+                }
+            }
+        }
+        emitRows(null)
+        if (!force && (days == 0 || (keys.isNotEmpty() && keys.keys.all { key ->
+                records[key]?.let { System.currentTimeMillis() - it.timestamp in 0 until ttl } == true
+            }))) return@withContext
         fun missing(e: OnlineEpisode) = e.name.isNullOrBlank() || generic.matches(e.name.orEmpty()) ||
             e.description.isNullOrBlank() || e.posterUrl.isNullOrBlank() || e.posterUrl in repeated || (e.date ?: 0) <= 0
         fun pending() = keys.values.any { missing(result[it] ?: it) }
@@ -74,12 +141,19 @@ internal object EpisodeMetadataEnricher {
         }
         suspend fun body(key: String, fetch: suspend () -> String?): JSONObject? {
             currentCoroutineContext().ensureActive()
-            if (force) DataCache.remove(NS, key)
-            val cached = DataCache.read(NS, key, TTL)
-            val raw = cached ?: fetch() ?: return null
-            val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-            if (cached == null && (json.has("episodes") || json.has("data"))) DataCache.write(NS, key, raw)
-            return json
+            return locks[key.hashCode() and 31].withLock {
+                val old = DataCache.read(NS, key, Long.MAX_VALUE)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val age = DataCache.ageOf(NS, key) ?: Long.MAX_VALUE
+                if (old != null && ((!force && age < ttl) || (force && manualSince > 0 && age <= System.currentTimeMillis() - manualSince))) return@withLock old
+                val raw = try { fetch() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                val json = raw?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withLock old
+                fun count(o: JSONObject?) = o?.optJSONArray("episodes")?.length()
+                    ?: o?.optJSONArray("data")?.length() ?: o?.optJSONObject("episodes")?.length() ?: 0
+                if (count(json) == 0) return@withLock old
+                if (count(json) >= count(old)) DataCache.write(NS, key, requireNotNull(raw))
+                json
+            }
         }
         if (!pending()) return@withContext
         (facts.tmdbId ?: d.tmdbId)?.let { id ->
@@ -95,7 +169,7 @@ internal object EpisodeMetadataEnricher {
                         add(season, row.optInt("episode_number"), row)
                         if (season == 1) add(null, row.optInt("episode_number"), row)
                     }
-                    update(result.toMap())
+                    emitRows("TMDB")
                 }
             }
         }
@@ -113,7 +187,7 @@ internal object EpisodeMetadataEnricher {
                     add(1, row.optInt("number"), row)
                     add(null, row.optInt("number"), row)
                 }
-                update(result.toMap())
+                emitRows("Kitsu")
                 if (rows.length() == 0 || page.optJSONObject("links")?.str("next") == null) break
                 offset += rows.length()
             }
@@ -132,7 +206,8 @@ internal object EpisodeMetadataEnricher {
                 add(null, absolute, row)
                 add(season, row.optInt("episodeNumber", absolute), row)
             }
-            update(result.toMap())
+            emitRows("AniZip")
         }
+        if (result.isEmpty()) report(MetadataEvent("Episodios", "VACÍO", (System.nanoTime() - started) / 1000000))
     }
 }

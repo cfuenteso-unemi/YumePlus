@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -347,6 +348,7 @@ object OnlineRepository {
 
     /** Forgets loaded pages (memory and the copy saved on the phone): settings or extensions changed. */
     fun clearCaches() {
+        synchronized(playable) { playable.clear() }
         homeCache.clear(); detailCache.clear(); searchCache.clear(); searchPageCache.clear()
         runCatching { dev.asfakul.yumeiro.cache.DataCache.invalidateAll() }
     }
@@ -358,6 +360,7 @@ object OnlineRepository {
      * once, then refreshed in the background (stale-while-revalidate) because they predate the change.
      */
     internal fun clearTitleMemory() {
+        synchronized(playable) { playable.clear() }
         homeCache.clear()
         detailCache.clear()
     }
@@ -938,8 +941,34 @@ object OnlineRepository {
 
     // region links
 
-    /** Resolves playable links (and subtitles) for [data]; streams them as they are found. */
-    fun links(api: MainAPI, data: String, reportHosters: Boolean = false): Flow<LinkEvent> = callbackFlow {
+    private data class LinkKey(val profile: String, val provider: MainAPI, val data: String)
+    private val playable = LinkedHashMap<LinkKey, Timed<List<LinkEvent>>>()
+
+    /** Keep session-bound links in memory only. Failed and cancelled flows never replace a good answer. */
+    fun links(api: MainAPI, data: String, reportHosters: Boolean = false, force: Boolean = false, alternative: Boolean = false): Flow<LinkEvent> = kotlinx.coroutines.flow.flow {
+        val key = LinkKey(dev.asfakul.yumeiro.profiles.Profiles.currentFlow.value.toString(), api, data)
+        val start = System.nanoTime()
+        val cached = synchronized(playable) { playable[key] }
+        if (alternative && !force && cached != null && start - cached.at in 0L..45000000000L) {
+            cached.value.forEach { emit(it) }
+            return@flow
+        }
+        val events = mutableListOf<LinkEvent>()
+        resolveLinks(api, data, reportHosters).collect { event ->
+            if (event !is LinkEvent.Hoster) events += event
+            emit(event)
+        }
+        val elapsed = (System.nanoTime() - start) / 1000000
+        val done = events.lastOrNull() as? LinkEvent.Done
+        val ok = done != null && done.error == null && events.any { it is LinkEvent.Link && !it.link.audioOnly }
+        Log.i(TAG, "links ${api.name} · ${elapsed}ms · ${if (ok) "OK" else done?.error ?: "empty"}")
+        if (alternative && ok && events.size <= 256) synchronized(playable) {
+            if (playable.size >= 32) playable.remove(playable.keys.first())
+            playable[key] = Timed(System.nanoTime(), events.toList())
+        }
+    }
+
+    private fun resolveLinks(api: MainAPI, data: String, reportHosters: Boolean): Flow<LinkEvent> = callbackFlow {
         val base = runCatching { api.mainUrl }.getOrNull().orEmpty()
         val job = launch(Dispatchers.IO + ProviderBase(base)) {
             val result = runCatching {

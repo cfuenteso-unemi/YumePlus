@@ -2448,7 +2448,6 @@ private fun VideoPlayerModalContent(
     // (upgrade check 44700731576). scripts/dex_register_budget.py now holds every method under 224.
     val playerSurface: @Composable () -> Unit = {
     val surfaceTransform = remember { dev.asfakul.yumeiro.player.VideoRotation.SurfaceTransform() }
-    var topControlsHeight by remember { mutableIntStateOf(0) }
     val surfaceHolder = remember { PlayerScreenshot.Holder() } // r55 item 21: the video surface the Screenshot button copies
     LaunchedEffect(video.id) {
         // ROT-1: each video starts upright; drop a GPU turn left from the one before.
@@ -2527,24 +2526,6 @@ private fun VideoPlayerModalContent(
             modifier = Modifier.fillMaxSize().clipToBounds()
         )
 
-        if (ageNoticeKey != null) {
-            val title = onlineState?.takeIf { it.videoId == video.id }?.detail
-            val controlsUp = isControlsVisible && !isScreenLocked && !hideChrome
-            val top = with(LocalDensity.current) { if (controlsUp) topControlsHeight.toDp() else 0.dp }
-            PlaybackAgeNotice(
-                video = video,
-                episodeKey = ageNoticeKey,
-                sessionNoticeStarted = onlineState?.takeIf { it.videoId == video.id }?.ageNoticeStarted,
-                detail = title,
-                playbackReady = (firstFrameNow.firstFrame || exoPlayer.isPlaying) && isPlaying && !isBuffering && !resolving,
-                visible = !hideChrome && !subtitleInUpperArea && playerError == null &&
-                    !isAnyDialogOpen && !(isScreenLocked && chrome.isLockedUnlockPillVisible),
-                modifier = Modifier.align(Alignment.TopStart).zIndex(1f)
-                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout.union(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                        .only(WindowInsetsSides.Top))
-                    .padding(top = top),
-            )
-        }
 
         // Gesture Overlay Layer (handles Taps, Double Taps, Horizontal Scrub, Vertical Brightness & Volume)
         if (!hideChrome) {
@@ -2886,6 +2867,7 @@ private fun VideoPlayerModalContent(
                         }
                     }
                 // Top App Bar
+                    Column(Modifier.align(Alignment.TopCenter)) {
                 VideoPlayerTopBar(
                     video = video,
                     currentSpeed = currentSpeed,
@@ -2904,7 +2886,7 @@ private fun VideoPlayerModalContent(
                     qualityLabel = qualityNow,
                     onQualityClick = { chrome.showQualityDialog = true },
                     onLockClick = lockAction,
-                    modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topControlsHeight = it.height },
+                        modifier = Modifier.fillMaxWidth(),
                     compact = docked,
                     sleepLabel = sleepLabel,
                     onSleepTimerClick = { chrome.showSleepSheet = true },
@@ -2918,6 +2900,17 @@ private fun VideoPlayerModalContent(
                     onTogetherClick = { chrome.showTogether = true },
                     badges = remember(activeVideoFormat, activeAudioFormat) { dev.asfakul.yumeiro.player.MediaBadges.of(activeVideoFormat, activeAudioFormat) },
                 )
+                        if (ageNoticeKey != null) {
+                            PlaybackAgeNotice(
+                                video = video, episodeKey = ageNoticeKey,
+                                sessionNoticeStarted = onlineState?.takeIf { it.videoId == video.id }?.ageNoticeStarted,
+                                detail = onlineState?.takeIf { it.videoId == video.id }?.detail,
+                                playbackReady = !resolving,
+                                visible = !subtitleInUpperArea && playerError == null && !isAnyDialogOpen,
+                                modifier = Modifier,
+                            )
+                        }
+                    }
 
                 // Round 13: Settings → Player → Player info overlay ("Stats for nerds").
                 val infoOverlay by dev.asfakul.yumeiro.player.VideoPrefs.infoOverlay.collectAsState()
@@ -3531,7 +3524,6 @@ internal fun onlineRefusedDetail(title: String): String =
 /** True while the player is docked at the top of a watch page (not fullscreen / landscape / PiP). */
 val LocalPlayerDocked = androidx.compose.runtime.staticCompositionLocalOf { false }
 
-private const val AGE_NOTICE_FADE_MS = 250
 
 @OptIn(UnstableApi::class)
 private fun cueInUpperArea(cue: Cue): Boolean = when {
@@ -3571,8 +3563,7 @@ private fun PlaybackAgeNotice(
     }
     val rating = advisory.rating ?: downloaded ?: return
 
-    val opacity = remember(episodeKey) { Animatable(0f) }
-    var active by remember(episodeKey) { mutableStateOf(false) }
+    var active by remember(episodeKey) { mutableStateOf((sessionNoticeStarted?.get() ?: 0L) == 0L) }
     var started by rememberSaveable(episodeKey) { mutableLongStateOf(0L) }
     LaunchedEffect(episodeKey, sessionNoticeStarted, playbackReady, visible) {
         active = false
@@ -3582,17 +3573,15 @@ private fun PlaybackAgeNotice(
         else if (started == 0L) started = now
         val end = (sessionNoticeStarted?.get() ?: started) +
             dev.asfakul.yumeiro.cache.DataCache.Settings.duration(dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.ANIME) * 1000L
-        if (end - android.os.SystemClock.elapsedRealtime() <= 2 * AGE_NOTICE_FADE_MS) return@LaunchedEffect
+        if (end <= now) return@LaunchedEffect
         active = true
-        opacity.animateTo(1f, tween(AGE_NOTICE_FADE_MS))
-        delay((end - android.os.SystemClock.elapsedRealtime() - AGE_NOTICE_FADE_MS).coerceAtLeast(0))
-        opacity.animateTo(0f, tween(AGE_NOTICE_FADE_MS))
+        delay(end - now)
         active = false
     }
 
-    if (active && visible) {
+    if (active && visible && playbackReady) {
         ViewerAdvisory(rating, advisory.descriptors,
-            modifier.graphicsLayer { alpha = opacity.value }.testTag("video_age_notice"), overlay = true)
+            modifier.testTag("video_age_notice"), overlay = true)
     }
 }
 

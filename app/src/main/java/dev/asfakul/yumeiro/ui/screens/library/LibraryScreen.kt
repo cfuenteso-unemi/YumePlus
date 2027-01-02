@@ -205,10 +205,7 @@ fun LibraryScreen(
     }
     val catData by dev.asfakul.yumeiro.library.LibraryCategories.Store.state(dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO).collectAsState()
     val shelfSavedAll = remember(shelfBookmarks, catData) { LibraryShelves.saved(shelfBookmarks, catData) }
-    var catSelected by androidx.compose.runtime.saveable.rememberSaveable(catProfile) { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.LaunchedEffect(catData, catSelected) {
-        if (catSelected != null && catData.tabFor(catSelected) != catSelected) catSelected = null
-    }
+    val (catSelected, selectCategory) = categoryChoice(catProfile.toString(), "video", catData)
     var catEditing by remember { mutableStateOf(false) }
     var catPicking by remember { mutableStateOf<dev.asfakul.yumeiro.online.OnlineBookmarks.Bookmark?>(null) }
     // #62: finished downloads (never the private vault) as a Downloaded shelf.
@@ -680,8 +677,8 @@ fun LibraryScreen(
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val available = maxWidth - 32.dp
                     if (t == LibraryTab.VIDEO) LazyColumn(
-                        state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("library_video"),
-                        modifier = Modifier.fillMaxSize().categorySwipe(catData, catSelected) { catSelected = it }.testTag("library_video"),
+                        state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("library_video:$catProfile:$catSelected"),
+                        modifier = Modifier.fillMaxSize().categorySwipe(catData, catSelected, onSelect = selectCategory).testTag("library_video"),
                         contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp)),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -720,7 +717,7 @@ fun LibraryScreen(
                         // r39 item 37: one list. Downloaded titles sit with the saved ones (marked, and they open their
                         // normal page, offline too); the Downloaded shelf is gone.
                         videoCategorySection(
-                            catData, shelfShown, catSelected, { catSelected = it }, { catEditing = true },
+                            catData, shelfShown, catSelected, selectCategory, { catEditing = true },
                             onOpenTitle = { onOpenOnlineTitle(it.toItem()) }, onSetCategories = { catPicking = it },
                             spec = layoutSpec, available = available, downloadedBy = shelfDownloadedBy, pending = pending,
                         )

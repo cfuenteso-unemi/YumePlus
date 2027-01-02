@@ -135,27 +135,47 @@ object TitleFacts {
         val aniListId: Int? = null,
         val malId: Int? = null,
         val kitsuId: Int? = null,
+        val imdbId: String? = null,
+        val aliases: List<String> = emptyList(),
+        val synopsis: String? = null,
+        val title: String? = null,
     ) {
         /** [this] first, [other] for anything [this] lacks. */
         fun or(other: Facts) = Facts(
-            released?.takeIf { it.isNotBlank() } ?: other.released, runtimeMin?.takeIf { it > 0 } ?: other.runtimeMin,
-            rating ?: other.rating, votes ?: other.votes,
+            released?.takeIf { (it.take(4).toIntOrNull() ?: 0) in 1800..2200 } ?: other.released, runtimeMin?.takeIf { it > 0 } ?: other.runtimeMin,
+            rating?.takeIf { it > 0 && it <= 10 } ?: other.rating, votes ?: other.votes,
             certification?.takeIf { AgeRating.from(it) != null } ?: other.certification,
             countries.ifEmpty { other.countries }, languages.ifEmpty { other.languages },
             directors.ifEmpty { other.directors }, writers.ifEmpty { other.writers }, companies.ifEmpty { other.companies },
-            network ?: other.network, cast.ifEmpty { other.cast }, trailers.ifEmpty { other.trailers },
-            (ratings + other.ratings).distinctBy { it.source }.map { score ->
+            network ?: other.network, cast.ifEmpty { other.cast }, (trailers + other.trailers).filter { it.url.isNotBlank() }.distinctBy { it.url },
+            (ratings + other.ratings).filter { it.value > 0 && it.value <= it.max }.sortedBy { providerOrder(it.source) }.distinctBy { it.source }.map { score ->
                 if (score.votes != null) score else score.copy(votes = other.ratings.firstOrNull { it.source == score.source }?.votes)
             },
             mergeStudios(studios, other.studios), tmdbId ?: other.tmdbId,
             logoUrl?.takeIf { it.isNotBlank() } ?: other.logoUrl,
             descriptors.filter { it.isNotBlank() }.ifEmpty { other.descriptors },
             aniListId ?: other.aniListId, malId ?: other.malId, kitsuId ?: other.kitsuId,
+            imdbId?.takeIf(IMDB::matches) ?: other.imdbId,
+            (aliases + other.aliases).filter(String::isNotBlank).distinct(),
+            synopsis?.takeIf { it.isNotBlank() && it.length >= other.synopsis.orEmpty().length } ?: other.synopsis,
+            title?.takeIf(String::isNotBlank) ?: other.title,
         )
         val isEmpty get() = this == Facts()
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+    internal fun providerOrder(source: String) = when (source) {
+        "IMDb" -> 0
+        "TMDB" -> 1
+        "AniList" -> 2
+        "MyAnimeList", "MAL", "Jikan" -> 3
+        "Kitsu" -> 4
+        else -> 5
+    }
+    internal fun clearRecentFacts() {
+        synchronized(recentFacts) { recentFacts.clear() }
+        synchronized(missed) { missed.clear() }
+    }
     private const val CACHE_NS = "facts_v4"
     private const val CACHE_MS = 7L * 24 * 60 * 60 * 1000
     private val UA = "Yumeiro/" + BuildConfig.VERSION_NAME + " (https://yumeiro.click; title facts)"
@@ -204,9 +224,20 @@ object TitleFacts {
     /** Extension facts plus, with an IMDb id, the free sources above; companies from TMDB / AniList. Never throws; off the main thread. */
     // The refresh flag follows only this load and its child tracker requests across IO threads.
     private val refreshing = ThreadLocal<Boolean>()
+    private val cacheStatus = ThreadLocal<((String) -> Unit)?>()
+    private val lifetime = ThreadLocal<Long>()
 
-    internal fun readFact(namespace: String, key: String, age: Long): String? =
-        if (refreshing.get() == true) null else dev.asfakul.yumeiro.cache.DataCache.read(namespace, key, age)
+    internal fun readFact(namespace: String, key: String, age: Long): String? {
+        val bypass = refreshing.get() == true
+        val value = if (bypass) null else dev.asfakul.yumeiro.cache.DataCache.read(namespace, key, lifetime.get() ?: age)
+        cacheStatus.get()?.invoke(when {
+            bypass -> "invalidada"
+            value == null -> "miss"
+            value.isBlank() -> "hit negativo"
+            else -> "hit válido"
+        })
+        return value
+    }
 
     private val recentFacts = object : LinkedHashMap<Pair<String, String>, Facts>(96, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, Facts>?) = size > 96
@@ -229,6 +260,13 @@ object TitleFacts {
         for (ns in listOf("title_snapshot", "age", "advisory")) remove(ns, diskKey)
     }
 
+    internal fun beginManualRefresh(key: String) {
+        synchronized(missed) { missed.remove(key) }
+    }
+
+    internal fun mergeResponse(previous: Facts, response: Facts?): Facts =
+        response?.or(previous) ?: previous
+
     internal fun rememberMiss(key: String) = synchronized(missed) { missed[key] = System.nanoTime() }
     internal fun recentMiss(key: String): Boolean = synchronized(missed) {
         missed[key]?.let { System.nanoTime() - it in 0L..60_000_000_000L } == true
@@ -242,12 +280,10 @@ object TitleFacts {
         (AgeRating.from(facts.certification) ?: AgeRating.from(extensionRating)) != null &&
             !facts.copy(certification = null, released = null, descriptors = emptyList()).isEmpty
 
-    internal suspend fun freshSnapshot(d: OnlineDetail): Facts? = withContext(Dispatchers.IO) {
-        val freshMs = dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs - 1
-        val saved = snapshot(d, freshMs)
-        val eligible = saved?.takeIf {
-            reusable(it, d.contentRating) && it.trailers.isNotEmpty() && it.runtimeMin != null &&
-                (d.kind != OnlineKind.ANIME || it.aniListId != null || it.malId != null)
+    internal suspend fun freshSnapshot(d: OnlineDetail, days: Int = 7): Facts? = withContext(Dispatchers.IO) {
+        val cache = dev.asfakul.yumeiro.cache.DataCache
+        val eligible = snapshot(d, Long.MAX_VALUE)?.takeIf {
+            MetadataPolicy.fresh(cache.ageOf("metadata_success", titleKey(d)), days, false)
         }
         eligible?.let { snapshot ->
             val merged = mergeDetail(d, snapshot)
@@ -275,19 +311,71 @@ object TitleFacts {
     suspend fun load(
         context: Context, d: OnlineDetail, force: Boolean = false,
         onPartial: suspend (Facts) -> Unit = {},
-    ): Facts =
-        withContext(Dispatchers.IO + refreshing.asContextElement(force)) {
+    ): Facts = refresh(context, d, force, {}, onPartial)
+
+    internal suspend fun refresh(
+        context: Context, d: OnlineDetail, force: Boolean,
+        event: (MetadataEvent) -> Unit, onPartial: suspend (Facts) -> Unit,
+    ): Facts = MetadataPolicy.serialized(titleKey(d)) {
+        val token = System.nanoTime()
+        fun log(message: String) = dev.asfakul.yumeiro.storage.AppLog.extension(context, "metadata", "$token $message")
+        fun report(e: MetadataEvent) {
+            event(e)
+            if (e.status != "…") log(e.toString())
+        }
+        log("${d.name} · ${d.api} · ${d.altTitles.take(3)} · " + if (force) "manual ↻" else "auto")
+        val days = MetadataPolicy.days(context)
+        if (!force) {
+            val cached = freshSnapshot(d, days)
+            if (cached != null || days == 0) {
+                report(MetadataEvent("Caché", if (cached != null) "OK" else "VACÍO", 0, "intervalo $days"))
+                return@serialized (cached ?: peek(d)).also { onPartial(it) }
+            }
+        }
+        val observer: (String) -> Unit = { report(MetadataEvent(it.substringBefore(" ·"), it.substringAfter(" · "), 0)) }
+        withContext(Dispatchers.IO + lifetime.asContextElement(days * 86400000L) + refreshing.asContextElement(force) + MetadataPolicy.trace.asContextElement(observer)) {
+            val successful = java.util.concurrent.atomic.AtomicBoolean()
+            suspend fun <T> source(name: String, block: suspend () -> T?): T? {
+                val start = System.nanoTime()
+                report(MetadataEvent(name, "…", 0))
+                var cacheState = if (force) "invalidada" else "miss"
+                val note: (String) -> Unit = { cacheState = it }
+                var status = "VACÍO"
+                return try {
+                    val answer = kotlinx.coroutines.withTimeoutOrNull(15000L) {
+                        withContext(cacheStatus.asContextElement(note)) { Result.success(block()) }
+                    }
+                    val value = answer?.getOrNull()
+                    status = when {
+                        answer == null -> "TIMEOUT"
+                        value == null -> "VACÍO"
+                        else -> "OK"
+                    }
+                    if (value != null && !name.startsWith("ID")) successful.set(true)
+                    value
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    status = "EXCEPTION ${failure.javaClass.simpleName}"
+                    null
+                } finally {
+                    report(MetadataEvent(name, status, (System.nanoTime() - start) / 1000000, cacheState))
+                }
+            }
             val own = fromDetail(d)
             val key = d.api to d.url
             val cache = dev.asfakul.yumeiro.cache.DataCache
             val diskKey = titleKey(d)
-            if (force) invalidateTitle(d.api, d.url, cache::remove)
-            val saved = if (force) null else snapshot(d)
+        if (force) beginManualRefresh(diskKey)
+        val saved = snapshot(d, Long.MAX_VALUE)
+        log("snapshot " + when { force -> "invalidada · respaldo=${saved != null}"; saved != null -> "hit válido"; else -> "miss" })
+        if (saved != null) report(MetadataEvent("Caché", "OK", 0, "Se preservan datos previos"))
             val memory = synchronized(recentFacts) { recentFacts[key] } ?: Facts()
             var current = mergeDetail(d, memory.or(saved ?: Facts()), own).or(Facts(released = d.year?.toString()))
             var written = saved
             suspend fun publish(part: Facts) = writes[diskKey.hashCode() and 31].withLock {
-                val merged = part.or(current).or(synchronized(recentFacts) { recentFacts[key] } ?: own)
+            kotlinx.coroutines.currentCoroutineContext().let { if (it[kotlinx.coroutines.Job]?.isActive == false) throw kotlinx.coroutines.CancellationException() }
+            val merged = mergeResponse(current, part).or(synchronized(recentFacts) { recentFacts[key] } ?: own)
                 current = merged.copy(certification = AgeRating.normalized(merged.certification))
                 val snapshotFacts = current.copy(ratings = current.ratings.filterNot { it.source == TrackerRatings.REFRACT_OWN })
                 synchronized(recentFacts) { recentFacts[key] = snapshotFacts }
@@ -304,26 +392,51 @@ object TitleFacts {
                 current.certification?.let { publishAge(d.api, d.url, it) }
                 onPartial(current)
             }
-            publish(current)
+        publish(current.copy(title = d.name, synopsis = d.plot, aliases = d.altTitles.toList()).or(current))
             val client = NetworkClient.get(context)
             coroutineScope {
-                val anime = async { TrackerRatings.animeIds(d) }
+            val anime = async {
+                val ids = source("IDs anime") { TrackerRatings.animeIds(d).takeIf { it.first != null || it.second != null } }
+                val al = ids?.first ?: saved?.aniListId ?: d.aniListId
+                val metadata = source("AniList") { TrackerRatings.animeMetadata(al) }
+                val mal = ids?.second ?: metadata?.optInt("idMal")?.takeIf { it > 0 } ?: saved?.malId ?: d.malId
+                val score = metadata?.optInt("averageScore")?.takeIf { it in 1..100 }
+                publish(Facts(aniListId = al, malId = mal, ratings = listOfNotNull(score?.let { Rating("AniList", it / 10.0) })))
+                Triple(al, mal, metadata)
+            }
+            val kitsu = async {
+                val malId = anime.await().second ?: return@async null
+                source("Kitsu") { TrackerRatings.kitsuItem(malId) }?.also { item ->
+                    val pct = item.optJSONObject("attributes")?.optDouble("averageRating")
+                    val rating = pct?.takeIf { it > 0 && it <= 100 }?.let { Rating("Kitsu", Math.round(it) / 10.0) }
+                    publish(Facts(kitsuId = item.optInt("id").takeIf { it > 0 }, ratings = listOfNotNull(rating)))
+                }
+            }
+            val jikan = async {
+                val malId = anime.await().second ?: return@async null
+                source("MAL") { TrackerRatings.malItem(malId) }?.also { row ->
+                    row.optDouble("score").takeIf { it > 0 && it <= 10 }?.let {
+                        publish(Facts(ratings = listOf(Rating("MyAnimeList", it))))
+                    }
+                }
+            }
                 val ref = dev.asfakul.yumeiro.sources.hub.YumeiroCatalog.refOf(d.url)
                 val tv = ref?.let { it.kind == "tv" } ?: (d.kind != OnlineKind.MOVIE)
                 val fallback = async {
                     if (d.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE))
-                        d.tmdbId ?: ref?.id?.toInt() ?: searchHub(d) else null
+                    d.tmdbId ?: ref?.id?.toString()?.toIntOrNull() ?: saved?.tmdbId ?: searchHub(d) else null
                 }
-                val resolved = async { resolveImdb(client, d) }
+            val resolved = async { saved?.imdbId ?: source("ID IMDb") { resolveImdb(client, d) } }
                 val earlyCinemeta = async {
                     val imdb = resolved.await() ?: return@async
-                    val facts = cachedFacts(imdb) ?: cinemetaFacts(client, imdb, d.kind == OnlineKind.MOVIE)
-                    if (facts != null) publish(facts.copy(certification = null))
+                val facts = source("IMDb") { cachedFacts(imdb) ?: cinemetaFacts(client, imdb, d.kind == OnlineKind.MOVIE) }
+                    if (facts != null) publish(facts.copy(certification = null, imdbId = imdb))
                 }
-                val initialHubId = fallback.await()
-                val initialHub = initialHubId?.let { hubTitle(it, tv) }
+            val initialHubId = fallback.await()
+            val initialHub = source("TMDB") { initialHubId?.let { hubTitle(it, tv) } }
                 val early = initialHub?.let(::root)
                 val hubFacts = Facts(
+                tmdbId = initialHubId,
                     logoUrl = early?.s("logo")?.takeIf { it.startsWith("https://") },
                     runtimeMin = early?.s("runtime")?.toIntOrNull(),
                     released = early?.s("date"),
@@ -331,11 +444,7 @@ object TitleFacts {
                     ratings = listOfNotNull(initialHub?.let(TrackerRatings::parseHub)),
                 )
                 publish(own.or(hubFacts).copy(certification = d.contentRating ?: hubFacts.certification))
-                val (al, suppliedMal) = anime.await()
-                val metadata = TrackerRatings.animeMetadata(al)
-                val mal = suppliedMal ?: metadata?.optInt("idMal")?.takeIf { it > 0 }
-                val kitsu = async { TrackerRatings.kitsuItem(mal) }
-                val jikan = async { TrackerRatings.malItem(mal) }
+            val (al, mal, metadata) = anime.await()
                 val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url)
                 val catalogAliases = metadata?.let(TrackerRatings::animeNames).orEmpty()
                 val animeFacts = Facts(aniListId = al, malId = mal,
@@ -354,7 +463,7 @@ object TitleFacts {
                     }.orEmpty()
                     val local = MangaFacts.local(d.tags + genres, d.plot.orEmpty(), "").age
                     val certificate = AgeRating.normalized(d.contentRating) ?: AgeRating.normalized(hubFacts.certification)
-                        ?: TrackerRatings.kitsuAge(item) ?: AgeRating.normalized(jikan.await()?.optString("rating")) ?: local
+                        ?: TrackerRatings.kitsuAge(item) ?: AgeRating.normalized(jikan.await()?.optString("rating")) ?: saved?.certification ?: local
                     val earlyTrailer = if (own.trailers.isEmpty()) TrackerRatings.trailer(
                         TrackerRatings.ids(d, null, null, tv), metadata, item, null
                     ) else null
@@ -363,15 +472,17 @@ object TitleFacts {
                     publish(part)
                     part
                 }
-                val aliases = (catalogAliases.map(::cleanTitle) + d.altTitles + names.drop(1)).distinct()
-                    .filterNot { matchesTitle(it, cleanTitle(d.name)) }.take(5)
+            val aliases = (catalogAliases.map(::cleanTitle) + d.altTitles + saved?.aliases.orEmpty() + names.drop(1)).distinct()
+                .filterNot { matchesTitle(it, cleanTitle(d.name)) }.take(5)
                 val hubId = initialHubId ?: if (d.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE))
-                    aliases.firstNotNullOfOrNull { searchHub(d.copy(name = it)) } else null
+                    source("TMDB") { aliases.firstNotNullOfOrNull { searchHub(d.copy(name = it)) } } else null
                 val hub = initialHub ?: hubId?.let { hubTitle(it, tv) }
                 val data = hub?.let(::root)
                 val id = resolved.await() ?: data?.s("imdb")?.takeIf(IMDB::matches)
-                    ?: aliases.firstNotNullOfOrNull { resolveImdb(client, d.copy(name = it)) }
-                    ?: (listOf(d.name) + aliases).firstNotNullOfOrNull { TrackerRatings.searchImdb(d.copy(name = it)) }
+                ?: source("IMDb") {
+                    aliases.firstNotNullOfOrNull { resolveImdb(client, d.copy(name = it)) }
+                        ?: (listOf(d.name) + aliases).firstNotNullOfOrNull { TrackerRatings.searchImdb(d.copy(name = it)) }
+                }
                 val remote = async { remoteFacts(client, d, id) }
                 val studios = async {
                     if (al != null || mal != null) runCatching { aniListStudios(al, mal) }.getOrNull().orEmpty()
@@ -391,12 +502,13 @@ object TitleFacts {
                 val tmdb = hubId ?: base.tmdbId
                 val ids = TrackerRatings.ids(d, id, tmdb, tv).copy(aniList = al, mal = mal, anime = al != null || mal != null || d.kind == OnlineKind.ANIME)
                 val more = async {
-                    TrackerRatings.load(ids, base.ratings.map { it.source }.toSet() + "TMDB") { rating ->
+                    TrackerRatings.load(ids, peek(d).ratings.map { it.source }.toSet() + if (tmdb == null) setOf("TMDB") else emptySet<String>()) { rating ->
                         publish(Facts(ratings = listOf(rating)))
                     }
                 }
                 val tmdbBody = hub ?: tmdb?.let { hubTitle(it, tv) }
                 val tmdbRating = tmdbBody?.let(TrackerRatings::parseHub)
+            if (tmdbRating != null) publish(Facts(tmdbId = tmdb, ratings = listOf(tmdbRating)))
                 val remoteHub = if (hub == null) tmdbBody?.let(::root) else null
                 val resolvedCertificate = AgeRating.normalized(d.contentRating)
                     ?: acceptedCertificate("TMDB (ID externo)", remoteHub?.let(::tmdbCertificate))
@@ -412,6 +524,7 @@ object TitleFacts {
                 val finalPart = base.copy(
                     trailers = base.trailers.ifEmpty { listOfNotNull(extra) },
                     tmdbId = tmdb,
+                imdbId = id, aliases = aliases,
                     kitsuId = kitsu.await()?.optInt("id")?.takeIf { it > 0 },
                     released = base.released ?: (data ?: remoteHub)?.s("date"),
                     runtimeMin = base.runtimeMin ?: (data ?: remoteHub)?.s("runtime")?.toIntOrNull(),
@@ -424,14 +537,20 @@ object TitleFacts {
                 earlyCinemeta.await()
                 publish(finalPart)
                 val result = current
-                if (!result.isEmpty) cache.write("title_snapshot", diskKey, json.encodeToString(
-                    Facts.serializer(), result.copy(ratings = result.ratings.filterNot { it.source == TrackerRatings.REFRACT_OWN }),
-                ))
+            if (successful.get()) cache.write("metadata_success", diskKey, "ok")
+            report(MetadataEvent("Merge", "OK", (System.nanoTime() - token) / 1000000,
+                "IMDb=$id TMDB=$tmdb AniList=$al MAL=$mal Kitsu=${result.kitsuId} · PG=${result.certification}"))
+            log("merge IMDb=$id TMDB=$tmdb AniList=$al MAL=$mal Kitsu=${result.kitsuId} scores=${ratingChips(d.score, d.api, result)} edad=${result.certification} respaldo=${saved != null}")
                 runCatching {
                     if (dev.asfakul.yumeiro.storage.StorageRoot.rootUri(context) == null) return@runCatching
                     // Keep private tracker scores, signed URLs and extension headers out of exported summaries.
                     val scores = ratingChips(d.score, d.api, result).filterNot { it.source == TrackerRatings.REFRACT_OWN }
-                    val summary = org.json.JSONObject().put("title", d.name).put("synopsis", d.plot)
+            val summary = org.json.JSONObject().put("title", d.name).put("synopsis", result.synopsis)
+                .put("aliases", org.json.JSONArray(result.aliases)).put("imdb", id).put("tmdb", tmdb)
+                .put("anilist", al).put("mal", mal).put("kitsu", result.kitsuId)
+                .put("released", result.released).put("runtime", result.runtimeMin)
+                .put("logo", result.logoUrl?.takeUnless { '?' in it })
+                .put("trailers", org.json.JSONArray(result.trailers.map { it.url }.filter { youTubeId(it) != null }))
                         .put("genres", org.json.JSONArray(d.tags)).put("age", AgeRating.normalized(result.certification))
                         .put("ratings", org.json.JSONArray().apply {
                             scores.forEach { score ->
@@ -439,19 +558,24 @@ object TitleFacts {
                                     .put("max", score.max).put("votes", score.votes))
                             }
                         })
-                    dev.asfakul.yumeiro.storage.StorageRoot.mirrorTitle(context, "metadata", "video|" + d.api + "|" + d.url,
+                    val mirrored = dev.asfakul.yumeiro.storage.StorageRoot.mirrorTitle(context, "metadata", "video|" + d.api + "|" + d.url,
                         "application/json", summary.toString().toByteArray())
+            report(MetadataEvent("SAF", if (mirrored) "OK" else "ERROR", 0, if (mirrored) "guardado" else "caché interna"))
                 }.onFailure { android.util.Log.w("TitleFacts", "metadata", it) }
                 result
             }
         }
+    }
 
-    internal suspend fun readingScore(title: String, novel: Boolean, force: Boolean): String? =
+    internal suspend fun readingScore(title: String, novel: Boolean, force: Boolean, days: Int = 7): String? =
         withContext(Dispatchers.IO) {
             val name = if (novel) cleanTitle(title) else MangaFacts.clean(title)
             val key = "$novel|" + if (novel) norm(name) else MangaFacts.canonical(name)
             val cache = dev.asfakul.yumeiro.cache.DataCache
-            if (!force) cache.read("reading_facts", key, dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs)?.let { return@withContext it }
+        if (!force) {
+            cache.read("reading_facts", key, if (days == 0) Long.MAX_VALUE else days * 86400000L)?.let { return@withContext it }
+            if (days == 0) return@withContext null
+        }
             fun matches(candidate: String) = if (novel) matchesTitle(candidate, name) else MangaFacts.equivalent(candidate, name)
             val rows = runCatching {
                 aniList(
@@ -502,7 +626,7 @@ object TitleFacts {
         if (memory.rating != null && memory.descriptors.isNotEmpty() &&
             synchronized(recentFacts) { recentFacts[detail.api to detail.url]?.certification != null }
         ) return@withContext memory
-        val disk = snapshot(detail)
+        val disk = snapshot(detail, Long.MAX_VALUE)
         val parts = readFact("advisory", key, CACHE_MS)?.lines().orEmpty()
         val age = memory.rating ?: AgeRating.from(disk?.certification) ?: AgeRating.from(parts.firstOrNull())
             ?: AgeRating.from(readFact("age", key, CACHE_MS))
@@ -552,7 +676,13 @@ object TitleFacts {
     private suspend fun remoteFacts(client: OkHttpClient, detail: OnlineDetail, imdb: String?): Facts {
         if (imdb == null) return Facts()
         val remote = cachedFacts(imdb) ?: fetch(client, imdb, detail.kind == OnlineKind.MOVIE).also { facts ->
-            if (!facts.isEmpty) dev.asfakul.yumeiro.cache.DataCache.write(CACHE_NS, imdb, json.encodeToString(Facts.serializer(), facts))
+            if (!facts.isEmpty) {
+                val cache = dev.asfakul.yumeiro.cache.DataCache
+                val previous = cache.read(CACHE_NS, imdb, Long.MAX_VALUE)?.let {
+                    runCatching { json.decodeFromString(Facts.serializer(), it) }.getOrNull()
+                }
+                cache.write(CACHE_NS, imdb, json.encodeToString(Facts.serializer(), facts.or(previous ?: Facts())))
+            }
         }
         return remote
     }
@@ -667,11 +797,11 @@ object TitleFacts {
     /** H-11: the IMDb id for [title] ([year]) from Cinemeta search; cached 7 days (also "none", as an empty id). */
     internal fun findImdb(client: OkHttpClient, title: String, year: Int?, movie: Boolean): String? {
         val key = "v2|${if (movie) "m" else "s"}|${norm(title)}|${year ?: 0}"
-        readFact(ID_NS, key, CACHE_MS)?.let { return it.ifBlank { null } }
+        readFact(ID_NS, key, CACHE_MS)?.takeIf(IMDB::matches)?.let { return it }
         val body = get(client, "https://v3-cinemeta.strem.io/catalog/${if (movie) "movie" else "series"}/top/search=${java.net.URLEncoder.encode(title.take(80), "UTF-8").replace("+", "%20")}.json")
             ?: return null // offline or failed: not cached, asked again next time
         val id = pickImdb(parseSearch(body), title, year)
-        dev.asfakul.yumeiro.cache.DataCache.write(ID_NS, key, id.orEmpty())
+        if (id != null) dev.asfakul.yumeiro.cache.DataCache.write(ID_NS, key, id)
         android.util.Log.i("YuFacts", "imdb lookup '${title.take(40)}' ${year ?: "?"} -> ${id ?: "none"}")
         return id
     }
@@ -750,8 +880,8 @@ object TitleFacts {
     }
 
     private fun get(client: OkHttpClient, url: String): String? = runCatching {
-        client.newCall(Request.Builder().url(url).header("User-Agent", UA).header("Accept", "application/json, application/sparql-results+json").build())
-            .execute().use { r -> if (r.isSuccessful) r.body.string() else null }
+        MetadataPolicy.request(client, Request.Builder().url(url).header("User-Agent", UA)
+            .header("Accept", "application/json, application/sparql-results+json").build())
     }.getOrNull()
 
     private val IMDB = Regex("tt\\d{5,10}")

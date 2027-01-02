@@ -468,11 +468,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     // r37 item 7: Reading categories over the saved manga; a long-press sets a title's categories.
     val cats = readingCategories(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA)
     val categoryProfile by dev.asfakul.yumeiro.profiles.Profiles.currentFlow.collectAsState()
-    var catPick by androidx.compose.runtime.saveable.rememberSaveable(categoryProfile) { mutableStateOf<String?>(null) }
-    val catSel = validCategory(cats, catPick)
-    androidx.compose.runtime.LaunchedEffect(cats, catPick) {
-        if (catPick != null && catSel != catPick) catPick = null
-    }
+    val (catSel, selectCategory) = categoryChoice(categoryProfile.toString(), "manga", cats)
     var catEditing by remember { mutableStateOf(false) }
     var catFor by remember { mutableStateOf<MangaLibrary.Entry?>(null) }
     val saved = remember(savedAll, cats, catSel) { dev.asfakul.yumeiro.library.LibraryCategories.readingIn(cats, savedAll, ::mangaCategoryKey, catSel) }
@@ -528,8 +524,8 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
     val spec = rememberShelfLayout(ShelfLayout.Page.READING)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
     val available = maxWidth - 32.dp
-    LazyColumn(Modifier.fillMaxSize().categorySwipe(cats, catSel, tools.query.isBlank()) { catPick = it }.testTag("reading_library"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_library"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, cats, savedAll, ::mangaCategoryKey, catSel, { catPick = it }, { catEditing = true })
+    LazyColumn(Modifier.fillMaxSize().categorySwipe(cats, catSel, tools.query.isBlank(), selectCategory).testTag("reading_library"), state = dev.asfakul.yumeiro.ui.components.ScrollMemory.list("reading_library:$categoryProfile:$catSel"), contentPadding = dev.asfakul.yumeiro.ui.components.dockPadding(PaddingValues(16.dp, 8.dp, 16.dp, 140.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (savedAll.isNotEmpty()) readingCategoryTabs(dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA, cats, savedAll, ::mangaCategoryKey, catSel, selectCategory, { catEditing = true })
         if (savedAll.isNotEmpty() && saved.isEmpty()) item("lib_cat_empty") { CategoryEmpty() }
         else if (saved.isEmpty()) {
             item("sv_empty") {
@@ -563,6 +559,7 @@ fun ReadingLibraryContent(onOpenTitle: (MangaItem) -> Unit, onOpenSources: () ->
                 dev.asfakul.yumeiro.ui.components.ScoredCover(e.score) {
                     dev.asfakul.yumeiro.ui.screens.manga.MangaCoverImage(e.providerId, e.cover, Modifier.fillMaxSize(), mangaUrl = e.url)
                 }
+                if (!sel.active) SourceMark(e.providerId, "manga")
                 if (sel.active) dev.asfakul.yumeiro.fork.SelectionMark(e.key in sel.keys)
                 // forkbycarl: unread chapters, known after the first library update.
                 val unread = unreadCounts.value[e.key] ?: 0

@@ -233,7 +233,7 @@ internal object MangaFacts {
         val work = canonical(title)
         val share = shared && work.isNotBlank()
         locks[(if (share) work else key).hashCode() and 31].withLock {
-            var catalog = if (share && !force) readWork(work)?.let {
+            var catalog = if (share) readWork(work)?.let {
                 runCatching { Json.decodeFromString(Info.serializer(), it) }.getOrNull()
             } ?: Info() else Info()
             val cached = read()?.let { runCatching { Json.decodeFromString(Info.serializer(), it) }.getOrNull() }
@@ -243,26 +243,27 @@ internal object MangaFacts {
                 return merged.copy(type = local.type.ifBlank { catalog.type }, age = age, audienceKey = AgeRating.from(age)?.name)
             }
             var result = prefer(received, prefer(cached, local.merge(catalog).merge(cached ?: Info())))
-            if (share && !cacheOnly) result = prefer(received, combined())
+            if (share && !cacheOnly) result = prefer(received, combined().merge(result))
             if (received == null && cached != null && legacyKey != null && key != legacyKey && !fresh && cacheOnly) {
                 // A reader must not renew the age of an expired snapshot.
                 emit(result)
                 return@withLock
             }
             fun publish(next: Info) {
-                result = next
-                if (next != cached && (next.age != null || next.type.isNotBlank() || next.warnings.isNotEmpty())) save(Json.encodeToString(Info.serializer(), next))
-                emit(next)
+                result = next.merge(result)
+                if (next != cached && (next.age != null || next.type.isNotBlank() || next.warnings.isNotEmpty())) save(Json.encodeToString(Info.serializer(), result))
+                emit(result)
             }
             publish(result)
-            if (cacheOnly || (!force && fresh && (if (share) catalog.officialAge != null && catalog.complete && result.genres.isNotEmpty() &&
-                    result.year != null && result.status != null && result.score != null
-                else AgeRating.from(cached?.age) != null && cached?.type?.isNotBlank() == true))) return@withLock
+            // Legacy snapshots can be marked complete with only the format and no usable rating.
+            fun Info.hasAdvisory() = type.isNotBlank() && AgeRating.from(age) != null
+            val reusable = cached?.hasAdvisory() == true || (catalog.complete && catalog.hasAdvisory())
+            if (cacheOnly || (!force && fresh && reusable)) return@withLock
             val refresh = force || (!fresh && cached != null)
             result = result.copy(complete = false)
             val names = (searchNames(title, description, url) + catalog.aliases + listOfNotNull(work.takeIf { share })).toMutableList()
             for (index in if (share) listOf(2, 3, 1, 0, 4) else (0..4).toList()) {
-                if (share && catalog.officialAge != null && catalog.type.isNotBlank() && catalog.genres.isNotEmpty() &&
+                if (!force && share && catalog.officialAge != null && catalog.type.isNotBlank() && catalog.genres.isNotEmpty() &&
                     catalog.year != null && catalog.status != null && catalog.score != null) break
                 if (!share && (!refresh || index > 0 && result != cached?.copy(complete = false)) && result.age != null && result.type.isNotBlank() && result.warnings.isNotEmpty()) break
                 for (name in names.distinctBy(::norm).filter { it.length in 1..180 }.take(if (share) 4 else 12)) {

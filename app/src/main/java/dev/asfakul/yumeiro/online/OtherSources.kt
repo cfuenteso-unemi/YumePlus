@@ -46,10 +46,10 @@ object OtherSources {
     const val MAX_SOURCES = 20
     /** forkbycarl SRC-1: extra places kept for Aniyomi sources, so a long list of streaming sources never pushes them out. */
     const val ANIYOMI_SLOTS = 6
-    const val LOADS = 4
+    const val LOADS = 6
     const val OWN_HOLD_MS = 3_000L
     const val SWEEP_MS = 45_000L
-    private const val LOAD_MS = 20_000L
+    private const val LOAD_MS = 12_000L
     private const val PREFS = "yu_other_sources"
 
     enum class Mode(val label: String, val detail: String) {
@@ -238,7 +238,7 @@ object OtherSources {
      * The sweep for [detail]'s [episode] in [version]: searches [apis] together, loads the matching titles
      * ([LOADS] at a time) and streams their links. Waits for [start] first ("When needed" mode): true searches, false skips.
      */
-    fun sweep(detail: OnlineDetail, version: String, episode: OnlineEpisode?, apis: List<MainAPI>, start: CompletableDeferred<Boolean>? = null, lane: Int = PriorityGate.PICKED, trace: SourceTrace? = null, sharedSlots: Semaphore = Semaphore(LOADS)): Flow<Hit> = channelFlow {
+    fun sweep(detail: OnlineDetail, version: String, episode: OnlineEpisode?, apis: List<MainAPI>, start: CompletableDeferred<Boolean>? = null, lane: Int = PriorityGate.PICKED, trace: SourceTrace? = null, sharedSlots: Semaphore = Semaphore(LOADS), force: Boolean = false): Flow<Hit> = channelFlow {
         if (start?.await() == false) return@channelFlow
         if (apis.isEmpty()) return@channelFlow
         val series = seriesOf(detail.type) ?: when (detail.kind) { OnlineKind.MOVIE -> false; OnlineKind.SERIES -> true; else -> if (episode == null) false else null }
@@ -258,6 +258,7 @@ object OtherSources {
         val knownNames = detail.altTitles.map(::queryFor).filter { it.isNotBlank() && !it.equals(q, true) }
             .distinctBy { it.lowercase() }.take(ALT_QUERIES)
         Log.i(TAG, "Looking for alternatives in ${apis.size} sources")
+        val sweepStarted = System.nanoTime()
         trace?.queue(apis)
         withTimeoutOrNull(SWEEP_MS) {
             coroutineScope {
@@ -292,7 +293,7 @@ object OtherSources {
                             val retries = if (anime) animeRetries else streamingRetries
                             suspend fun searchNames(names: List<String>): OnlineItem? = retries.withPermit {
                                 names.firstNotNullOfOrNull { alias ->
-                                    pick(alias, detail.year, expectedSeries, OnlineRepository.searchPage(api, alias, 1))
+                                    pick(alias, detail.year, expectedSeries, withTimeoutOrNull(6500L) { OnlineRepository.searchPage(api, alias, 1) }.orEmpty())
                                 }
                             }
                             val match = if (first.isEmpty() && matchAliases) {
@@ -307,12 +308,15 @@ object OtherSources {
                                 }
                                 else -> emptyList()
                             }
+                            val completed = withTimeoutOrNull(25000L) {
                             if (selected.isNotEmpty()) follow(
                                 api, update.api, selected, detail, version, episode,
                                 if (anime) animeLoads else streamingLoads,
-                                if (anime) animeExtractions else streamingExtractions, trace, sharedSlots,
+                                if (anime) animeExtractions else streamingExtractions, trace, sharedSlots, force,
                             )
-                            trace?.finish(update.api)
+                                true
+                            }
+                            trace?.finish(update.api, if (completed == null) "timeout" else null)
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (error: Exception) {
@@ -324,10 +328,11 @@ object OtherSources {
             }
         }
         trace?.finishPending(byName.keys)
+        Log.i(TAG, "Sweep ${apis.size} sources · ${(System.nanoTime() - sweepStarted) / 1000000} ms")
     }
 
     /** Try same-named results until the matching release yields a playable video. */
-    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, candidates: List<OnlineItem>, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore, trace: SourceTrace?, slots: Semaphore) {
+    private suspend fun kotlinx.coroutines.channels.ProducerScope<Hit>.follow(api: MainAPI, apiName: String, candidates: List<OnlineItem>, detail: OnlineDetail, version: String, episode: OnlineEpisode?, loads: Semaphore, extractions: Semaphore, trace: SourceTrace?, slots: Semaphore, force: Boolean) {
         var error: String? = null
         for (candidate in candidates) {
             val other = try {
@@ -354,7 +359,7 @@ object OtherSources {
             val pendingMedia = mutableListOf<LinkEvent>()
             extractions.withPermit {
                 slots.withPermit {
-                    OnlineRepository.links(api, data).collect { event ->
+                    OnlineRepository.links(api, data, force = force, alternative = true).collect { event ->
                         if (event is LinkEvent.Done && event.error != null) error = event.error
                         if (!playable && event is LinkEvent.Link && !event.link.audioOnly) {
                             playable = true
