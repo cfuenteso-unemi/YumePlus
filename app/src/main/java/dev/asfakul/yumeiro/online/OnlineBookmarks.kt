@@ -250,6 +250,7 @@ object OnlineBookmarks {
     fun remove(context: Context, api: String, url: String) {
         ensureLoaded(context)
         update { list -> list.filterNot { it.api == api && it.url == url } }
+        dev.asfakul.yumeiro.fork.UpdateFailures.clear(context, "anime", "$api|$url")
         taste(context, api, url)
     }
 

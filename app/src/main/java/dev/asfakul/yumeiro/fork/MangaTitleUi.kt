@@ -96,6 +96,8 @@ fun MangaTitleHeader(
    banner: String? = null,
    titleKey: String? = null,
    revision: Int = 0,
+   description: String = "",
+   sourceUrl: String = "",
 ) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
@@ -110,7 +112,7 @@ fun MangaTitleHeader(
         },
         details = {
             TitleMetadataChips(metadata)
-            ReadingCatalogueScore(title, novel = false, revision = revision)
+            ReadingCatalogueScore(title, novel = false, revision = revision, description = description, url = sourceUrl)
         },
     )
 }
@@ -453,9 +455,13 @@ fun MangaChapterLine(
 }
 
 @Composable
-internal fun ReadingCatalogueScore(title: String, novel: Boolean, revision: Int) {
-    val score by androidx.compose.runtime.produceState<String?>(null, title, novel, revision) {
-        value = dev.asfakul.yumeiro.online.meta.TitleFacts.readingScore(title, novel, revision > 0)
+internal fun ReadingCatalogueScore(title: String, novel: Boolean, revision: Int, description: String = "", url: String = "") {
+    val score by androidx.compose.runtime.produceState<String?>(null, title, novel, revision, description, url) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.asfakul.yumeiro.online.meta.MangaFacts.searchNames(title, description, url).firstNotNullOfOrNull {
+                dev.asfakul.yumeiro.online.meta.TitleFacts.readingScore(it, novel, revision > 0)
+            }
+        }
     }
     score?.let { TitleMetadataChips(listOf(it)) }
 }

@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.ui.screens.online
 
+import dev.asfakul.yumeiro.online.download.DownloadPolicy
+
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.statusBars
 import dev.asfakul.yumeiro.ui.components.tabSwipe
@@ -243,6 +245,28 @@ fun BoxScope.OnlinePlayerOverlay(controlsVisible: Boolean, player: dev.asfakul.y
     }
     BackHandler(enabled = panel != null) { panel = null }
 
+    LaunchedEffect(state.phase, state.index, state.version, state.detail.url) {
+        val next = state.index + 1
+        if (state.phase == OnlineSession.Phase.PLAYING && state.index >= 0 && DownloadPolicy.enabled(context, "ahead") &&
+            !dev.asfakul.yumeiro.security.Privacy.incognito.value) {
+            val episode = state.episodes.getOrNull(next) ?: return@LaunchedEffect
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.asfakul.yumeiro.online.download.OnlineDownloads.enqueueEpisodes(
+                    context, state.detail, state.version, listOf(next to episode))
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(state.detail.api, state.detail.url, state.episode?.data) {
+        onDispose {
+            val data = state.episode?.data ?: state.detail.playData
+            if (data != null && DownloadPolicy.enabled(context, "finished") &&
+                !dev.asfakul.yumeiro.security.Privacy.incognito.value &&
+                dev.asfakul.yumeiro.online.OnlineHistory.progressOf(state.detail.api, data)?.finished == true) {
+                dev.asfakul.yumeiro.online.download.OnlineDownloads.removeWatched(
+                    context, state.detail.api, setOf(data), "finished", state.detail.url)
+            }
+        }
+    }
     // Anime: AniSkip intro / outro button (or automatic skip).
     LaunchedEffect(state.videoId, state.phase) {
         if (state.phase == OnlineSession.Phase.PLAYING) dev.asfakul.yumeiro.online.anime.AnimeSync.load(context, state.detail, state.episode, state.index, player.durationMs())

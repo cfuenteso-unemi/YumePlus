@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.sources.manga
 
+import dev.asfakul.yumeiro.online.download.DownloadPolicy
+
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -24,8 +26,6 @@ import kotlinx.coroutines.flow.first
 import dev.asfakul.yumeiro.notify.AppNotifier
 import dev.asfakul.yumeiro.notify.TitleLinks
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -61,7 +61,16 @@ object MangaOffline {
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val gate = Mutex()
+    private val gate = dev.asfakul.yumeiro.online.download.DownloadSlots(
+        DownloadPolicy.sourceLimit, MutableStateFlow(1),
+    )
+
+    private suspend fun withSource(task: Task, run: suspend () -> Unit) {
+        DownloadPolicy.sourceLimit.value = DownloadPolicy.sources(task.context)
+        gate.acquire(task.id, task.provider.id)
+        try { run() } finally { gate.release(task.id) }
+    }
+
     private val jobs = HashMap<String, Job>()
     private val tasks = HashMap<String, Task>()
     private val _notificationRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -104,6 +113,52 @@ object MangaOffline {
         val key = folderName(providerId, chapterUrl)
         return roots(c, profile).map { File(it, key) }.firstOrNull { read(it) != null } ?: File(root(c, profile), key)
     }
+    @Suppress("DEPRECATION")
+    private suspend fun splitPages(dir: File, count: Int): Int {
+        val staging = File(dir, "slices").apply { mkdirs() }
+        var output = 0
+        for (i in 0 until count) {
+            val page = pageFile(dir, i)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(page.path, bounds)
+            val decoder = if (bounds.outHeight > 4096 && bounds.outHeight > bounds.outWidth * 3)
+                runCatching { android.graphics.BitmapRegionDecoder.newInstance(page.path, false) }.getOrNull() else null
+            if (decoder == null) {
+                check(page.renameTo(pageFile(staging, output++)))
+                continue
+            }
+            try {
+                for (y in 0 until decoder.height step 2048) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val region = android.graphics.Rect(0, y, decoder.width, minOf(y + 2048, decoder.height))
+                    val bitmap = checkNotNull(decoder.decodeRegion(region, null))
+                    try {
+                        pageFile(staging, output++).outputStream().use {
+                            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                        }
+                    } finally { bitmap.recycle() }
+                }
+            } finally { decoder.recycle() }
+            check(page.delete())
+        }
+        for (i in 0 until output) check(pageFile(staging, i).renameTo(pageFile(dir, i)))
+        staging.delete()
+        return output
+    }
+
+    internal fun removeRead(c: Context, item: MangaItem, urls: List<String>, option: String) {
+        if (!DownloadPolicy.enabled(c, option)) return
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
+        scope.launch {
+            if (!DownloadPolicy.removable(c, dev.asfakul.yumeiro.library.LibraryCategories.Domain.MANGA,
+                    "${item.providerId}|${item.url}")) return@launch
+            urls.forEach { url ->
+                if (profile == dev.asfakul.yumeiro.profiles.Profiles.currentId(c) &&
+                    saved(c, item.providerId, url)?.mangaUrl == item.url) delete(c, item.providerId, url)
+            }
+        }
+    }
+
     private fun pageFile(dir: File, i: Int) = File(dir, String.format(java.util.Locale.ROOT, "%04d.img", i))
     /** r55 item 27: the page files of a saved chapter in order (for the YTG Cloud .cbz); empty when not saved. */
     internal fun pageFiles(c: Context, providerId: String, chapterUrl: String): List<File> =
@@ -128,8 +183,22 @@ object MangaOffline {
         MangaChapterOrder.newestFirst(list(c).filter { it.providerId == providerId && it.mangaUrl == mangaUrl }.map { it.chapter() })
 
     /** Every saved chapter, newest download first. */
-    fun list(c: Context): List<Saved> = indexed(c, dev.asfakul.yumeiro.profiles.Profiles.currentId(c))
-        .map { it.second }.sortedByDescending { it.savedAt }
+    private data class Index(val profile: String, val revision: Int, val time: Long, val entries: List<Saved>)
+    @Volatile private var index: Index? = null
+
+    internal fun invalidateIndex() { index = null; _changes.update { it + 1 } }
+
+    fun list(c: Context): List<Saved> {
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
+        val revision = _changes.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        val hours = DownloadPolicy.prefs(c).getInt("hours", 0)
+        index?.takeIf { it.profile == profile && it.revision == revision &&
+            (hours == 0 || now - it.time < hours * 3600000L) }?.let { return it.entries }
+        val entries = indexed(c, profile).map { it.second }.sortedByDescending { it.savedAt }
+        index = Index(profile, revision, now, entries)
+        return entries
+    }
 
     private fun indexed(c: Context, profile: String): List<Pair<File, Saved>> =
         roots(c, profile).flatMap { root ->
@@ -138,6 +207,7 @@ object MangaOffline {
         }.distinctBy { (_, saved) -> saved.providerId to saved.chapterUrl }
 
     internal fun publishIndexed(c: Context, profile: String): Boolean {
+        if (!DownloadPolicy.enabled(c, "cbz")) return true
         var success = true
         for ((dir, item) in indexed(c, profile)) {
             try {
@@ -174,7 +244,7 @@ object MangaOffline {
         val key = folderName(provider.id, chapter.url)
         val dir = folder(c, provider.id, chapter.url, profile)
         read(dir)?.let { existing ->
-            dev.asfakul.yumeiro.storage.SafDownloads.manga(
+            if (DownloadPolicy.enabled(c, "cbz")) dev.asfakul.yumeiro.storage.SafDownloads.manga(
                 c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
                 (0 until existing.pages).map { pageFile(dir, it) }, provider.name, provider.lang,
             )
@@ -185,31 +255,33 @@ object MangaOffline {
         val part = File(dir.path + ".part")
         part.deleteRecursively(); part.mkdirs()
         try {
+            while (!DownloadPolicy.wifiAllowed(c)) kotlinx.coroutines.delay(3000)
             val refs = provider.pages(chapter.url)
             if (refs.isEmpty()) error("This chapter has no pages")
-            var bytes = 0L
             var completed = 0
             task?.counts = 0 to refs.size
             task?.post(if (task.paused.value) AppNotifier.DownloadNotice.PAUSED else AppNotifier.DownloadNotice.RUNNING)
-            for (batch in refs.indices.chunked(3)) {
+            for (batch in refs.indices.chunked(DownloadPolicy.prefs(c).getInt("pages", 3).coerceIn(1, 10))) {
                 task?.paused?.first { !it }
                 ensureActive()
-                bytes += coroutineScope {
+                coroutineScope {
                     batch.map { index ->
                         async {
-                            val image = provider.image(refs[index])
+                            while (!DownloadPolicy.wifiAllowed(c)) kotlinx.coroutines.delay(3000)
+                        val image = provider.image(refs[index])
                             pageFile(part, index).writeBytes(image.bytes)
-                            image.bytes.size.toLong()
-                        }
-                    }.awaitAll().sum()
+                            }
+                    }.awaitAll()
                 }
                 completed += batch.size
                 task?.counts = completed to refs.size
                 task?.post(if (task.paused.value) AppNotifier.DownloadNotice.PAUSED else AppNotifier.DownloadNotice.RUNNING)
-                _progress.value = _progress.value + (key to completed.toFloat() / refs.size)
+                _progress.update { it + (key to completed.toFloat() / refs.size) }
             }
             task?.paused?.first { !it }
-            val saved = Saved(provider.id, item.url, item.title, chapter.url, chapter.name, refs.size, bytes, System.currentTimeMillis(),
+            val count = if (DownloadPolicy.enabled(c, "split")) splitPages(part, refs.size) else refs.size
+            val bytes = (0 until count).sumOf { pageFile(part, it).length() }
+            val saved = Saved(provider.id, item.url, item.title, chapter.url, chapter.name, count, bytes, System.currentTimeMillis(),
                 MangaChapterOrder.numberOf(chapter))
             File(part, "meta.json").writeText(JSONObject().put("provider", saved.providerId).put("manga", saved.mangaUrl)
                 .put("title", saved.mangaTitle).put("chapter", saved.chapterUrl).put("name", saved.chapterName)
@@ -217,22 +289,22 @@ object MangaOffline {
             dir.deleteRecursively()
             if (!part.renameTo(dir)) error("Couldn't save the chapter")
             _changes.update { it + 1 }
-            dev.asfakul.yumeiro.storage.SafDownloads.manga(
+            if (DownloadPolicy.enabled(c, "cbz")) dev.asfakul.yumeiro.storage.SafDownloads.manga(
                 c, profile, provider.id, item.title, item.url, chapter.name, chapter.url,
-                refs.indices.map { pageFile(dir, it) }, provider.name, provider.lang,
+                (0 until count).map { pageFile(dir, it) }, provider.name, provider.lang,
             )
             // r73 item 52: a copy in the picked download folder (Manga/<title>/<chapter>.cbz); never fails the save.
-            runCatching { dev.asfakul.yumeiro.online.download.ReadingCopies.manga(c, saved) }
+            if (DownloadPolicy.enabled(c, "cbz")) runCatching { dev.asfakul.yumeiro.online.download.ReadingCopies.manga(c, saved) }
             saved
         } catch (t: Throwable) {
             part.deleteRecursively()
             throw t
         } finally {
-            _progress.value = _progress.value - key
+            _progress.update { it - key }
         }
     }
 
-    /** Queues [save] in the background, one chapter at a time; [onDone] gets null on success or the error. */
+    /** Queues [save] in the background, one chapter per source at a time; [onDone] gets null on success or the error. */
     fun enqueue(c: Context, provider: MangaProvider, item: MangaItem, chapter: MangaChapter, onDone: (Throwable?) -> Unit = {}) {
         val app = c.applicationContext
         val task = Task(app, dev.asfakul.yumeiro.profiles.Profiles.currentId(app), provider, item, chapter, onDone)
@@ -248,11 +320,11 @@ object MangaOffline {
         task.paused.value = false
         task.counts = 0 to 0
         tasks[task.id] = task
-        _progress.value = _progress.value + (task.key to 0f)
+        _progress.update { it + (task.key to 0f) }
         jobs[task.id] = scope.launch {
             var error: Throwable? = null
             try {
-                gate.withLock {
+                withSource(task) {
                     AppNotifier.clearMangaDownload(task.context, task.id)
                     task.post(AppNotifier.DownloadNotice.RUNNING)
                     val artwork = launch {
@@ -283,7 +355,7 @@ object MangaOffline {
                         if (!task.failed) tasks.remove(task.id)
                     }
                 }
-                _progress.value = _progress.value - task.key
+                _progress.update { it - task.key }
             }
             withContext(Dispatchers.Main) { task.done(error) }
         }
@@ -321,7 +393,7 @@ object MangaOffline {
                 AppNotifier.clearMangaDownload(task.context, task.id)
             }
         }
-        _progress.value = _progress.value - key
+        _progress.update { it - key }
     }
 
     /** Reads a saved chapter from disk; works with the source removed and with no connection. */

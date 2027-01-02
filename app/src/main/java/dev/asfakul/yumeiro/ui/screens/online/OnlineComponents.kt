@@ -10,6 +10,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.ui.res.stringResource
 import dev.asfakul.yumeiro.R
@@ -20,6 +23,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.collectAsState
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
@@ -111,17 +116,28 @@ internal fun PosterImage(
     val retry by dev.asfakul.yumeiro.ui.image.CoverRetry.gen.collectAsState()
     val latestLoadError by androidx.compose.runtime.rememberUpdatedState(onLoadError)
     val mirrorScope = if (titleKey != null) androidx.compose.runtime.rememberCoroutineScope() else null
-    val request = remember(url, headers, online, sourceId, retry, titleKey) {
-        val via = if (sourceId != null && !url.isNullOrBlank()) dev.asfakul.yumeiro.ui.image.SourceCover(sourceId, url) else null
-        ImageRequest.Builder(context).data(via ?: url?.takeIf { it.isNotBlank() }).apply {
+    val preview = LocalFullCover.current
+    val original = if (preview == null || url == null) url else when (android.net.Uri.parse(url).host) {
+        "image.tmdb.org" -> url.replace(Regex("/t/p/[wh][0-9]+/"), "/t/p/original/")
+        "uploads.mangadex.org" -> url.replace(Regex("""\.(256|512)\.jpg(?=$|[?#])"""), "")
+        else -> url
+    }
+    val request = remember(url, headers, online, sourceId, retry, titleKey, preview) {
+        val via = if (sourceId != null && !original.isNullOrBlank()) dev.asfakul.yumeiro.ui.image.SourceCover(sourceId, original) else null
+        ImageRequest.Builder(context).data(via ?: original?.takeIf { it.isNotBlank() }).apply {
             if (via != null) {
                 fetcherFactory(dev.asfakul.yumeiro.ui.image.SourceCoverFetcher.Factory)
                 memoryCacheKey(via.url); diskCacheKey(via.url)
                 // forkbycarl COVER-4: any failure (download or reading the picture, e.g. a format the phone can't
                 // decode) goes to the manga log once per address, so it can be told apart.
             } else headers.forEach { (k, v) -> runCatching { addHeader(k, v) } }
-            if (titleKey != null) allowHardware(false)
+            if (preview != null) {
+                size(coil.size.Size.ORIGINAL)
+                memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+            }
+            if (titleKey != null || preview != null) allowHardware(false)
             listener(onSuccess = { _, result ->
+                preview?.value = result.drawable
                 if (titleKey != null) mirrorScope?.launch(kotlinx.coroutines.Dispatchers.IO) {
                     mirrorArtwork(context, "images", titleKey, result.drawable)
                 }
@@ -160,6 +176,7 @@ internal fun PosterImage(
 internal fun ArtworkPreviewDialog(
     open: Boolean,
     onDismiss: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     content: @Composable (Modifier) -> Unit,
 ) {
     if (!open) return
@@ -171,8 +188,50 @@ internal fun ArtworkPreviewDialog(
             Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.fillMaxWidth().padding(24.dp).aspectRatio(2f / 3f).clip(yuRound(12))) {
-                content(Modifier.fillMaxSize())
+            val image = remember { androidx.compose.runtime.mutableStateOf<android.graphics.drawable.Drawable?>(null) }
+            val context = LocalContext.current
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            androidx.compose.runtime.CompositionLocalProvider(LocalFullCover provides image) {
+                content(Modifier.fillMaxSize().padding(bottom = 80.dp))
+            }
+            fun export(share: Boolean) {
+                val drawable = image.value ?: return
+                scope.launch {
+                    val message = try {
+                        val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            exportCover(context, drawable, share)
+                        }
+                        if (share) {
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                clipData = android.content.ClipData.newUri(context.contentResolver, "Portada", uri)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Compartir portada"))
+                            return@launch
+                        }
+                        "Portada guardada"
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { "No se pudo exportar la portada" }
+                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp)
+                .background(Color.DarkGray.copy(alpha = 0.9f), yuRound(28))) {
+                androidx.compose.material3.IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, "Cerrar", tint = Color.White)
+                }
+                androidx.compose.material3.IconButton(enabled = image.value != null, onClick = { export(true) }) {
+                    Icon(Icons.Default.Share, "Compartir imagen", tint = Color.White)
+                }
+                androidx.compose.material3.IconButton(enabled = image.value != null, onClick = { export(false) }) {
+                    Icon(Icons.Default.Download, "Guardar portada", tint = Color.White)
+                }
+                if (onEdit != null) androidx.compose.material3.IconButton(onClick = { onDismiss(); onEdit() }) {
+                    Icon(Icons.Default.Edit, "Cambiar portada", tint = Color.White)
+                }
             }
         }
     }
@@ -621,4 +680,48 @@ internal fun OfficialTitleLogo(logo: String, revision: Int, titleKey: String?) {
         }, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
         modifier = Modifier.fillMaxWidth().padding(top = 60.dp, start = 64.dp, end = 64.dp).height(64.dp).testTag("online_detail_logo"),
     )
+}
+
+private val LocalFullCover = androidx.compose.runtime.staticCompositionLocalOf<
+    androidx.compose.runtime.MutableState<android.graphics.drawable.Drawable?>?> { null }
+
+private fun exportCover(context: android.content.Context, image: android.graphics.drawable.Drawable, share: Boolean): android.net.Uri {
+    val name = "YumePlus-${System.currentTimeMillis()}.png"
+    fun write(stream: java.io.OutputStream) = stream.use {
+        check(image.toBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+    }
+    if (share) {
+        val dir = java.io.File(context.cacheDir, "reader-pages/covers").apply { mkdirs() }
+        dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000L }?.forEach { it.delete() }
+        val file = java.io.File(dir, name)
+        write(file.outputStream())
+        return androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    }
+    val resolver = context.contentResolver
+    val values = android.content.ContentValues().apply {
+        put("_display_name", name)
+        put("mime_type", "image/png")
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            put("relative_path", "Pictures/YumePlus/")
+            put("is_pending", 1)
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory("Pictures"), "YumePlus")
+            dir.mkdirs()
+            put("_data", java.io.File(dir, name).absolutePath)
+        }
+    }
+    val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+    try {
+        write(checkNotNull(resolver.openOutputStream(uri)))
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            values.clear()
+            values.put("is_pending", 0)
+            check(resolver.update(uri, values, null, null) > 0)
+        }
+        return uri
+    } catch (failure: Throwable) {
+        resolver.delete(uri, null, null)
+        throw failure
+    }
 }

@@ -34,6 +34,7 @@ object UpdateRepair {
                 .setConstraints(constraints).setInputData(data).build()
             else -> error("Unknown update repair kind")
         }
+        UpdateFailures.clearIds(app, kind, ids)
         WorkManager.getInstance(app).enqueueUniqueWork("fork_update_repair_$kind", ExistingWorkPolicy.REPLACE, request)
     }
 

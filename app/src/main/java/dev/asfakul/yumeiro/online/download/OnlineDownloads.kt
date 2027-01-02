@@ -451,10 +451,25 @@ object OnlineDownloads {
     }
 
     /** Removes finished, unpinned downloads older than the auto-delete timer. Returns how many. */
+    private fun removable(c: Context, item: Item) = !item.hidden && !item.keep &&
+        DownloadPolicy.removable(c, dev.asfakul.yumeiro.library.LibraryCategories.Domain.VIDEO, "${item.api}|${item.titleUrl}")
+
+    internal fun removeWatched(c: Context, api: String, data: Set<String>, option: String, title: String? = null) {
+        if (!DownloadPolicy.enabled(c, option)) return
+        val profile = dev.asfakul.yumeiro.profiles.Profiles.currentId(c)
+        offMain {
+            ensureLoaded(c)
+            items.value.filter { it.api == api && it.status == Status.DONE && it.data != null && it.data in data &&
+                (title == null || it.titleUrl == title) && removable(c, it) }.forEach {
+                if (profile == dev.asfakul.yumeiro.profiles.Profiles.currentId(c)) delete(c, it.id)
+            }
+        }
+    }
+
     fun cleanup(context: Context, now: Long = System.currentTimeMillis()): Int {
         ensureLoaded(context); DownloadSettings.init(context)
         val days = DownloadSettings.autoDeleteDays.value
-        val old = _all.value.filter { it.status == Status.DONE && !it.hidden && DownloadNaming.expired(it.finishedAt, it.keep, days, now) }
+        val old = _all.value.filter { it.status == Status.DONE && !it.hidden && DownloadNaming.expired(it.finishedAt, it.keep, days, now) && removable(context, it) }
         old.forEach { delete(context, it.id) }
         // Empty series folders go too.
         runCatching { dir(context).listFiles()?.filter { it.isDirectory && it.list().isNullOrEmpty() }?.forEach { it.delete() } }

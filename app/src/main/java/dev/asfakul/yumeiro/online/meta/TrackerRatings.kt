@@ -78,14 +78,17 @@ object TrackerRatings {
         TitleFacts.readFact(NS, key, CACHE_MS)
             ?: fetch()?.also { dev.asfakul.yumeiro.cache.DataCache.write(NS, key, it) }
 
+    internal fun acceptsFormat(format: String, episodes: Int) =
+        episodes <= 6 || format != "MOVIE"
+
     internal suspend fun animeIds(d: dev.asfakul.yumeiro.online.OnlineDetail): Pair<Int?, Int?> {
         val original = d.aniListId to d.malId
-        if ((d.kind != OnlineKind.ANIME && !d.type.contains("anime", true)) || d.aniListId != null || d.malId != null) return original
-        val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url)
+        if ((d.kind !in listOf(OnlineKind.ANIME, OnlineKind.MOVIE, OnlineKind.SERIES) && !d.type.contains("anime", true)) || d.aniListId != null || d.malId != null) return original
+        val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url).map(TitleFacts::cleanTitle).distinct()
         for (name in names) {
             val text = try {
-                cached("anime|$name|" + d.year) {
-                    val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format startDate{year} synonyms title{english romaji native}}}}"
+                run {
+                    val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format trailer{id site} startDate{year} synonyms title{english romaji native}}}}"
                     TitleFacts.aniList(query, JSONObject().put("q", name))?.optJSONObject("Page")?.optJSONArray("media")?.toString()
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -96,29 +99,33 @@ object TrackerRatings {
             val hit = runCatching {
                 val rows = org.json.JSONArray(text)
                 (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { row ->
-                    row.optString("format") != "MOVIE" &&
+                    acceptsFormat(row.optString("format"), d.episodes.values.maxOfOrNull { it.size } ?: 0) &&
                         (d.year == null || row.optJSONObject("startDate")?.optInt("year") == d.year) &&
                         animeNames(row).any { candidate -> names.any { TitleFacts.matchesTitle(candidate, it) } }
                 }.singleOrNull()
             }.getOrNull() ?: continue
-            return hit.optInt("id").takeIf { it > 0 } to hit.optInt("idMal").takeIf { it > 0 }
+            val id = hit.optInt("id").takeIf { it > 0 } ?: continue
+            dev.asfakul.yumeiro.cache.DataCache.write(NS, "al-title-aliases-v2|$id", hit.toString())
+            return id to hit.optInt("idMal").takeIf { it > 0 }
         }
         return original
     }
 
-    private fun animeNames(row: JSONObject): List<String> {
+    internal fun animeNames(row: JSONObject): List<String> {
         val titles = row.optJSONObject("title")
         val main = listOf("english", "romaji", "native").mapNotNull { titles?.optString(it) }
         val synonyms = row.optJSONArray("synonyms")?.let { List(it.length()) { index -> it.optString(index) } }.orEmpty()
         return (main + synonyms).filter { it.isNotBlank() && it != "null" }.distinct()
     }
 
-    internal suspend fun animeTitles(id: Int?): List<String> {
-        if (id == null) return emptyList()
+    internal suspend fun animeTitles(id: Int?): List<String> = animeMetadata(id)?.let(::animeNames).orEmpty()
+
+    internal suspend fun animeMetadata(id: Int?): JSONObject? {
+        if (id == null) return null
         val row = try {
-            cached("al-title-aliases|$id") {
+            cached("al-title-aliases-v2|$id") {
                 TitleFacts.aniList(
-                    "query(\$id:Int){Media(id:\$id,type:ANIME){title{english romaji native} synonyms}}",
+                    "query(\$id:Int){Media(id:\$id,type:ANIME){title{english romaji native} synonyms trailer{id site}}}",
                     JSONObject().put("id", id),
                 )?.optJSONObject("Media")?.toString()
             }
@@ -126,8 +133,8 @@ object TrackerRatings {
             throw cancelled
         } catch (_: Exception) {
             null
-        } ?: return emptyList()
-        return runCatching { animeNames(JSONObject(row)) }.getOrDefault(emptyList())
+        } ?: return null
+        return runCatching { JSONObject(row) }.getOrNull()
     }
 
     internal suspend fun animeEnglishTitle(id: Int?): String? = animeTitles(id).firstOrNull()
@@ -135,7 +142,7 @@ object TrackerRatings {
     internal suspend fun kitsuCertificate(mal: Int?): String? = runCatching {
         if (mal == null) return null
         val path = "/mappings?filter%5BexternalSite%5D=myanimelist/anime&filter%5BexternalId%5D=$mal&include=item&fields%5Banime%5D=ageRating,ageRatingGuide"
-        val body = cached("kitsu-age|$mal") { http(hosts.kitsu + path, mapOf("Accept" to "application/vnd.api+json")) }
+        val body = http(hosts.kitsu + path, mapOf("Accept" to "application/vnd.api+json"))
             ?: return null
         val items = JSONObject(body).optJSONArray("included") ?: return null
         (0 until items.length()).asSequence().mapNotNull { items.optJSONObject(it)?.optJSONObject("attributes") }
@@ -147,13 +154,13 @@ object TrackerRatings {
         val imdb = ids.imdb ?: return null
         val client = dev.asfakul.yumeiro.tracking.Trakt.clientId().takeIf { it.isNotBlank() } ?: return null
         val path = "/"+ (if (ids.tv) "shows" else "movies") + "/$imdb?extended=full"
-        val body = cached("tr-age|$path") { http(hosts.trakt + path, mapOf("trakt-api-version" to "2", "trakt-api-key" to client)) }
+        val body = http(hosts.trakt + path, mapOf("trakt-api-version" to "2", "trakt-api-key" to client))
         body?.let { JSONObject(it).optString("certification") }?.let { AgeRating.normalized(it) }
     }.getOrNull()
 
     internal suspend fun malCertificate(mal: Int?): String? = runCatching {
         if (mal == null) return null
-        val body = cached("mal$mal") { http(hosts.jikan + "/v4/anime/$mal", emptyMap()) } ?: return null
+        val body = http(hosts.jikan + "/v4/anime/$mal", emptyMap()) ?: return null
         JSONObject(body).optJSONObject("data")?.optString("rating")?.substringBefore(" - ")
             ?.let { AgeRating.normalized(it) }
     }.getOrNull()
@@ -164,7 +171,7 @@ object TrackerRatings {
         val name = TitleFacts.cleanTitle(d.name)
         val kind = if (d.kind == OnlineKind.MOVIE) "movie" else "show"
         val path = "/search/$kind?query=" + java.net.URLEncoder.encode(name, "UTF-8")
-        val body = cached("tr$path") {
+        val body = run {
             http(hosts.trakt + path, mapOf("trakt-api-version" to "2", "trakt-api-key" to client))
         } ?: return null
         val rows = org.json.JSONArray(body)

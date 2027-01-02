@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.update
  * Waiters wake on release or settings changes, in arrival order among eligible downloads.
  * The worker releases its place in finally, and cancelled waiters leave the queue immediately.
  */
-class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: StateFlow<Int> = MutableStateFlow(0)) {
+class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: StateFlow<Int> = MutableStateFlow(0),
+    private val sources: StateFlow<Int> = MutableStateFlow(Int.MAX_VALUE),
+) {
     private val running = LinkedHashSet<String>()
     private val waiting = ArrayList<String>()
     /** forkbycarl: the extension each download belongs to (null = none, e.g. YouTube). */
@@ -36,7 +38,8 @@ class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: State
         val held = synchronized(this) { (id in running).also { if (!it) { waiting += id; keys[id] = key } } }
         if (held) return
         try {
-            combine(version, limit, perKey) { _, n, k -> n to k }.first { (n, k) -> tryTake(id, n, k) }
+            combine(version, limit, perKey, sources) { _, n, k, s -> Triple(n, k, s) }
+                .first { (n, k, s) -> tryTake(id, n, k, s) }
         } finally {
             // A waiter that leaves (cancelled, or served) moves the others up: let them look again.
             synchronized(this) {
@@ -47,7 +50,7 @@ class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: State
         }
     }
 
-    private fun tryTake(id: String, n: Int, perExtension: Int): Boolean = synchronized(this) {
+    private fun tryTake(id: String, n: Int, perExtension: Int, maxSources: Int): Boolean = synchronized(this) {
         if (id in running) return@synchronized true
         var free = n.coerceAtLeast(1) - running.size
         val used = HashMap<String, Int>()
@@ -57,6 +60,7 @@ class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: State
         for (w in ArrayList(waiting)) {
             if (free <= 0) return@synchronized false
             val k = keys[w]
+            if (k != null && k !in used && used.size >= maxSources) continue
             if (perExtension > 0 && k != null && (used[k] ?: 0) >= perExtension) continue
             if (w == id) { running += id; waiting.remove(id); _active.value = running.size; return@synchronized true }
             free--
@@ -78,7 +82,7 @@ class DownloadSlots(private val limit: StateFlow<Int>, private val perKey: State
 
 /** The app's download gate: [DownloadSlots] sized by [DownloadSettings.parallel] and [DownloadSettings.perExtension]. */
 internal object DownloadGate {
-    val slots = DownloadSlots(DownloadSettings.parallel, DownloadSettings.perExtension)
+    val slots = DownloadSlots(DownloadSettings.parallel, DownloadSettings.perExtension, DownloadPolicy.sourceLimit)
     suspend fun acquire(id: String, key: String? = null) = slots.acquire(id, key)
     fun release(id: String) = slots.release(id)
 }

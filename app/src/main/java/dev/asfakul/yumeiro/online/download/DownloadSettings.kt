@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.online.download
 
+import dev.asfakul.yumeiro.library.LibraryCategories
+
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +78,7 @@ object DownloadSettings {
         val p = context.applicationContext.getSharedPreferences("download_settings", Context.MODE_PRIVATE).also { prefs = it }
         _autoDeleteDays.value = p.getInt("auto_delete_days", 0).takeIf { it in AUTO_DELETE_CHOICES } ?: 0
         _quality.value = p.getInt("quality", 0).takeIf { it in QUALITY_CHOICES } ?: 0
+        DownloadPolicy.sourceLimit.value = DownloadPolicy.sources(context)
         _parallel.value = p.getInt("parallel", 2).coerceIn(1, MAX_PARALLEL)
         _perExtension.value = p.getInt("per_extension", 1).coerceIn(0, MAX_PARALLEL)
         _keepByDefault.value = p.getBoolean("keep_default", false)
@@ -129,4 +132,31 @@ object DownloadSettings {
     fun heightForPick(picked: Int, setting: Int = quality.value): Int = if (picked == 0 || picked in 144..4320) picked else setting
 
     fun qualityLabel(h: Int) = if (h == 0) "Best" else "${h}p"
+}
+
+internal object DownloadPolicy {
+    val sourceLimit = MutableStateFlow(2)
+    fun prefs(c: Context) = c.getSharedPreferences("download_options", Context.MODE_PRIVATE)
+    fun enabled(c: Context, key: String) = prefs(c).getBoolean(key, key == "cbz" || key == "preview")
+    fun sources(c: Context) = prefs(c).getInt("sources", 2).coerceIn(1, 5)
+    fun wifiAllowed(c: Context): Boolean {
+        if (!enabled(c, "wifi")) return true
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        return cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+
+    fun removable(c: Context, domain: LibraryCategories.Domain, key: String): Boolean {
+        LibraryCategories.Store.ensureLoaded(c, domain)
+        val categories = LibraryCategories.Store.state(domain).value.of(key).toMutableSet()
+        if (domain == LibraryCategories.Domain.VIDEO) {
+            val bookmarks = dev.asfakul.yumeiro.online.OnlineBookmarks
+            bookmarks.ensureLoaded(c)
+            bookmarks.items.value.firstOrNull { it.key == key }?.let {
+                if (it.favorite) categories.add("fav")
+                LibraryCategories.Builtin.ofStatus(it.status)?.let { status -> categories.add(status.id) }
+            }
+        }
+        return ("fav" !in categories || enabled(c, "favorites")) &&
+            categories.none { enabled(c, "exclude:$domain:$it") }
+    }
 }

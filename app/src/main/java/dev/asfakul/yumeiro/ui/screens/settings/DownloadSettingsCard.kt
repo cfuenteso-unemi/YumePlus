@@ -5,6 +5,10 @@
  */
 package dev.asfakul.yumeiro.ui.screens.settings
 
+import dev.asfakul.yumeiro.library.LibraryCategories
+
+import dev.asfakul.yumeiro.online.download.DownloadPolicy
+
 import dev.asfakul.yumeiro.l10n.tr
 import androidx.compose.ui.res.stringResource
 import dev.asfakul.yumeiro.R
@@ -78,6 +82,7 @@ fun DownloadSettingsCard() {
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        DownloadOptions()
         Text(stringResource(R.string.auto_delete_watched_downloads), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.offline_copies_are_removed_this_long), color = TextTertiary, fontSize = 12.sp)
         FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -138,5 +143,69 @@ fun DownloadSettingsCard() {
             val n = OnlineDownloads.cleanup(context)
             AppMessages.success(context, if (n == 0) tr(R.string.nothing_to_clean_up, "Nothing to clean up") else "Removed $n old download${if (n == 1) "" else "s"}")
         }) { Text(stringResource(R.string.clean_up_now)) }
+    }
+}
+
+@Composable
+internal fun DownloadSwitch(label: String, key: String, opt: dev.asfakul.yumeiro.fork.UpdateOptions.Opt? = null) {
+    val c = LocalContext.current
+    val checked = remember(key) { androidx.compose.runtime.mutableStateOf(opt?.get(c) ?: DownloadPolicy.enabled(c, key)) }
+    SettingsToggleRow(label, opt?.subtitle.orEmpty(), checked.value, { enabled ->
+        checked.value = enabled
+        if (opt != null) opt.set(c, enabled) else DownloadPolicy.prefs(c).edit().putBoolean(key, enabled).apply()
+    }, "setting_download_$key")
+}
+
+@Composable
+private fun DownloadLimit(label: String, key: String, default: Int, max: Int) {
+    val prefs = DownloadPolicy.prefs(LocalContext.current)
+    val n = remember(key) { androidx.compose.runtime.mutableIntStateOf(prefs.getInt(key, default)) }
+    Text("$label · ${n.intValue}", color = TextPrimary)
+    androidx.compose.material3.Slider(n.intValue.toFloat(), {
+        n.intValue = Math.round(it)
+        prefs.edit().putInt(key, n.intValue).apply()
+        if (key == "sources") DownloadPolicy.sourceLimit.value = n.intValue
+    }, valueRange = 1f..max.toFloat(), steps = max - 2)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DownloadOptions() {
+    val c = LocalContext.current
+    DownloadSwitch("Solo con Wi-Fi", "wifi")
+    DownloadSwitch("Guardar como archivo CBZ", "cbz")
+    DownloadSwitch("Dividir las imágenes altas", "split")
+    DownloadLimit("Descarga simultánea desde fuentes", "sources", 2, 5)
+    DownloadLimit("Descarga simultánea de páginas", "pages", 3, 10)
+    Text("Descarga automática", color = TextPrimary, fontWeight = FontWeight.Bold)
+    DownloadSwitch("Descargar capítulos nuevos automáticamente", "chapters", dev.asfakul.yumeiro.fork.UpdateOptions.Opt.AUTO_DOWNLOAD)
+    DownloadSwitch("Descargar episodios nuevos automáticamente", "episodes", dev.asfakul.yumeiro.fork.UpdateOptions.Opt.AUTO_DOWNLOAD_ANIME)
+    DownloadSwitch("Descarga por adelantado del siguiente capítulo o episodio", "ahead")
+    Text("Intervalo de renovación de caché de descargas", color = TextPrimary)
+    val prefs = DownloadPolicy.prefs(c)
+    val hours = remember { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("hours", 0)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0, 1, 6, 12, 24).forEach { n ->
+            FilterChip(selected = hours.intValue == n, onClick = {
+                hours.intValue = n
+                prefs.edit().putInt("hours", n).apply()
+                dev.asfakul.yumeiro.sources.manga.MangaOffline.invalidateIndex()
+            }, label = { Text(if (n == 0) "Manual" else "$n h") })
+        }
+    }
+    Text("Borrar capítulos/episodios", color = TextPrimary, fontWeight = FontWeight.Bold)
+    DownloadSwitch("Borrar al marcar como leído o visto manualmente", "manual")
+    DownloadSwitch("Borrado automático de terminados", "finished")
+    DownloadSwitch("Permitir borrar favoritos", "favorites")
+    val expanded = remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.TextButton(onClick = { expanded.value = !expanded.value }) { Text("Categorías excluidas") }
+    if (expanded.value) for (domain in listOf(LibraryCategories.Domain.MANGA, LibraryCategories.Domain.VIDEO)) {
+        androidx.compose.runtime.LaunchedEffect(domain) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LibraryCategories.Store.ensureLoaded(c, domain) }
+        }
+        val data by LibraryCategories.Store.state(domain).collectAsState()
+        data.categories.forEach { category ->
+            DownloadSwitch("$domain · ${category.name ?: category.id}", "exclude:$domain:${category.id}")
+        }
     }
 }

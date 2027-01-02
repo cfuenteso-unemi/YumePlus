@@ -608,6 +608,7 @@ private fun CategoryPage(
                 }
                 Category.PLAYER -> {
                     item("c") { VideoPlayerSettingsCard() }
+                item("seek_preview") { SettingsCard { DownloadSwitch("Vista previa al arrastrar", "preview") } }
                     // PC-1 (owner list 11): the player's buttons are set where the player is (was under Video quality).
                     item("controls") { GroupLabel(tr(R.string.player_controls, "Player controls")); SettingsCard { PlayerControlsCard() } }
                     item("info") { GroupLabel(tr(R.string.player_info_overlay, "Player info overlay")); PlayerInfoOverlayCard() }

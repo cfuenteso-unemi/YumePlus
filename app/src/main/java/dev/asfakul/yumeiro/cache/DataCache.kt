@@ -255,6 +255,7 @@ object DataCache {
     fun ageOf(ns: String, key: String): Long? = fileFor(ns, key)?.takeIf { it.isFile && it.lastModified() > maxOf(clearedAt, Settings.invalidated(ns)) }?.let { System.currentTimeMillis() - it.lastModified() }
 
     fun write(ns: String, key: String, value: String) {
+        if (ns in fastNamespaces && value.trim() in setOf("", "-", "[]", "{}", "null")) return
         if (!Settings.enabled || value.length > 4 * 1024 * 1024) return
         val f = fileFor(ns, key) ?: return
         synchronized(lockFor(f)) {

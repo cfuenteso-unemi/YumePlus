@@ -140,6 +140,7 @@ internal object AnimeMigration {
                 OnlineHistory.restore(context, OnlineHistory.Removed(listOfNotNull(resume), marks))
             }
         }
+        bookmark?.let { UpdateFailures.clear(context, "anime", it.key) }
         return marks.size
     }
 }

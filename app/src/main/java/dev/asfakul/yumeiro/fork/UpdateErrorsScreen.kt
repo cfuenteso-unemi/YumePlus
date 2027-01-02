@@ -31,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -75,11 +74,15 @@ fun UpdateErrorsPage(
     val profile by Profiles.currentFlow.collectAsState()
     val changes by UpdateFailures.changes.collectAsState()
     val failures by produceState(emptyList<UpdateFailures.Failure>(), changes, profile) {
-        value = withContext(Dispatchers.IO) { UpdateFailures.read(context) }
-    }
-    LaunchedEffect(profile) {
-        withContext(Dispatchers.IO) {
-            MangaLibrary.load(context); OnlineBookmarks.ensureLoaded(context); NovelLibrary.ensureLoaded(context)
+        value = withContext(Dispatchers.IO) {
+            MangaLibrary.load(context)
+            OnlineBookmarks.ensureLoaded(context)
+            NovelLibrary.ensureLoaded(context)
+            UpdateFailures.prune(context, mapOf(
+                "manga" to MangaLibrary.entries.value.filter { it.saved }.map { it.key }.toSet(),
+                "anime" to OnlineBookmarks.items.value.map { it.key }.toSet(),
+                "novel" to NovelLibrary.entries.value.filterValues { it.saved }.keys,
+            ))
         }
     }
     val manga by MangaLibrary.entries.collectAsState()

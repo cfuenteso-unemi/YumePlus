@@ -698,7 +698,8 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val all = online.chapters + if (online.totalPages > 1) NovelSources.chapterPage(context, pluginId, path, online.totalPages) else emptyList()
-                        val fresh = dev.asfakul.yumeiro.fork.UpdateBaseline.novelSeen(context, saved, all.distinctBy { it.path })
+                        if (all.isNotEmpty()) dev.asfakul.yumeiro.fork.UpdateFailures.clear(context, "novel", saved.key)
+                    val fresh = dev.asfakul.yumeiro.fork.UpdateBaseline.novelSeen(context, saved, all.distinctBy { it.path })
                         if (fresh.isNotEmpty()) dev.asfakul.yumeiro.fork.NewsHistory.addNovelChapters(context, saved, fresh)
                     }
                 }
@@ -846,7 +847,7 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                 // forkbycarl: the same header and action row as the manga page.
                 val imageHeaders = remember(d.pluginId) { dev.asfakul.yumeiro.sources.novel.NovelImageHeaders.of(d.pluginId) }
                 var coverPreview by remember(pluginId, path) { mutableStateOf(false) }
-                dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }) { modifier ->
+                dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }, onEdit = { artSheet = true }) { modifier ->
                     dev.asfakul.yumeiro.ui.screens.online.PosterImage(
                         myCover, imageHeaders, modifier,
                         fallbackIcon = Icons.AutoMirrored.Filled.MenuBook,
@@ -864,7 +865,13 @@ fun NovelDetailScreen(pluginId: String, path: String, name: String, cover: Strin
                         )
                     },
                     details = {
-                        dev.asfakul.yumeiro.fork.ReadingCatalogueScore(d.name, novel = true, revision = attempt)
+                        dev.asfakul.yumeiro.fork.ReadingCatalogueScore(d.name, novel = true, revision = attempt, description = d.summary.orEmpty(), url = path)
+                        val local = remember(d) {
+                            dev.asfakul.yumeiro.online.meta.MangaFacts.local(d.genres.orEmpty(), d.summary.orEmpty(), "Novel", d.name)
+                        }
+                        dev.asfakul.yumeiro.online.meta.AgeRating.from(local.age)?.let {
+                            dev.asfakul.yumeiro.ui.screens.video.ViewerAdvisory(it, local.warnings)
+                        }
                         val count = d.chapters.size.takeIf { it > 0 }?.let {
                             stringResource(R.string.chapters_2, it) + if (d.totalPages > morePage) "+" else ""
                         }

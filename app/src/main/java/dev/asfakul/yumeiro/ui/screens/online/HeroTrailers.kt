@@ -92,7 +92,7 @@ object HeroTrailers {
     }
 
     /** r72 item 43 C: what the page knows to look a dubbed trailer up by. [original] = the title's language code. */
-    data class Ask(val title: String, val year: Int?, val original: String?)
+    data class Ask(val title: String, val year: Int?, val original: String?, val aliases: List<String> = emptyList(), val revision: Int = 0)
 
     /** The trailer to play, the dub language it is in (null = original), and the dub wanted but not found. */
     data class Choice(val trailer: TitleFacts.Trailer, val lang: String?, val missing: String? = null)
@@ -113,7 +113,8 @@ object HeroTrailers {
      */
     internal suspend fun choose(context: Context, trailers: List<TitleFacts.Trailer>, ask: Ask, targets: List<String>, dub: Boolean): Choice? {
         val own = if (dub) dev.asfakul.yumeiro.online.meta.TrailerLanguage.pickDub(trailers, targets)?.let { Choice(it.first, it.second) } else null
-        val found = own ?: if (dub) searched(context, ask, targets) else null
+        val found = own ?: if (dub) (listOf(ask.title) + ask.aliases).distinct().take(4)
+            .firstNotNullOfOrNull { searched(context, ask.copy(title = it), targets) } else null
         return found ?: dev.asfakul.yumeiro.online.meta.TrailerLanguage.pickOriginal(trailers, targets)
             ?.let { Choice(it, null, missing = targets.firstOrNull().takeIf { dub }) }
     }
@@ -124,7 +125,7 @@ object HeroTrailers {
         val cache = dev.asfakul.yumeiro.cache.DataCache
         if (searchForTest == null) {
             cache.read("hero_choice", key)?.let { body ->
-                if (body == "-") return null
+                if (body == "-") return@let
                 runCatching {
                     val json = org.json.JSONObject(body)
                     Choice(TitleFacts.Trailer(json.getString("name"), json.getString("url")), json.getString("lang"))
@@ -141,7 +142,7 @@ object HeroTrailers {
                 org.json.JSONObject().put("name", it.trailer.name).put("url", it.trailer.url)
                     .put("lang", it.lang).toString()
             }
-            cache.write("hero_choice", key, body ?: "-")
+            if (body != null) cache.write("hero_choice", key, body)
         }
         return hit?.also { chosen.put(key, it) }
     }

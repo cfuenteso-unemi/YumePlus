@@ -257,6 +257,7 @@ object OnlineHistory {
     fun markWatched(context: Context, api: String, datas: List<String>, watched: Boolean) {
         ensureLoaded(context)
         if (datas.isEmpty() || dev.asfakul.yumeiro.security.Privacy.incognito.value) return
+        if (watched) dev.asfakul.yumeiro.online.download.OnlineDownloads.removeWatched(context, api, datas.toSet(), "manual")
         val now = System.currentTimeMillis()
         synchronized(this) {
             for (data in datas) {

@@ -2517,7 +2517,7 @@ private fun VideoPlayerModalContent(
         if (ageNoticeKey != null) {
             val title = onlineState?.takeIf { it.videoId == video.id }?.detail
             val controlsUp = isControlsVisible && !isScreenLocked && !hideChrome
-            val top = with(LocalDensity.current) { if (controlsUp) maxOf(52.dp, topControlsHeight.toDp()) else 0.dp }
+            val top = with(LocalDensity.current) { if (controlsUp) topControlsHeight.toDp() else 0.dp }
             PlaybackAgeNotice(
                 video = video,
                 episodeKey = ageNoticeKey,
@@ -2528,8 +2528,8 @@ private fun VideoPlayerModalContent(
                     !isAnyDialogOpen && !(isScreenLocked && chrome.isLockedUnlockPillVisible),
                 modifier = Modifier.align(Alignment.TopStart).zIndex(1f)
                     .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout.union(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .padding(start = 12.dp, top = top + 8.dp, end = 12.dp),
+                        .only(WindowInsetsSides.Top))
+                    .padding(top = top),
             )
         }
 
@@ -2976,6 +2976,8 @@ private fun VideoPlayerModalContent(
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onSeekTrackTop = { seekBarTopPx = it },
+                                previewRequest = if (isUserSeeking && !isLiveStream)
+                                    StreamRepository.requestFor(video.uri) ?: originalRequest else null,
                     compact = docked,
                     actionRow = if (!PlayerActionRowPlan.active(docked)) null else ({ fullscreen ->
                         VideoPlayerActionRow(
@@ -3597,9 +3599,15 @@ internal fun ViewerAdvisory(
         shadow = if (overlay) androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 5f) else null,
     )
     Row(
-        modifier = modifier.then(if (overlay) Modifier else Modifier.clickable { expanded = true }.padding(vertical = 6.dp)),
+        modifier = modifier.then(
+            if (overlay) Modifier.fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.75f))
+                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+            else Modifier.clickable { expanded = true }.padding(vertical = 6.dp)
+        ),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = if (overlay) Alignment.CenterVertically else Alignment.Top,
     ) {
         EpisodeAgeBadge(rating)
         Column {

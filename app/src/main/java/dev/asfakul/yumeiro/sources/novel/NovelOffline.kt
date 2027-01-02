@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.sources.novel
 
+import dev.asfakul.yumeiro.online.download.DownloadPolicy
+
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +54,7 @@ object NovelOffline {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = ArrayDeque<Task>()
     private val activeSources = mutableSetOf<String>()
-    private const val MAX_PARALLEL_SOURCES = 2
+
 
     private class Task(val app: Context, val details: NovelDetails, val chapter: NovelChapter, val onDone: (Throwable?) -> Unit)
 
@@ -214,6 +216,7 @@ object NovelOffline {
             dev.asfakul.yumeiro.storage.SafDownloads.novel(c, profile, d.pluginId, d.name, d.path, chapter.name, chapter.path, out)
             return@withContext
         }
+        while (!DownloadPolicy.wifiAllowed(c)) delay(3000)
         val html = try { fetch() } catch (e: Exception) {
             if (!isRateLimit(e)) throw e
             delay(rateLimitWaitMs); fetch()
@@ -251,7 +254,7 @@ object NovelOffline {
     // All source reservations and queue changes use the same monitor.
     private fun scheduleSources() {
         val sources = queue.map { it.details.pluginId }.distinct().filterNot(activeSources::contains)
-        for (source in sources.take(MAX_PARALLEL_SOURCES - activeSources.size)) {
+        for (source in sources.take((DownloadPolicy.sources(queue.firstOrNull()?.app ?: return) - activeSources.size).coerceAtLeast(0))) {
             activeSources += source
             scope.launch { drain(source) }
         }

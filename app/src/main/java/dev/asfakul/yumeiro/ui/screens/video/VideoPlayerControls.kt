@@ -5,6 +5,14 @@
  */
 package dev.asfakul.yumeiro.ui.screens.video
 
+import kotlinx.coroutines.ensureActive
+
+import kotlinx.coroutines.flow.collectLatest
+
+import androidx.compose.ui.graphics.asImageBitmap
+
+import dev.asfakul.yumeiro.stream.StreamRequest
+
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
@@ -879,6 +887,7 @@ fun VideoPlayerBottomBar(
     /** Window y of the seek track's top: captions rise just above it while the controls show (the time labels sit
      *  at the sides, so centred captions don't need to clear them). */
     onSeekTrackTop: (Int) -> Unit = {},
+    previewRequest: StreamRequest? = null,
 ) {
     // PC-1 (owner list 11): the full-screen player's button can be switched off; the docked player keeps it,
     // it is the only way up to full screen there.
@@ -895,6 +904,7 @@ fun VideoPlayerBottomBar(
             Text(formatDuration(pos), color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             MarkedSeekSlider(
                 value = if (isUserSeeking) sliderProgress else dev.asfakul.yumeiro.player.SeekMath.fraction(currentPositionMs, known),
+                previewRequest = previewRequest,
                 onValueChange = onSeekProgressChange,
                 onValueChangeFinished = onSeekProgressFinish,
                 enabled = known != null,
@@ -936,6 +946,7 @@ fun VideoPlayerBottomBar(
             Spacer(Modifier.width(12.dp))
             MarkedSeekSlider(
                 value = if (isUserSeeking) sliderProgress else dev.asfakul.yumeiro.player.SeekMath.fraction(currentPositionMs, known),
+                previewRequest = previewRequest,
                 onValueChange = onSeekProgressChange,
                 onValueChangeFinished = onSeekProgressFinish,
                 enabled = known != null,
@@ -1075,6 +1086,7 @@ internal fun MarkedSeekSlider(
     enabled: Boolean,
     durationMs: Long,
     modifier: Modifier = Modifier,
+    previewRequest: StreamRequest? = null,
 ) {
     val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpotifyGreen, inactiveTrackColor = Color.White.copy(alpha = 0.25f))
     val marks by dev.asfakul.yumeiro.player.SeekMarks.marks.collectAsState()
@@ -1110,6 +1122,9 @@ internal fun MarkedSeekSlider(
         interactionSource = interaction,
         thumb = {
             Box(Modifier.size(SeekBarLook.THUMB_DRAGGED), contentAlignment = Alignment.Center) {
+                if (previewRequest != null && (pressed || dragged)) {
+                    SeekPreview(previewRequest, (value.coerceIn(0f, 1f) * durationMs).toLong())
+                }
                 Box(
                     Modifier.size(thumbSize).testTag("video_seek_thumb")
                         .background(if (enabled) Color.White else Color.White.copy(alpha = 0.4f), androidx.compose.foundation.shape.CircleShape),
@@ -1180,4 +1195,83 @@ internal object SeekBarLook {
     val THUMB_DRAGGED = 16.dp
     /** 22-Dec item 10: the loaded part, light white over the 25 % white of the empty track. */
     val LOADED = Color.White.copy(alpha = 0.45f)
+}
+
+private object AboveSeekThumb : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect,
+        windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        popupContentSize: androidx.compose.ui.unit.IntSize,
+    ) = androidx.compose.ui.unit.IntOffset(
+        (anchorBounds.center.x - popupContentSize.width / 2)
+            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+        (anchorBounds.top - popupContentSize.height).coerceAtLeast(0),
+    )
+}
+
+@Composable
+private fun SeekPreview(request: StreamRequest, targetMs: Long) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (!remember(context) { dev.asfakul.yumeiro.online.download.DownloadPolicy.enabled(context, "preview") }) return
+    val block = androidx.compose.runtime.rememberUpdatedState((targetMs + 1250L) / 2500L)
+    var image by remember(request) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    androidx.compose.runtime.LaunchedEffect(request) {
+        val uri = android.net.Uri.parse(request.url)
+        val remote = uri.scheme == "https" || uri.scheme == "http"
+        if (android.os.Build.VERSION.SDK_INT < 27 || request.drmScheme.name != "NONE" ||
+            request.format.name !in setOf("AUTO", "PROGRESSIVE") ||
+            (remote && uri.path?.substringAfterLast('.')?.lowercase() !in setOf("mp4", "mkv", "m4v")) ||
+            (!remote && uri.scheme !in listOf(null, "content", "file"))) return@LaunchedEffect
+        // Compose can still draw the previous bitmap. Drop references instead of recycling a displayed frame.
+        val cache = android.util.LruCache<Long, android.graphics.Bitmap>(12)
+        var retriever: android.media.MediaMetadataRetriever? = null
+        try {
+            androidx.compose.runtime.snapshotFlow { block.value }.collectLatest { bucket ->
+                val hit = cache.get(bucket)
+                if (hit != null) {
+                    image = hit
+                    return@collectLatest
+                }
+                kotlinx.coroutines.delay(110)
+                val frame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val source = retriever ?: android.media.MediaMetadataRetriever().also {
+                        retriever = it
+                        when {
+                            remote -> it.setDataSource(request.url, request.requestHeaders())
+                            uri.scheme == null -> it.setDataSource(request.url)
+                            else -> it.setDataSource(context, uri)
+                        }
+                    }
+                    ensureActive()
+                    source.getScaledFrameAtTime(bucket * 2500000L,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
+                }
+                if (frame != null) cache.put(bucket, frame)
+                image = frame
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            image = null
+        } finally {
+            cache.evictAll()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { retriever?.release() }
+            }
+        }
+    }
+    androidx.compose.ui.window.Popup(popupPositionProvider = AboveSeekThumb) {
+        val shape = RoundedCornerShape(12.dp)
+        Column(Modifier.padding(bottom = 10.dp).background(Color.Black.copy(alpha = 0.82f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.25f), shape).padding(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            image?.let {
+                androidx.compose.foundation.Image(it.asImageBitmap(), null,
+                    Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(8.dp)))
+            }
+            Text(formatDuration(targetMs), color = Color.White, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+    }
 }

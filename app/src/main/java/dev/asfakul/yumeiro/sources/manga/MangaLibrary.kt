@@ -106,6 +106,7 @@ object MangaLibrary {
 
     fun toggleSaved(context: Context, item: MangaItem) {
         upsert(context, Entry(item.providerId, item.url, item.title, item.cover)) { it.copy(saved = !it.saved, title = item.title, cover = item.cover ?: it.cover) }
+        if (get(item.providerId, item.url)?.saved != true) dev.asfakul.yumeiro.fork.UpdateFailures.clear(context, "manga", "${item.providerId}|${item.url}")
         // B20: saving is a (small) taste signal of this profile.
         val now = get(item.providerId, item.url)?.saved == true
         runCatching { dev.asfakul.yumeiro.intel.TasteSignals.setSaved(context, dev.asfakul.yumeiro.intel.TasteRefs.manga(item.providerId, item.url, item.title, item.cover), now) }
@@ -194,6 +195,7 @@ object MangaLibrary {
         val cur = get(item.providerId, item.url) ?: Entry(item.providerId, item.url, item.title, item.cover)
         val next = if (read) (cur.readChapters + urls.filterNot { it in cur.readChapters }).takeLast(5000)
             else cur.readChapters.filterNot { it in urls.toSet() }
+        if (read) MangaOffline.removeRead(context, item, urls, "manual")
         if (next == cur.readChapters && get(item.providerId, item.url) != null) return
         val e = cur.copy(readChapters = next)
         _entries.value = _entries.value.map { if (it.key == e.key) e else it }.let { if (it.any { x -> x.key == e.key }) it else it + e }
@@ -221,7 +223,7 @@ object MangaLibrary {
     @Synchronized
     fun restore(context: Context, snapshot: List<Entry>) { load(context); _entries.value = snapshot; save(context) }
 
-    fun remove(context: Context, key: String) { load(context); _entries.value = _entries.value.filterNot { it.key == key }; save(context) }
+    fun remove(context: Context, key: String) { load(context); _entries.value = _entries.value.filterNot { it.key == key }; save(context); dev.asfakul.yumeiro.fork.UpdateFailures.clear(context, "manga", key) }
 
     /** For backups. */
     fun export(context: Context): String { load(context); flush(); return json.encodeToString(_entries.value) }

@@ -5,6 +5,8 @@
  */
 package dev.asfakul.yumeiro.ui.screens.manga
 
+import dev.asfakul.yumeiro.online.download.DownloadPolicy
+
 import dev.asfakul.yumeiro.ui.screens.details.richTabItems
 import dev.asfakul.yumeiro.ui.components.tabItems
 import dev.asfakul.yumeiro.l10n.tr
@@ -626,6 +628,7 @@ internal fun MangaDetailScreen(providerId: String, url: String, title: String, c
             // forkbycarl NEWS-NOW: a saved title refreshed here sends its new chapters to Novedades right away (Chimahon).
             MangaLibrary.get(providerId, url)?.takeIf { it.saved && ch.isNotEmpty() }?.let { saved ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    dev.asfakul.yumeiro.fork.UpdateFailures.clear(context, "manga", saved.key)
                     val fresh = dev.asfakul.yumeiro.fork.UpdateBaseline.mangaSeen(context, saved, ch)
                     if (fresh.isNotEmpty()) dev.asfakul.yumeiro.fork.NewsHistory.addChapters(context, saved, fresh)
                 }
@@ -830,12 +833,13 @@ internal fun MangaDetailScreen(providerId: String, url: String, title: String, c
         LazyColumn(Modifier.fillMaxSize().testTag("manga_detail_list"), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item("head") {
                 var coverPreview by remember(providerId, url) { mutableStateOf(false) }
-                dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }) { modifier ->
+                dev.asfakul.yumeiro.ui.screens.online.ArtworkPreviewDialog(coverPreview, onDismiss = { coverPreview = false }, onEdit = { artSheet = true }) { modifier ->
                     MangaCoverImage(providerId, myCover, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                 }
                 dev.asfakul.yumeiro.fork.MangaTitleHeader(
                     providerId, myCover, item.title, details?.author, details?.status, provider?.name,
                     banner = myBanner, titleKey = artKey, revision = attempt,
+                        description = details?.description.orEmpty(), sourceUrl = url,
                     onCoverClick = { coverPreview = true },
                     metadata = listOfNotNull(advisory.type.takeIf { it.isNotBlank() }) + dev.asfakul.yumeiro.fork.titleSourceMetadata(
                         provider?.ecosystem,
@@ -1212,6 +1216,13 @@ internal fun MangaReaderScreen(
     }
     LaunchedEffect(pageListCache, onlineProvider, providerId, next?.url, lowRamReader) {
         val upcoming = next ?: return@LaunchedEffect
+        if (onlineProvider != null && DownloadPolicy.enabled(readerContext, "ahead") &&
+            !dev.asfakul.yumeiro.security.Privacy.incognito.value) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (MangaOffline.saved(readerContext, providerId, upcoming.url) == null)
+                    MangaOffline.enqueue(readerContext, onlineProvider, MangaItem(providerId, mangaUrl, mangaTitle, cover), upcoming)
+            }
+        }
         val prefetchProvider = MangaOffline.provider(readerContext, providerId, upcoming.url, onlineProvider?.name ?: "Saved")
             ?: onlineProvider ?: return@LaunchedEffect
         val upcomingPages = try {
@@ -1362,7 +1373,13 @@ private fun MangaReaderChapter(
         val keep = { val (page, w, n) = latest; if (restoredNow && n > 0) MangaLibrary.progress(context, item, chapter, page, finished = page >= n - 1, offset = w, isLast = isLastNow) }
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) keep() }
         lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); keep() }
+        onDispose {
+            lifecycle.removeObserver(obs)
+            keep()
+            val (page, _, count) = latest
+            if (restoredNow && count > 0 && page >= count - 1 && !dev.asfakul.yumeiro.security.Privacy.incognito.value)
+                MangaOffline.removeRead(context, item, listOf(chapter.url), "finished")
+        }
     }
 
     fun act(a: MangaReaderControls.Action, fromKey: Boolean) {
@@ -1565,17 +1582,6 @@ private fun MangaReaderChapter(
         // r44 (DeepSync study): dims the pages below the phone's lowest brightness (touches pass through).
         if (rs.dim > 0) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = rs.dim / 100f)).testTag("reader_dim"))
         val bars = dev.asfakul.yumeiro.ui.theme.LocalMtPalette.current
-        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            Row(Modifier.fillMaxWidth().background(bars.surfaceContainerHigh)
-                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)))
-                .padding(4.dp).testTag("reader_top_bar"), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.focusRequester(backButton).testTag("reader_back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = bars.textPrimary) }
-                Column(Modifier.weight(1f)) {
-                    Text(mangaTitle, color = bars.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(chapterName, color = bars.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
         val total = pages?.size ?: 0
         var noticePlaced by remember(chapterUrl) { mutableStateOf(false) }
         var noticeFinished by rememberSaveable(chapterUrl) { mutableStateOf(false) }
@@ -1587,14 +1593,27 @@ private fun MangaReaderChapter(
             noticeFinished = true
         }
         val noticeRating = MangaFacts.noticeRating(advisory, pageVisible, noticeFinished)
-        if (noticeRating != null) {
-            ViewerAdvisory(noticeRating, advisory.warnings, Modifier.align(Alignment.TopStart).zIndex(2f)
-                .onGloballyPositioned { if (it.size.height > 0) noticePlaced = true }
-                .testTag("manga_age_notice")
-                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
-                .padding(horizontal = 12.dp, vertical = if (chrome) 68.dp else 12.dp)
-                .background(Color.Black.copy(alpha = 0.58f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
-                .padding(8.dp), overlay = true, workType = advisory.type.ifBlank { "Manga" })
+        Column(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().zIndex(2f)
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)),
+        ) {
+            AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut()) {
+                Row(Modifier.fillMaxWidth().background(bars.surfaceContainerHigh)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .padding(4.dp).testTag("reader_top_bar"), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.focusRequester(backButton).testTag("reader_back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = bars.textPrimary) }
+                    Column(Modifier.weight(1f)) {
+                        Text(mangaTitle, color = bars.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(chapterName, color = bars.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (noticeRating != null) {
+                ViewerAdvisory(noticeRating, advisory.warnings, Modifier
+                    .onGloballyPositioned { if (it.size.height > 0) noticePlaced = true }
+                    .testTag("manga_age_notice"),
+                    overlay = true, workType = advisory.type.ifBlank { "Manga" })
+            }
         }
         // r48 item 26: the chapter's actions sit at the bottom, just above the page slider, where a thumb reaches
         // them (the top bar keeps only Back and the titles). Bars and the notch: the panel stays clear of both.
@@ -2200,7 +2219,7 @@ private fun rememberMangaInfo(
             MangaFacts.resolve(key, name, description, language.orEmpty(), local, cacheOnly = cacheOnly, url = url, received = initial,
                 legacyKey = MangaFacts.key(id, url, name), alternateLegacyKey = MangaFacts.key(id, url, title),
                 fresh = fresh, force = revision > 0) {
-                info = info.merge(it)
+                info = MangaFacts.prefer(it, info.merge(it))
             }
         }
     }

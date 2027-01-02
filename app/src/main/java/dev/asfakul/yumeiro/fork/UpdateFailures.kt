@@ -66,7 +66,23 @@ object UpdateFailures {
     fun clear(c: Context, kind: String, id: String) {
         val all = read(c)
         if (all.none { it.kind == kind && it.id == id }) return
-        write(c, all.filterNot { it.kind == kind && it.id == id })
+        write(c, retained(all, cleared = setOf(kind to id)))
+    }
+
+    internal fun retained(all: List<Failure>, library: Map<String, Set<String>>? = null, cleared: Set<Pair<String, String>> = emptySet()) =
+        all.filter { (library == null || it.id in library[it.kind].orEmpty()) && (it.kind to it.id) !in cleared }
+
+    @Synchronized
+    fun prune(c: Context, library: Map<String, Set<String>>): List<Failure> {
+        val all = read(c)
+        return retained(all, library).also { if (it.size != all.size) write(c, it) }
+    }
+
+    @Synchronized
+    fun clearIds(c: Context, kind: String, ids: Set<String>) {
+        val all = read(c)
+        val keep = retained(all, cleared = ids.map { kind to it }.toSet())
+        if (keep.size != all.size) write(c, keep)
     }
 
     @Synchronized

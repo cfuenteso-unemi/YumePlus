@@ -14,15 +14,17 @@ import okhttp3.RequestBody.Companion.toRequestBody
 internal object MangaFacts {
     private val locks = Array(32) { Mutex() }
     private val noise = Regex("""(?i)[\[(]\s*(raw|es|español|official|uncensored|full color|en|english|v\d+|season \d+)\s*[\])]|\s+(raw|uncensored|official|full color|(?:temporada|season|version|v)\s*\d+)\s*$""")
+    private val edition = Regex("""(?i)(?:[\[(]\s*|\s+)(?:(?:audio|doblado en|sub(?:titulado)?)\s*)?(?:latino|espa[nñ]ol|castellano|es|eng?|raw|uncensored|sin censura|sub esp|dub|hd|online|animeflv|jkanime|crunchyroll|netflix|webtoons?|mangadex)\s*(?:[\])]|$)""")
     fun clean(title: String): String {
         var s = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
+            .replace(Regex("""[:~–—_-]+"""), " ")
         do {
             val old = s
-            s = noise.replace(s, " ").trim { it.isWhitespace() || it in "-–—:|,." }
+            s = noise.replace(edition.replace(s, " "), " ").trim { it.isWhitespace() || it in "-–—:|,." }
         } while (s != old)
         return s.replace(Regex("""\s+"""), " ")
     }
-    private fun norm(s: String) = clean(s).lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+    private fun norm(s: String) = TitleFacts.norm(clean(s))
     fun key(source: String, url: String, title: String) = "manga|$source|$url|" + norm(title)
 
     @Serializable
@@ -45,15 +47,15 @@ internal object MangaFacts {
         "cn", "zh", "tw" -> "Manhua"
         else -> ""
     }
-    private val warning = Regex("""(?i)gore|sexual violence|violencia(?: sexual)?|violence|graphic violence|nudity|desnudez|blood|sangre|sexual abuse|self.harm|suicide|torture|rape|bullying|drug use|strong language|ecchi|smut|hentai|erotica|explicit sex""")
+    private val warning = Regex("""(?i)\b(?:gore|sexual violence|violencia(?: sexual)?|violence|graphic violence|nudity|desnudez|blood|sangre|sexual abuse|self.harm|suicide|torture|rape|bullying|drug use|strong language|ecchi|smut|hentai|erotic[oa]?|explicit sex)\b""")
     fun local(genres: List<String>, description: String, source: String, title: String = ""): Info {
-        val hints = description.lineSequence().take(100).filter {
-            it.contains(Regex("""(?i)^\s*(type|tipo|tags?|genres?|géneros?|formato|rating|clasificación|advertencias?)\s*:|manhwa|manhua|webtoon|light novel|adult content|contenido adulto|para adultos|solo adultos|er[oó]tic[oa]|mature|nsfw|hentai|smut|erotica|18\+|\+18"""))
-        }.take(8).map { it.substringAfter(':') }.toList()
-        val tags = (genres + hints).flatMap { it.split(',', ';', '|') }.map { it.trim() }
+        val hints = description.take(16000).lineSequence().take(100).filter {
+            it.contains(Regex("""(?i)^\s*(type|tipo|tags?|genres?|g[eé]neros?|formato|rating|clasificaci[oó]n|advertencias?)\s*:|manhwa|manhua|webtoon|light novel|adult content|contenido adulto|adultos?|adults only|ecchi|gore|r18|webnovel|c[oó]mic|er[oó]tic[oa]?|mature|nsfw|hentai|smut|erotica|18\+|\+18"""))
+        }.take(8).toList()
+        val tags = (genres + hints.map { it.substringAfter(':') }).flatMap { it.split(',', ';', '|') }.map { it.trim() }
         val titleTags = Regex("""[\[(]([^)\]]{1,45})[\])]""").findAll(title)
             .map { it.groupValues[1].trim() }.toList()
-        val labelText = (tags + titleTags + source).joinToString(", ")
+        val labelText = (tags + hints + titleTags + source).joinToString(", ")
         val words = java.text.Normalizer.normalize(labelText.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD)
             .replace(Regex("""\p{M}+"""), "")
         fun has(pattern: String) = Regex(pattern).containsMatchIn(words)
@@ -67,13 +69,13 @@ internal object MangaFacts {
             else -> ""
         }
         val age = when {
-            has("""\b(adult(?!\s+cast)|adultos?|mature|hentai|smut|erotic[oa]?|nsfw|pornographic|sexual violence|violencia sexual|explicit sex|r18)\b|\+18\b|\b18\+""") -> "18+"
+            has("""\b(adults?(?!\s+cast)|adultos?|mature|hentai|smut|erotic[oa]?|nsfw|pornographic|sexual violence|violencia sexual|explicit sex|r18)\b|\+18\b|\b18\+""") -> "18+"
             has("""\b(gore|ecchi|nudity|desnudez)\b""") -> "16+"
             has("""\bsuggestive\b""") -> "14+"
             else -> null
         }
         val code = tags.firstOrNull { it.matches(Regex("""(?i)ALL|PG|PG-13|G|R|TV-\w+|\d{1,2}\+""")) }
-        return Info(type, age, tags.filter(warning::matches)).merge(Info(age = code))
+        return Info(type, age, (tags.filter(warning::matches) + warning.findAll(words).map { it.value }).distinctBy { it.lowercase() }.take(8)).merge(Info(age = code))
     }
 
     private fun JsonElement?.obj() = this as? JsonObject ?: JsonObject(emptyMap())
@@ -149,7 +151,7 @@ internal object MangaFacts {
         }
     }
 
-    private val alias = Regex("""(?im)^\s*(?:alternative titles?|alt(?:ernate)? titles?|other names?|also known as|alias|títulos? alternativos?|otros nombres|original title|título original|romaji|english|inglés|nombre alternativo|別名|原題|다른 이름)\s*[:：]\s*(.+)$""")
+    private val alias = Regex("""(?im)^\s*(?:alternative titles?|alt(?:ernate)? titles?|other names?|also known as|alias|t[ií]tulos? alternativos?|sin[oó]nimos|synonyms?|aka|alt titles?|otros nombres|original title|t[ií]tulo original|romaji|english|inglés|nombre alternativo|別名|原題|다른 이름)\s*[:：]\s*(.+)$""")
     private val openingAliases = Regex("""^\s*[\[(]([^)\]\r\n]{2,150})[\])]""")
     private val genericSlug = setOf("manga", "anime", "title", "series", "comic", "details", "index")
 
@@ -165,7 +167,7 @@ internal object MangaFacts {
         if (slug.any(Char::isLetter) && slug.lowercase() !in genericSlug &&
             !slug.matches(Regex("""(?i)[a-f0-9]{16,}""")) && ('/' in url || ' ' in slug)) names += slug
         return names.asSequence().map(::clean).filter { it.length in 1..180 && norm(it).any(Char::isLetter) }
-            .distinctBy(::norm).take(5).toList()
+            .distinctBy(::norm).take(7).toList()
     }
 
     fun noticeRating(info: Info, pageVisible: Boolean, finished: Boolean): AgeRating? =
@@ -198,7 +200,7 @@ internal object MangaFacts {
         locks[key.hashCode() and 31].withLock {
             val cached = read()?.let { runCatching { Json.decodeFromString(Info.serializer(), it) }.getOrNull() }
             var result = prefer(received, prefer(cached, local.merge(cached ?: Info())))
-            if (cached != null && legacyKey != null && key != legacyKey && !fresh && cacheOnly) {
+            if (received == null && cached != null && legacyKey != null && key != legacyKey && !fresh && cacheOnly) {
                 // A reader must not renew the age of an expired snapshot.
                 emit(result)
                 return@withLock
@@ -209,18 +211,18 @@ internal object MangaFacts {
                 emit(next)
             }
             publish(result)
-            if (cacheOnly || (!force && fresh && cached != null && result.age != null)) return@withLock
+            if (cacheOnly || (!force && fresh && AgeRating.from(cached?.age) != null && cached?.type?.isNotBlank() == true)) return@withLock
             val refresh = force || (!fresh && cached != null)
             result = result.copy(complete = false)
             val names = searchNames(title, description, url).toMutableList()
             for (index in 0..4) {
                 if ((!refresh || index > 0 && result != cached?.copy(complete = false)) && result.age != null && result.type.isNotBlank() && result.warnings.isNotEmpty()) break
-                for (name in names.distinctBy(::norm).filter { it.length in 1..180 }.take(7)) {
+                for (name in names.distinctBy(::norm).filter { it.length in 1..180 }.take(12)) {
                     currentCoroutineContext().ensureActive()
                     val hit = runCatching { fetch(index, name)?.let { match(it, names.toList()) } }.getOrNull()
                     currentCoroutineContext().ensureActive()
                     if (hit != null) {
-                        names.addAll(hit.second.map(::clean))
+                        names.addAll(hit.second.map(::clean).filter(String::isNotBlank))
                         publish(prefer(received, result.merge(hit.first)))
                         break
                     }
@@ -228,7 +230,7 @@ internal object MangaFacts {
             }
             val kind = result.type.ifBlank { origin(language).ifBlank { "Manga" } }
             val final = result.copy(type = kind, complete = result.age != null)
-            if (refresh && final == cached) save(Json.encodeToString(Info.serializer(), final))
+            if (refresh && final == cached && final.age != null) save(Json.encodeToString(Info.serializer(), final))
             publish(final)
         }
     }

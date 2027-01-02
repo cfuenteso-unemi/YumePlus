@@ -67,6 +67,7 @@ object NovelLibrary {
         update(c, item) {
             it.copy(saved = saved, addedAt = if (saved && !it.saved) now else it.addedAt, name = item.name, cover = item.cover ?: it.cover)
         }
+        if (!saved) dev.asfakul.yumeiro.fork.UpdateFailures.clear(c, "novel", key(item.pluginId, item.path))
         runCatching { dev.asfakul.yumeiro.intel.TasteSignals.setSaved(c, dev.asfakul.yumeiro.intel.TasteRefs.novel(item.pluginId, item.path, item.name, item.cover), saved) }
     }
 
@@ -112,6 +113,7 @@ object NovelLibrary {
     fun restore(c: Context, snapshot: Map<String, Entry>) = synchronized(lock) { ensureLoaded(c); _entries.value = snapshot; write(c) }
 
     fun forget(c: Context, pluginId: String, path: String) = synchronized(lock) {
+        dev.asfakul.yumeiro.fork.UpdateFailures.clear(c, "novel", key(pluginId, path))
         ensureLoaded(c)
         _entries.value = _entries.value - key(pluginId, path)
         write(c)

@@ -178,6 +178,9 @@ fun OnlineDetailScreen(api: String, url: String, onBack: () -> Unit, onOpenTitle
         if (state !is DetailState.Ready) state = DetailState.Loading
         val result = runCatching { OnlineRepository.load(provider, url, force = attempt > 0) }
         if (!isActive) return@LaunchedEffect
+        if (result.isSuccess && attempt > 0) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.asfakul.yumeiro.fork.UpdateFailures.clear(context, "anime", "$api|$url")
+        }
         val shown = state as? DetailState.Ready
         state = result.fold(
             { revision = attempt; DetailState.Ready(it) },
@@ -507,7 +510,7 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
     var artSheet by remember { mutableStateOf(false) }
     var posterPreview by remember(d.api, d.url) { mutableStateOf(false) }
     dev.asfakul.yumeiro.ui.components.TitleArtSheet(artKey, artSheet) { artSheet = false }
-    ArtworkPreviewDialog(posterPreview, onDismiss = { posterPreview = false }) { modifier ->
+    ArtworkPreviewDialog(posterPreview, onDismiss = { posterPreview = false }, onEdit = { artSheet = true }) { modifier ->
         PosterImage(myPoster, d.posterHeaders, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
     }
     // forkbycarl: what Play starts, worked out once for the floating button (the manga page's "Empezar a leer").
@@ -552,12 +555,13 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
         .tabSwipe(tabs.indexOf(tab).coerceAtLeast(0), tabs.size, { pickedTab = tabs[it].id }), state = listState, contentPadding = PaddingValues(bottom = 48.dp)) {
         item(key = "hero", contentType = "hero") {
             var trailerVisible by remember(d.api, d.url) { mutableStateOf(false) }
-            val trailerAsk = remember(d.name, d.year, facts.languages) {
+            val trailerAsk = remember(d, facts.languages, revision) {
                 val language = facts.languages.firstOrNull()
                 val original = dev.asfakul.yumeiro.player.AudioPriority.OFFERED.firstOrNull {
                     dev.asfakul.yumeiro.online.meta.TrailerLanguage.englishName(it).equals(language, true)
                 }
-                HeroTrailers.Ask(d.name, d.year, original)
+                HeroTrailers.Ask(dev.asfakul.yumeiro.online.meta.TitleFacts.cleanTitle(d.name), d.year, original,
+            dev.asfakul.yumeiro.online.meta.MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url).drop(1), revision)
             }
             // forkbycarl: the manga page's header: "Status • Source" under the name, then the same small chips.
             DetailHero(

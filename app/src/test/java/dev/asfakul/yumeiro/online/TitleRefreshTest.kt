@@ -16,6 +16,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitleRefreshTest {
+    @Test fun normalizedCandidatesKeepSearchOrderAndShortFormats() {
+        val names = MangaFacts.searchNames(
+            "A: B-C ~ D (Audio Latino) [ES] RAW Sin censura",
+            "Titulo alternativo: Second Name", "https://example.org/title/third-name.html?lang=es",
+        )
+        assertEquals(listOf("A B C D", "Second Name", "third name"), names)
+        for (format in listOf("MOVIE", "OVA", "SPECIAL", "ONA")) {
+            assertTrue(dev.asfakul.yumeiro.online.meta.TrackerRatings.acceptsFormat(format, 1))
+        }
+        assertEquals("16+", MangaFacts.local(emptyList(), "Webtoon con gore", "").age)
+        assertEquals("18+", MangaFacts.local(emptyList(), "Solo adultos, erótico", "").age)
+    }
+
+    @Test fun incompleteSnapshotDoesNotPreventAnotherLookup() {
+        val facts = TitleFacts.Facts(runtimeMin = 85)
+        assertFalse(TitleFacts.reusable(facts, null))
+        assertFalse(TitleFacts.reusable(facts.copy(certification = "unknown"), null))
+        assertFalse(TitleFacts.reusable(TitleFacts.Facts(certification = "PG"), null))
+        assertTrue(TitleFacts.reusable(facts.copy(certification = "ALL"), null))
+    }
+
+    @Test fun repairedMigratedAndRemovedFailuresDoNotSurvive() {
+        val errors = dev.asfakul.yumeiro.fork.UpdateFailures
+        val fixed = dev.asfakul.yumeiro.fork.UpdateFailures.Failure("manga", "a", "", "", "", 0L)
+        val migrated = fixed.copy(kind = "anime", id = "old|url")
+        val removed = fixed.copy(kind = "novel")
+        val pending = fixed.copy(kind = "anime")
+        val all = listOf(fixed, migrated, removed, pending)
+        val afterRepair = errors.retained(all, cleared = setOf("manga" to "a"))
+        assertEquals(listOf(migrated, removed, pending), afterRepair)
+        assertEquals(listOf(pending), errors.retained(afterRepair, mapOf("anime" to setOf("new|url", "a"))))
+    }
+
     @Test fun tonikakuAllSurvivesReaderHandoffAndChapterChange() = kotlinx.coroutines.runBlocking {
         val incoming = MangaFacts.Info("Manga", "ALL", complete = true)
         val stale = MangaFacts.Info("Manga", "PG", complete = true)
@@ -263,7 +296,7 @@ class TitleRefreshTest {
 
     @Test fun cleansExtensionTitlesAndNormalizesCertificates() {
         val tonikawa = TitleFacts.cleanTitle("TONIKAWA: Over the Moon for You [Sub] HD")
-        assertEquals("TONIKAWA: Over the Moon for You", tonikawa)
+        assertEquals("TONIKAWA Over the Moon for You", tonikawa)
         assertEquals("Tantei wa Mou, Shindeiru", TitleFacts.cleanTitle("Tantei wa Mou, ShindeiruTemporada 2"))
         assertEquals("12+", dev.asfakul.yumeiro.online.meta.AgeRating.normalized("PG-13"))
         assertEquals("14+", dev.asfakul.yumeiro.online.meta.AgeRating.normalized("TV-14"))

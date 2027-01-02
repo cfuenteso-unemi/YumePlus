@@ -174,7 +174,7 @@ object SourceMigration {
                 val merged = d.assign(newCat, d.of(newCat) + d.of(oldCat))
                 if (removeOrigin) merged.assign(oldCat, emptySet()) else merged
             }
-            if (removeOrigin) MangaLibrary.remove(ctx, old.key)
+            if (removeOrigin) MangaLibrary.remove(ctx, old.key) else UpdateFailures.clear(ctx, "manga", old.key)
         }
         return Result(readUrls.distinct().size, approximate)
     }
