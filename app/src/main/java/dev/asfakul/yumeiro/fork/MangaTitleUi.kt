@@ -99,6 +99,7 @@ fun MangaTitleHeader(
    revision: Int = 0,
    description: String = "",
    sourceUrl: String = "",
+   catalogueScore: String? = null,
 ) {
     val hub by SourceHub.state.collectAsState()
     val headers = remember(providerId, hub.generation) { runCatching { SourceHub.manga(providerId)?.coverHeaders() }.getOrNull().orEmpty() }
@@ -113,7 +114,8 @@ fun MangaTitleHeader(
         },
         details = {
             TitleMetadataChips(metadata)
-            ReadingCatalogueScore(title, novel = false, revision = revision, description = description, url = sourceUrl)
+            if (catalogueScore != null) TitleMetadataChips(listOf(catalogueScore))
+            else ReadingCatalogueScore(title, novel = false, revision = revision, description = description, url = sourceUrl)
         },
     )
 }

@@ -190,6 +190,7 @@ import dev.asfakul.yumeiro.stream.StreamResolver
 import dev.asfakul.yumeiro.subtitles.mimeFor
 import dev.asfakul.yumeiro.ui.theme.SpotifyGreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import dev.asfakul.yumeiro.ui.theme.yuRound
 
@@ -3657,9 +3658,14 @@ internal fun rememberEpisodeAdvisory(title: OnlineDetail?): TitleFacts.Advisory 
     }
     val advisory by produceState(initial, title) {
         value = initial
-        if (title != null && title.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE)) {
+        if (title != null && (title.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE) || title.type.contains("anime", true))) {
+            launch {
+                TitleFacts.observeAge(title.api, title.url).collect { code ->
+                    if (initial.rating == null) AgeRating.from(code)?.let { value = value.copy(rating = it) }
+                }
+            }
             val resolved = TitleFacts.loadAdvisory(context, title)
-            value = TitleFacts.Advisory(initial.rating ?: resolved.rating, initial.descriptors.ifEmpty { resolved.descriptors })
+            value = TitleFacts.Advisory(resolved.rating ?: initial.rating, initial.descriptors.ifEmpty { resolved.descriptors })
         }
     }
     return advisory

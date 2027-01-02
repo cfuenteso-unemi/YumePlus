@@ -46,6 +46,9 @@ object DetailFacts {
         else -> tr(R.string.dt_in_minutes, "in %1\$d min", (ms / MINUTE).toInt().coerceAtLeast(1))
     }
 
+    internal fun certificate(official: String?, local: String?): String? =
+        AgeRating.normalized(official) ?: AgeRating.normalized(local)
+
     /** "Sub 24 · Dub 12" (each version's episode count), or "24" for one version. */
     fun episodeCounts(d: OnlineDetail): String? {
         val counts = d.episodes.filterValues { it.isNotEmpty() }.map { (v, l) -> v to l.size }

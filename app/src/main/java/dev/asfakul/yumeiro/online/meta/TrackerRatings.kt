@@ -57,7 +57,7 @@ object TrackerRatings {
             val trakt = async { report(safe { trakt(ids) }) }
             val own = async { report(safe { refract(ids) }) }
             val al = async {
-                (if (ids.anime) safe { aniList(ids) } else null).also { report(it?.first) }
+                (if (ids.anime && ("AniList" !in have || ids.mal == null)) safe { aniList(ids) } else null).also { report(it?.first) }
             }
             val alHit = al.await()
             val mal = async {
@@ -66,7 +66,7 @@ object TrackerRatings {
             }
             // 22-Dec item 29: Kitsu's community score too (keyless, found by the MAL id). Every score is loaded (kept a
             // day); Settings → Title pages & ratings only chooses which are shown, so turning one on shows it at once.
-            val kitsu = async { report((ids.mal ?: alHit?.second)?.let { malId -> safe { kitsu(malId) } }) }
+            val kitsu = async { report(if (KITSU in have) null else (ids.mal ?: alHit?.second)?.let { malId -> safe { kitsu(malId) } }) }
             listOfNotNull(tmdb.await(), alHit?.first, mal.await(), kitsu.await(), trakt.await(), own.await())
         }
     }
@@ -83,12 +83,18 @@ object TrackerRatings {
 
     internal suspend fun animeIds(d: dev.asfakul.yumeiro.online.OnlineDetail): Pair<Int?, Int?> {
         val original = d.aniListId to d.malId
-        if ((d.kind !in listOf(OnlineKind.ANIME, OnlineKind.MOVIE, OnlineKind.SERIES) && !d.type.contains("anime", true)) || d.aniListId != null || d.malId != null) return original
-        val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url).map(TitleFacts::cleanTitle).distinct()
+        if ((d.kind !in listOf(OnlineKind.ANIME, OnlineKind.MOVIE, OnlineKind.SERIES) && !d.type.contains("anime", true)) || d.aniListId != null) return original
+        d.malId?.let { mal ->
+            return safe {
+                TitleFacts.aniList("query(\$mal:Int){Media(idMal:\$mal,type:ANIME){id}}", JSONObject().put("mal", mal))
+                    ?.optJSONObject("Media")?.optInt("id")?.takeIf { it > 0 }
+            } to mal
+        }
+        val names = (MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url) + d.altTitles).map(TitleFacts::cleanTitle).distinct()
         for (name in names) {
             val text = try {
                 run {
-                    val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format trailer{id site} startDate{year} synonyms title{english romaji native}}}}"
+                    val query = "query(\$q:String){Page(perPage:10){media(search:\$q,type:ANIME){id idMal format averageScore genres duration episodes trailer{id site} startDate{year} synonyms title{english romaji native}}}}"
                     TitleFacts.aniList(query, JSONObject().put("q", name))?.optJSONObject("Page")?.optJSONArray("media")?.toString()
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -99,17 +105,24 @@ object TrackerRatings {
             val hit = runCatching {
                 val rows = org.json.JSONArray(text)
                 (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { row ->
-                    acceptsFormat(row.optString("format"), d.episodes.values.maxOfOrNull { it.size } ?: 0) &&
-                        (d.year == null || row.optJSONObject("startDate")?.optInt("year") == d.year) &&
-                        animeNames(row).any { candidate -> names.any { TitleFacts.matchesTitle(candidate, it) } }
-                }.singleOrNull()
+                    matchesAnime(names, animeNames(row), d.year, row.optJSONObject("startDate")?.optInt("year"),
+                        row.optString("format"), d.episodes.values.maxOfOrNull { it.size } ?: 0, row.optInt("episodes"))
+                }.let { hits ->
+                    hits.singleOrNull() ?: hits.singleOrNull { it.optInt("episodes") == d.episodes.values.maxOfOrNull { list -> list.size } }
+                }
             }.getOrNull() ?: continue
             val id = hit.optInt("id").takeIf { it > 0 } ?: continue
-            dev.asfakul.yumeiro.cache.DataCache.write(NS, "al-title-aliases-v2|$id", hit.toString())
+            dev.asfakul.yumeiro.cache.DataCache.write(NS, "al-title-aliases-v3|$id", hit.toString())
             return id to hit.optInt("idMal").takeIf { it > 0 }
         }
         return original
     }
+
+    internal fun matchesAnime(names: List<String>, aliases: List<String>, year: Int?, start: Int?,
+        format: String, count: Int, total: Int): Boolean =
+        acceptsFormat(format, count) && (year == null || start == null || start == 0 || year == start) &&
+            (total <= 0 || count <= total) &&
+            aliases.any { candidate -> names.any { TitleFacts.matchesTitle(candidate, it) } }
 
     internal fun animeNames(row: JSONObject): List<String> {
         val titles = row.optJSONObject("title")
@@ -123,9 +136,9 @@ object TrackerRatings {
     internal suspend fun animeMetadata(id: Int?): JSONObject? {
         if (id == null) return null
         val row = try {
-            cached("al-title-aliases-v2|$id") {
+            cached("al-title-aliases-v3|$id") {
                 TitleFacts.aniList(
-                    "query(\$id:Int){Media(id:\$id,type:ANIME){title{english romaji native} synonyms trailer{id site}}}",
+                    "query(\$id:Int){Media(id:\$id,type:ANIME){idMal averageScore genres duration episodes startDate{year} title{english romaji native} synonyms trailer{id site}}}",
                     JSONObject().put("id", id),
                 )?.optJSONObject("Media")?.toString()
             }
@@ -139,16 +152,63 @@ object TrackerRatings {
 
     internal suspend fun animeEnglishTitle(id: Int?): String? = animeTitles(id).firstOrNull()
 
-    internal suspend fun kitsuCertificate(mal: Int?): String? = runCatching {
+    internal suspend fun kitsuItem(mal: Int?): JSONObject? {
         if (mal == null) return null
-        val path = "/mappings?filter%5BexternalSite%5D=myanimelist/anime&filter%5BexternalId%5D=$mal&include=item&fields%5Banime%5D=ageRating,ageRatingGuide"
-        val body = http(hosts.kitsu + path, mapOf("Accept" to "application/vnd.api+json"))
-            ?: return null
-        val items = JSONObject(body).optJSONArray("included") ?: return null
-        (0 until items.length()).asSequence().mapNotNull { items.optJSONObject(it)?.optJSONObject("attributes") }
-            .flatMap { sequenceOf(it.optString("ageRating"), it.optString("ageRatingGuide")) }
-            .mapNotNull { AgeRating.normalized(it) }.firstOrNull()
-    }.getOrNull()
+        val body = cached("kitsu-detail-$mal") {
+            http(hosts.kitsu + "/mappings?filter%5BexternalSite%5D=myanimelist/anime&filter%5BexternalId%5D=$mal&include=item&fields%5Banime%5D=ageRating,ageRatingGuide,youtubeVideoId,averageRating",
+                mapOf("Accept" to "application/vnd.api+json"))
+        } ?: return null
+        return runCatching { JSONObject(body).optJSONArray("included")?.optJSONObject(0) }.getOrNull()
+    }
+
+    internal fun kitsuAge(item: JSONObject?): String? = item?.optJSONObject("attributes")?.let {
+        AgeRating.normalized(it.optString("ageRating")) ?: AgeRating.normalized(it.optString("ageRatingGuide"))
+    }
+
+    internal suspend fun kitsuCertificate(mal: Int?) = kitsuAge(kitsuItem(mal))
+
+    internal suspend fun tmdbData(path: String, language: String): String? {
+        val key = dev.asfakul.yumeiro.online.OnlineSettings.tmdbKey.value
+        if (!dev.asfakul.yumeiro.network.TmdbKey.valid(key)) return null
+        val v3 = dev.asfakul.yumeiro.network.TmdbKey.isV3(key)
+        val url = "https://api.themoviedb.org/3/$path?language=$language"
+        return if (v3) http("$url&api_key=$key", emptyMap())
+        else http(url, mapOf("Authorization" to "Bearer $key"))
+    }
+
+    private suspend fun video(id: Int?, tv: Boolean): String? {
+        if (id == null) return null
+        var teaser: String? = null
+        for (lang in listOf("es-ES", "es-MX", "en-US")) {
+            val body = tmdbData("${if (tv) "tv" else "movie"}/$id/videos", lang) ?: continue
+            val rows = runCatching { JSONObject(body).getJSONArray("results") }.getOrNull() ?: continue
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optString("site") != "YouTube") continue
+                val key = row.optString("key").takeIf(videoId::matches) ?: continue
+                when (row.optString("type")) {
+                    "Trailer" -> return key
+                    "Teaser" -> if (teaser == null) teaser = key
+                }
+            }
+        }
+        return teaser
+    }
+
+    private val videoId = Regex("[a-zA-Z0-9_-]{11}")
+
+    internal suspend fun firstVideo(vararg sources: suspend () -> String?): String? {
+        for (source in sources) source()?.takeIf(videoId::matches)?.let { return it }
+        return null
+    }
+
+    internal suspend fun trailer(ids: Ids, anime: JSONObject?, kitsu: JSONObject?, mal: JSONObject?): TitleFacts.Trailer? =
+        firstVideo(
+            { anime?.optJSONObject("trailer")?.takeIf { it.optString("site").equals("youtube", true) }?.optString("id") },
+            { kitsu?.optJSONObject("attributes")?.optString("youtubeVideoId") },
+            { video(ids.tmdb, ids.tv) },
+            { mal?.optJSONObject("trailer")?.optString("youtube_id") },
+        )?.let { TitleFacts.Trailer("Trailer", "https://www.youtube.com/watch?v=$it") }
 
     internal suspend fun traktCertificate(ids: Ids): String? = runCatching {
         val imdb = ids.imdb ?: return null
@@ -158,12 +218,13 @@ object TrackerRatings {
         body?.let { JSONObject(it).optString("certification") }?.let { AgeRating.normalized(it) }
     }.getOrNull()
 
-    internal suspend fun malCertificate(mal: Int?): String? = runCatching {
+    internal suspend fun malItem(mal: Int?): JSONObject? {
         if (mal == null) return null
-        val body = http(hosts.jikan + "/v4/anime/$mal", emptyMap()) ?: return null
-        JSONObject(body).optJSONObject("data")?.optString("rating")?.substringBefore(" - ")
-            ?.let { AgeRating.normalized(it) }
-    }.getOrNull()
+        val body = cached("mal$mal") { http(hosts.jikan + "/v4/anime/$mal", emptyMap()) } ?: return null
+        return runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
+    }
+
+    internal suspend fun malCertificate(mal: Int?) = AgeRating.normalized(malItem(mal)?.optString("rating"))
 
     internal suspend fun searchImdb(d: dev.asfakul.yumeiro.online.OnlineDetail): String? = runCatching {
         if (d.kind !in listOf(OnlineKind.MOVIE, OnlineKind.SERIES, OnlineKind.ANIME)) return null

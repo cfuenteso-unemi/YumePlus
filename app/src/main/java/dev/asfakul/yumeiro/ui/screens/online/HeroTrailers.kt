@@ -123,7 +123,8 @@ object HeroTrailers {
     private suspend fun searched(context: Context, ask: Ask, targets: List<String>): Choice? {
         val key = "${ask.title}|${ask.year}|${targets.joinToString(",")}"
         val cache = dev.asfakul.yumeiro.cache.DataCache
-        if (searchForTest == null) {
+        if (ask.revision > 0) cache.remove("hero_choice", key)
+        else if (searchForTest == null) {
             cache.read("hero_choice", key)?.let { body ->
                 if (body == "-") return@let
                 runCatching {
@@ -226,7 +227,8 @@ object HeroTrailers {
         return when {
             test != null -> test(t)
             id == null -> null
-            else -> runCatching { dev.asfakul.yumeiro.youtube.YouTubeStreams.videoRequest(context, id, MAX_HEIGHT) }.getOrNull()?.also { store(context, id, it) }
+            else -> runCatching { dev.asfakul.yumeiro.youtube.YouTubeStreams.videoRequest(context, id, MAX_HEIGHT) }
+                .onFailure { android.util.Log.w("HeroTrailer", "YouTube: ${it.message}") }.getOrNull()?.also { store(context, id, it) }
         }
     }
 
@@ -239,7 +241,10 @@ object HeroTrailers {
         p.repeatMode = Player.REPEAT_MODE_ONE
         p.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() = onFrame(true)
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) = onFrame(false)
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.w("HeroTrailer", "ExoPlayer: ${error.errorCodeName}", error)
+                onFrame(false)
+            }
         })
         dev.asfakul.yumeiro.stream.StreamMediaFactory.setMedia(p, req.url, title = name)
         p.prepare()
@@ -279,6 +284,7 @@ internal fun HeroTrailer(
     var muted by remember { mutableStateOf(true) }
     var full by remember { mutableStateOf(false) }
     val shownAt = remember { android.os.SystemClock.elapsedRealtime() }
+    var external by remember(ask, trailers) { mutableStateOf<String?>(null) }
     var retryUrl by remember(ask) { mutableStateOf<String?>(null) }
     LaunchedEffect(trailers, ask, dub, targets, mode, retryUrl) {
         // The real poster / backdrop first; a wall-clock second (not the frame clock, which a test may fast-forward).
@@ -287,23 +293,39 @@ internal fun HeroTrailer(
         val retry = retryUrl == c.trailer.url
         if (!retry && c.trailer.url == choice?.trailer?.url && player != null) { choice = c; return@LaunchedEffect }
         val cached = withContext(Dispatchers.IO) {
-            if (retry) { HeroTrailers.forget(context, c.trailer); null }
+            if (retry || ask.revision > 0) { HeroTrailers.forget(context, c.trailer); null }
             else HeroTrailers.cached(context, c.trailer)
         }
         if (cached == null && !retry) delay(HeroTrailers.DELAY_MS)
         HeroTrailers.lastStartAfterMs = android.os.SystemClock.elapsedRealtime() - shownAt
-        val req = cached ?: withContext(Dispatchers.IO) { HeroTrailers.resolve(context, c.trailer) } ?: return@LaunchedEffect
+        val req = cached ?: withContext(Dispatchers.IO) { HeroTrailers.resolve(context, c.trailer) } ?: run {
+            android.util.Log.w("HeroTrailer", "YouTube no devolvió un flujo reproducible")
+            external = c.trailer.url
+            return@LaunchedEffect
+        }
         // ExoPlayer lives on the main thread; never build it on whatever thread the effect resumed on.
         withContext(Dispatchers.Main.immediate) {
             player?.release(); framed = false; muted = true; choice = c
             player = HeroTrailers.player(context, req, c.trailer.name) {
                 framed = it
                 if (!it && cached != null) retryUrl = c.trailer.url
+                else external = if (it) null else c.trailer.url
             }
             tellMissingDub(context, c)
         }
     }
     DisposableEffect(Unit) { onDispose { player?.release(); player = null } }
+    external?.let { url ->
+        Box(modifier) {
+            androidx.compose.material3.FilledTonalButton(
+                modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(8.dp),
+                onClick = {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                        .onFailure { android.util.Log.w("HeroTrailer", "No se pudo abrir YouTube", it) }
+                },
+            ) { androidx.compose.material3.Text("Ver tráiler") }
+        }
+    }
     PauseWhenStopped(player)
     player?.let { p ->
         TrailerSurface(p, framed, full, modifier)

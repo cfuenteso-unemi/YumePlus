@@ -59,6 +59,7 @@ internal enum class AgeRating(val label: String, val audience: Int, val guidance
 
         fun from(certificate: String?): AgeRating? {
             val raw = certificate?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (raw == "+18" || raw.contains("🔞")) return AGE_18
             val code = raw.split(description, limit = 2).first().uppercase(Locale.ROOT).replace(separator, "")
             when (code) {
                 "ALL", "G", "TVG", "TVY", "U", "TP", "ATP", "AL", "AA", "L" -> return ALL
@@ -67,7 +68,7 @@ internal enum class AgeRating(val label: String, val audience: Int, val guidance
                 "U/A13+", "UA13+" -> return AGE_12
                 "TV14", "B15" -> return AGE_14
                 "R", "R17", "R+", "R17+" -> return AGE_16
-                "TVMA", "NC17", "R18", "R18+", "RX", "AO", "X", "R18A" -> return AGE_18
+                "NSFW", "HENTAI", "SMUT", "EROTICA", "SOLOADULTOS", "TVMA", "NC17", "R18", "R18+", "RX", "AO", "X", "R18A" -> return AGE_18
             }
             val age = (numericAge.matchEntire(raw) ?: ageInText.find(raw) ?: explicitAge.find(raw))?.groupValues?.get(1)?.toIntOrNull() ?: return null
             return when (age) {
@@ -131,6 +132,9 @@ object TitleFacts {
         val tmdbId: Int? = null,
         val logoUrl: String? = null,
         val descriptors: List<String> = emptyList(),
+        val aniListId: Int? = null,
+        val malId: Int? = null,
+        val kitsuId: Int? = null,
     ) {
         /** [this] first, [other] for anything [this] lacks. */
         fun or(other: Facts) = Facts(
@@ -146,6 +150,7 @@ object TitleFacts {
             mergeStudios(studios, other.studios), tmdbId ?: other.tmdbId,
             logoUrl?.takeIf { it.isNotBlank() } ?: other.logoUrl,
             descriptors.filter { it.isNotBlank() }.ifEmpty { other.descriptors },
+            aniListId ?: other.aniListId, malId ?: other.malId, kitsuId ?: other.kitsuId,
         )
         val isEmpty get() = this == Facts()
     }
@@ -193,7 +198,7 @@ object TitleFacts {
         certification = AgeRating.normalized(d.contentRating) ?: hints.age,
         descriptors = d.playbackDescriptors.ifEmpty { hints.warnings },
         cast = d.cast.map { Person(it.name, listOfNotNull(it.role, it.voiceActor?.let { v -> tr(R.string.dt_voice, "Voice: %1\$s", v) }).joinToString(" · ").ifBlank { null }, it.image ?: it.voiceImage) },
-        trailers = d.trailers.mapIndexed { i, u -> Trailer(if (d.trailers.size == 1) "Trailer" else "Trailer ${i + 1}", u) },
+        trailers = d.trailers.filter(String::isNotBlank).mapIndexed { i, u -> Trailer(if (d.trailers.size == 1) "Trailer" else "Trailer ${i + 1}", u) },
     )
 
     /** Extension facts plus, with an IMDb id, the free sources above; companies from TMDB / AniList. Never throws; off the main thread. */
@@ -215,6 +220,20 @@ object TitleFacts {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 96
     }
 
+    internal fun invalidateTitle(api: String, url: String, remove: (String, String) -> Unit) {
+        val key = api to url
+        val diskKey = "$api|$url"
+        synchronized(recentFacts) { recentFacts.remove(key) }
+        synchronized(missed) { missed.remove(diskKey) }
+        synchronized(this) { cardAges.value = cardAges.value - key }
+        for (ns in listOf("title_snapshot", "age", "advisory")) remove(ns, diskKey)
+    }
+
+    internal fun rememberMiss(key: String) = synchronized(missed) { missed[key] = System.nanoTime() }
+    internal fun recentMiss(key: String): Boolean = synchronized(missed) {
+        missed[key]?.let { System.nanoTime() - it in 0L..60_000_000_000L } == true
+    }
+
     private fun snapshot(d: OnlineDetail, maxAge: Long = CACHE_MS): Facts? =
         dev.asfakul.yumeiro.cache.DataCache.read("title_snapshot", titleKey(d), maxAge)
             ?.let { runCatching { json.decodeFromString(Facts.serializer(), it) }.getOrNull() }
@@ -226,7 +245,10 @@ object TitleFacts {
     internal suspend fun freshSnapshot(d: OnlineDetail): Facts? = withContext(Dispatchers.IO) {
         val freshMs = dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs - 1
         val saved = snapshot(d, freshMs)
-        val eligible = saved?.takeIf { reusable(it, d.contentRating) }
+        val eligible = saved?.takeIf {
+            reusable(it, d.contentRating) && it.trailers.isNotEmpty() && it.runtimeMin != null &&
+                (d.kind != OnlineKind.ANIME || it.aniListId != null || it.malId != null)
+        }
         eligible?.let { snapshot ->
             val merged = mergeDetail(d, snapshot)
             synchronized(recentFacts) { recentFacts[d.api to d.url] = merged }
@@ -259,7 +281,8 @@ object TitleFacts {
             val key = d.api to d.url
             val cache = dev.asfakul.yumeiro.cache.DataCache
             val diskKey = titleKey(d)
-            val saved = snapshot(d)
+            if (force) invalidateTitle(d.api, d.url, cache::remove)
+            val saved = if (force) null else snapshot(d)
             val memory = synchronized(recentFacts) { recentFacts[key] } ?: Facts()
             var current = mergeDetail(d, memory.or(saved ?: Facts()), own).or(Facts(released = d.year?.toString()))
             var written = saved
@@ -308,20 +331,40 @@ object TitleFacts {
                     ratings = listOfNotNull(initialHub?.let(TrackerRatings::parseHub)),
                 )
                 publish(own.or(hubFacts).copy(certification = d.contentRating ?: hubFacts.certification))
-                val (al, mal) = anime.await()
-                val kitsu = async { TrackerRatings.kitsuCertificate(mal) }
-                val jikan = async { TrackerRatings.malCertificate(mal) }
-                val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url)
+                val (al, suppliedMal) = anime.await()
                 val metadata = TrackerRatings.animeMetadata(al)
+                val mal = suppliedMal ?: metadata?.optInt("idMal")?.takeIf { it > 0 }
+                val kitsu = async { TrackerRatings.kitsuItem(mal) }
+                val jikan = async { TrackerRatings.malItem(mal) }
+                val names = MangaFacts.searchNames(d.name, d.plot.orEmpty(), d.url)
                 val catalogAliases = metadata?.let(TrackerRatings::animeNames).orEmpty()
-                if (own.trailers.isEmpty()) {
-                    metadata?.optJSONObject("trailer")?.takeIf { it.optString("site").equals("youtube", true) }
-                        ?.optString("id")?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }?.let { video ->
-                            publish(Facts(trailers = listOf(Trailer("Trailer", "https://www.youtube.com/watch?v=$video"))))
-                        }
+                val animeFacts = Facts(aniListId = al, malId = mal,
+                    ratings = listOfNotNull(metadata?.optInt("averageScore")?.takeIf { it in 1..100 }?.let {
+                        Rating("AniList", it / 10.0)
+                    }),
+                    runtimeMin = metadata?.optInt("duration")?.takeIf { it > 0 },
+                    released = metadata?.optJSONObject("startDate")?.optInt("year")?.takeIf { it > 0 }?.toString())
+                publish(own.or(animeFacts).copy(certification = null, tmdbId = initialHubId))
+                val trackerFallback = async {
+                    val item = kitsu.await()
+                    val pct = item?.optJSONObject("attributes")?.optDouble("averageRating")
+                    val score = pct?.takeIf { it > 0 && it <= 100 }?.let { Rating("Kitsu", Math.round(it) / 10.0) }
+                    val genres = metadata?.optJSONArray("genres")?.let { rows ->
+                        List(rows.length()) { rows.optString(it) }
+                    }.orEmpty()
+                    val local = MangaFacts.local(d.tags + genres, d.plot.orEmpty(), "").age
+                    val certificate = AgeRating.normalized(d.contentRating) ?: AgeRating.normalized(hubFacts.certification)
+                        ?: TrackerRatings.kitsuAge(item) ?: AgeRating.normalized(jikan.await()?.optString("rating")) ?: local
+                    val earlyTrailer = if (own.trailers.isEmpty()) TrackerRatings.trailer(
+                        TrackerRatings.ids(d, null, null, tv), metadata, item, null
+                    ) else null
+                    val part = Facts(kitsuId = item?.optInt("id")?.takeIf { it > 0 }, trailers = listOfNotNull(earlyTrailer),
+                        certification = certificate, ratings = listOfNotNull(score))
+                    publish(part)
+                    part
                 }
-                val aliases = (names.drop(1) + catalogAliases.map(::cleanTitle)).distinct()
-                    .filterNot { matchesTitle(it, cleanTitle(d.name)) }.take(10)
+                val aliases = (catalogAliases.map(::cleanTitle) + d.altTitles + names.drop(1)).distinct()
+                    .filterNot { matchesTitle(it, cleanTitle(d.name)) }.take(5)
                 val hubId = initialHubId ?: if (d.kind in listOf(OnlineKind.ANIME, OnlineKind.SERIES, OnlineKind.MOVIE))
                     aliases.firstNotNullOfOrNull { searchHub(d.copy(name = it)) } else null
                 val hub = initialHub ?: hubId?.let { hubTitle(it, tv) }
@@ -337,16 +380,16 @@ object TitleFacts {
                 val primaryCertificate = async {
                     acceptedCertificate("Extensión", d.contentRating)
                         ?: acceptedCertificate("TMDB", data?.let(::tmdbCertificate))
-                        ?: acceptedCertificate("Kitsu", kitsu.await())
-                        ?: acceptedCertificate("Jikan", jikan.await())
+                        ?: acceptedCertificate("Kitsu", TrackerRatings.kitsuAge(kitsu.await()))
+                        ?: acceptedCertificate("Jikan", jikan.await()?.optString("rating"))
                 }
                 val earlyAge = async {
                     primaryCertificate.await()?.let { publish(Facts(certification = it)) }
                 }
-                val base = own.or(remote.await())
+                val base = own.copy(certification = AgeRating.normalized(d.contentRating)).or(remote.await()).or(animeFacts).or(trackerFallback.await().copy(certification = null))
                 publish(base.copy(certification = hubFacts.certification ?: d.contentRating).or(hubFacts).or(peek(d)))
                 val tmdb = hubId ?: base.tmdbId
-                val ids = TrackerRatings.ids(d, id, tmdb, tv).copy(aniList = al, mal = mal)
+                val ids = TrackerRatings.ids(d, id, tmdb, tv).copy(aniList = al, mal = mal, anime = al != null || mal != null || d.kind == OnlineKind.ANIME)
                 val more = async {
                     TrackerRatings.load(ids, base.ratings.map { it.source }.toSet() + "TMDB") { rating ->
                         publish(Facts(ratings = listOf(rating)))
@@ -362,10 +405,14 @@ object TitleFacts {
                     ?: acceptedCertificate("Trakt", TrackerRatings.traktCertificate(ids))
                     ?: acceptedCertificate("Simkl", base.certification)
                 earlyAge.await()
-                val certificate = resolvedCertificate ?: AgeRating.normalized(peek(d).certification)
+                val certificate = DetailFacts.certificate(resolvedCertificate, peek(d).certification ?: own.certification)
                 val descriptors = base.descriptors.ifEmpty { (data ?: remoteHub)?.let(::descriptors).orEmpty() }
                 publish(Facts(certification = certificate, descriptors = descriptors))
+                val extra = if (base.trailers.isEmpty()) TrackerRatings.trailer(ids, metadata, kitsu.await(), jikan.await()) else null
                 val finalPart = base.copy(
+                    trailers = base.trailers.ifEmpty { listOfNotNull(extra) },
+                    tmdbId = tmdb,
+                    kitsuId = kitsu.await()?.optInt("id")?.takeIf { it > 0 },
                     released = base.released ?: (data ?: remoteHub)?.s("date"),
                     runtimeMin = base.runtimeMin ?: (data ?: remoteHub)?.s("runtime")?.toIntOrNull(),
                     logoUrl = (data ?: remoteHub)?.s("logo")?.takeIf { it.startsWith("https://") } ?: base.logoUrl,
@@ -402,9 +449,10 @@ object TitleFacts {
     internal suspend fun readingScore(title: String, novel: Boolean, force: Boolean): String? =
         withContext(Dispatchers.IO) {
             val name = if (novel) cleanTitle(title) else MangaFacts.clean(title)
-            val key = "$novel|" + norm(name)
+            val key = "$novel|" + if (novel) norm(name) else MangaFacts.canonical(name)
             val cache = dev.asfakul.yumeiro.cache.DataCache
             if (!force) cache.read("reading_facts", key, dev.asfakul.yumeiro.cache.DataCache.Settings.freshMs)?.let { return@withContext it }
+            fun matches(candidate: String) = if (novel) matchesTitle(candidate, name) else MangaFacts.equivalent(candidate, name)
             val rows = runCatching {
                 aniList(
                     "query(\$q:String){Page(perPage:10){media(search:\$q,type:MANGA){format averageScore synonyms title{english romaji native}}}}",
@@ -414,9 +462,9 @@ object TitleFacts {
             val hit = List(rows.length()) { rows.optJSONObject(it) }.filterNotNull().singleOrNull { row ->
                 val titles = row.optJSONObject("title") ?: return@singleOrNull false
                 (row.optString("format") == "NOVEL") == novel &&
-                    (listOf("english", "romaji", "native").any { matchesTitle(titles.optString(it), name) } ||
+                    (listOf("english", "romaji", "native").any { matches(titles.optString(it)) } ||
                     row.optJSONArray("synonyms")?.let { synonyms ->
-                        (0 until synonyms.length()).any { matchesTitle(synonyms.optString(it), name) }
+                        (0 until synonyms.length()).any { matches(synonyms.optString(it)) }
                     } == true)
             }
             hit?.optInt("averageScore")?.takeIf { it in 1..100 }?.let {
@@ -476,13 +524,12 @@ object TitleFacts {
         lookups[key.hashCode() and 31].withLock {
             memoryAdvisory(detail).takeIf { it.rating != null } ?: run {
                 // Two consumers (episode sheet and overlay) may request the same missing PG.
-                val last = synchronized(missed) { missed[key] }
-                if (last != null && System.nanoTime() - last in 0L..60_000_000_000L) {
+                if (recentMiss(key)) {
                     return@withLock Advisory(null, warnings)
                 }
                 val facts = load(context, detail)
                 val resolved = AgeRating.from(facts.certification)
-                if (resolved == null) synchronized(missed) { missed[key] = System.nanoTime() }
+                if (resolved == null) rememberMiss(key)
                 Advisory(resolved, facts.descriptors.ifEmpty { warnings })
             }
         }

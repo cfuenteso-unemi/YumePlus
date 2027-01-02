@@ -853,6 +853,20 @@ private fun PlusMetadataSettings() {
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(context) { settings.init(context) }
     Column(Modifier.fillMaxWidth().padding(12.dp)) {
+        val enricher = dev.asfakul.yumeiro.online.meta.EpisodeMetadataEnricher
+        val prefs = remember(context) { enricher.preferences(context) }
+        var enabled by remember(prefs) { mutableStateOf(prefs.getBoolean(enricher.ENABLED, true)) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Info, null)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("Enriquecer episodios automáticamente")
+                Text("Completa títulos, miniaturas, sinopsis y fechas que falten.", fontSize = 12.sp)
+            }
+            Switch(checked = enabled, onCheckedChange = {
+                enabled = it
+                prefs.edit().putBoolean(enricher.ENABLED, it).apply()
+            })
+        }
         dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.entries.forEach { notice ->
             val label = if (notice == dev.asfakul.yumeiro.cache.DataCache.Settings.Notice.ANIME)
                 R.string.plus_anime_notice else R.string.plus_manga_notice

@@ -5,6 +5,14 @@ All notable changes to Yumeiro.
 Older entries name files under `docs/`. Those notes moved to a private repository on 2026-11-25; licence texts
 are now in [`licenses/`](licenses/).
 
+## v2.14.15
+
+- MangaUpdates vuelve a reconocer los géneros exactos «Adult» y «Adulto» como 18+ sin incluir etiquetas de reparto adulto.
+
+## v2.14.14
+
+- Las fichas completan clasificación, tráiler y datos de episodios, y comparten metadatos de manga entre fuentes. El enriquecimiento de episodios se puede desactivar en YumePlus.
+
 ## v2.14.13
 
 - YumePlus agrupa el almacenamiento con limpieza selectiva, el siguiente episodio, la lectura automática y continua, y la estantería «Seguir viendo y leyendo». Las fichas muestran iconos de emisión y publicación.

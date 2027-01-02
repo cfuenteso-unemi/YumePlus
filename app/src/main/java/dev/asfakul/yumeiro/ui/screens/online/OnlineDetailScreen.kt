@@ -360,7 +360,11 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
         dev.asfakul.yumeiro.online.EpisodeStatus.of(p, (dev.asfakul.yumeiro.online.EpisodeStatus.ordinal(e) ?: 0) - 1, seenBefore)
     // Round 13: thumbnails for episodes the extension sends without one.
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(d.api, d.url) { dev.asfakul.yumeiro.online.EpisodeStills.ensure(ctx, d) }
+    val enricher = dev.asfakul.yumeiro.online.meta.EpisodeMetadataEnricher
+    val enrich = enricher.preferences(ctx).getBoolean(enricher.ENABLED, true)
+    LaunchedEffect(d.api, d.url, enrich) {
+        if (enrich && d.kind != OnlineKind.ANIME) dev.asfakul.yumeiro.online.EpisodeStills.ensure(ctx, d)
+    }
     // forkbycarl NEWS-NOW: like Chimahon, a listed title whose page brings more episodes sends them to Novedades now
     // (the update's count moves on, so the next update doesn't list them again).
     LaunchedEffect(d) {
@@ -400,11 +404,12 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
     // META-1 (owner list 13): release date, IMDb rating and votes, country, language, director, writers, companies,
     // cast and trailers; the extension's own answer at once, the free sources (TitleFacts) when they arrive.
     var facts by remember(d.api, d.url) { mutableStateOf(dev.asfakul.yumeiro.online.meta.TitleFacts.peek(d)) }
-    var updatingMetadata by remember(d.api, d.url) { mutableStateOf(false) }
+    var updatingMetadata by remember(d, revision) { mutableStateOf(true) }
     val updatedMessage = androidx.compose.ui.res.stringResource(R.string.metadata_loaded)
     LaunchedEffect(d, revision) {
         if (revision == 0) dev.asfakul.yumeiro.online.meta.TitleFacts.freshSnapshot(d)?.let {
             facts = it
+            updatingMetadata = false
             return@LaunchedEffect
         }
         val previous = facts
@@ -413,13 +418,24 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
             val loaded = dev.asfakul.yumeiro.online.meta.TitleFacts.load(ctx, d, force = revision > 0) { partial ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { facts = partial }
             }
-            if (!loaded.isEmpty && loaded != previous) dev.asfakul.yumeiro.ui.components.AppMessages.success(ctx, updatedMessage)
+            val local = dev.asfakul.yumeiro.online.meta.TitleFacts.fromDetail(d).copy(released = d.year?.toString())
+            if (loaded != previous && loaded != local && !loaded.isEmpty) dev.asfakul.yumeiro.ui.components.AppMessages.success(ctx, updatedMessage)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             android.util.Log.w("OnlineDetail", "metadata", failure)
         } finally {
             updatingMetadata = false
+        }
+    }
+    var enriched by remember(d, version, revision, enrich) {
+        mutableStateOf<Map<OnlineEpisode, OnlineEpisode>>(emptyMap())
+    }
+    LaunchedEffect(d, ordered, revision, enrich, updatingMetadata) {
+        if (!updatingMetadata && enrich && ordered.isNotEmpty()) {
+            enricher.enrich(d, ordered, facts, revision > 0) { rows ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { enriched = rows }
+            }
         }
     }
     val playbackDetail = remember(d, facts.certification, facts.descriptors) {
@@ -701,7 +717,7 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 line.forEach { (i, e) ->
                                     val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                                    EpisodeTile(e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloads = downloads, detail = d, version = version, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(playbackDetail, version, i) }
+                                    EpisodeTile(enriched[e] ?: e, tag = if (runs.size > 1) null else labelled[i].second, current = i == resumeIndex, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), downloads = downloads, detail = d, version = version, modifier = Modifier.weight(1f), fresh = statusOf(e, p) == dev.asfakul.yumeiro.online.EpisodeStatus.Fresh, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(playbackDetail, version, i) }
                                 }
                                 repeat(tileCols - line.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -709,7 +725,7 @@ private fun DetailContent(revision: Int, refreshingSource: Boolean, refresh: () 
                     } else {
                         items(shownEpisodes, key = { "ep_" + it.index + it.value.data }, contentType = { "episode" }) { (i, e) ->
                             val p = remember(historyVersion, e.data) { OnlineHistory.progressOf(d.api, e.data) }
-                            EpisodeRow(e, d, stills, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e, downloads) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(playbackDetail, version, i) }
+                            EpisodeRow(enriched[e] ?: e, d, stills.takeIf { enrich }, progress = if (page.progress) p?.fraction ?: 0f else 0f, watched = p?.finished == true || watchedIndex.contains(e), status = statusOf(e, p), trailing = { EpisodeDownloadIcon(d, version, i, e, downloads) }, onLongClick = { markFor = IndexedValue(i, e) }) { onPlay(playbackDetail, version, i) }
                         }
                     }
                     if (EpisodeWindow.hasMore(epLimit, episodes.size)) item("ep_more") {
